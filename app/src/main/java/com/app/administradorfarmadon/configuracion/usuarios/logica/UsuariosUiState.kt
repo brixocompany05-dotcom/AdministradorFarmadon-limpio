@@ -39,6 +39,9 @@ data class UsuariosUiState(
     val formSucursalNombre: String = "Todas las Sedes",
     val formAcceso: Boolean = true,
     val formErrores: Map<String, String> = emptyMap(),
+    // Plan multi-sede (R1): "Todas las Sedes" solo existe si maxSucursales > 1.
+    // Si el plan es 1 sede, el camino itinerante ni se ofrece (imposibilidad, no error).
+    val planPermiteMultiSede: Boolean = false,
     // Herramientas del plan contratado (resueltas vivo)
     val herramientasPlan: List<ModuloResuelto> = emptyList(),
     val planNombre: String = "",

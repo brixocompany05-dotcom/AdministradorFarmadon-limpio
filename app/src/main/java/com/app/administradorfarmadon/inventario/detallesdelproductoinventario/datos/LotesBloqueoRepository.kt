@@ -4,7 +4,8 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
-import com.app.administradorfarmadon.inventario.compartido.modelo.ExpedienteReclamoProveedor
+import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -76,8 +78,14 @@ class LotesBloqueoRepository(
 
                 val lotesMap =
                     (snap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
+                lotesMap.entries.removeIf { (_, v) ->
+                    val m = v as? Map<*, *>
+                    val c = (m?.get("cantidad") as? Number)?.toDouble() ?: 0.0
+                    val cb = (m?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
+                    c < 0.001 && cb < 0.001
+                }
                 val res = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
-                    ?: throw Exception("El lote no se encuentra en el inventario.")
+                    ?: throw IllegalStateException("El lote '${lote.numero}' ya no está disponible en inventario o fue consumido en otra terminal.")
                 val (cleanKeyReal, loteData) = res
                 val cleanKey = cleanKeyReal
 
@@ -108,8 +116,16 @@ class LotesBloqueoRepository(
                     loteData["estadoSanitario"] =
                         if (nuevaBloq == 0.0) "ACTIVO_DISPONIBLE" else "CUARENTENA_PARCIAL"
                 }
-                loteData["ultimaModificacionEstado"] = FieldValue.serverTimestamp()
-                lotesMap[cleanKeyReal] = loteData
+                loteData["ultimaModificacionEstado"] = Timestamp(Date(HoraServidor.ahoraMs()))
+                // Regla lote agotado: solo se borra si NO tiene nada disponible NI en cuarentena.
+                // La historia queda en el kardex BLOQUEO/DESBLOQUEO.
+                val restoDispBloq = (loteData["cantidad"] as? Number)?.toDouble() ?: 0.0
+                val restoBloqBloq = (loteData["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
+                if (restoDispBloq < 0.001 && restoBloqBloq < 0.001) {
+                    lotesMap.remove(cleanKeyReal)
+                } else {
+                    lotesMap[cleanKeyReal] = loteData
+                }
 
                 val (nuevoStockDisponible, nuevoStockTotal, nuevoVencimientoMasCercano) = FechaVencimientoHelper.resumenStockYFefo(lotesMap)
 
@@ -118,10 +134,17 @@ class LotesBloqueoRepository(
                     "stock" to nuevoStockDisponible,
                     "stockTotal" to nuevoStockTotal,
                     "vencimientoMasCercano" to nuevoVencimientoMasCercano,
-                    "actualizadoEl" to FieldValue.serverTimestamp()
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoEn" to FieldValue.serverTimestamp()
                 )
-                // Si el lote principal queda totalmente en cuarentena, ya no es vendible: se limpia solo.
-                if (((loteData["cantidad"] as? Number)?.toDouble() ?: 0.0) <= 0.0) {
+                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
+                // Si el lote principal se borró por agotado o quedó sin disponible
+                // (todo en cuarentena), ya no es vendible: se limpia solo.
+                val lotePrincipalBorrado = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero) == null
+                val resRestante = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
+                val dispTrasBloqueo = (resRestante?.second?.get("cantidad") as? Number)?.toDouble()
+                    ?: if (lotePrincipalBorrado) 0.0 else restoDispBloq
+                if (lotePrincipalBorrado || dispTrasBloqueo <= 0.0) {
                     val principalActual = snap.getString("lotePrioritarioId") ?: ""
                     if (principalActual.isNotBlank() &&
                         (principalActual.equals(cleanKey, true) || principalActual.equals(lote.numero, true))
@@ -136,16 +159,26 @@ class LotesBloqueoRepository(
                     updatesProducto
                 )
 
+                val ahoraMs = HoraServidor.ahoraMs()
+                val empBloqueo = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
                 val movData = mapOf(
                     "id" to movimientoRef.id,
                     "tipo" to if (ponerEnCuarentena) "BLOQUEO_CUARENTENA_LOTE" else "DESBLOQUEO_LOTE",
                     "productoId" to productId,
                     "productoNombre" to (snap.getString("nombre") ?: ""),
+                    "empaque" to empBloqueo,
+                    "empaqueComercial" to empBloqueo,
                     "loteNumero" to lote.numero,
                     "cantidad" to if (ponerEnCuarentena) -cantOperar else cantOperar,
-                    "motivo" to "$motivo (Saldo: ${loteData["cantidad"]} disp / ${loteData["cantidadBloqueada"]} bloq)",
+                    "cantidadTotal" to if (ponerEnCuarentena) -cantOperar else cantOperar,
+                    "cantidadComercial" to if (ponerEnCuarentena) -cantOperar else cantOperar,
+                    "referenciaNumero" to "Lote ${lote.numero}",
+                    "motivo" to "$motivo (Saldo: $restoDispBloq disp / $restoBloqBloq bloq)",
+                    "notas" to if (ponerEnCuarentena) "Cuarentena: $motivo" else "Liberado: $motivo",
                     "usuarioEmail" to usuarioEmail,
-                    "fecha" to FieldValue.serverTimestamp()
+                    "usuarioNombre" to SessionManager.nombreUsuario.ifBlank { "Administrador" },
+                    "fecha" to FieldValue.serverTimestamp(),
+                    "fechaMs" to ahoraMs
                 )
                 tx.set(movimientoRef, movData)
             }.await()
@@ -181,11 +214,16 @@ class LotesBloqueoRepository(
             FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva)
                 .collection("movimientos")
                 .whereEqualTo("productoId", productId)
-                .whereEqualTo("loteNumero", lote.numero.trim().uppercase())
                 .get().await()
+        val numLoteBuscado = lote.numero.trim().uppercase()
         val ventasPrevias = movimientosLoteQuery.documents.count { m ->
             val t = m.getString("tipo")?.uppercase() ?: ""
-            t.contains("VENTA") || t.contains("DISPENSACION")
+            val esVenta = t.contains("VENTA") || t.contains("DISPENSACION")
+            if (!esVenta) return@count false
+            val lotesTexto = m.getString("loteNumero")?.uppercase() ?: ""
+            @Suppress("UNCHECKED_CAST")
+            val lotesList = (m.get("lotesLista") as? List<String>) ?: emptyList()
+            lotesList.contains(numLoteBuscado) || lotesTexto.contains(numLoteBuscado)
         }
         if (ventasPrevias > 0) {
             return Result.failure(
@@ -225,8 +263,14 @@ class LotesBloqueoRepository(
 
                 val lotesMap =
                     (snap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
+                lotesMap.entries.removeIf { (_, v) ->
+                    val m = v as? Map<*, *>
+                    val c = (m?.get("cantidad") as? Number)?.toDouble() ?: 0.0
+                    val cb = (m?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
+                    c < 0.001 && cb < 0.001
+                }
                 val resAnular = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
-                    ?: throw Exception("El lote no se encuentra en el inventario.")
+                    ?: throw IllegalStateException("El lote '${lote.numero}' ya no existe en inventario o fue retirado en otra terminal.")
                 val (cleanKeyRealAnular, loteData) = resAnular
                 val cantDisponible = (loteData["cantidad"] as? Number)?.toDouble() ?: 0.0
                 val cantBloqueada = (loteData["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
@@ -272,8 +316,10 @@ class LotesBloqueoRepository(
                     "stock" to nuevoStockDisponible,
                     "stockTotal" to nuevoStockTotal,
                     "vencimientoMasCercano" to nuevoVencimientoMasCercano,
-                    "actualizadoEl" to FieldValue.serverTimestamp()
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoEn" to FieldValue.serverTimestamp()
                 )
+                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
                 // El lote se eliminó: si era el principal de consumo, se limpia solo.
                 val principalActual = snap.getString("lotePrioritarioId") ?: ""
                 if (principalActual.isNotBlank() &&
@@ -381,53 +427,83 @@ class LotesBloqueoRepository(
                         }
 
                         // Compras debe decir la verdad: si la entrada anulada pertenecía a un pedido,
-                        // se descuenta de lo recibido y se recalcula el estado del pedido.
-                        // La foto del pedido se tomó en la fase de lecturas (jamás leer tras escribir).
+                        // se registra la devolución. La historia del pedido NO se reescribe si ya
+                        // estaba sellado (modelo profesional). La foto del pedido se tomó en la
+                        // fase de lecturas (jamás leer tras escribir).
                         if (pedidoRefFactura != null) {
                             val pedidoRef = pedidoRefFactura
                             val pedidoSnap = pedidoSnapFactura
                             if (pedidoSnap != null && pedidoSnap.exists()) {
-                                val estadoPedido = pedidoSnap.getString("estado") ?: "ENVIADO"
-                                if (estadoPedido in listOf("RECIBIDO", "ENTREGA_PARCIAL", "ENVIADO")) {
+                                val estadoPedido = pedidoSnap.getString("estado")?.trim().orEmpty()
+                                val esTerminal = com.app.administradorfarmadon.compras.modelo.esEstadoTerminalPedido(estadoPedido)
+                                if (estadoPedido.isNotBlank() && !esTerminal && estadoPedido in listOf("RECIBIDO", "ENTREGA_PARCIAL", "ENVIADO")) {
+                                    // El dinero del pedido también baja: lo que se anula ya no es deuda facturada.
+                                    val montoPrevioPedido = pedidoSnap.getDouble("montoFacturadoReal") ?: 0.0
+                                    val nuevoMontoPedido = com.app.administradorfarmadon.inventario.compartido.datos.IngresoMercaderiaRepository
+                                        .redondear2((montoPrevioPedido - totalADescontar).coerceAtLeast(0.0))
                                     @Suppress("UNCHECKED_CAST")
                                     val itemsPedido = (pedidoSnap.get("items") as? List<Map<String, Any>>)?.toMutableList() ?: mutableListOf()
-                                    val cantidadAnuladaItem = itemsMatch.firstOrNull()?.let { m ->
+                                    // N5 raíz: misma verdad que el resto de caminos. El regalo
+                                    // primero; solo lo pagado reabre el saldo. Nada de cantidadTotal crudo.
+                                    val facturaItemsMatch = itemsMatch.filterIsInstance<Map<*, *>>()
+                                    val cantidadAnuladaBase = facturaItemsMatch.firstOrNull()?.let { m ->
                                         (m["cantidadTotal"] as? Number)?.toDouble()
                                             ?: (m["cantidad"] as? Number)?.toDouble()
                                             ?: totalLote
                                     } ?: totalLote
+                                    val pagadoLinea = facturaItemsMatch.sumOf { ((it["cantidadComprada"] as? Number)?.toDouble() ?: 0.0).toInt() }
+                                    val regaloLinea = facturaItemsMatch.sumOf { ((it["bonificacionGratis"] as? Number)?.toDouble() ?: 0.0).toInt() }
+                                    val totalOrdenLinea = pagadoLinea + regaloLinea
+                                    val totalBaseLinea = facturaItemsMatch.sumOf { (it["cantidadTotal"] as? Number)?.toDouble() ?: 0.0 }
+                                    val factorLinea = if (totalOrdenLinea > 0 && totalBaseLinea > 0) totalBaseLinea / totalOrdenLinea else 1.0
+                                    val unidadesOrdenAnuladas = if (factorLinea > 0) {
+                                        Math.round(cantidadAnuladaBase / factorLinea).toInt()
+                                    } else totalLote.toInt()
+                                    val pagadoAnulado = com.app.administradorfarmadon.compras.modelo.pagadoDevueltoAlCerrar(
+                                        pagadoLinea = pagadoLinea,
+                                        regaloLinea = regaloLinea,
+                                        unidadesQueSeDevuelven = unidadesOrdenAnuladas
+                                    )
                                     var huboCambio = false
                                     val itemsNuevos = itemsPedido.map { raw ->
                                         val m = raw.toMutableMap()
                                         if ((m["productoId"] as? String) == productId) {
                                             val recibida = (m["cantidadRecibida"] as? Number)?.toInt() ?: 0
-                                            val aRestar = cantidadAnuladaItem.toInt().coerceIn(0, recibida)
+                                            val aRestar = pagadoAnulado.coerceIn(0, recibida)
                                             if (aRestar > 0) {
+                                                val precioLinea = (m["precioCompra"] as? Number)?.toDouble() ?: 0.0
+                                                val costoPrev = (m["totalCostoRecibido"] as? Number)?.toDouble()
+                                                    ?: if (recibida > 0) recibida * precioLinea else 0.0
+                                                val costoNuevo = com.app.administradorfarmadon.compras.modelo.totalCostoRecibidoTrasDevolucion(costoPrev, recibida, aRestar)
                                                 m["cantidadRecibida"] = (recibida - aRestar).coerceAtLeast(0)
+                                                m["totalCostoRecibido"] = costoNuevo
                                                 huboCambio = true
                                             }
                                         }
                                         m
                                     }
                                     if (huboCambio) {
-                                        val todasCompletas = itemsNuevos.all {
-                                            val rec = (it["cantidadRecibida"] as? Number)?.toInt() ?: 0
-                                            val ped = (it["cantidad"] as? Number)?.toInt() ?: 0
-                                            rec >= ped
+                                        val itemsComoModelo = itemsNuevos.map { m ->
+                                            com.app.administradorfarmadon.compras.modelo.ItemPedidoCompra(
+                                                productoId = m["productoId"] as? String ?: "",
+                                                cantidad = (m["cantidad"] as? Number)?.toInt() ?: 0,
+                                                cantidadRecibida = (m["cantidadRecibida"] as? Number)?.toInt() ?: 0,
+                                                precioCompra = (m["precioCompra"] as? Number)?.toDouble() ?: 0.0,
+                                                totalCostoRecibido = (m["totalCostoRecibido"] as? Number)?.toDouble() ?: 0.0
+                                            )
                                         }
-                                        val hayRecibido = itemsNuevos.any {
-                                            (it["cantidadRecibida"] as? Number)?.toInt() ?: 0 > 0
-                                        }
-                                        val nuevoEstadoPedido = when {
-                                            todasCompletas -> "RECIBIDO"
-                                            hayRecibido -> "ENTREGA_PARCIAL"
-                                            else -> "ENVIADO"
-                                        }
+                                        val nuevoEstadoPedido = com.app.administradorfarmadon.compras.modelo.estadoTrasDevolucion(
+                                            estadoActual = estadoPedido,
+                                            items = itemsComoModelo
+                                        )
+                                        val nuevoTotalInversion = com.app.administradorfarmadon.inventario.compartido.datos.IngresoMercaderiaRepository.redondear2(itemsComoModelo.sumOf { it.subtotal })
                                         tx.update(
                                             pedidoRef,
                                             mapOf(
                                                 "items" to itemsNuevos,
                                                 "estado" to nuevoEstadoPedido,
+                                                "totalInversion" to nuevoTotalInversion,
+                                                "montoFacturadoReal" to nuevoMontoPedido,
                                                 "actualizadoEl" to FieldValue.serverTimestamp()
                                             )
                                         )
@@ -437,16 +513,26 @@ class LotesBloqueoRepository(
                         }
                 }
 
+                val ahoraMs = HoraServidor.ahoraMs()
+                val empAnul = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
                 val movData = mapOf(
                     "id" to movimientoRef.id,
                     "tipo" to "ANULACION_ENTRADA",
                     "productoId" to productId,
                     "productoNombre" to (snap.getString("nombre") ?: ""),
+                    "empaque" to empAnul,
+                    "empaqueComercial" to empAnul,
                     "loteNumero" to lote.numero,
                     "cantidad" to -totalLote,
+                    "cantidadTotal" to -totalLote,
+                    "cantidadComercial" to -totalLote,
+                    "referenciaNumero" to "Lote ${lote.numero}",
                     "motivo" to motivo,
+                    "notas" to "Anulación de ingreso de lote ${lote.numero}: $motivo",
                     "usuarioEmail" to usuarioEmail,
-                    "fecha" to FieldValue.serverTimestamp()
+                    "usuarioNombre" to SessionManager.nombreUsuario.ifBlank { "Administrador" },
+                    "fecha" to FieldValue.serverTimestamp(),
+                    "fechaMs" to ahoraMs
                 )
                 tx.set(movimientoRef, movData)
                 // Auditoría lote ordenada: auditorias/inventario/lotes/listaeliminado/{id} —” solo valiosa
@@ -469,6 +555,7 @@ class LotesBloqueoRepository(
 
             Result.success(Unit)
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e(TAG, "Error anulando lote: ${e.message}", e)
             Result.failure(e)
         }
@@ -515,7 +602,7 @@ class LotesBloqueoRepository(
 
                 val lotesMap = (snap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
                 val res = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
-                    ?: throw Exception("El lote ya no existe en inventario.")
+                    ?: throw IllegalStateException("El lote '${lote.numero}' ya no existe en inventario o fue retirado en otra terminal.")
                 val (cleanKeyReal, loteData) = res
                 val vencActual = (loteData["vencimiento"] as? String)?.trim().orEmpty()
                 val vencActualNorm = FechaVencimientoHelper.normalizar(vencActual) ?: vencActual
@@ -528,15 +615,17 @@ class LotesBloqueoRepository(
 
                 // Solo recalcula la fecha guía del producto; el stock no se toca.
                 val (_, _, nuevoVencimientoMasCercano) = FechaVencimientoHelper.resumenStockYFefo(lotesMap)
-                tx.update(
-                    productRef,
-                    mapOf(
-                        "lotes" to lotesMap,
-                        "vencimientoMasCercano" to nuevoVencimientoMasCercano,
-                        "actualizadoEl" to FieldValue.serverTimestamp()
-                    )
+                val updatesProducto = mutableMapOf<String, Any>(
+                    "lotes" to lotesMap,
+                    "vencimientoMasCercano" to nuevoVencimientoMasCercano,
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoEn" to FieldValue.serverTimestamp()
                 )
+                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
+                tx.update(productRef, updatesProducto)
 
+                val ahoraMs = HoraServidor.ahoraMs()
+                val empCorr = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
                 // Asiento de kardex: qué cambió (antes → después), quién y por qué.
                 tx.set(
                     movimientoRef,
@@ -545,11 +634,19 @@ class LotesBloqueoRepository(
                         "tipo" to "CORRECCION_VENCIMIENTO",
                         "productoId" to productId,
                         "productoNombre" to (snap.getString("nombre") ?: ""),
+                        "empaque" to empCorr,
+                        "empaqueComercial" to empCorr,
                         "loteNumero" to lote.numero,
                         "cantidad" to 0.0,
+                        "cantidadTotal" to 0.0,
+                        "cantidadComercial" to 0.0,
+                        "referenciaNumero" to "Lote ${lote.numero}",
                         "motivo" to "Vencimiento corregido: ${vencActual.ifBlank { "sin fecha" }} → $vtoNorm. ${motivo.trim()}",
+                        "notas" to "Corrección de vencimiento de lote ${lote.numero}: $vtoNorm",
                         "usuarioEmail" to usuarioEmail,
-                        "fecha" to FieldValue.serverTimestamp()
+                        "usuarioNombre" to SessionManager.nombreUsuario.ifBlank { "Administrador" },
+                        "fecha" to FieldValue.serverTimestamp(),
+                        "fechaMs" to ahoraMs
                     )
                 )
             }.await()

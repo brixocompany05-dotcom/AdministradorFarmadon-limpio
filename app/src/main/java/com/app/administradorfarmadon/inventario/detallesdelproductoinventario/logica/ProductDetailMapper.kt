@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica
+package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica
 
 import androidx.compose.ui.graphics.Color
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
@@ -16,25 +16,59 @@ object ProductDetailMapper {
     private val timeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
     private val fullDateFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.US)
 
-    fun formatearTipoMovimiento(tipo: String): String = when (tipo.uppercase()) {
-        "CREACION_PRODUCTO"             -> "Creación"
-        "INGRESO_INICIAL"               -> "Ingreso Inicial"
-        "REABASTECIMIENTO"              -> "Reabastecimiento"
-        "ENTRADA_COMPRA"                -> "Compra"
-        "VENTA"                         -> "Venta"
-        "DISPENSACION"                  -> "Dispensación"
-        "AJUSTE_POSITIVO"               -> "Ajuste +"
-        "AJUSTE_NEGATIVO"               -> "Ajuste -"
-        "BAJA_LOTE"                     -> "Baja de Lote"
-        "MERMA_DESCARTE"                -> "Merma / Descarte"
-        "SALIDA_DEVOLUCION_PROVEEDOR"   -> "Devolución Proveedor"
-        "SALIDA_CANJE_PROVEEDOR"         -> "Salida Canje"
-        "ENTRADA_CANJE_PROVEEDOR"        -> "Entrada Canje"
-        "BLOQUEO_CUARENTENA_LOTE"        -> "Cuarentena (Bloqueo)"
-        "DESBLOQUEO_LOTE"                -> "Liberación Cuarentena"
-        "ANULACION_ENTRADA"              -> "Anulación Ingreso"
-        "AJUSTE_PRECIOS_PRESENTACIONES"  -> "Ajuste de Precios"
-        else                            -> tipo.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }
+    /**
+     * Diccionario 100% libre de tecnicismos para el personal de la farmacia.
+     * Convierte códigos internos de base de datos a lenguaje claro y cotidiano.
+     */
+    fun formatearTipoMovimiento(tipo: String): String {
+        val t = tipo.trim().uppercase()
+        return when {
+            // Ventas
+            t == "SALIDA_VENTA" || t == "VENTA" || t == "VENTA_POS" -> "Venta en Mostrador"
+            t == "ANULACION_VENTA" || t == "ANULACION" || t == "ENTRADA_ANULACION" -> "Anulación de Venta"
+            t == "ENTRADA_DEVOLUCION" || t == "DEVOLUCION_CLIENTE" -> "Devolución de Cliente"
+
+            // Compras e Ingresos
+            t == "ENTRADA_COMPRA" -> "Ingreso por Compra"
+            t == "INGRESO_INICIAL" || t == "INVENTARIO_INICIAL" -> "Ingreso Inicial de Stock"
+            t == "REABASTECIMIENTO" -> "Reabastecimiento"
+            t == "CREACION_PRODUCTO" -> "Creación de Producto"
+            t == "ENTRADA_CANJE_PROVEEDOR" -> "Ingreso por Canje"
+            t == "EGRESO_ANULACION_FACTURA" || t == "ANULACION_FACTURA_SIN_DEVOLUCION" -> "Anulación de Compra"
+
+            // Cuarentena / Bloqueo
+            t == "BLOQUEO_CUARENTENA_LOTE" -> "Congelado en Cuarentena"
+            t == "DESBLOQUEO_LOTE" -> "Liberado para Venta"
+            t == "CORRECCION_VENCIMIENTO" -> "Corrección de Vencimiento"
+            t == "ANULACION_ENTRADA" -> "Anulación de Ingreso"
+
+            // Mermas, Bajas y Proveedor
+            t == "SALIDA_AJUSTE_MERMA" || t == "MERMA_DESCARTE" -> "Salida por Merma / Daño"
+            t == "BAJA_LOTE" -> "Baja de Lote"
+            t == "SALIDA_DEVOLUCION_PROVEEDOR" -> "Devolución a Proveedor"
+            t == "SALIDA_CANJE_PROVEEDOR" -> "Salida por Canje"
+
+            // Ajustes de Conteo / Inventario
+            t.startsWith("ENTRADA_AJUSTE_") -> when (t.removePrefix("ENTRADA_AJUSTE_")) {
+                "SOBRANTE" -> "Ajuste (+) Sobrante"
+                "DONACION" -> "Ingreso por Donación"
+                "MUESTRA" -> "Ingreso por Muestra"
+                else -> "Ajuste de Conteo (+)"
+            }
+            t.startsWith("SALIDA_AJUSTE_") -> when (t.removePrefix("SALIDA_AJUSTE_")) {
+                "FALTANTE" -> "Ajuste (-) Faltante"
+                "VENCIMIENTO" -> "Salida por Vencimiento"
+                "ROTURA" -> "Salida por Rotura"
+                "MERMA" -> "Salida por Merma / Daño"
+                else -> "Ajuste de Conteo (-)"
+            }
+            t == "AJUSTE_POSITIVO" -> "Ajuste de Conteo (+)"
+            t == "AJUSTE_NEGATIVO" -> "Ajuste de Conteo (-)"
+            t == "AJUSTE_PRECIOS_PRESENTACIONES" -> "Ajuste de Precios"
+            t == "DISPENSACION" -> "Dispensación"
+
+            else -> t.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }
+        }
     }
 
     fun formatearClasificacion(raw: String): String = when (raw.uppercase()) {

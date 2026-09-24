@@ -22,7 +22,7 @@ sealed interface InventarioCargaEstado {
 }
 
 /**
- * Estados honestos para búsqueda server-side —” 100% en ViewModel.
+ * Estados honestos para búsqueda server-side -> 100% en ViewModel.
  * Nunca filtra local; Repo hace whereGreaterThanOrEqualTo...limit(50).
  * Cargando / BusquedaVacia (alias BusquedaVacía) / Error
  */
@@ -37,18 +37,18 @@ sealed interface InventarioBusquedaEstado {
 
 @Immutable
 data class InventarioUiState(
-    // Estado honesto central —” gobierna toda la pantalla
+    // Estado honesto central -> gobierna toda la pantalla
     val estadoCarga: InventarioCargaEstado = InventarioCargaEstado.Cargando,
     // Alias compatibilidad con código que lee isLoading / errorMessage
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
-    // Lista acumulada silenciosa —” crece con cada página de 50, UI ve infinita
+    // Lista acumulada silenciosa -> crece con cada página de 50, UI ve infinita
     val productsList: List<PharmProduct> = emptyList(),
     val listaAcumulada: List<PharmProduct> = emptyList(),
     // Cursor para paginación Firestore: último DocumentSnapshot de la página anterior
     val ultimoDoc: DocumentSnapshot? = null,
     val ultimoDocumento: DocumentSnapshot? = null,
-    // Flag silencioso de carga incremental —” dispara pie "Cargando más..."
+    // Flag silencioso de carga incremental -> dispara pie "Cargando más..."
     val isLoadingMore: Boolean = false,
     val isNextPageLoading: Boolean = false,
     // Búsqueda con debounce 300ms (gestionado en ViewModel, reflejado aquí)
@@ -74,20 +74,20 @@ data class InventarioUiState(
     val isFilterPanelOpen: Boolean = false,
     val categoriesWithCounts: List<Pair<String, Int>> = emptyList(),
     val useCasesWithCounts: List<Pair<String, Int>> = emptyList(),
-    val sortColumn: InventarioSortColumn = InventarioSortColumn.NONE,
-    val sortDirection: InventarioSortDirection = InventarioSortDirection.DESC,
-    val selectedSortOption: SortOption = SortOption.FECHA_CREACION,
+    val sortColumn: InventarioSortColumn = InventarioSortColumn.PRODUCTO,
+    val sortDirection: InventarioSortDirection = InventarioSortDirection.ASC,
+    val selectedSortOption: SortOption = SortOption.ALFABETICO_AZ,
     val readAlertIds: Set<String> = emptySet(),
     val pendingNewProductIds: Set<String> = emptySet(),
     val isRealtimeConnected: Boolean = false,
     val activeProductsCount: Int = 0,
     val metricasCompletas: Boolean = false,
     val metricasError: String? = null,
-    // Compatibilidad paginación visible deprecada —” no usada por UI infinita
+    // Compatibilidad paginación visible deprecada -> no usada por UI infinita
     val currentPage: Int = 1,
     val itemsPerPage: Int = 10,
     val totalPages: Int = 1,
-    // Búsqueda server-side silenciosa —” estados honestos 300ms debounce
+    // Búsqueda server-side silenciosa -> estados honestos 300ms debounce
     val busquedaEstado: InventarioBusquedaEstado = InventarioBusquedaEstado.Idle,
     val isEnBusqueda: Boolean = false,
     val resultadosBusqueda: List<PharmProduct> = emptyList(),

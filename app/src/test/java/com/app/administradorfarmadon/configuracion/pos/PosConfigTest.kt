@@ -18,10 +18,12 @@ class PosConfigTest {
         assertEquals(500.0, config.caja.retiroMax, 0.001)
         assertEquals(200.0, config.caja.vueltoMax, 0.001)
         assertTrue(config.caja.entregaCiegaTurno)
+        assertFalse(config.caja.redondearEfectivo)
 
         // Ticket y receta
         assertEquals(1, config.ticket.copias)
         assertEquals("Gracias por su compra", config.ticket.pie)
+        assertTrue(config.ticket.abrirCajonConEfectivo)
         assertTrue(config.receta.exigirConfirmacion)
     }
 
@@ -57,13 +59,9 @@ class PosConfigTest {
     }
 
     @Test
-    fun `ChecklistAperturaSede bloquea cuando falta cualquiera de los 8 pilares`() {
+    fun `ChecklistAperturaSede bloquea cuando falta cualquiera de los 4 pilares`() {
         val baseCompleta = com.app.administradorfarmadon.ventas.compartido.modelo.ChecklistAperturaSede(
-            farmaciaActiva = true,
-            suscripcionValida = true,
-            sedeActiva = true,
             emisorFiscalCompleto = true,
-            seriesFiscalesCompletas = true,
             metodosPagoConfigurados = true,
             cantidadMetodosActivos = 2,
             posConfigGuardado = true,
@@ -71,41 +69,25 @@ class PosConfigTest {
         )
 
         assertTrue(baseCompleta.todoListo)
-        assertEquals(8, baseCompleta.totalCompletados)
+        assertEquals(4, baseCompleta.totalCompletados)
 
-        // 1. Falla si farmacia no activa
-        assertFalse(baseCompleta.copy(farmaciaActiva = false).todoListo)
-
-        // 2. Falla si suscripción vencida
-        assertFalse(baseCompleta.copy(suscripcionValida = false).todoListo)
-
-        // 3. Falla si sede inactiva
-        assertFalse(baseCompleta.copy(sedeActiva = false).todoListo)
-
-        // 4. Falla si emisor no verificado
+        // 1. Falla si emisor no verificado
         assertFalse(baseCompleta.copy(emisorFiscalCompleto = false).todoListo)
 
-        // 5. Falla si series fiscales incompletas
-        assertFalse(baseCompleta.copy(seriesFiscalesCompletas = false).todoListo)
-
-        // 6. Falla si cero métodos de pago activos (cierre del bypass)
+        // 2. Falla si cero métodos de pago activos (cierre del bypass)
         assertFalse(baseCompleta.copy(metodosPagoConfigurados = false, cantidadMetodosActivos = 0).todoListo)
 
-        // 7. Falla si posConfig no guardado en servidor (borrador o ausente)
+        // 3. Falla si posConfig no guardado en servidor (borrador o ausente)
         assertFalse(baseCompleta.copy(posConfigGuardado = false).todoListo)
 
-        // 8. Falla si caja cerrada
+        // 4. Falla si caja cerrada
         assertFalse(baseCompleta.copy(cajaAbierta = false).todoListo)
     }
 
     @Test
     fun `ChecklistAperturaSede entrega rutas de navegacion correctas para resolver faltantes`() {
         val checklistIncompleto = com.app.administradorfarmadon.ventas.compartido.modelo.ChecklistAperturaSede(
-            farmaciaActiva = true,
-            suscripcionValida = true,
-            sedeActiva = true,
             emisorFiscalCompleto = false,
-            seriesFiscalesCompletas = false,
             metodosPagoConfigurados = false,
             posConfigGuardado = false,
             cajaAbierta = false

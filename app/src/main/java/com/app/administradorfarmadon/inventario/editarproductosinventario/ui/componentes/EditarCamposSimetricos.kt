@@ -14,11 +14,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +48,7 @@ fun EditarTextFieldSimetrico(
     trailingIcon: ImageVector? = null,
     onTrailingIconClick: (() -> Unit)? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
+    enabled: Boolean = true,
     isError: Boolean = false,
     errorMessage: String = "",
     isModified: Boolean = false
@@ -72,7 +76,7 @@ fun EditarTextFieldSimetrico(
                 style = FDType.Label.copy(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isError) FDColors.Error else if (isFocused) FDColors.Primary else FDColors.TextSecondary
+                    color = if (!enabled) FDColors.TextDisabled else if (isError) FDColors.Error else if (isFocused) FDColors.Primary else FDColors.TextSecondary
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -99,6 +103,7 @@ fun EditarTextFieldSimetrico(
                 .clip(RoundedCornerShape(8.dp))
                 .background(
                     when {
+                        !enabled -> FDColors.InputBackground.copy(alpha = 0.6f)
                         isError -> FDColors.Error.copy(alpha = 0.02f)
                         isFocused -> FDColors.Primary.copy(alpha = 0.04f)
                         else -> FDColors.Surface
@@ -107,6 +112,7 @@ fun EditarTextFieldSimetrico(
                 .border(
                     width = if (isFocused || isError) 1.5.dp else 0.8.dp,
                     color = when {
+                        !enabled -> FDColors.Border.copy(alpha = 0.5f)
                         isError -> FDColors.Error
                         isFocused -> FDColors.Primary
                         else -> FDColors.Border
@@ -124,7 +130,7 @@ fun EditarTextFieldSimetrico(
                     Icon(
                         imageVector = leadingIcon,
                         contentDescription = null,
-                        tint = if (isFocused || value.isNotBlank()) FDColors.Primary else FDColors.TextTertiary,
+                        tint = if (!enabled) FDColors.TextDisabled else if (isFocused || value.isNotBlank()) FDColors.Primary else FDColors.TextTertiary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -132,13 +138,15 @@ fun EditarTextFieldSimetrico(
 
                 BasicTextField(
                     value = value,
-                    onValueChange = onValueChange,
+                    onValueChange = { if (enabled) onValueChange(it) },
+                    enabled = enabled,
+                    readOnly = !enabled,
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     interactionSource = interactionSource,
                     keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                     textStyle = FDType.Body.copy(
-                        color = FDColors.TextPrimary,
+                        color = if (!enabled) FDColors.TextDisabled else FDColors.TextPrimary,
                         fontSize = dynamicFontSize,
                         fontWeight = FontWeight.Medium
                     ),
@@ -159,7 +167,14 @@ fun EditarTextFieldSimetrico(
                     }
                 )
 
-                if (trailingIcon != null) {
+                if (!enabled) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = FDColors.TextDisabled,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else if (trailingIcon != null) {
                     IconButton(
                         onClick = { onTrailingIconClick?.invoke() },
                         modifier = Modifier.size(28.dp)
@@ -194,6 +209,7 @@ fun EditarDropdownSimetrico(
     placeholder: String,
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = null,
+    enabled: Boolean = true,
     isModified: Boolean = false,
     isError: Boolean = false,
     errorMessage: String = ""
@@ -220,7 +236,7 @@ fun EditarDropdownSimetrico(
                 style = FDType.Label.copy(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (expanded) FDColors.Primary else FDColors.TextSecondary
+                    color = if (!enabled) FDColors.TextDisabled else if (expanded) FDColors.Primary else FDColors.TextSecondary
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -245,17 +261,21 @@ fun EditarDropdownSimetrico(
                 .fillMaxWidth()
                 .height(52.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (expanded) FDColors.Primary.copy(alpha = 0.04f) else FDColors.Surface)
+                .background(if (!enabled) FDColors.InputBackground.copy(alpha = 0.6f) else if (expanded) FDColors.Primary.copy(alpha = 0.04f) else FDColors.Surface)
                 .border(
                     width = if (expanded || isError) 1.5.dp else 0.8.dp,
                     color = when {
+                        !enabled -> FDColors.Border.copy(alpha = 0.5f)
                         isError -> FDColors.Error
                         expanded -> FDColors.Primary
                         else -> FDColors.Border
                     },
                     shape = RoundedCornerShape(8.dp)
                 )
-                .clickable { expanded = !expanded }
+                .then(
+                    if (enabled) Modifier.clickable { expanded = !expanded }
+                    else Modifier
+                )
                 .padding(horizontal = 14.dp),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -272,7 +292,7 @@ fun EditarDropdownSimetrico(
                         Icon(
                             imageVector = leadingIcon,
                             contentDescription = null,
-                            tint = if (expanded || value.isNotBlank()) FDColors.Primary else FDColors.TextTertiary,
+                            tint = if (!enabled) FDColors.TextDisabled else if (expanded || value.isNotBlank()) FDColors.Primary else FDColors.TextTertiary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -281,7 +301,7 @@ fun EditarDropdownSimetrico(
                     Text(
                         text = value.ifBlank { placeholder },
                         style = FDType.Body.copy(
-                            color = if (value.isBlank()) FDColors.TextTertiary else FDColors.TextPrimary,
+                            color = if (!enabled) FDColors.TextDisabled else if (value.isBlank()) FDColors.TextTertiary else FDColors.TextPrimary,
                             fontSize = dropdownFontSize,
                             fontWeight = FontWeight.Medium
                         ),
@@ -291,51 +311,53 @@ fun EditarDropdownSimetrico(
                 }
 
                 Icon(
-                    imageVector = if (expanded) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown,
+                    imageVector = if (!enabled) Icons.Default.Lock else if (expanded) Icons.Filled.ArrowDropUp else Icons.Filled.ArrowDropDown,
                     contentDescription = null,
-                    tint = if (expanded) FDColors.Primary else FDColors.TextSecondary,
-                    modifier = Modifier.size(20.dp)
+                    tint = if (!enabled) FDColors.TextDisabled else if (expanded) FDColors.Primary else FDColors.TextSecondary,
+                    modifier = Modifier.size(if (!enabled) 16.dp else 20.dp)
                 )
             }
 
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier
-                    .widthIn(min = 200.dp, max = 420.dp)
-                    // Selector FIJO y con scroll interno: nunca ocupa toda la pantalla.
-                    .heightIn(max = 280.dp)
-                    .background(FDColors.SurfaceElevated)
-                    .border(1.dp, FDColors.Border, RoundedCornerShape(8.dp))
-            ) {
-                options.forEach { opt ->
-                    val isSelected = opt.equals(value, ignoreCase = true)
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = opt,
-                                style = FDType.Body.copy(
-                                    fontSize = 13.sp,
-                                    color = if (isSelected) FDColors.Primary else FDColors.TextPrimary,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+            if (enabled) {
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    modifier = Modifier
+                        .widthIn(min = 200.dp, max = 420.dp)
+                        // Selector FIJO y con scroll interno: nunca ocupa toda la pantalla.
+                        .heightIn(max = 280.dp)
+                        .background(FDColors.SurfaceElevated)
+                        .border(1.dp, FDColors.Border, RoundedCornerShape(8.dp))
+                ) {
+                    options.forEach { opt ->
+                        val isSelected = opt.equals(value, ignoreCase = true)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = opt,
+                                    style = FDType.Body.copy(
+                                        fontSize = 13.sp,
+                                        color = if (isSelected) FDColors.Primary else FDColors.TextPrimary,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
                                 )
-                            )
-                        },
-                        onClick = {
-                            onValueChange(opt)
-                            expanded = false
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Seleccionado",
-                                    tint = FDColors.Primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        } else null
-                    )
+                            },
+                            onClick = {
+                                onValueChange(opt)
+                                expanded = false
+                            },
+                            trailingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "Seleccionado",
+                                        tint = FDColors.Primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null
+                        )
+                    }
                 }
             }
         }
@@ -460,6 +482,202 @@ fun EditarSwitchSimetrico(
                     )
                 )
             }
+        }
+    }
+}
+
+/**
+ * Control Segmentado tipo Píldora Ejecutiva (1 Toque) para Edición de Producto.
+ */
+@Composable
+fun EditarSelectorSegmentado(
+    label: String,
+    opcionA: String,
+    opcionB: String,
+    seleccionadoEsB: Boolean,
+    onSeleccionChange: (Boolean) -> Unit,
+    isModified: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label.uppercase(),
+                style = FDType.Label.copy(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = FDColors.TextSecondary
+                )
+            )
+            if (isModified) {
+                Text(
+                    text = "EDITADO",
+                    style = FDType.Caption.copy(
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = FDColors.Warning
+                    )
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = FDColors.InputBackground,
+            border = BorderStroke(1.dp, FDColors.InputBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Opción A
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onSeleccionChange(false) },
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (!seleccionadoEsB) FDColors.Primary else Color.Transparent,
+                    border = if (!seleccionadoEsB) BorderStroke(1.dp, FDColors.Primary) else null
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = opcionA,
+                            style = FDType.Label.copy(
+                                fontSize = 12.sp,
+                                fontWeight = if (!seleccionadoEsB) FontWeight.Bold else FontWeight.Medium,
+                                color = if (!seleccionadoEsB) FDColors.PrimaryText else FDColors.TextSecondary
+                            )
+                        )
+                    }
+                }
+
+                // Opción B
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onSeleccionChange(true) },
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (seleccionadoEsB) FDColors.Primary else Color.Transparent,
+                    border = if (seleccionadoEsB) BorderStroke(1.dp, FDColors.Primary) else null
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = opcionB,
+                            style = FDType.Label.copy(
+                                fontSize = 12.sp,
+                                fontWeight = if (seleccionadoEsB) FontWeight.Bold else FontWeight.Medium,
+                                color = if (seleccionadoEsB) FDColors.PrimaryText else FDColors.TextSecondary
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Campo de categoría con autocompletado desde el diccionario propio de la farmacia.
+ * Texto libre + coincidencias de su diccionario: elegir une al existente,
+ * escribir nuevo lo crea al guardar. Tildes, mayúsculas o plural jamás duplican.
+ */
+@Composable
+fun EditarCampoCategoria(
+    value: String,
+    onValueChange: (String) -> Unit,
+    diccionario: List<com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto>,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false,
+    errorMessage: String = "",
+    isModified: Boolean = false,
+    aviso: String? = null
+) {
+    var mostrar by remember { mutableStateOf(false) }
+    val coincidencias = remember(value, diccionario) {
+        val q = com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques.llaveCategoria(value)
+        val base = if (q.isBlank()) {
+            diccionario
+        } else {
+            diccionario.filter {
+                val llave = com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques.llaveCategoria(it.nombre)
+                llave.contains(q) && !it.nombre.equals(value.trim(), ignoreCase = true)
+            }
+        }
+        base.take(8)
+    }
+    val esNueva = value.trim().isNotBlank() &&
+        diccionario.none { it.nombre.equals(value.trim(), ignoreCase = true) }
+
+    Column(modifier = modifier) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            EditarTextFieldSimetrico(
+                label = "Categoría *",
+                value = value,
+                onValueChange = { onValueChange(it); mostrar = true },
+                placeholder = "Ej. Antibióticos, Cremas, Caseros…",
+                leadingIcon = Icons.Outlined.Category,
+                trailingIcon = Icons.Filled.ArrowDropDown,
+                onTrailingIconClick = { mostrar = true },
+                isError = isError,
+                errorMessage = errorMessage,
+                isModified = isModified,
+                modifier = Modifier.fillMaxWidth()
+            )
+            DropdownMenu(
+                expanded = mostrar && coincidencias.isNotEmpty(),
+                onDismissRequest = { mostrar = false },
+                modifier = Modifier
+                    .background(FDColors.SurfaceElevated)
+                    .border(1.dp, FDColors.Border, RoundedCornerShape(8.dp))
+            ) {
+                Text(
+                    text = "DE TU FARMACIA",
+                    style = FDType.Label.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
+                    color = FDColors.TextTertiary,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+                coincidencias.forEach { item ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = item.nombre,
+                                style = FDType.Body.copy(fontSize = 13.sp, color = FDColors.TextPrimary)
+                            )
+                        },
+                        onClick = { onValueChange(item.nombre); mostrar = false }
+                    )
+                }
+            }
+        }
+        if (aviso != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = aviso,
+                style = FDType.Caption.copy(color = FDColors.Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            )
+        } else if (esNueva) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (diccionario.isEmpty()) "Será tu primera categoría: se creará al guardar." else "Nueva: se creará \"${value.trim()}\" al guardar.",
+                style = FDType.Caption.copy(color = FDColors.TextTertiary, fontSize = 11.sp)
+            )
         }
     }
 }

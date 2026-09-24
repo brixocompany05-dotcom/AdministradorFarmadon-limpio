@@ -123,6 +123,9 @@ fun RegistroFarmaciaScreen(
     BackHandler(enabled = state.incidenteActual == null && showMapPickerForField == null && !showRestoreDraftDialog && !isImeVisible) {
         if (state.pasoActual > 1) viewModel.previousStep() else onBackClick()
     }
+    BackHandler(enabled = state.cargando) {
+        // La creación de cuenta y expediente es indivisible: no se abandona a mitad.
+    }
 
     LaunchedEffect(state.pasoActual) {
         scrollState.scrollTo(0)
@@ -213,10 +216,13 @@ fun RegistroFarmaciaScreen(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = {
-                            if (state.pasoActual > 1) viewModel.previousStep()
-                            else onBackClick()
-                        }) {
+                        IconButton(
+                            onClick = {
+                                if (state.pasoActual > 1) viewModel.previousStep()
+                                else onBackClick()
+                            },
+                            enabled = !state.cargando
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás", tint = TokensFarmadon.colores.textoTerciario)
                         }
                     },
@@ -288,6 +294,13 @@ fun RegistroFarmaciaScreen(
                             style = TokensFarmadon.tipografia.cuerpoPequeno,
                             color = TokensFarmadon.colores.textoTerciario
                         )
+                        TextButton(onClick = onBackClick) {
+                            Text(
+                                "VOLVER",
+                                style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold),
+                                color = TokensFarmadon.colores.textoSecundario
+                            )
+                        }
                     }
                 }
             } else {

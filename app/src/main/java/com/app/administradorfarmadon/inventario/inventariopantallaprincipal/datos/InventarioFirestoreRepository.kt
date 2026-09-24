@@ -5,6 +5,7 @@ import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.inventario.compartido.logica.BusquedaTokensHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
@@ -15,10 +16,14 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /**
  * Repositorio Oficial de Inventario en Cloud Firestore (Multi-Tenant).
@@ -42,7 +47,7 @@ class InventarioFirestoreRepository(
      */
     data class PaginaInventario(
         val productos: List<PharmProduct>,
-        // Alias completo para contrato MoldeProductos —” misma página, mapeo alternativo
+        // Alias completo para contrato MoldeProductos -> misma página, mapeo alternativo
         val productosMolde: List<MoldeProductos> = emptyList(),
         val ultimoDocumento: DocumentSnapshot?,
         val esUltimaPagina: Boolean = false
@@ -57,8 +62,8 @@ class InventarioFirestoreRepository(
      * - addSnapshotListener con manejo de error honesto (Log.e + close(error), sin catch vacío)
      * - devuelve Flow<List<MoldeProductos>> y ultimo DocumentSnapshot (envuelto en PaginaInventario)
      *
-     * @param farmaciaId tenant dueño de los datos —” R1
-     * @param sucursalId sede operativa —” R1
+     * @param farmaciaId tenant dueño de los datos -> R1
+     * @param sucursalId sede operativa -> R1
      * @param limit tamaño de página, default 50 profesional
      * @param startAfterDoc cursor del último doc de la página anterior, null para primera página
      */
@@ -111,7 +116,7 @@ class InventarioFirestoreRepository(
     }
 
     /**
-     * Observa inventario paginado —” variante que expone directamente Flow<Pair<List<MoldeProductos>, DocumentSnapshot?>>
+     * Observa inventario paginado -> variante que expone directamente Flow<Pair<List<MoldeProductos>, DocumentSnapshot?>>
      * para cumplir literalmente "devuelve Flow<List<MoldeProductos>> y ultimo DocumentSnapshot".
      * Envuelve PaginaInventario para compatibilidad estricta con el contrato del issue.
      */
@@ -181,6 +186,7 @@ class InventarioFirestoreRepository(
             val reg = query.addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.e(TAG, "Error escuchando productos por IDs: ${error.message}", error)
+                    close(error)
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
@@ -210,7 +216,124 @@ class InventarioFirestoreRepository(
     }
 
     /**
-     * Variante paginable silenciosa para búsqueda —” mismo contrato prefix pero con cursor.
+     * Observa en tiempo real una lista de productos específicos devolviendo PharmProduct (R8 Verdad Vigente).
+     * Mantiene los productos de la orden/workspace de compras sincronizados con Firestore al instante
+     * ante ventas en caja, usando deltas (documentChanges) sin re-mapear documentos que no cambiaron.
+     */
+    fun observarProductosPharmPorIds(
+        farmaciaId: String,
+        sucursalId: String,
+        productoIds: List<String>
+    ): Flow<List<PharmProduct>> = callbackFlow {
+        val idsLimpios = productoIds.filter { it.isNotBlank() }.distinct()
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || idsLimpios.isEmpty()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+
+        val chunks = idsLimpios.chunked(30)
+        val listeners = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+        val mapaProductos = java.util.concurrent.ConcurrentHashMap<String, PharmProduct>()
+
+        for (chunk in chunks) {
+            val query = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
+                .whereIn(FieldPath.documentId(), chunk)
+
+            val reg = query.addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e(TAG, "Error escuchando productos Pharm por IDs: ${error.message}", error)
+                    close(error)
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    for (change in snapshot.documentChanges) {
+                        val doc = change.document
+                        when (change.type) {
+                            DocumentChange.Type.REMOVED -> {
+                                mapaProductos.remove(doc.id)
+                            }
+                            else -> {
+                                val pharm = ProductoParser.parseToPharm(doc)
+                                if (pharm != null) {
+                                    mapaProductos[doc.id] = pharm
+                                }
+                            }
+                        }
+                    }
+                    trySend(mapaProductos.values.toList())
+                }
+            }
+            listeners.add(reg)
+        }
+
+        awaitClose {
+            listeners.forEach { it.remove() }
+        }
+    }
+
+    /**
+     * Observa en tiempo real los productos asignados a un proveedor específico (R8 Verdad Vigente).
+     * Soporta vinculación por proveedorId o por nombre comercial legado.
+     * Al salir del detalle del proveedor, la escucha se cancela limpiamente.
+     */
+    fun observarProductosDeProveedor(
+        farmaciaId: String,
+        sucursalId: String,
+        proveedorId: String,
+        proveedorNombre: String
+    ): Flow<List<PharmProduct>> = callbackFlow {
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || (proveedorId.isBlank() && proveedorNombre.isBlank())) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+
+        val inventarioRef = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
+        val listeners = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+        val mapaProductos = java.util.concurrent.ConcurrentHashMap<String, PharmProduct>()
+
+        fun registrarQuery(query: Query) {
+            val reg = query.addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e(TAG, "Error escuchando productos de proveedor $proveedorNombre: ${error.message}", error)
+                    close(error)
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    for (change in snapshot.documentChanges) {
+                        val doc = change.document
+                        when (change.type) {
+                            DocumentChange.Type.REMOVED -> {
+                                mapaProductos.remove(doc.id)
+                            }
+                            else -> {
+                                val pharm = ProductoParser.parseToPharm(doc)
+                                if (pharm != null) {
+                                    mapaProductos[doc.id] = pharm
+                                }
+                            }
+                        }
+                    }
+                    trySend(mapaProductos.values.toList())
+                }
+            }
+            listeners.add(reg)
+        }
+
+        if (proveedorId.isNotBlank()) {
+            registrarQuery(inventarioRef.whereEqualTo("proveedorId", proveedorId))
+        } else if (proveedorNombre.isNotBlank()) {
+            registrarQuery(inventarioRef.whereEqualTo("proveedor", proveedorNombre.trim()))
+        }
+
+        awaitClose {
+            listeners.forEach { it.remove() }
+        }
+    }
+
+    /**
+     * Variante paginable silenciosa para búsqueda -> mismo contrato prefix pero con cursor.
      * UI nunca ve páginas; ViewModel acumula lote a lote internamente.
      */
     suspend fun buscarInventarioPaginado(
@@ -227,8 +350,10 @@ class InventarioFirestoreRepository(
         if (textoLower.isBlank()) {
             return PaginaInventario(emptyList(), emptyList(), null, true)
         }
-        // Etiqueta buscadora: nombre+contenido+unidad en minúscula, tokens. Viejos sin tokens no aparecen (pedido).
-        val tokens = textoLower.split(Regex("\\s+")).filter { it.isNotBlank() }.distinct().take(10)
+        val textoSinAcentos = BusquedaTokensHelper.quitarAcentos(textoLower)
+        val tokensOriginales = textoLower.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val tokensSinAcentos = textoSinAcentos.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val tokens = (tokensOriginales + tokensSinAcentos).distinct().take(10)
         if (tokens.isEmpty()) return PaginaInventario(emptyList(), emptyList(), null, true)
         try {
             val inventarioRef = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
@@ -301,6 +426,9 @@ class InventarioFirestoreRepository(
             var listaPharm = snap.documents.mapNotNull { ProductoParser.parseToPharm(it) }
             var listaMolde = snap.documents.mapNotNull { ProductoParser.parseToMolde(it) }
 
+            var ultimo = snap.documents.lastOrNull()
+            var esUltima = snap.size() < limit
+
             // Búsqueda por prefijo nativo de respaldo si tokens no devolvieron resultados (para documentos antiguos)
             if (listaPharm.isEmpty() && textoLower.isNotBlank()) {
                 val textoTrim = texto.trim()
@@ -320,11 +448,11 @@ class InventarioFirestoreRepository(
                     val distinctDocs = docsPorNombre.distinctBy { it.id }
                     listaPharm = distinctDocs.mapNotNull { ProductoParser.parseToPharm(it) }
                     listaMolde = distinctDocs.mapNotNull { ProductoParser.parseToMolde(it) }
+                    ultimo = distinctDocs.lastOrNull()
+                    esUltima = distinctDocs.size < limit
                 }
             }
 
-            val ultimo = snap.documents.lastOrNull()
-            val esUltima = snap.size() < limit
             return PaginaInventario(listaPharm, listaMolde, ultimo, esUltima)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -333,8 +461,86 @@ class InventarioFirestoreRepository(
         }
     }
 
+    data class ResultadoBusquedaCompleta(
+        val productos: List<MoldeProductos> = emptyList(),
+        val truncada: Boolean = false
+    )
+
     /**
-     * Método legacy sin paginación —” se conserva por compatibilidad pero se recomienda
+     * Trae el stock y precio vivos en un solo viaje paralelo por cada 10 productos (chunks de 10).
+     * R3: si cualquier lote falla (red/servidor) se devuelve failure con la causa real;
+     * jamás un mapa vacío silencioso que parezca "sin stock".
+     */
+    suspend fun obtenerMoldesFrescos(
+        farmaciaId: String,
+        sucursalId: String,
+        ids: List<String>
+    ): Result<Map<String, MoldeProductos>> {
+        val limpios = ids.distinct().filter { it.isNotBlank() && !it.startsWith("mock_") }
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || limpios.isEmpty()) return Result.success(emptyMap())
+        return try {
+            val mapa = withContext(Dispatchers.IO) {
+                limpios.chunked(10).map { chunk ->
+                    async {
+                        val snap = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
+                            .whereIn(FieldPath.documentId(), chunk).get().await()
+                        snap.documents.mapNotNull { doc ->
+                            try {
+                                ProductoParser.parseToMolde(doc)?.let { doc.id to it }
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                }.awaitAll().flatten().toMap()
+            }
+            Result.success(mapa)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "Fallo revalidación rápida: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Búsqueda acumulada en inventario para el POS.
+     * Encapsula los cursores de Firebase DocumentSnapshot fuera de la capa de lógica.
+     */
+    suspend fun buscarTodoLoQueCoincida(
+        farmaciaId: String,
+        sucursalId: String,
+        texto: String,
+        maximoResultados: Int = 300
+    ): ResultadoBusquedaCompleta {
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || texto.trim().isBlank()) {
+            return ResultadoBusquedaCompleta()
+        }
+        val acumulados = LinkedHashMap<String, MoldeProductos>()
+        var cursor: DocumentSnapshot? = null
+        var truncada = false
+        var paginas = 0
+        while (paginas < 6) {
+            val pagina = buscarInventarioPaginado(
+                farmaciaId = farmaciaId,
+                sucursalId = sucursalId,
+                texto = texto,
+                limit = 50,
+                startAfterDoc = cursor
+            )
+            pagina.productosMolde.forEach { acumulados.putIfAbsent(it.indice, it) }
+            if (acumulados.size >= maximoResultados) {
+                truncada = true
+                break
+            }
+            if (pagina.esUltimaPagina || pagina.ultimoDocumento == null) break
+            cursor = pagina.ultimoDocumento
+            paginas++
+        }
+        return ResultadoBusquedaCompleta(acumulados.values.toList(), truncada)
+    }
+
+    /**
+     * Método legacy sin paginación -> se conserva por compatibilidad pero se recomienda
      * migrar a observarInventarioPaginado para listas grandes.
      * Mantiene addSnapshotListener con manejo honesto (Log.e + close(error)).
      */
@@ -433,11 +639,13 @@ class InventarioFirestoreRepository(
         val hoy = HoraServidor.ahoraMs()
         val stockBajo = productos.count {
             it.status == "Stock bajo" || it.status == "Agotado" ||
-                (it.minStock > 0 && it.stock <= it.minStock)
+                (it.minStock > 0 && (it.stockFisico <= it.minStock || it.stock <= it.minStock))
         }
         val porVencer = productos.count {
-            it.status == "Por vencer" || it.status == "Vencido" ||
-                (it.expiryTimestamp in 1L..(hoy + 30L * 24 * 60 * 60 * 1000))
+            (it.stockFisico > 0.001 || it.stock > 0 || it.stockBloqueado > 0) && it.expiryDate != "—" && (
+                it.status == "Por vencer" ||
+                (it.expiryTimestamp in hoy..(hoy + it.diasAlertaVencimiento.toLong().coerceIn(15L, 365L) * 86_400_000L))
+            )
         }
         return MetricasGlobalesInventario(
             totalProductos = total,

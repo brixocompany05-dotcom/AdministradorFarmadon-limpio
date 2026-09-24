@@ -50,7 +50,7 @@ fun CampoBuscadorModerno(
     onBusquedaChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    altura: Dp = 48.dp,
+    altura: Dp = 42.dp,
     iconoInicio: ImageVector = Icons.Default.Search,
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
@@ -58,9 +58,9 @@ fun CampoBuscadorModerno(
 
     Surface(
         color = FDColors.InputBackground,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
-            width = 1.dp,
+            width = 0.8.dp,
             color = if (estaEnfocado) FDColors.BorderFocus else FDColors.InputBorder
         ),
         modifier = modifier

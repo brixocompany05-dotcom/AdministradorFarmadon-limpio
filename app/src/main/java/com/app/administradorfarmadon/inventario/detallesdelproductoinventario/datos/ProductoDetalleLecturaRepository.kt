@@ -91,23 +91,62 @@ class ProductoDetalleLecturaRepository(
             val lista = snapshot?.documents?.mapNotNull { doc ->
                 val id = doc.id
                 val tipo = doc.getString("tipo") ?: ""
-                val cant = doc.getDouble("cantidad") ?: doc.getDouble("cantidadTotal") ?: 0.0
-                val ts = doc.get("fecha") as? Timestamp
-                val fechaMs = doc.getLong("fechaMs") ?: ts?.toDate()?.time ?: 0L
+                val cantComercial = doc.getDouble("cantidadComercial")
+                val cant = if (cantComercial != null && cantComercial != 0.0) {
+                    cantComercial
+                } else {
+                    doc.getDouble("cantidad") ?: doc.getDouble("cantidadTotal") ?: 0.0
+                }
+                val cantTotalFisica = doc.getDouble("cantidadTotal") ?: doc.getDouble("cantidad") ?: 0.0
+                val empaque = doc.getString("empaqueComercial")?.takeIf { it.isNotBlank() }
+                    ?: doc.getString("empaque") ?: ""
+                val presId = doc.getString("presentacionId") ?: ""
+                val presNombre = doc.getString("presentacionNombre")?.takeIf { it.isNotBlank() } ?: empaque
+                val fechaRaw = doc.get("fecha")
+                val createdAtRaw = doc.get("createdAt")
+                val fechaLegibleRaw = doc.get("fechaLegible")
+
+                val ts = (fechaRaw as? Timestamp) ?: (createdAtRaw as? Timestamp)
+                val fechaMs = doc.getLong("fechaMs") ?: ts?.toDate()?.time ?: (fechaRaw as? Number)?.toLong() ?: 0L
+                val fechaRawString = (fechaRaw as? String) ?: (fechaLegibleRaw as? String) ?: (createdAtRaw as? String) ?: ""
                 val user = doc.getString("usuarioEmail") ?: doc.getString("usuarioNombre") ?: ""
                 val loteNum = doc.getString("loteNumero") ?: doc.getString("lote") ?: ""
                 val prov = doc.getString("proveedorNombre") ?: ""
                 val fact = doc.getString("facturaNumero") ?: ""
+                val refNum = doc.getString("referenciaNumero") ?: ""
                 val mot = doc.getString("motivo") ?: ""
 
                 val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-                val fechaStr = if (fechaMs > 0L) sdf.format(Date(fechaMs)) else (ts?.toDate()?.let { sdf.format(it) } ?: "")
+                val fechaStr = when {
+                    fechaMs > 0L -> sdf.format(Date(fechaMs))
+                    ts != null -> sdf.format(ts.toDate())
+                    fechaRawString.isNotBlank() -> fechaRawString
+                    else -> ""
+                }
 
                 val refDetalle = buildString {
-                    if (loteNum.isNotBlank()) append("Lote: $loteNum")
-                    if (prov.isNotBlank()) append("  ·  Prov: $prov")
-                    if (fact.isNotBlank()) append("  ·  Fact: $fact")
-                    if (mot.isNotBlank()) append("  ·  Motivo: $mot")
+                    val esAjustePrecio = tipo.equals("AJUSTE_PRECIOS_PRESENTACIONES", ignoreCase = true) || tipo.equals("AJUSTE_PRECIO", ignoreCase = true)
+                    if (esAjustePrecio) {
+                        append(mot.ifBlank { refNum.ifBlank { "Ajuste de política comercial" } })
+                    } else {
+                        if (refNum.isNotBlank()) append(refNum)
+                        if (loteNum.isNotBlank() && !contains(loteNum)) {
+                            if (isNotEmpty()) append("  ·  ")
+                            append("Lote: $loteNum")
+                        }
+                        if (prov.isNotBlank() && !contains(prov)) {
+                            if (isNotEmpty()) append("  ·  ")
+                            append("Prov: $prov")
+                        }
+                        if (fact.isNotBlank() && fact != refNum && !contains(fact)) {
+                            if (isNotEmpty()) append("  ·  ")
+                            append("Fact: $fact")
+                        }
+                        if (mot.isNotBlank() && mot != refNum && mot != "Venta $refNum" && !startsWith("Venta $refNum")) {
+                            if (isNotEmpty()) append("  ·  ")
+                            append(mot)
+                        }
+                    }
                 }
 
                 Pair(
@@ -117,11 +156,18 @@ class ProductoDetalleLecturaRepository(
                         productoId = productId,
                         tipo = tipo,
                         cantidad = cant,
+                        cantidadTotal = cantTotalFisica,
                         fecha = fechaStr,
+                        fechaMs = fechaMs,
                         loteNumero = loteNum,
                         usuarioNombre = user.substringBefore("@"),
                         referencia = refDetalle,
-                        costoTotal = doc.getDouble("costoTotal") ?: 0.0
+                        unidadVisual = empaque,
+                        presentacionId = presId,
+                        presentacionNombre = presNombre,
+                        costoTotal = doc.getDouble("costoTotal") ?: doc.getDouble("precioVenta") ?: 0.0,
+                        referenciaId = doc.getString("referenciaId") ?: doc.getString("ventaId") ?: "",
+                        referenciaNumero = refNum.ifBlank { doc.getString("ventaNumero") ?: "" }
                     )
                 )
             }?.sortedByDescending { it.first }?.map { it.second } ?: emptyList()

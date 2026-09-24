@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class AppFarmadon : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,8 +65,36 @@ class AppFarmadon : Application() {
                 val conectado = status == NetworkStatus.CONECTADO
                 if (conectado && !prevConectado) {
                     RelojServidorSincronizador.sincronizar(this@AppFarmadon)
+                    reavivarSunatSiHayPendientes()
                 }
                 prevConectado = conectado
+            }
+        }
+    }
+
+    /**
+     * Red de seguridad fiscal: si al volver la conexión quedaron comprobantes
+     * sin declarar, se despierta al motor de envío. Una sola lectura barata (límite 1).
+     */
+    private fun reavivarSunatSiHayPendientes() {
+        appScope.launch {
+            try {
+                val farmaciaId = SessionManager.clienteIdGarantizado
+                if (farmaciaId.isBlank()) return@launch
+                val hay = com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+                    .facturacionDocumentos(FarmadonFirestore.db, farmaciaId)
+                    .whereEqualTo("estadoEnvio", "PENDIENTE")
+                    .limit(1)
+                    .get()
+                    .await()
+                    .documents
+                    .isNotEmpty()
+                if (hay) {
+                    com.app.administradorfarmadon.facturacion.envio.worker.FacturacionEnvioWorker
+                        .encolarReintento(this@AppFarmadon, farmaciaId)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppFarmadon", "No se pudo reavivar SUNAT: ${e.message}")
             }
         }
     }

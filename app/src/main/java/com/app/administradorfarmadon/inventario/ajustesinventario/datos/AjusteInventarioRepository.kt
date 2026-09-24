@@ -5,7 +5,9 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
@@ -76,6 +78,12 @@ class AjusteInventarioRepository(
                 if (tx.get(movimientoRef).exists()) return@runTransaction
                 @Suppress("UNCHECKED_CAST")
                 val currentLotes = (productSnap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
+                currentLotes.entries.removeIf { (_, v) ->
+                    val m = v as? Map<*, *>
+                    val c = (m?.get("cantidad") as? Number)?.toDouble() ?: 0.0
+                    val cb = (m?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
+                    c < 0.001 && cb < 0.001
+                }
                 val resLote = FechaVencimientoHelper.resolverLote(currentLotes, loteLimpio)
                 val keyLoteDestino = resLote?.first ?: FechaVencimientoHelper.llaveLote(loteLimpio)
                 val loteActual = resLote?.second as? Map<*, *>
@@ -106,6 +114,8 @@ class AjusteInventarioRepository(
                     )
                 )
                 val esNoComercial = tipo in listOf("MUESTRA", "DONACION", "SOBRANTE")
+                val ahoraMs = HoraServidor.ahoraMs()
+                val ahoraTimestamp = Timestamp(Date(ahoraMs))
                 val loteFinalData = mutableMapOf<String, Any>(
                     "numero" to loteLimpio,
                     "loteId" to FechaVencimientoHelper.llaveLote(loteLimpio),
@@ -119,7 +129,7 @@ class AjusteInventarioRepository(
                     "costoUnitario" to (if (esNoComercial) 0.0 else costoUnitarioOriginal),
                     "noValorizado" to (esNoComercial || (loteActual?.get("noValorizado") == true)),
                     "origen" to "AJUSTE_$tipo",
-                    "ultimaEntrada" to FieldValue.serverTimestamp()
+                    "ultimaEntrada" to ahoraTimestamp
                 )
                 (loteActual?.get("cantidadBloqueada") as? Number)?.let { loteFinalData["cantidadBloqueada"] = it.toDouble() }
                 (loteActual?.get("ventasRegistradas") as? Number)?.let { loteFinalData["ventasRegistradas"] = it.toDouble() }
@@ -127,7 +137,7 @@ class AjusteInventarioRepository(
                 loteActual?.get("motivoBloqueo")?.let { loteFinalData["motivoBloqueo"] = it }
                 loteActual?.get("fechaIngreso")?.let { loteFinalData["fechaIngreso"] = it }
                 loteActual?.get("createdAt")?.let { loteFinalData["createdAt"] = it }
-                if (loteActual == null) loteFinalData["fechaIngreso"] = FieldValue.serverTimestamp()
+                if (loteActual == null) loteFinalData["fechaIngreso"] = ahoraTimestamp
                 currentLotes[keyLoteDestino] = loteFinalData
 
                 val nuevoStockDisp = currentLotes.values.sumOf { (it as? Map<*, *>)?.let { m -> (m["cantidad"] as? Number)?.toDouble() ?: 0.0 } ?: 0.0 }
@@ -137,16 +147,16 @@ class AjusteInventarioRepository(
                     val cBloq = (d?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
                     cDisp + cBloq
                 }
-                tx.update(
-                    productRef,
-                    mapOf(
-                        "lotes" to currentLotes,
-                        "stock" to nuevoStockDisp,
-                        "stockTotal" to nuevoStockTotal,
-                        "vencimientoMasCercano" to FechaVencimientoHelper.vencimientoMasCercano(currentLotes),
-                        "actualizadoEl" to FieldValue.serverTimestamp()
-                    )
+                val updatesProducto = mutableMapOf<String, Any>(
+                    "lotes" to currentLotes,
+                    "stock" to nuevoStockDisp,
+                    "stockTotal" to nuevoStockTotal,
+                    "vencimientoMasCercano" to FechaVencimientoHelper.vencimientoMasCercano(currentLotes),
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoEn" to FieldValue.serverTimestamp()
                 )
+                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
+                tx.update(productRef, updatesProducto)
 
                 val movimientoData = mapOf(
                     "id" to movimientoRef.id,
@@ -154,7 +164,10 @@ class AjusteInventarioRepository(
                     "productoId" to productId,
                     "productoNombre" to productoNombre,
                     "empaque" to empaque,
+                    "empaqueComercial" to empaque,
+                    "cantidad" to cantidad,
                     "cantidadTotal" to cantidad,
+                    "cantidadComercial" to cantidad,
                     "cantidadComprada" to 0.0,
                     "bonificacionGratis" to 0.0,
                     "costoTotal" to 0.0,
@@ -164,13 +177,16 @@ class AjusteInventarioRepository(
                     "esLoteExistente" to (loteActual != null),
                     "proveedorNombre" to "",
                     "facturaNumero" to "AJUSTE",
+                    "referenciaNumero" to "Ajuste (+)",
                     "condicionPago" to "",
                     "usuarioEmail" to usuarioEmail,
-                    "usuarioNombre" to usuarioNombre,
+                    "usuarioNombre" to usuarioNombre.ifBlank { SessionManager.nombreUsuario },
                     "pedidoId" to "",
                     "origen" to "AJUSTE_INVENTARIO",
-                    "notas" to motivo.trim(),
-                    "fecha" to FieldValue.serverTimestamp()
+                    "motivo" to motivo.trim(),
+                    "notas" to "Ajuste de entrada ($tipo): ${motivo.trim()}",
+                    "fecha" to FieldValue.serverTimestamp(),
+                    "fechaMs" to ahoraMs
                 )
                 tx.set(movimientoRef, movimientoData)
             }.await()
@@ -217,16 +233,23 @@ class AjusteInventarioRepository(
                 if (tx.get(movimientoRef).exists()) return@runTransaction
                 @Suppress("UNCHECKED_CAST")
                 val currentLotes = (productSnap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
+                currentLotes.entries.removeIf { (_, v) ->
+                    val m = v as? Map<*, *>
+                    val c = (m?.get("cantidad") as? Number)?.toDouble() ?: 0.0
+                    val cb = (m?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
+                    c < 0.001 && cb < 0.001
+                }
                 val resLote = FechaVencimientoHelper.resolverLote(currentLotes, loteLimpio)
-                    ?: throw IllegalArgumentException("El lote $loteLimpio ya no existe en inventario.")
+                    ?: throw IllegalArgumentException("El lote '$loteLimpio' ya no existe en inventario o se agotó en otra terminal.")
                 val key = resLote.first
                 val loteData = resLote.second
                 val cantidadDisponible = ((loteData["cantidad"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0)
+                val cantidadBloqueada = ((loteData["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0)
                 if (cantidad > cantidadDisponible + 0.001) {
                     throw IllegalArgumentException("Solo hay $cantidadDisponible unidades disponibles en el lote $loteLimpio.")
                 }
                 val nuevaCantidad = (cantidadDisponible - cantidad).coerceAtLeast(0.0)
-                val loteEliminado = nuevaCantidad < 0.001
+                val loteEliminado = nuevaCantidad < 0.001 && cantidadBloqueada < 0.001
                 if (loteEliminado) {
                     currentLotes.remove(key)
                 } else {
@@ -245,8 +268,10 @@ class AjusteInventarioRepository(
                     "stock" to nuevoStockDisp,
                     "stockTotal" to nuevoStockTotal,
                     "vencimientoMasCercano" to FechaVencimientoHelper.vencimientoMasCercano(currentLotes),
-                    "actualizadoEl" to FieldValue.serverTimestamp()
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoEn" to FieldValue.serverTimestamp()
                 )
+                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
                 // Si el lote principal de consumo se agota, se limpia solo (nada de lotes fantasma).
                 if (loteEliminado) {
                     val principalActual = productSnap.getString("lotePrioritarioId") ?: ""
@@ -260,21 +285,29 @@ class AjusteInventarioRepository(
                 }
                 tx.update(productRef, updatesProducto)
 
+                val empaqueSalida = (productSnap.getString("empaque") ?: productSnap.getString("unidadVisualInventario") ?: "").trim()
                 val movimientoData = mapOf(
                     "id" to movimientoRef.id,
                     "tipo" to "SALIDA_AJUSTE_$tipo",
                     "productoId" to productId,
                     "productoNombre" to productoNombre,
+                    "empaque" to empaqueSalida,
+                    "empaqueComercial" to empaqueSalida,
+                    "cantidad" to -cantidad,
                     "cantidadTotal" to -cantidad,
+                    "cantidadComercial" to -cantidad,
                     "costoTotal" to 0.0,
                     "loteNumero" to loteLimpio,
                     "vencimiento" to (loteData["vencimiento"] as? String ?: ""),
+                    "referenciaNumero" to "Ajuste (-)",
                     "usuarioEmail" to usuarioEmail,
-                    "usuarioNombre" to usuarioNombre,
+                    "usuarioNombre" to usuarioNombre.ifBlank { SessionManager.nombreUsuario },
                     "pedidoId" to "",
                     "origen" to "AJUSTE_INVENTARIO",
-                    "notas" to motivo.trim(),
-                    "fecha" to FieldValue.serverTimestamp()
+                    "motivo" to motivo.trim(),
+                    "notas" to "Ajuste de salida ($tipo): ${motivo.trim()}",
+                    "fecha" to FieldValue.serverTimestamp(),
+                    "fechaMs" to ahoraMs
                 )
                 tx.set(movimientoRef, movimientoData)
             }.await()

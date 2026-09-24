@@ -1,24 +1,30 @@
 ﻿package com.app.administradorfarmadon.configuracion.sucursales.ui.componentes
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
+import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 
+/**
+ * Pestañas de filtro por estado para Sedes y Sucursales.
+ *
+ * Alineadas a la izquierda (Start aligned) con estilo Underline Tab elegante:
+ * - Posicionamiento natural desde el borde izquierdo.
+ * - Indicador inferior de selección en color de acento.
+ */
 @Composable
 fun SucursalesFilterTabs(
     selectedFilter: String,
@@ -27,62 +33,63 @@ fun SucursalesFilterTabs(
     modifier: Modifier = Modifier
 ) {
     val colores = TokensFarmadon.colores
-    val filters = listOf("TODAS", "OPERANDO", "MANTENIMIENTO")
-    
+    val filters = listOf(
+        "TODAS" to "Todas las sedes",
+        "OPERANDO" to "En operación",
+        "MANTENIMIENTO" to "En mantenimiento"
+    )
+
     Row(
         modifier = modifier
-            .wrapContentWidth()
-            .clip(FDShapes.Medium)
-            .background(colores.cardElevada.copy(alpha = 0.5f)) // Fondo del riel del selector
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp) // Espaciado corto entre cápsulas
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        filters.forEach { filter ->
-            val isSelected = selectedFilter == filter
-            val label = when(filter) {
-                "TODAS" -> "Todas"
-                "OPERANDO" -> "Operando"
-                "MANTENIMIENTO" -> "Mantenimiento"
-                else -> filter
-            }
-            val count = counts[filter] ?: 0
+        filters.forEach { (clave, etiqueta) ->
+            val isSelected = selectedFilter == clave
+            val count = counts[clave] ?: 0
 
-            Surface(
-                onClick = { onFilterSelected(filter) },
-                color = if (isSelected) colores.botonPrimarioFondo else Color.Transparent,
-                shape = FDShapes.Small,
-                shadowElevation = if (isSelected) 2.dp else 0.dp,
+            Column(
                 modifier = Modifier
-                    .width(140.dp) // Ancho medido ergonómico
-                    .height(38.dp)
+                    .clickable { onFilterSelected(clave) }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = label.uppercase(),
-                        style = TokensFarmadon.tipografia.etiqueta.copy(
+                        text = etiqueta.uppercase(),
+                        style = FDType.Label.copy(
                             fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
-                            letterSpacing = 0.5.sp
+                            fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp
                         ),
-                        color = if (isSelected) colores.botonPrimarioTexto else colores.textoTerciario
+                        color = if (isSelected) colores.textoPrincipal else colores.textoTerciario
                     )
-                    
-                    if (count > 0 || filter == "TODAS") {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "$count",
-                            style = TokensFarmadon.tipografia.etiqueta.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (isSelected) colores.botonPrimarioTexto.copy(alpha = 0.7f) else colores.textoTerciario.copy(alpha = 0.5f)
-                        )
-                    }
+
+                    Text(
+                        text = "[ $count ]",
+                        style = FDType.Label.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (isSelected) colores.textoPrincipal else colores.textoTerciario.copy(alpha = 0.5f)
+                    )
                 }
+
+                // Línea indicadora inferior alineada
+                Box(
+                    modifier = Modifier
+                        .width(if (isSelected) 24.dp else 0.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(colores.textoPrincipal)
+                )
             }
         }
     }

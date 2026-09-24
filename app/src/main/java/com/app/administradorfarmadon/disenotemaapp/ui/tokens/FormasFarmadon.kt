@@ -6,15 +6,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.dp
 
 /**
- * Formas Estándar de Farmadon.
+ * Formas Estándar de Farmadon (curvas suaves premium: aire y modernidad).
  */
 @Immutable
 data class FormasFarmadon(
-    val extraPequena: RoundedCornerShape = RoundedCornerShape(6.dp),
-    val pequena: RoundedCornerShape = RoundedCornerShape(8.dp),
-    val mediana: RoundedCornerShape = RoundedCornerShape(12.dp),
-    val grande: RoundedCornerShape = RoundedCornerShape(16.dp),
-    val extraGrande: RoundedCornerShape = RoundedCornerShape(20.dp),
+    val extraPequena: RoundedCornerShape = RoundedCornerShape(8.dp),
+    val pequena: RoundedCornerShape = RoundedCornerShape(10.dp),
+    val mediana: RoundedCornerShape = RoundedCornerShape(14.dp),
+    val grande: RoundedCornerShape = RoundedCornerShape(20.dp),
+    val extraGrande: RoundedCornerShape = RoundedCornerShape(28.dp),
     val completa: RoundedCornerShape = RoundedCornerShape(50)
 )
 

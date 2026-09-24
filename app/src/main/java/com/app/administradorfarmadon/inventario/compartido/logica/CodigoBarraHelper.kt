@@ -3,39 +3,18 @@ package com.app.administradorfarmadon.inventario.compartido.logica
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Transaction
 import kotlinx.coroutines.tasks.await
+import java.util.Random
 
 /**
- * Fuente única de verdad para códigos de barras, aislada por SEDE (decisión A).
+ * Fuente única de verdad para códigos de barras, aislada por SEDE.
  * - Limpia y normaliza en un solo sitio (sin Regex duplicado).
  * - Centraliza la búsqueda de duplicados fuera de transacción (3 índices + sufijo fracción).
  * - Provee el índice atómico dentro de transacción para blindaje real sin carrera.
- *
- * Regla de negocio: un código limpio pertenece a un solo producto de la SEDE ACTIVA.
- * Los códigos derivados -B10 / -U1 se resuelven a su base para evitar que la caja cobre mal.
- *
- * 
- * CONTRATO DE AISLAMIENTO DE CÓDIGOS (LEER ANTES DE TOCAR ESTE ARCHIVO)
- * 
- * 1. La unicidad de códigos es POR SUCURSAL, no por farmacia. Cada tienda tiene
- *    su propia libreta (índice) y el mismo código puede existir en otra tienda de
- *    la misma dueña APUNTANDO AL MISMO PRODUCTO. ESO ES CORRECTO Y ESPERADO.
- *
- * 2. TODA búsqueda/escritura de código debe usar SIEMPRE la sucursal activa
- *    (SessionManager.sucursalIdEfectiva, valor por defecto de este helper).
- *    NUNCA hacer una consulta "de toda la farmacia" para resolver un código:
- *    la caja escanea en su propia tienda y debe descontar el stock de su tienda.
- *
- * 3. PROHIBIDO cambiar esto a "único para toda la farmacia". Hacerlo impediría
- *    registrar el mismo producto (mismo código) en una segunda tienda, rompiendo
- *    el flujo real de una cadena de farmacias. El diseño actual es el correcto.
- *
- * 4. Si algún día existe el módulo de VENTAS/CAJA, su búsqueda por código de barras
- *    DEBE pasar por este helper (o usar FarmadonPaths.indicesCodigos con la
- *    sucursalId activa). Bajo ningún concepto consultar el índice sin sucursalId.
- * 
  */
 object CodigoBarraHelper {
 
@@ -45,13 +24,7 @@ object CodigoBarraHelper {
     fun limpiar(raw: String): String =
         raw.replace(REGEX_LIMPIEZA, "").uppercase().trim()
 
-    /**
-     * íšNICA forma de leer el código de barras de un documento de inventario
-     * (mismo orden canónico que ProductoParser). Si el día de mañana cambia
-     * el nombre del campo, se corrige aquí 1 vez y todas las pantallas
-     * respiran igual. Prohibido copiar esta cadena fuera de este Helper.
-     */
-    fun leerCodigo(doc: com.google.firebase.firestore.DocumentSnapshot): String =
+    fun leerCodigo(doc: DocumentSnapshot): String =
         doc.getString("codigoBarras") ?: doc.getString("codigo") ?: ""
 
     fun baseSinSufijo(codigoLimpio: String): String =
@@ -59,41 +32,36 @@ object CodigoBarraHelper {
 
     fun esValido(codigoLimpio: String): Boolean = codigoLimpio.isNotBlank()
 
+    /** Longitud apta para el lector de pistola (Code128 en etiqueta 50x30). */
+    const val LONGITUD_MINIMA = 4
+    const val LONGITUD_MAXIMA = 20
+
+    /**
+     * ÚNICA regla de longitud (la usan la pantalla, el guardado y la impresora).
+     * - Muy corto: el lector no lo lee de forma confiable.
+     * - Demasiado largo: en la etiqueta saldría cortado o ilegible.
+     * @return mensaje humano del problema, o null si la longitud está bien.
+     */
+    fun problemaDeLongitud(codigoLimpio: String): String? = when {
+        codigoLimpio.isBlank() -> null // la ausencia de código se valida en cada puerta
+        codigoLimpio.length < LONGITUD_MINIMA ->
+            "El código '$codigoLimpio' tiene ${codigoLimpio.length} caracteres y el lector " +
+                "necesita al menos $LONGITUD_MINIMA para leerlo de forma confiable. " +
+                "Usa un código de $LONGITUD_MINIMA a $LONGITUD_MAXIMA caracteres."
+        codigoLimpio.length > LONGITUD_MAXIMA ->
+            "El código '$codigoLimpio' tiene ${codigoLimpio.length} caracteres y excede el " +
+                "máximo de $LONGITUD_MAXIMA: en la etiqueta saldría cortado o ilegible. " +
+                "Usa un código de $LONGITUD_MINIMA a $LONGITUD_MAXIMA caracteres."
+        else -> null
+    }
+
     fun claveFicha(nombre: String, empaque: String, medida: String): String {
         fun norm(s: String) = s.trim().lowercase().replace(Regex("\\s+"), " ")
         return "${norm(nombre)}|${norm(empaque)}|${norm(medida)}"
     }
 
-    fun indiceFichaRef(db: FirebaseFirestore, clienteId: String, sucursalId: String, clave: String): com.google.firebase.firestore.DocumentReference =
+    fun indiceFichaRef(db: FirebaseFirestore, clienteId: String, sucursalId: String, clave: String): DocumentReference =
         FarmadonPaths.indicesFichas(db, clienteId, sucursalId).document(clave.hashCode().toString() + "_" + clave.take(80).replace("/", "-").replace("|", "_"))
-
-    fun verificarFichaUnicidadEnTransaccion(
-        tx: Transaction,
-        db: FirebaseFirestore,
-        clienteId: String,
-        claveFicha: String,
-        sucursalId: String = SessionManager.sucursalIdEfectiva
-    ) {
-        if (claveFicha.isBlank()) return
-        val ref = indiceFichaRef(db, clienteId, sucursalId, claveFicha)
-        val doc = tx.get(ref)
-        if (doc.exists()) {
-            throw IllegalArgumentException("Ya tienes registrado un producto con esa misma presentación (nombre + empaque + medida).")
-        }
-    }
-
-    fun crearIndiceFichaEnTransaccion(
-        tx: Transaction,
-        db: FirebaseFirestore,
-        clienteId: String,
-        claveFicha: String,
-        productoId: String,
-        sucursalId: String = SessionManager.sucursalIdEfectiva
-    ) {
-        if (claveFicha.isBlank()) return
-        val ref = indiceFichaRef(db, clienteId, sucursalId, claveFicha)
-        tx.set(ref, mapOf("productoId" to productoId, "clave" to claveFicha, "creadoEn" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
-    }
 
     fun borrarIndiceFichaEnTransaccion(
         tx: Transaction,
@@ -110,11 +78,6 @@ object CodigoBarraHelper {
     fun indiceRef(db: FirebaseFirestore, clienteId: String, sucursalId: String, codigoLimpio: String): DocumentReference =
         FarmadonPaths.indicesCodigos(db, clienteId, sucursalId).document(codigoLimpio)
 
-    /**
-     * Búsqueda fuera de transacción para feedback rápido en UI (debounce).
-     * Revisa codigoBarras, codigo legacy, codigosSecundarios y base de fracción.
-     * Retorna Pair(productoId, productoNombre) si hay dueño distinto a excludeId.
-     */
     suspend fun buscarDuplicadoOutside(
         db: FirebaseFirestore,
         clienteId: String,
@@ -156,11 +119,6 @@ object CodigoBarraHelper {
         return null
     }
 
-    /**
-     * Verificación atómica DENTRO de transaction usando el índice de la sede activa.
-     * Lanza IllegalArgumentException si el código ya tiene dueño distinto.
-     * Debe llamarse dentro de db.runTransaction { tx -> ... }.
-     */
     fun verificarUnicidadEnTransaccion(
         tx: Transaction,
         db: FirebaseFirestore,
@@ -198,9 +156,8 @@ object CodigoBarraHelper {
         }
     }
 
-    /** Código interno único legible (FMD-XXXXXX), verificado contra el índice antes de usarlo. */
     suspend fun generarCodigoInternoUnico(db: FirebaseFirestore, clienteId: String): String {
-        val random = java.util.Random()
+        val random = Random()
         for (intento in 1..10) {
             val numero = random.nextInt(900000) + 100000
             val candidato = "FMD-$numero"
@@ -211,18 +168,12 @@ object CodigoBarraHelper {
         return "FMD-${System.currentTimeMillis().toString().takeLast(8)}"
     }
 
-    /**
-     * Genera un código interno único para una presentación de producto verificándolo
-     * contra el índice real de códigos de la sede (no contra el inventario a secas).
-     * Productos y presentaciones comparten el mismo índice, por lo que jamás se repite
-     * ni se cruza un código entre dos productos o entre dos presentaciones.
-     */
     suspend fun generarCodigoPresentacionUnico(
         db: FirebaseFirestore,
         clienteId: String,
         sucursalId: String = SessionManager.sucursalIdEfectiva
     ): String {
-        val random = java.util.Random()
+        val random = Random()
         repeat(50) {
             val numero = random.nextInt(900000) + 100000
             val candidato = "FMD-$numero"
@@ -247,12 +198,14 @@ object CodigoBarraHelper {
     ) {
         if (codigoLimpio.isBlank()) return
         val ref = indiceRef(db, clienteId, sucursalId, codigoLimpio)
-        tx.set(ref, mapOf(
-            "productoId" to productoId,
-            "codigo" to codigoLimpio,
-            "productoNombre" to productoNombre,
-            "actualizadoEn" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-        ))
+        tx.set(
+            ref,
+            mapOf(
+                "productoId" to productoId,
+                "productoNombre" to productoNombre,
+                "actualizadoEn" to FieldValue.serverTimestamp()
+            )
+        )
     }
 
     fun borrarIndiceEnTransaccion(

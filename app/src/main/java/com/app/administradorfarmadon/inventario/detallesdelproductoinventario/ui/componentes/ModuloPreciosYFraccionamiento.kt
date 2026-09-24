@@ -62,11 +62,12 @@ fun ModuloPreciosYFraccionamiento(
     product: MoldeProductos,
     precioCosto: Double,
     isPrivileged: Boolean,
-    onGuardarPrecios: (unidadBase: String, presentaciones: List<PresentacionProducto>, onComplete: (Result<Unit>) -> Unit) -> Unit
+    onGuardarPrecios: (unidadBase: String, presentaciones: List<PresentacionProducto>, onComplete: (Result<Unit>) -> Unit) -> Unit,
+    onVerKardexDePresentacion: (String) -> Unit = {}
 ) {
     val empaqueBase = product.empaque.ifBlank { "Caja" }
     val (cantFromContenido, unitFromContenido) = CatalogoEmpaques.separarContenidoYUnidad(product.contenido)
-    val cantMaster = cantFromContenido.toIntOrNull() ?: 1
+    val cantMaster = cantFromContenido.replace(',', '.').toDoubleOrNull()?.toInt() ?: cantFromContenido.toIntOrNull() ?: 1
     val unitMaster = product.contenidoUnidad.ifBlank { unitFromContenido }.ifBlank { product.unidadBase }.ifBlank { empaqueBase }
 
     // El borrador se siembra UNA vez por producto (clave = id), NO en cada emisión del listener.
@@ -80,7 +81,7 @@ fun ModuloPreciosYFraccionamiento(
                 listOf(
                     PresentacionProducto(
                         presentacionId = UUID.randomUUID().toString(),
-                        nombre = product.nombre.ifBlank { if (cantMaster > 1) "$empaqueBase x $cantMaster" else empaqueBase },
+                        nombre = if (cantMaster > 1 && empaqueBase.isNotBlank()) "$empaqueBase x $cantMaster" else empaqueBase.ifBlank { "Unidad" },
                         empaque = empaqueBase,
                         cantidad = cantMaster,
                         unidadMedida = unitMaster,
@@ -319,8 +320,14 @@ fun ModuloPreciosYFraccionamiento(
                                         )
                                     }
 
+                                    val nombrePresLimpio = if (pres.nombre.isNotBlank() && !pres.nombre.equals(product.nombre, ignoreCase = true)) {
+                                        pres.nombre
+                                    } else {
+                                        if (pres.cantidad > 1 && pres.empaque.isNotBlank()) "${pres.empaque} x ${pres.cantidad}"
+                                        else pres.empaque.ifBlank { if (index == 0) "$empaqueBase Master" else "Presentación #${index + 1}" }
+                                    }
                                     Text(
-                                        text = pres.nombre.ifBlank { if (index == 0) "$empaqueBase Master" else "Presentación #${index + 1}" },
+                                        text = nombrePresLimpio,
                                         style = FDType.BodySmall.copy(
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             color = FDColors.TextPrimary
@@ -349,6 +356,25 @@ fun ModuloPreciosYFraccionamiento(
                                                 )
                                             )
                                         }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Ver Kardex de presentación →",
+                                            style = FDType.Caption.copy(
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = FDColors.Primary
+                                            ),
+                                            modifier = Modifier.clickable {
+                                                val presNombre = pres.nombre.ifBlank { pres.empaque }
+                                                onVerKardexDePresentacion(presNombre)
+                                            }
+                                        )
                                     }
 
                                     if (erroresFila.isNotEmpty()) {
@@ -394,7 +420,7 @@ fun ModuloPreciosYFraccionamiento(
                         ) {
                             Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = if (esSellado) FDColors.TextTertiary else FDColors.TextPrimary)
                             Spacer(Modifier.width(8.dp))
-                            Text(if (esSellado) "PRODUCTO SELLADO —” NO SE FRACCIONA" else "AÑADIR OTRA PRESENTACIÓN", style = FDType.Label.copy(fontSize = 11.sp, color = if (esSellado) FDColors.TextTertiary else FDColors.TextPrimary))
+                            Text(if (esSellado) "PRODUCTO SELLADO · NO SE FRACCIONA" else "AÑADIR OTRA PRESENTACIÓN", style = FDType.Label.copy(fontSize = 11.sp, color = if (esSellado) FDColors.TextTertiary else FDColors.TextPrimary))
                         }
                     }
                 }

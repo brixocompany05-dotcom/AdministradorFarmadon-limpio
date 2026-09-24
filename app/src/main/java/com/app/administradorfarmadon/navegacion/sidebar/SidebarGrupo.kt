@@ -15,26 +15,33 @@ fun SidebarGrupo(
     isActive: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val mostrarLabel = label.isNotBlank() &&
+            !label.equals("OPERACIÓN", ignoreCase = true) &&
+            !label.equals("OPERACION", ignoreCase = true) &&
+            !label.equals("SISTEMA", ignoreCase = true)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp)
+            .padding(top = if (mostrarLabel) 16.dp else 4.dp)
     ) {
-        // Título de categoría sutil y profesional
-        Text(
-            text = label.uppercase(),
-            style = FDType.Label.copy(
-                color = if (isActive) SidebarTheme.Accent else SidebarTheme.TextSecondary.copy(alpha = 0.5f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 1.5.sp
-            ),
-            modifier = Modifier
-                .padding(horizontal = 24.dp, vertical = 8.dp)
-        )
+        if (mostrarLabel) {
+            // Título de categoría sutil y profesional
+            Text(
+                text = label.uppercase(),
+                style = FDType.Label.copy(
+                    color = if (isActive) SidebarTheme.Accent else SidebarTheme.TextSecondary.copy(alpha = 0.5f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.5.sp
+                ),
+                modifier = Modifier
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+            )
+        }
 
         Column(
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = if (mostrarLabel) 4.dp else 0.dp),
             content = content
         )
     }

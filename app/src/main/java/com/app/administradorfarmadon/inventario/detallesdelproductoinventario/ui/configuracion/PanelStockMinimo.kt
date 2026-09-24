@@ -64,8 +64,12 @@ fun PanelStockMinimo(
     }
     // Control de unidad para fraccionables: el usuario elige si el mínimo es en Frascos, ml o L
     val esFraccionable = producto?.permiteFraccionar == true
-    val unidadContenidoRaw = producto?.contenidoUnidad?.ifBlank { producto?.inventarioPerfilUnidadContenido }?.ifBlank { unidadBase } ?: unidadBase
-    val factorContenido = if (producto != null) com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(producto.contenido, producto.presentaciones) else 1.0
+    val unidadContenidoRaw = producto?.let { p ->
+        p.contenidoUnidad.ifBlank { p.inventarioPerfilUnidadContenido }.ifBlank { unidadBase }
+    } ?: unidadBase
+    val factorContenido = producto?.let { p ->
+        com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(p.contenido, p.presentaciones)
+    } ?: 1.0
     var unidadSeleccionada by remember(producto?.indice, unidadBase) { mutableStateOf(unidadBase) }
     val opcionesUnidad = remember(producto, unidadBase, unidadContenidoRaw) {
         val base = unidadBase.ifBlank { "Unidad" }
@@ -117,7 +121,12 @@ fun PanelStockMinimo(
     val nombreMinimo = remember(stockMinimoActual, unidadSingular, unidadPlural) {
         if (kotlin.math.abs(stockMinimoActual - 1.0) < 0.0001) unidadSingular else unidadPlural
     }
+    fun formatearCantidad(valor: Double): String {
+        return if (valor % 1.0 == 0.0) valor.toInt().toString() else String.format(java.util.Locale.US, "%.2f", valor).trimEnd('0').trimEnd('.')
+    }
     val diagnostico = remember(stockTotalActual, stockMinimoActual, unidadSingular, unidadPlural, FDColors.isDark) {
+        val totalFormateado = formatearCantidad(stockTotalActual)
+        val minimoFormateado = formatearCantidad(stockMinimoActual)
         when {
             stockTotalActual <= 0 -> DiagnosticoStock(
                 color = FDColors.Error,
@@ -128,19 +137,19 @@ fun PanelStockMinimo(
             stockMinimoActual > 0 && stockTotalActual <= stockMinimoActual -> DiagnosticoStock(
                 color = FDColors.Warning,
                 icon = Icons.Outlined.Warning,
-                titulo = "CRÍTICO (${stockTotalActual.toInt()} $nombreStock)",
-                descripcion = "Quedan ${stockTotalActual.toInt()} $nombreStock, mínimo es ${stockMinimoActual.toInt()} $nombreMinimo."
+                titulo = "CRÍTICO ($totalFormateado $nombreStock)",
+                descripcion = "Quedan $totalFormateado $nombreStock, mínimo es $minimoFormateado $nombreMinimo."
             )
             stockMinimoActual > 0 -> DiagnosticoStock(
                 color = FDColors.Success,
                 icon = Icons.Outlined.CheckCircle,
-                titulo = "SALUDABLE (${stockTotalActual.toInt()} $nombreStock)",
-                descripcion = "Supera el mínimo de ${stockMinimoActual.toInt()} $nombreMinimo."
+                titulo = "SALUDABLE ($totalFormateado $nombreStock)",
+                descripcion = "Supera el mínimo de $minimoFormateado $nombreMinimo."
             )
             else -> DiagnosticoStock(
                 color = FDColors.TextSecondary,
                 icon = Icons.Outlined.Info,
-                titulo = "SIN ALERTA (${stockTotalActual.toInt()} $nombreStock)",
+                titulo = "SIN ALERTA ($totalFormateado $nombreStock)",
                 descripcion = "Mínimo en 0. No avisa escasez."
             )
         }

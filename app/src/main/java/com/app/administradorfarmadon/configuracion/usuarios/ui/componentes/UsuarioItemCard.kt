@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,6 +35,7 @@ fun UsuarioItemCard(
 ) {
     val colores = TokensFarmadon.colores
     val esActivo = usuario.acceso && usuario.estado == "ACTIVO"
+    val esIntocable = usuario.esDueno
 
     val borderColor = if (estaSeleccionado) {
         colores.textoPrincipal
@@ -64,8 +66,8 @@ fun UsuarioItemCard(
                 color = if (estaSeleccionado) borderColor else borderColor.copy(alpha = 0.3f),
                 shape = RoundedCornerShape(s.radiusCard)
             )
-            .bounceClick()
-            .clickable { onClick() },
+            .then(if (esIntocable) Modifier else Modifier.bounceClick())
+            .then(if (esIntocable) Modifier else Modifier.clickable { onClick() }),
         shape = RoundedCornerShape(s.radiusCard),
         color = backgroundColor,
         shadowElevation = if (estaSeleccionado) 2.dp else 0.dp,
@@ -169,12 +171,21 @@ fun UsuarioItemCard(
                 }
             }
 
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = null,
-                tint = if (estaSeleccionado) colores.textoPrincipal else colores.textoTerciario.copy(alpha = 0.3f),
-                modifier = Modifier.size(s.iconSmall)
-            )
+            if (esIntocable) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Cuenta del dueño: intocable",
+                    tint = colores.textoTerciario.copy(alpha = 0.45f),
+                    modifier = Modifier.size(s.iconSmall)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = if (estaSeleccionado) colores.textoPrincipal else colores.textoTerciario.copy(alpha = 0.3f),
+                    modifier = Modifier.size(s.iconSmall)
+                )
+            }
         }
     }
 }

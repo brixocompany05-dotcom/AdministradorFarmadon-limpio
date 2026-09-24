@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,23 +44,34 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecundario
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDDialogoContenedor
+import com.app.administradorfarmadon.compras.logica.productoPerteneceAProveedor
+import com.app.administradorfarmadon.compras.logica.proveedorDeProducto
+import com.app.administradorfarmadon.compras.modelo.PedidoCompra
 import java.util.*
 
 @Composable
 fun PestanaProveedores(
     proveedores: List<Proveedor>,
+    todosLosProveedores: List<Proveedor> = proveedores,
     proveedorSeleccionado: Proveedor?,
     deudaPendiente: Double = 0.0,
     facturasPendientesCount: Int = 0,
+    facturasPagadasCount: Int = 0,
     subTabActual: String,
     productosDelProveedor: List<PharmProduct>,
     todosLosProductos: List<PharmProduct> = emptyList(),
+    pedidosGuardados: List<PedidoCompra> = emptyList(),
+    eliminandoProveedor: Boolean = false,
     onSeleccionarSubTab: (String) -> Unit,
     onSeleccionarProveedor: (String) -> Unit,
     onCrearProveedor: () -> Unit,
     onEditarProveedor: (Proveedor) -> Unit,
-    onEliminarProveedor: (Proveedor) -> Unit = {},
-    onVincularProducto: (PharmProduct, Proveedor) -> Unit = { _, _ -> },
+    onDarDeBajaProveedor: (Proveedor, Proveedor?, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, _, _ -> },
+    onReactivarProveedor: (Proveedor, (Boolean, String) -> Unit) -> Unit = { _, _ -> },
+    onMigrarProductosLegados: ((Boolean, String) -> Unit) -> Unit = {},
+    onAvisoContexto: (String) -> Unit = {},
+    onVincularProducto: (PharmProduct, Proveedor, (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
     onDesvincularProducto: (PharmProduct) -> Unit = {},
     // Operaciones de DINERO: sin valor por defecto — el botón jamás queda
     // "REGISTRANDO..." infinito por un llamante olvidadizo; el compilador lo exige.
@@ -79,21 +91,48 @@ fun PestanaProveedores(
     val densityProv = LocalDensity.current
     val isKeyboardVisibleProv = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(densityProv) > 0
     var mostrarDialogoEliminar by remember(proveedorSeleccionado?.id) { mutableStateOf(false) }
+    var errorEliminar by remember(proveedorSeleccionado?.id) { mutableStateOf<String?>(null) }
+    var eliminando by remember { mutableStateOf(false) }
+    val estaEliminando = eliminando || eliminandoProveedor
     var mostrarDialogoAsignar by remember { mutableStateOf(false) }
     var productoParaCambiar by remember { mutableStateOf<PharmProduct?>(null) }
     var busquedaProveedor by remember { mutableStateOf("") }
-    var filtroRapido by remember { mutableStateOf("TODOS") } // "TODOS" | "CON_SALDO"
+    var filtroRapido by remember { mutableStateOf("ACTIVOS") } // "ACTIVOS" | "CON_SALDO" | "ARCHIVADOS" | "TODOS"
+
+    // Productos asociados al proveedor actual y otros proveedores activos para transferir
+    val productosVinculados = remember(todosLosProductos, proveedorSeleccionado?.id, proveedorSeleccionado?.nombre) {
+        if (proveedorSeleccionado == null) emptyList()
+        else todosLosProductos.filter { p ->
+            productoPerteneceAProveedor(p, proveedorSeleccionado)
+        }
+    }
+    val otrosProveedoresActivos = remember(todosLosProveedores, proveedorSeleccionado?.id) {
+        todosLosProveedores.filter { it.activo && it.id != (proveedorSeleccionado?.id ?: "") }
+    }
+    var opcionProductosBaja by remember(proveedorSeleccionado?.id) { mutableStateOf("CONSERVAR") } // "CONSERVAR" | "REASIGNAR" | "DESVINCULAR"
+    var proveedorDestinoId by remember(proveedorSeleccionado?.id) { mutableStateOf<String?>(null) }
+    var busquedaProveedorDestino by remember(proveedorSeleccionado?.id, mostrarDialogoEliminar) { mutableStateOf("") }
+    var menuProveedoresDestinoAbierto by remember(proveedorSeleccionado?.id, mostrarDialogoEliminar) { mutableStateOf(false) }
+    var migrandoLegados by remember { mutableStateOf(false) }
+
+    val productosLegadosPendientes = remember(todosLosProductos, todosLosProveedores) {
+        todosLosProductos.count { p ->
+            p.proveedorId.trim().isBlank() && proveedorDeProducto(p, todosLosProveedores) != null
+        }
+    }
 
     val totalProveedores = proveedores.size
-    val cantConSaldo = remember(proveedores) {
-        proveedores.count { it.saldoAFavor > 0.01 }
-    }
+    val cantActivos = remember(proveedores) { proveedores.count { it.activo } }
+    val cantConSaldo = remember(proveedores) { proveedores.count { it.saldoAFavor > 0.01 } }
+    val cantArchivados = remember(proveedores) { proveedores.count { !it.activo } }
 
     val proveedoresFiltrados = remember(proveedores, busquedaProveedor, filtroRapido) {
         val q = busquedaProveedor.trim().lowercase()
         proveedores.filter { prov ->
             val coincideFiltro = when (filtroRapido) {
+                "ACTIVOS" -> prov.activo
                 "CON_SALDO" -> prov.saldoAFavor > 0.01
+                "ARCHIVADOS" -> !prov.activo
                 else -> true
             }
             if (!coincideFiltro) return@filter false
@@ -108,7 +147,7 @@ fun PestanaProveedores(
     BackHandler(enabled = true) {
         when {
             isKeyboardVisibleProv -> { keyboardControllerProv?.hide(); focusManagerProv.clearFocus(force = true) }
-            mostrarDialogoEliminar -> { mostrarDialogoEliminar = false }
+            mostrarDialogoEliminar -> { if (!estaEliminando && !eliminandoProveedor) mostrarDialogoEliminar = false }
             else -> { }
         }
     }
@@ -261,93 +300,111 @@ fun PestanaProveedores(
                     altura = s.inputMinH
                 )
 
-                // ── FILTROS RÁPIDOS Y CONTADOR EN VIVO ──
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(s.xs),
-                    verticalAlignment = Alignment.CenterVertically
+                // ── FILTROS RÁPIDOS (iOS Segmented Picker Container) ──
+                Surface(
+                    color = FDColors.InputBackground,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.8.dp, FDColors.InputBorder),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                 ) {
-                    // Chip TODOS
-                    val selTodos = filtroRapido == "TODOS"
-                    Surface(
-                        onClick = { filtroRapido = "TODOS" },
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (selTodos) FDColors.Primary.copy(alpha = 0.12f) else FDColors.SurfaceElevated,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selTodos) FDColors.Primary else FDColors.Border.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier.height(26.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 7.dp)
-                        ) {
-                            Text(
-                                text = "TODOS",
-                                style = FDType.Caption.copy(fontWeight = if (selTodos) FontWeight.Bold else FontWeight.Medium, fontSize = 10.sp),
-                                color = if (selTodos) FDColors.Primary else FDColors.TextSecondary
-                            )
+                        listOf(
+                            Triple("ACTIVOS", "Activos", cantActivos),
+                            Triple("CON_SALDO", "Con Saldo", cantConSaldo),
+                            Triple("ARCHIVADOS", "Archivados", cantArchivados)
+                        ).forEach { (idFiltro, label, count) ->
+                            val isSel = filtroRapido == idFiltro
                             Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (selTodos) FDColors.Primary else FDColors.Border.copy(alpha = 0.4f)
+                                onClick = { filtroRapido = idFiltro },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSel) FDColors.SurfaceElevated else Color.Transparent,
+                                border = if (isSel) BorderStroke(0.8.dp, FDColors.Border) else null,
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = "$totalProveedores",
-                                    style = FDType.Caption.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
-                                    color = if (selTodos) Color.White else FDColors.TextSecondary,
-                                    modifier = Modifier.padding(horizontal = 3.5.dp, vertical = 0.5.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Chip CON SALDO
-                    val selSaldo = filtroRapido == "CON_SALDO"
-                    Surface(
-                        onClick = { filtroRapido = "CON_SALDO" },
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (selSaldo) FDColors.Success.copy(alpha = 0.12f) else FDColors.SurfaceElevated,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selSaldo) FDColors.Success else FDColors.Border.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier.height(26.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 7.dp)
-                        ) {
-                            Text(
-                                text = "CON SALDO",
-                                style = FDType.Caption.copy(fontWeight = if (selSaldo) FontWeight.Bold else FontWeight.Medium, fontSize = 10.sp),
-                                color = if (selSaldo) FDColors.Success else FDColors.TextSecondary
-                            )
-                            if (cantConSaldo > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = if (selSaldo) FDColors.Success else FDColors.Success.copy(alpha = 0.2f)
+                                Row(
+                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
                                     Text(
-                                        text = "$cantConSaldo",
-                                        style = FDType.Caption.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
-                                        color = if (selSaldo) Color.White else FDColors.Success,
-                                        modifier = Modifier.padding(horizontal = 3.5.dp, vertical = 0.5.dp)
+                                        text = label,
+                                        style = FDType.Caption.copy(
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = if (isSel) FDColors.TextPrimary else FDColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    Spacer(Modifier.width(4.dp))
+                                    Surface(
+                                        color = if (isSel) FDColors.Primary.copy(alpha = 0.15f) else FDColors.SurfaceElevated.copy(alpha = 0.5f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                            color = if (isSel) FDColors.Primary else FDColors.TextSecondary,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
 
-                    Spacer(Modifier.weight(1f))
-
-                    Text(
-                        text = "${proveedoresFiltrados.size} de $totalProveedores",
-                        style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                        color = FDColors.TextTertiary
-                    )
+                // Banner de ordenamiento y vinculación de productos legados (C.1)
+                if (productosLegadosPendientes > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = FDColors.Warning.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    tint = FDColors.Warning,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "$productosLegadosPendientes por vincular",
+                                    style = FDType.Caption.copy(fontWeight = FontWeight.Black, fontSize = 11.sp),
+                                    color = FDColors.TextPrimary
+                                )
+                            }
+                            Text(
+                                text = "Coinciden con droguerías activas por texto antiguo.",
+                                style = FDType.Caption.copy(fontSize = 10.sp),
+                                color = FDColors.TextSecondary
+                            )
+                            FDBotonPrimario(
+                                texto = if (migrandoLegados) "VINCULANDO..." else "VINCULAR AHORA",
+                                onClick = {
+                                    if (!migrandoLegados) {
+                                        migrandoLegados = true
+                                        onMigrarProductosLegados { ok, msg ->
+                                            migrandoLegados = false
+                                            onAvisoContexto(msg)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(28.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (proveedoresFiltrados.isEmpty()) {
@@ -377,13 +434,13 @@ fun PestanaProveedores(
                                 color = FDColors.TextSecondary,
                                 textAlign = TextAlign.Center
                             )
-                            if (busquedaProveedor.isNotBlank() || filtroRapido != "TODOS") {
+                            if (busquedaProveedor.isNotBlank() || filtroRapido != "ACTIVOS") {
                                 Spacer(Modifier.height(4.dp))
                                 FDBotonSecundario(
-                                    texto = "LIMPIAR BÚSQUEDA",
+                                    texto = "RESTAURAR FILTRO",
                                     onClick = {
                                         busquedaProveedor = ""
-                                        filtroRapido = "TODOS"
+                                        filtroRapido = "ACTIVOS"
                                     },
                                     modifier = Modifier.height(32.dp)
                                 )
@@ -471,13 +528,29 @@ fun PestanaProveedores(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
                                             Text(
                                                 text = if (prov.idFiscal.isNotBlank()) "RUC: ${prov.idFiscal}" else "Sin RUC",
                                                 style = FDType.BodySmall.copy(fontSize = 11.sp),
                                                 color = FDColors.TextTertiary,
                                                 maxLines = 1
                                             )
+                                            if (!prov.activo) {
+                                                Surface(
+                                                    color = FDColors.Warning.copy(alpha = 0.12f),
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "ARCHIVADO",
+                                                        style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                        color = FDColors.Warning,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
 
@@ -556,15 +629,34 @@ fun PestanaProveedores(
                                 }
 
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = proveedorSeleccionado.nombre.uppercase(),
-                                        style = FDType.Heading2.copy(
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 20.sp,
-                                            letterSpacing = 0.5.sp
-                                        ),
-                                        color = FDColors.TextPrimary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = proveedorSeleccionado.nombre.uppercase(),
+                                            style = FDType.Heading2.copy(
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 20.sp,
+                                                letterSpacing = 0.5.sp
+                                            ),
+                                            color = FDColors.TextPrimary
+                                        )
+                                        if (!proveedorSeleccionado.activo) {
+                                            Surface(
+                                                color = FDColors.Warning.copy(alpha = 0.12f),
+                                                shape = RoundedCornerShape(4.dp),
+                                                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = "ARCHIVADO",
+                                                    style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp),
+                                                    color = FDColors.Warning,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     var errorContacto by remember(proveedorSeleccionado.id) { mutableStateOf<String?>(null) }
                                     Spacer(Modifier.height(2.dp))
                                     Row(
@@ -614,32 +706,72 @@ fun PestanaProveedores(
                                             color = FDColors.Error
                                         )
                                     }
+                                    if (!proveedorSeleccionado.activo) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Proveedor en archivo histórico. Sus facturas, compras y saldos están resguardados.",
+                                            style = FDType.Caption.copy(fontSize = 11.sp),
+                                            color = FDColors.Warning
+                                        )
+                                    }
                                 }
 
-                                // Botones de Acción Operativa: Editar y Eliminar Proveedor
+                                // Botones de Acción Operativa: Única fuente de verdad en cabecera
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    FDBotonSecundario(
-                                        texto = "EDITAR",
-                                        icono = Icons.Default.Edit,
-                                        onClick = { onEditarProveedor(proveedorSeleccionado) },
-                                        modifier = Modifier.height(s.btnSmallH)
-                                    )
-                                    IconButton(
-                                        onClick = { mostrarDialogoEliminar = true },
-                                        modifier = Modifier
-                                            .size(s.btnSmallH)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(FDColors.Error.copy(alpha = 0.10f))
-                                    ) {
-                                        Icon(
-                                            Icons.Default.DeleteOutline,
-                                            contentDescription = "Eliminar proveedor",
-                                            tint = FDColors.Error,
-                                            modifier = Modifier.size(18.dp)
+                                    if (!proveedorSeleccionado.activo) {
+                                        FDBotonPrimario(
+                                            texto = "REACTIVAR PROVEEDOR",
+                                            icono = Icons.Default.Restore,
+                                            onClick = {
+                                                eliminando = true
+                                                onReactivarProveedor(proveedorSeleccionado) { _, _ ->
+                                                    eliminando = false
+                                                }
+                                            },
+                                            modifier = Modifier.height(s.btnMediumH)
                                         )
+                                        FDBotonSecundario(
+                                            texto = "No se borra, solo se guarda como no se usa",
+                                            icono = Icons.Default.Info,
+                                            onClick = { },
+                                            habilitado = false,
+                                            modifier = Modifier.height(s.btnMediumH)
+                                        )
+                                    } else {
+                                        FDBotonSecundario(
+                                            texto = "EDITAR",
+                                            icono = Icons.Default.Edit,
+                                            onClick = { onEditarProveedor(proveedorSeleccionado) },
+                                            modifier = Modifier.height(s.btnMediumH)
+                                        )
+                                        Surface(
+                                            onClick = { mostrarDialogoEliminar = true },
+                                            shape = FDShapes.Medium,
+                                            color = FDColors.Warning.copy(alpha = 0.10f),
+                                            border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.35f)),
+                                            modifier = Modifier.height(s.btnMediumH)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Archive,
+                                                    contentDescription = "Archivar proveedor",
+                                                    tint = FDColors.Warning,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "ARCHIVAR",
+                                                    style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                                                    color = FDColors.Warning
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -647,70 +779,706 @@ fun PestanaProveedores(
                     }
 
                     if (mostrarDialogoEliminar) {
-                        AlertDialog(
-                            onDismissRequest = { mostrarDialogoEliminar = false },
-                            title = {
-                                Text(
-                                    text = "Eliminar Proveedor",
-                                    style = FDType.Heading3,
-                                    color = FDColors.TextPrimary
-                                )
+                        val esArchivado = !proveedorSeleccionado.activo
+
+                        FDDialogoContenedor(
+                            titulo = when {
+                                estaEliminando -> "Actualizando catálogo e inventario"
+                                esArchivado -> "Ficha de proveedor archivada"
+                                else -> "Archivar proveedor"
                             },
-                            text = {
-                                when {
-                                    facturasPendientesCount > 0 -> {
-                                        Text(
-                                            text = "No se puede eliminar a '${proveedorSeleccionado.nombre}' porque tiene $facturasPendientesCount factura(s) pendiente(s) de pago por un total de $simboloMoneda ${String.format(Locale.US, "%.2f", deudaPendiente)}. Liquida o anula esas facturas primero.",
-                                            style = FDType.Body,
-                                            color = FDColors.Error
-                                        )
-                                    }
-                                    proveedorSeleccionado.saldoAFavor > 0.01 -> {
-                                        Text(
-                                            text = "No se puede eliminar a '${proveedorSeleccionado.nombre}' porque tiene un saldo a favor de $simboloMoneda ${String.format(Locale.US, "%.2f", proveedorSeleccionado.saldoAFavor)}. Aplica o cobra ese saldo primero.",
-                                            style = FDType.Body,
-                                            color = FDColors.Error
-                                        )
-                                    }
-                                    else -> {
-                                        Text(
-                                            text = "Se borrarán los datos comerciales de '${proveedorSeleccionado.nombre}' (contacto, teléfono, correo, dirección y pedido mínimo). Esta acción no se puede deshacer. Las facturas y el historial de pagos NO se borran.",
-                                            style = FDType.Body,
-                                            color = FDColors.TextSecondary
-                                        )
-                                    }
+                            subtitulo = if (estaEliminando) "Aplicando cambios atómicos en Firestore..." else proveedorSeleccionado.nombre + (if (proveedorSeleccionado.idFiscal.isNotBlank()) " · RUC: ${proveedorSeleccionado.idFiscal}" else ""),
+                            onDismiss = {
+                                if (!estaEliminando && !eliminandoProveedor) {
+                                    mostrarDialogoEliminar = false
+                                    errorEliminar = null
+                                    busquedaProveedorDestino = ""
                                 }
                             },
-                            confirmButton = {
-                                if (facturasPendientesCount == 0 && proveedorSeleccionado.saldoAFavor <= 0.01) {
-                                    Button(
-                                        onClick = {
-                                            mostrarDialogoEliminar = false
-                                            onEliminarProveedor(proveedorSeleccionado)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = FDColors.Error,
-                                            contentColor = Color.White
-                                        )
+                            iconoCabecera = if (estaEliminando) Icons.Default.Sync else Icons.Default.Archive,
+                            anchoMaximo = 600.dp,
+                            bloqueado = estaEliminando
+                        ) {
+                            if (estaEliminando) {
+                                // Vista moderna de progreso y blindaje en vuelo (R3 / R14: Cero estado ambiguo)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.size(64.dp)
                                     ) {
-                                        Text("ELIMINAR")
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(56.dp),
+                                            color = FDColors.Primary,
+                                            strokeWidth = 3.5.dp
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.Sync,
+                                            contentDescription = null,
+                                            tint = FDColors.Primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
                                     }
-                                } else {
-                                    TextButton(onClick = { mostrarDialogoEliminar = false }) {
-                                        Text("ENTENDIDO", color = FDColors.Primary)
+
+                                    val provDestino = otrosProveedoresActivos.find { it.id == proveedorDestinoId }
+                                    val mensajeOperacion = when {
+                                        opcionProductosBaja == "REASIGNAR" && provDestino != null ->
+                                            "Transfiriendo ${productosVinculados.size} productos a ${provDestino.nombre} y archivando proveedor..."
+                                        opcionProductosBaja == "DESVINCULAR" && productosVinculados.isNotEmpty() ->
+                                            "Desvinculando ${productosVinculados.size} productos y archivando proveedor..."
+                                        else ->
+                                            "Dando de baja y archivando proveedor en Firestore..."
+                                    }
+
+                                    Text(
+                                        text = mensajeOperacion,
+                                        style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 14.5.sp, textAlign = TextAlign.Center),
+                                        color = FDColors.TextPrimary
+                                    )
+
+                                    Surface(
+                                        color = FDColors.Primary.copy(alpha = 0.06f),
+                                        shape = FDShapes.Medium,
+                                        border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.15f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Info,
+                                                contentDescription = null,
+                                                tint = FDColors.Primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = "Por favor espera y no salgas de la aplicación mientras finaliza la actualización. Este proceso garantiza que ningún producto quede huérfano ni con datos a medias.",
+                                                style = FDType.Caption.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                                                color = FDColors.TextSecondary
+                                            )
+                                        }
+                                    }
+
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp)),
+                                        color = FDColors.Primary,
+                                        trackColor = FDColors.Primary.copy(alpha = 0.12f)
+                                    )
+                                }
+                            } else if (esArchivado) {
+                                // Ficha archivada: protege historial contable
+                                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Surface(
+                                        color = FDColors.Warning.copy(alpha = 0.08f),
+                                        shape = FDShapes.Medium,
+                                        border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.25f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(Icons.Default.Archive, null, tint = FDColors.Warning, modifier = Modifier.size(22.dp))
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(
+                                                    text = "Ficha en estado Archivado",
+                                                    style = FDType.Body.copy(fontWeight = FontWeight.Bold),
+                                                    color = FDColors.Warning
+                                                )
+                                                Text(
+                                                    text = "Este proveedor ya se encuentra archivado. Sus facturas, compras y saldos están resguardados intactos en el historial contable.",
+                                                    style = FDType.BodySmall.copy(lineHeight = 18.sp),
+                                                    color = FDColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    errorEliminar?.let { err ->
+                                        Surface(
+                                            color = FDColors.Error.copy(alpha = 0.08f),
+                                            shape = FDShapes.Small,
+                                            border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.3f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Default.ErrorOutline, null, tint = FDColors.Error, modifier = Modifier.size(16.dp))
+                                                Text(text = err, style = FDType.BodySmall, color = FDColors.Error)
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        FDBotonSecundario(
+                                            texto = "CERRAR",
+                                            onClick = {
+                                                mostrarDialogoEliminar = false
+                                                errorEliminar = null
+                                            }
+                                        )
+                                        FDBotonPrimario(
+                                            texto = "REACTIVAR PROVEEDOR",
+                                            icono = Icons.Default.Restore,
+                                            habilitado = !estaEliminando && !eliminandoProveedor,
+                                            onClick = {
+                                                eliminando = true
+                                                errorEliminar = null
+                                                onReactivarProveedor(proveedorSeleccionado) { ok, msg ->
+                                                    eliminando = false
+                                                    if (ok) {
+                                                        mostrarDialogoEliminar = false
+                                                    } else {
+                                                        errorEliminar = msg
+                                                    }
+                                                }
+                                            }
+                                        )
                                     }
                                 }
-                            },
-                            dismissButton = {
-                                if (facturasPendientesCount == 0 && proveedorSeleccionado.saldoAFavor <= 0.01) {
-                                    TextButton(onClick = { mostrarDialogoEliminar = false }) {
-                                        Text("CANCELAR", color = FDColors.TextSecondary)
+                            } else {
+                                // Dar de baja a proveedor ACTIVO
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    // 1. Explicación de baja y protección contable
+                                    Surface(
+                                        color = FDColors.Primary.copy(alpha = 0.05f),
+                                        shape = FDShapes.Medium,
+                                        border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.2f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(Icons.Default.Archive, null, tint = FDColors.Primary, modifier = Modifier.size(20.dp))
+                                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(
+                                                    text = "Archivar proveedor",
+                                                    style = FDType.Body.copy(fontWeight = FontWeight.Bold),
+                                                    color = FDColors.TextPrimary
+                                                )
+                                                Text(
+                                                    text = "Al archivar, este proveedor se retirará de las listas de compras del día a día. Todo su historial comercial, facturas, compras y kardex quedan intactos.",
+                                                    style = FDType.Caption.copy(lineHeight = 17.sp),
+                                                    color = FDColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // 2. Avisos de saldo a favor, pedidos en curso o deudas si existen
+                                    if (proveedorSeleccionado.saldoAFavor > 0.01) {
+                                        Surface(
+                                            color = FDColors.Success.copy(alpha = 0.08f),
+                                            shape = FDShapes.Small,
+                                            border = BorderStroke(1.dp, FDColors.Success.copy(alpha = 0.25f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Default.MonetizationOn, null, tint = FDColors.Success, modifier = Modifier.size(18.dp))
+                                                Text(
+                                                    text = "Saldo a favor de $simboloMoneda ${String.format(Locale.US, "%.2f", proveedorSeleccionado.saldoAFavor)}: Se conserva en la ficha archivada y podrás consultarlo o cobrarlo en cualquier momento.",
+                                                    style = FDType.Caption.copy(lineHeight = 16.sp),
+                                                    color = FDColors.TextPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    val pedidosEnCursoProv = remember(proveedorSeleccionado.id, proveedorSeleccionado.nombre, pedidosGuardados) {
+                                        val estadosEnCurso = listOf("BORRADOR", "ENVIADO", "ENTREGA_PARCIAL")
+                                        pedidosGuardados.filter { p ->
+                                            p.estado in estadosEnCurso && (
+                                                (p.proveedorId.isNotBlank() && p.proveedorId == proveedorSeleccionado.id) ||
+                                                (proveedorSeleccionado.nombre.isNotBlank() && p.proveedorNombre.equals(proveedorSeleccionado.nombre, ignoreCase = true))
+                                            )
+                                        }
+                                    }
+                                    val pedidosEnCursoCount = pedidosEnCursoProv.size
+                                    if (pedidosEnCursoCount > 0) {
+                                        Surface(
+                                            color = FDColors.Warning.copy(alpha = 0.08f),
+                                            shape = FDShapes.Small,
+                                            border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.25f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Default.LocalShipping, null, tint = FDColors.Warning, modifier = Modifier.size(18.dp))
+                                                Text(
+                                                    text = "Tiene $pedidosEnCursoCount pedido(s) en camino. Termínalos o cancélalos antes de archivar.",
+                                                    style = FDType.Caption.copy(lineHeight = 16.sp),
+                                                    color = FDColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (facturasPendientesCount > 0) {
+                                        Surface(
+                                            color = FDColors.Warning.copy(alpha = 0.08f),
+                                            shape = FDShapes.Small,
+                                            border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.25f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Filled.ReceiptLong, null, tint = FDColors.Warning, modifier = Modifier.size(18.dp))
+                                                Text(
+                                                    text = "Tiene $facturasPendientesCount factura(s) pendiente(s) ($simboloMoneda ${String.format(Locale.US, "%.2f", deudaPendiente)}). Al archivar, la deuda permanece en 'Cuentas por pagar' para su liquidación.",
+                                                    style = FDType.Caption.copy(lineHeight = 16.sp),
+                                                    color = FDColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // 3. Gestión de productos vinculados
+                                    if (productosVinculados.isNotEmpty()) {
+                                        Text(
+                                            text = "Este proveedor tiene ${productosVinculados.size} producto(s) vinculado(s). ¿Qué deseas hacer con ellos?",
+                                            style = FDType.Body.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp),
+                                            color = FDColors.TextPrimary
+                                        )
+
+                                        // Opción 1: Conservar vinculados al proveedor archivado
+                                        val esConservar = opcionProductosBaja == "CONSERVAR"
+                                        Surface(
+                                            color = if (esConservar) FDColors.Primary.copy(alpha = 0.05f) else FDColors.Surface,
+                                            shape = FDShapes.Medium,
+                                            border = BorderStroke(
+                                                if (esConservar) 1.5.dp else 1.dp,
+                                                if (esConservar) FDColors.Primary else FDColors.Border
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(enabled = !eliminando) { opcionProductosBaja = "CONSERVAR" }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                RadioButton(
+                                                    selected = esConservar,
+                                                    onClick = { opcionProductosBaja = "CONSERVAR" },
+                                                    enabled = !eliminando,
+                                                    colors = RadioButtonDefaults.colors(selectedColor = FDColors.Primary),
+                                                    modifier = Modifier.size(20.dp).offset(y = 2.dp)
+                                                )
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = "Mantener los ${productosVinculados.size} productos asociados a este proveedor (Recomendado)",
+                                                        style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                                        color = FDColors.TextPrimary
+                                                    )
+                                                    Text(
+                                                        text = "Los productos no se alteran y conservan registrada su droguería de origen. Ningún dato queda en el aire.",
+                                                        style = FDType.Caption,
+                                                        color = FDColors.TextSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        // Opción 2: Transferir a otro proveedor activo
+                                        if (otrosProveedoresActivos.isNotEmpty()) {
+                                            val esReasignar = opcionProductosBaja == "REASIGNAR"
+                                            Surface(
+                                                color = if (esReasignar) FDColors.Primary.copy(alpha = 0.05f) else FDColors.Surface,
+                                                shape = FDShapes.Medium,
+                                                border = BorderStroke(
+                                                    if (esReasignar) 1.5.dp else 1.dp,
+                                                    if (esReasignar) FDColors.Primary else FDColors.Border
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable(enabled = !eliminando) { opcionProductosBaja = "REASIGNAR" }
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.Top,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        RadioButton(
+                                                            selected = esReasignar,
+                                                            onClick = { opcionProductosBaja = "REASIGNAR" },
+                                                            enabled = !eliminando,
+                                                            colors = RadioButtonDefaults.colors(selectedColor = FDColors.Primary),
+                                                            modifier = Modifier.size(20.dp).offset(y = 2.dp)
+                                                        )
+                                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Text(
+                                                                text = "Transferir los ${productosVinculados.size} productos a otro proveedor activo",
+                                                                style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                                                color = FDColors.TextPrimary
+                                                            )
+                                                            Text(
+                                                                text = "Se reasignan automáticamente al proveedor seleccionado para continuar la reposición.",
+                                                                style = FDType.Caption,
+                                                                color = FDColors.TextSecondary
+                                                            )
+                                                        }
+                                                    }
+
+                                                    if (esReasignar) {
+                                                        val provDestino = otrosProveedoresActivos.find { it.id == proveedorDestinoId }
+                                                        Box(modifier = Modifier.fillMaxWidth().padding(start = 30.dp)) {
+                                                            Surface(
+                                                                color = FDColors.InputBackground,
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                border = BorderStroke(
+                                                                    1.dp,
+                                                                    if (proveedorDestinoId == null) FDColors.Warning else FDColors.InputBorder
+                                                                ),
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(48.dp)
+                                                                    .clickable(enabled = !eliminando) { menuProveedoresDestinoAbierto = true }
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier
+                                                                        .fillMaxSize()
+                                                                        .padding(horizontal = 14.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                                ) {
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                                        modifier = Modifier.weight(1f, fill = false)
+                                                                    ) {
+                                                                        Icon(
+                                                                            Icons.Default.Storefront,
+                                                                            contentDescription = null,
+                                                                            tint = if (provDestino != null) FDColors.Primary else FDColors.TextTertiary,
+                                                                            modifier = Modifier.size(18.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = provDestino?.nombre ?: "Seleccionar nuevo proveedor...",
+                                                                            style = FDType.Body.copy(
+                                                                                fontSize = 13.5.sp,
+                                                                                fontWeight = if (provDestino != null) FontWeight.SemiBold else FontWeight.Normal,
+                                                                                color = if (provDestino != null) FDColors.TextPrimary else FDColors.TextTertiary
+                                                                            ),
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis
+                                                                        )
+                                                                    }
+                                                                    Icon(
+                                                                        Icons.Default.KeyboardArrowDown,
+                                                                        contentDescription = null,
+                                                                        tint = FDColors.TextSecondary,
+                                                                        modifier = Modifier.size(20.dp)
+                                                                    )
+                                                                }
+                                                            }
+
+                                                            DropdownMenu(
+                                                                expanded = menuProveedoresDestinoAbierto,
+                                                                onDismissRequest = {
+                                                                    menuProveedoresDestinoAbierto = false
+                                                                    busquedaProveedorDestino = ""
+                                                                },
+                                                                modifier = Modifier
+                                                                    .widthIn(min = 340.dp, max = 460.dp)
+                                                                    .background(FDColors.SurfaceElevated)
+                                                            ) {
+                                                                Column(
+                                                                    modifier = Modifier
+                                                                        .padding(8.dp)
+                                                                        .fillMaxWidth()
+                                                                ) {
+                                                                    OutlinedTextField(
+                                                                        value = busquedaProveedorDestino,
+                                                                        onValueChange = { busquedaProveedorDestino = it },
+                                                                        placeholder = { Text("Buscar droguería o RUC...", style = FDType.BodySmall) },
+                                                                        leadingIcon = {
+                                                                            Icon(Icons.Default.Search, null, tint = FDColors.TextTertiary, modifier = Modifier.size(16.dp))
+                                                                        },
+                                                                        trailingIcon = {
+                                                                            if (busquedaProveedorDestino.isNotBlank()) {
+                                                                                IconButton(
+                                                                                    onClick = { busquedaProveedorDestino = "" },
+                                                                                    modifier = Modifier.size(24.dp)
+                                                                                ) {
+                                                                                    Icon(Icons.Default.Close, null, tint = FDColors.TextTertiary, modifier = Modifier.size(14.dp))
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        singleLine = true,
+                                                                        shape = RoundedCornerShape(8.dp),
+                                                                        colors = OutlinedTextFieldDefaults.colors(
+                                                                            focusedBorderColor = FDColors.Primary,
+                                                                            unfocusedBorderColor = FDColors.Border,
+                                                                            focusedContainerColor = FDColors.Surface,
+                                                                            unfocusedContainerColor = FDColors.Surface
+                                                                        ),
+                                                                        textStyle = FDType.BodySmall,
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(46.dp)
+                                                                    )
+
+                                                                    Spacer(Modifier.height(6.dp))
+
+                                                                    val filtradosDestino = remember(otrosProveedoresActivos, busquedaProveedorDestino) {
+                                                                        val q = busquedaProveedorDestino.trim().lowercase()
+                                                                        if (q.isBlank()) otrosProveedoresActivos
+                                                                        else otrosProveedoresActivos.filter {
+                                                                            it.nombre.lowercase().contains(q) || it.idFiscal.lowercase().contains(q)
+                                                                        }
+                                                                    }
+
+                                                                    if (filtradosDestino.isEmpty()) {
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .padding(vertical = 16.dp),
+                                                                            contentAlignment = Alignment.Center
+                                                                        ) {
+                                                                            Text(
+                                                                                text = "No se encontraron proveedores activos coincidentes",
+                                                                                style = FDType.Caption,
+                                                                                color = FDColors.TextTertiary
+                                                                            )
+                                                                        }
+                                                                    } else {
+                                                                        Column(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .heightIn(max = 240.dp)
+                                                                                .verticalScroll(rememberScrollState())
+                                                                        ) {
+                                                                            filtradosDestino.forEach { op ->
+                                                                                val seleccionado = op.id == proveedorDestinoId
+                                                                                Surface(
+                                                                                    color = if (seleccionado) FDColors.Primary.copy(alpha = 0.1f) else Color.Transparent,
+                                                                                    shape = RoundedCornerShape(6.dp),
+                                                                                    modifier = Modifier
+                                                                                        .fillMaxWidth()
+                                                                                        .clickable {
+                                                                                            proveedorDestinoId = op.id
+                                                                                            menuProveedoresDestinoAbierto = false
+                                                                                            busquedaProveedorDestino = ""
+                                                                                        }
+                                                                                ) {
+                                                                                    Row(
+                                                                                        modifier = Modifier
+                                                                                            .fillMaxWidth()
+                                                                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                                                    ) {
+                                                                                        Column(modifier = Modifier.weight(1f)) {
+                                                                                            Text(
+                                                                                                text = op.nombre,
+                                                                                                style = FDType.Body.copy(
+                                                                                                    fontWeight = if (seleccionado) FontWeight.Bold else FontWeight.Medium,
+                                                                                                    fontSize = 13.sp
+                                                                                                ),
+                                                                                                color = if (seleccionado) FDColors.Primary else FDColors.TextPrimary,
+                                                                                                maxLines = 1,
+                                                                                                overflow = TextOverflow.Ellipsis
+                                                                                            )
+                                                                                            if (op.idFiscal.isNotBlank()) {
+                                                                                                Text(
+                                                                                                    text = "RUC: ${op.idFiscal}",
+                                                                                                    style = FDType.Caption.copy(fontSize = 11.sp),
+                                                                                                    color = FDColors.TextTertiary
+                                                                                                )
+                                                                                            }
+                                                                                        }
+                                                                                        if (seleccionado) {
+                                                                                            Icon(
+                                                                                                Icons.Default.Check,
+                                                                                                contentDescription = null,
+                                                                                                tint = FDColors.Primary,
+                                                                                                modifier = Modifier.size(16.dp)
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        if (proveedorDestinoId == null) {
+                                                            Text(
+                                                                text = "Selecciona el proveedor activo al que se transferirán los productos.",
+                                                                style = FDType.Caption.copy(fontSize = 11.5.sp, color = FDColors.Warning),
+                                                                modifier = Modifier.padding(start = 30.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Opción 3: Desvincular productos
+                                        val esDesvincular = opcionProductosBaja == "DESVINCULAR"
+                                        Surface(
+                                            color = if (esDesvincular) FDColors.Primary.copy(alpha = 0.05f) else FDColors.Surface,
+                                            shape = FDShapes.Medium,
+                                            border = BorderStroke(
+                                                if (esDesvincular) 1.5.dp else 1.dp,
+                                                if (esDesvincular) FDColors.Primary else FDColors.Border
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(enabled = !eliminando) { opcionProductosBaja = "DESVINCULAR" }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                RadioButton(
+                                                    selected = esDesvincular,
+                                                    onClick = { opcionProductosBaja = "DESVINCULAR" },
+                                                    enabled = !eliminando,
+                                                    colors = RadioButtonDefaults.colors(selectedColor = FDColors.Primary),
+                                                    modifier = Modifier.size(20.dp).offset(y = 2.dp)
+                                                )
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = "Desvincular los ${productosVinculados.size} productos (quedan como 'Sin proveedor')",
+                                                        style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                                        color = FDColors.TextPrimary
+                                                    )
+                                                    Text(
+                                                        text = "Se limpian las referencias en los productos de forma atómica y auditada.",
+                                                        style = FDType.Caption,
+                                                        color = FDColors.TextSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            color = FDColors.SurfaceElevated,
+                                            shape = FDShapes.Medium,
+                                            border = BorderStroke(1.dp, FDColors.Border),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(Icons.Default.VerifiedUser, null, tint = FDColors.TextTertiary, modifier = Modifier.size(18.dp))
+                                                Text(
+                                                    text = "Este proveedor no tiene productos vinculados actualmente.",
+                                                    style = FDType.Caption,
+                                                    color = FDColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    errorEliminar?.let { err ->
+                                        Surface(
+                                            color = FDColors.Error.copy(alpha = 0.08f),
+                                            shape = FDShapes.Small,
+                                            border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.3f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Default.ErrorOutline, null, tint = FDColors.Error, modifier = Modifier.size(16.dp))
+                                                Text(text = err, style = FDType.BodySmall, color = FDColors.Error)
+                                            }
+                                        }
+                                    }
+
+                                    val provDestino = if (opcionProductosBaja == "REASIGNAR") otrosProveedoresActivos.find { it.id == proveedorDestinoId } else null
+                                    val puedeConfirmar = !estaEliminando && !eliminandoProveedor && (opcionProductosBaja != "REASIGNAR" || provDestino != null)
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        FDBotonSecundario(
+                                            texto = "CANCELAR",
+                                            onClick = {
+                                                mostrarDialogoEliminar = false
+                                                errorEliminar = null
+                                                busquedaProveedorDestino = ""
+                                            }
+                                        )
+                                        FDBotonPrimario(
+                                            texto = when {
+                                                opcionProductosBaja == "REASIGNAR" -> "TRANSFERIR Y ARCHIVAR"
+                                                opcionProductosBaja == "DESVINCULAR" -> "DESVINCULAR Y ARCHIVAR"
+                                                else -> "ARCHIVAR"
+                                            },
+                                            onClick = {
+                                                if (opcionProductosBaja == "REASIGNAR" && provDestino == null) return@FDBotonPrimario
+                                                eliminando = true
+                                                errorEliminar = null
+                                                val desvincular = opcionProductosBaja == "DESVINCULAR"
+                                                onDarDeBajaProveedor(proveedorSeleccionado, provDestino, desvincular) { ok, msg ->
+                                                    eliminando = false
+                                                    if (ok) {
+                                                        mostrarDialogoEliminar = false
+                                                        busquedaProveedorDestino = ""
+                                                    } else {
+                                                        errorEliminar = msg
+                                                    }
+                                                }
+                                            },
+                                            habilitado = puedeConfirmar,
+                                            colorFondo = FDColors.Warning,
+                                            colorTexto = Color.White
+                                        )
                                     }
                                 }
-                            },
-                            containerColor = FDColors.SurfaceElevated,
-                            shape = RoundedCornerShape(14.dp)
-                        )
+                            }
+                        }
                     }
 
                     // 2. NAVEGACIÓN DE PESTAÑAS (Fija al Top)
@@ -721,8 +1489,8 @@ fun PestanaProveedores(
                         horizontalArrangement = Arrangement.spacedBy(s.gapLarge)
                     ) {
                         listOf(
-                            "RESUMEN" to "EXPEDIENTE COMERCIAL",
-                            "PRODUCTOS" to "PRODUCTOS SUMINISTRADOS"
+                            "RESUMEN" to "RESUMEN",
+                            "PRODUCTOS" to "PRODUCTOS"
                         ).forEach { (clave, etiqueta) ->
                             val isSelected = subTabActual == clave
                             Column(
@@ -761,7 +1529,7 @@ fun PestanaProveedores(
                                         .padding(s.padCard),
                                     verticalArrangement = Arrangement.spacedBy(s.gapLarge)
                                 ) {
-                                    // Matriz de Métricas Industrial
+                                    // Datos del proveedor
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(s.gapLarge),
@@ -802,7 +1570,7 @@ fun PestanaProveedores(
                                             verticalArrangement = Arrangement.spacedBy(s.gapLarge)
                                         ) {
                                             Text(
-                                                text = "CANALES DE CONTACTO Y LOGÍSTICA",
+                                                text = "CONTACTO",
                                                 style = FDType.Label.copy(
                                                     fontWeight = FontWeight.Black,
                                                     fontSize = 9.5.sp,
@@ -814,13 +1582,13 @@ fun PestanaProveedores(
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(s.gapXLarge)) {
                                                 DatoRegistro(
                                                     icono = Icons.Default.Person,
-                                                    etiqueta = "Asesor Comercial",
+                                                    etiqueta = "Contacto",
                                                     valor = proveedorSeleccionado.contacto.ifBlank { "No asignado" },
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 DatoRegistro(
                                                     icono = Icons.Default.Phone,
-                                                    etiqueta = "Teléfono Directo",
+                                                    etiqueta = "Teléfono",
                                                     valor = proveedorSeleccionado.telefono.ifBlank { "No registrado" },
                                                     modifier = Modifier.weight(1f)
                                                 )
@@ -829,7 +1597,7 @@ fun PestanaProveedores(
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(s.gapXLarge)) {
                                                 DatoRegistro(
                                                     icono = Icons.Default.Email,
-                                                    etiqueta = "Correo Corporativo",
+                                                    etiqueta = "Correo",
                                                     valor = proveedorSeleccionado.email.ifBlank { "Sin correo registrado" },
                                                     modifier = Modifier.weight(1f)
                                                 )
@@ -902,7 +1670,7 @@ fun PestanaProveedores(
                                                         modifier = Modifier.weight(1f)
                                                     )
                                                     FDBotonSecundario(
-                                                        texto = "DECLARAR PERDIDO",
+                                                        texto = "DECLARAR PÉRDIDA",
                                                         onClick = { modoSaldo = if (modoSaldo == "PERDIDO") null else "PERDIDO"; detalleSaldo = ""; montoSaldo = ""; mensajeSaldo = null },
                                                         habilitado = !procesandoSaldo,
                                                         modifier = Modifier.weight(1f)
@@ -918,7 +1686,7 @@ fun PestanaProveedores(
                                                         verticalArrangement = Arrangement.spacedBy(s.gapSmall)
                                                     ) {
                                                         Text(
-                                                            text = if (modoSaldo == "COBRAR") "COBRAR SALDO A FAVOR" else "DECLARAR SALDO PERDIDO",
+                                                            text = if (modoSaldo == "COBRAR") "COBRAR SALDO A FAVOR" else "DECLARAR PÉRDIDA",
                                                             style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Black),
                                                             color = FDColors.TextPrimary
                                                         )
@@ -965,7 +1733,7 @@ fun PestanaProveedores(
                                                                 .height(s.inputMinH)
                                                         )
                                                         FDBotonPrimario(
-                                                            texto = if (procesandoSaldo) "REGISTRANDO..." else "CONFIRMAR",
+                                                            texto = if (procesandoSaldo) "GUARDANDO..." else "CONFIRMAR",
                                                             onClick = {
                                                                 val monto = montoSaldo.replace(',', '.').toDoubleOrNull() ?: 0.0
                                                                 val detalle = detalleSaldo.trim()
@@ -1118,7 +1886,7 @@ fun PestanaProveedores(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Text(
-                                                    text = "PRODUCTOS SUMINISTRADOS",
+                                                    text = "PRODUCTOS",
                                                     style = FDType.Label.copy(fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Black),
                                                     color = FDColors.TextTertiary
                                                 )
@@ -1192,7 +1960,6 @@ fun PestanaProveedores(
                                                         color = FDColors.TextPrimary
                                                     )
                                                     val especificacion = listOfNotNull(
-                                                        prod.laboratory.takeIf { it.isNotBlank() && it != "Genérico" },
                                                         prod.empaque.takeIf { it.isNotBlank() },
                                                         "${prod.content} ${prod.contentUnit}".takeIf { prod.content.isNotBlank() }
                                                     ).joinToString(" · ")
@@ -1240,38 +2007,7 @@ fun PestanaProveedores(
                         }
                     }
 
-                    // 4. ZÓCALO DE ACCIONES CRÍTICAS (Fijo al Bottom)
-                    Surface(
-                        color = FDColors.SurfaceElevated.copy(alpha = 0.5f),
-                        border = BorderStroke(s.borderWidth, FDColors.Border.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            // ELIMINAR: Fijo, visible y segregado a la izquierda
-                            IconButton(
-                                onClick = { mostrarDialogoEliminar = true },
-                                modifier = Modifier
-                                    .size(s.iconLarge * 1.55f)
-                                    .clip(FDShapes.Small)
-                                    .background(FDColors.Error.copy(alpha = 0.08f)),
-                                colors = IconButtonDefaults.iconButtonColors(contentColor = FDColors.Error)
-                            ) {
-                                Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(s.iconSmall * 1.1f))
-                            }
 
-                            // EDITAR: Acción principal fija a la derecha
-                            FDBotonSecundario(
-                                texto = "EDITAR INFORMACIÓN COMERCIAL",
-                                onClick = { onEditarProveedor(proveedorSeleccionado) },
-                                icono = Icons.Default.Edit,
-                                modifier = Modifier.height(s.btnMediumH * 0.92f)
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -1281,9 +2017,7 @@ fun PestanaProveedores(
         DialogoAsignarProductosAProveedor(
             proveedor = proveedorSeleccionado,
             todosLosProductos = todosLosProductos,
-            onVincularProducto = { prod, prov ->
-                onVincularProducto(prod, prov)
-            },
+            onVincularProducto = onVincularProducto,
             onDismiss = { mostrarDialogoAsignar = false }
         )
     }
@@ -1292,8 +2026,8 @@ fun PestanaProveedores(
         DialogoCambiarProveedor(
             producto = prod,
             proveedores = proveedores,
-            onGuardar = { nuevoProv ->
-                onVincularProducto(prod, nuevoProv)
+            onGuardar = { nuevoProv, _ ->
+                onVincularProducto(prod, nuevoProv) {}
                 productoParaCambiar = null
             },
             onDesvincular = {

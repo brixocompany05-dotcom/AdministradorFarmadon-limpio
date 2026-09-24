@@ -9,10 +9,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -31,19 +35,31 @@ import com.app.administradorfarmadon.configuracion.plan.ui.componentes.PlanResum
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 
+import android.annotation.SuppressLint
+
+@SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
 fun PlanFacturacionScreen(
     onVolver: () -> Unit,
     viewModel: PlanFacturacionViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val currentDensity = LocalDensity.current
+    val scaledDensity = remember(currentDensity) {
+        Density(
+            density = currentDensity.density * 0.85f,
+            fontScale = currentDensity.fontScale * 0.85f
+        )
+    }
+
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        val uiState by viewModel.uiState.collectAsState()
     val colores = TokensFarmadon.colores
     val s = recordarMedidaAdaptativa()
     val scrollState = rememberScrollState()
 
-    val nombreFarmacia = SessionManager.nombreUsuario.ifBlank { "Mi Farmacia" }
-    val rucFarmacia = SessionManager.dni.ifBlank { "" }
+    val nombreFarmacia = SessionManager.farmaciaNombre.ifBlank { "Mi Farmacia" }
+    val rucFarmacia = SessionManager.farmaciaRuc
 
     // Modal de Catálogo de Planes y Solicitud de Upgrade
     if (uiState.mostrarModalPlanes) {
@@ -182,4 +198,5 @@ fun PlanFacturacionScreen(
         }
         }
     }
+}
 }

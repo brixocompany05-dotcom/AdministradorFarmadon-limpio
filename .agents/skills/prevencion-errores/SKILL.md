@@ -7,9 +7,7 @@ description: Diseña flujos que previenen errores, guían a la persona y dejan r
 
 ## Propósito
 
-El sistema no debe esperar a que la persona se equivoque para mostrar un mensaje. Debe
-ayudar antes de la decisión, reducir la memoria y escritura que exige, mostrar el efecto
-real de la acción y conducir al siguiente paso sin confusión.
+Cuando el sistema puede anticipar un error importante, debe ayudar antes de la decisión. Los errores inevitables se comunican de forma honesta.
 
 ## Antes del error
 
@@ -39,7 +37,7 @@ El sistema debe conservar lo que ya se escribió cuando un paso posterior falla,
 conservarlo no genere una operación incompleta. Si el conjunto debe ser indivisible, no
 mostrar éxito ni dejar una mitad presentada como terminada.
 
-## Estados y feedback
+## Estados y retroalimentación
 
 Diseñar estados reales de carga, validación, guardado, éxito, error, cancelación y salida.
 Mientras una acción está en vuelo, evitar duplicados y devolver el control en todos los
@@ -50,21 +48,13 @@ un texto genérico ni convertir incertidumbre en confirmación.
 
 ### Regla de bloqueo y éxito visible
 
-Si la acción queda invalidada por una regla de negocio o un conflicto real (duplicado,
-estado no permitido, falta crítica, condición de carrera), la persona debe verlo en la UI
-exactamente en el campo, panel o botón afectado. El bloqueo visual debe ser claro, concreto
-y profesional, no un log del programador ni un mensaje silencioso.
+Si la acción queda invalidada por una regla de negocio o un conflicto real (duplicado, estado no permitido, falta crítica o condición de carrera), la persona debe verlo en la interfaz exactamente en el campo, panel o botón afectado. El bloqueo visual debe ser claro, concreto y profesional, no un registro técnico ni un mensaje silencioso.
 
-Cuando la operación se completa, la pantalla debe reflejar ese éxito de forma visible y
-honesta: toast, banner, estado actualizado o confirmación clara. No se puede anunciar un
-éxito solo porque el código ejecutó una línea; debe existir resultado visible para la persona.
+Cuando la operación se completa, la pantalla debe reflejar ese éxito de forma visible y honesta: mensaje breve, aviso en pantalla, estado actualizado o confirmación clara. No se puede anunciar un éxito solo porque el código ejecutó una línea; debe existir resultado visible para la persona.
 
-### Regla del catch
+### Regla de captura de errores
 
-El `catch` existe para diagnóstico del desarrollador: log, trazabilidad, contexto técnico y
-depuración. No se usa para ocultarle al usuario un problema, ni para maquillar una falla con
-mensaje genérico, ni para convertir una operación fallida en un falso éxito. El usuario debe
-recibir la verdad del bloqueo o del éxito; el programador recibe la excepción en el log.
+El bloque que captura una falla debe registrar la causa para el programador y entregar un resultado honesto al flujo de la aplicación. No se usa para ocultar un problema, inventar un motivo ni convertir una operación fallida en un falso éxito. La persona recibe la explicación y el siguiente paso; el programador conserva la causa técnica.
 
 ## Datos y decisiones
 

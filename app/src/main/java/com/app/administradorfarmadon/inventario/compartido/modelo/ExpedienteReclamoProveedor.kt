@@ -1,7 +1,7 @@
 package com.app.administradorfarmadon.inventario.compartido.modelo
 
 /**
- * Expediente Oficial de Reclamo y Devolución a Droguería / Proveedor.
+ * Expediente Oficial de Reclamo y Devolución a Proveedor.
  * Registra la evidencia legal de mercadería retirada por el chofer y su resolución
  * comercial (Nota de Crédito, Saldo a Favor, Canje Físico o Rechazo en Disputa).
  */
@@ -19,7 +19,7 @@ data class ExpedienteReclamoProveedor(
     val proveedorNombre: String = "",
     val facturaOrigen: String = "",
     val guiaRetiro: String = "",           // N° de Guía de Devolución / Acta firmada por el chofer
-    val notaCredito: String = "",          // N° de Nota de Crédito oficial (cuando la droguería la emita)
+    val notaCredito: String = "",          // N° de Nota de Crédito oficial (cuando el proveedor la emita)
     val motivo: String = "",               // Motivo: "Frascos rotos", "Vencimiento corto", etc.
     val modalidadCompensacion: String = "NOTA_CREDITO_DINERO", // "NOTA_CREDITO_DINERO" | "CANJE_FISICO"
     val estado: String = "EN_REVISION_DROGUERIA", // "EN_REVISION_DROGUERIA" | "APROBADO_NOTA_CREDITO" | "CANJE_COMPLETADO" | "RECHAZADO_DISPUTA"

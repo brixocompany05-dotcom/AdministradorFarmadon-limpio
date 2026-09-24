@@ -6,23 +6,18 @@ import com.app.administradorfarmadon.analitica_reportes.datos.AnaliticaRepositor
 import com.app.administradorfarmadon.analitica_reportes.modelo.*
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
-import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
-import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
-import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
-import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
-import java.util.Locale
 import java.util.TimeZone
 
 class AnaliticaViewModel(
@@ -30,14 +25,17 @@ class AnaliticaViewModel(
 ) : ViewModel() {
 
     companion object {
-        val TIMEZONE_LIMA: TimeZone = TimeZone.getTimeZone("America/Lima")
-        fun formatoDia(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TIMEZONE_LIMA }
+        val TIMEZONE_LIMA: TimeZone = AnaliticaPeriodoHelper.TIMEZONE_LIMA
+        fun formatoDia(): SimpleDateFormat = AnaliticaPeriodoHelper.formatoDia()
     }
 
     private val _uiState = MutableStateFlow<AnaliticaUiState>(AnaliticaUiState.Loading)
     val uiState: StateFlow<AnaliticaUiState> = _uiState.asStateFlow()
 
-    private val _periodoSeleccionado = MutableStateFlow(PeriodoAnalitica.HOY)
+    // Profesional retail: se abre en 7 días (tendencia real al primer vistazo).
+    // La última elección vive mientras exista esta pantalla: volver no resetea.
+    // Solo el cambio de sede/contexto recarga (mismo período, otros datos).
+    private val _periodoSeleccionado = MutableStateFlow(PeriodoAnalitica.ULTIMOS_7_DIAS)
     val periodoSeleccionado: StateFlow<PeriodoAnalitica> = _periodoSeleccionado.asStateFlow()
 
     // Fechas personalizadas en ms
@@ -65,8 +63,20 @@ class AnaliticaViewModel(
     private val _sucursalesDisponibles = MutableStateFlow<List<SucursalInfo>>(emptyList())
     val sucursalesDisponibles: StateFlow<List<SucursalInfo>> = _sucursalesDisponibles.asStateFlow()
 
-    private val _sedeSeleccionada = MutableStateFlow("TODAS")
+    private val _sedeSeleccionada =
+        MutableStateFlow(SessionManager.sucursalIdEfectiva.ifBlank { "principal" })
     val sedeSeleccionada: StateFlow<String> = _sedeSeleccionada.asStateFlow()
+
+    // Sede donde se OPERA (POS): ver otra en analítica jamás la cambia (R1/R14).
+    // La pantalla avisa "solo vista" cuando difieren.
+    private val _sedeOperativa =
+        MutableStateFlow(SessionManager.sucursalIdEfectiva.ifBlank { "principal" })
+    val sedeOperativa: StateFlow<String> = _sedeOperativa.asStateFlow()
+
+    // Permiso para ELEGIR sede en vista (plan multi). "TODAS" jamás existe (R16).
+    // Fail-closed: arranca apagado; se enciende solo con prueba del servidor.
+    private val _puedeVerMultisede = MutableStateFlow(false)
+    val puedeVerMultisede: StateFlow<Boolean> = _puedeVerMultisede.asStateFlow()
 
     private var activeJob: Job? = null
     private var cargaJobId: Long = 0L
@@ -75,17 +85,48 @@ class AnaliticaViewModel(
 
     init {
         observarCambiosDeSucursal()
-        cargarPeriodo(PeriodoAnalitica.HOY)
+        resolverPermisoVerSedes()
+        cargarPeriodo(PeriodoAnalitica.ULTIMOS_7_DIAS)
     }
 
+    /**
+     * Permiso para ELEGIR sede en el selector (R1/R16): plan multi + más de una
+     * creada. Sin eso el selector ni se ofrece (cero UI imposible).
+     * Jamás existe "TODAS": se ve de a una sede, la que se elija.
+     */
+    private fun resolverPermisoVerSedes() {
+        viewModelScope.launch {
+            try {
+                val db = com.app.administradorfarmadon.compartido.datos.FarmadonFirestore.db
+                val farmaciaId = SessionManager.clienteIdGarantizado
+                if (farmaciaId.isBlank()) return@launch
+                val puerta = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                _puedeVerMultisede.value = puerta.planPermiteMultiSede(db, farmaciaId)
+            } catch (_: Exception) {
+                _puedeVerMultisede.value = false
+            }
+        }
+    }
+
+    /**
+     * Cambio de contexto (reasignación de sede / cambio de usuario) = la pantalla deja de
+     * hablar del contexto anterior por completo (R1/R8): el selector vuelve a la sede viva
+     * de la sesión, se cierra cualquier detalle abierto del contexto viejo y se re-evalúa
+     * la puerta multi-sede (puede cambiar al reasignar al usuario).
+     */
     private fun observarCambiosDeSucursal() {
         sucursalObserverJob?.cancel()
         sucursalObserverJob = viewModelScope.launch {
-            var ultimaSucursal: String? = null
+            var ultimaSucursal: String = SessionManager.sucursalIdEfectiva
             SessionManager.sucursalFlow.collect { sucursal ->
-                if (sucursal != ultimaSucursal) {
-                    ultimaSucursal = sucursal
+                val efectiva = sucursal.ifBlank { "principal" }
+                if (efectiva != ultimaSucursal) {
+                    ultimaSucursal = efectiva
                     _sucursalesDisponibles.value = emptyList()
+                    _sedeSeleccionada.value = efectiva
+                    _sedeOperativa.value = efectiva
+                    _ventaSeleccionada.value = null
+                    resolverPermisoVerSedes()
                     cargarPeriodo(_periodoSeleccionado.value)
                 }
             }
@@ -125,8 +166,22 @@ class AnaliticaViewModel(
         recargar()
     }
 
+    /**
+     * Elegir sede PARA VER (R1/R16): jamás opera — operar vive en la sesión del POS.
+     * "TODAS" no existe: ver es de a una sede. Sin permiso multi solo vale la propia;
+     * con permiso, cualquiera de las creadas. Lo imposible se rechaza en silencio.
+     */
     fun seleccionarSede(sedeId: String) {
-        _sedeSeleccionada.value = sedeId
+        val limpia = sedeId.trim()
+        if (limpia.isBlank() || limpia == "TODAS") return
+        val operativa = SessionManager.sucursalIdEfectiva.ifBlank { "principal" }
+        if (limpia != operativa) {
+            if (!_puedeVerMultisede.value) return
+            if (_sucursalesDisponibles.value.none { it.id == limpia }) return
+        }
+        if (limpia == _sedeSeleccionada.value) return
+        _sedeSeleccionada.value = limpia
+        _ventaSeleccionada.value = null
         cargarPeriodo(_periodoSeleccionado.value)
     }
 
@@ -155,34 +210,27 @@ class AnaliticaViewModel(
                 }
                 if (miJobId != cargaJobId) return@launch
 
-                val sucursales = _sucursalesDisponibles.value
-                val sedeSel = _sedeSeleccionada.value
+                // Sede EN VISTA (una sola, jamás "TODAS"): ver no es operar.
+                val sedeSel = _sedeSeleccionada.value.ifBlank { SessionManager.sucursalIdEfectiva.ifBlank { "principal" } }
                 val hoyClave = formatoDia().format(Date(HoraServidor.ahoraMs()))
 
-                val sedesIdsCompras = if (sedeSel == "TODAS") {
-                    sucursales.map { it.id }.ifEmpty { listOf(SessionManager.sucursalIdEfectiva) }
-                } else {
-                    listOf(sedeSel)
-                }
-
                 val (inicioRangoMs, finRangoMs) = if (periodo == PeriodoAnalitica.HOY) {
-                    val (i, _) = calcularInicioFinDia(Date(HoraServidor.ahoraMs()))
+                    val (i, _) = AnaliticaPeriodoHelper.calcularInicioFinDia(Date(HoraServidor.ahoraMs()))
                     Pair(i, HoraServidor.ahoraMs())
                 } else {
                     val (_, i, f) = resolverRango(periodo)
                     Pair(i, f)
                 }
 
-                iniciarObservadorCompras(farmaciaId, sedesIdsCompras, inicioRangoMs, finRangoMs, miJobId)
+                iniciarObservadorCompras(farmaciaId, sedeSel, inicioRangoMs, finRangoMs, miJobId)
 
                 if (periodo == PeriodoAnalitica.HOY) {
-                    val sucursalEfectiva = if (sedeSel != "TODAS") sedeSel else SessionManager.sucursalIdEfectiva
-                    val inicioHoyMs = calcularInicioFinDia(Date(HoraServidor.ahoraMs())).first
+                    val inicioHoyMs = AnaliticaPeriodoHelper.calcularInicioFinDia(Date(HoraServidor.ahoraMs())).first
 
                     combine(
-                        repository.observarVentasHoy(farmaciaId, sucursalEfectiva, hoyClave),
-                        repository.observarDevolucionesHoy(farmaciaId, sucursalEfectiva, hoyClave),
-                        repository.observarEstadoCaja(farmaciaId, sucursalEfectiva)
+                        repository.observarVentasHoy(farmaciaId, sedeSel, hoyClave),
+                        repository.observarDevolucionesHoy(farmaciaId, sedeSel, hoyClave),
+                        repository.observarEstadoCaja(farmaciaId, sedeSel)
                     ) { ventas, devs, punterosCaja ->
                         Triple(ventas, devs, punterosCaja)
                     }.collect { (ventas, devs, punterosCaja) ->
@@ -191,72 +239,45 @@ class AnaliticaViewModel(
                         // Turnos vivos: uno por cajero; se combinan en un único estado de la sede (R1/R13).
                         val estadoCaja = AnaliticaCalculadora.combinarEstadosCaja(punterosCaja)
 
-                        if (sedeSel == "TODAS" && sucursales.size > 1) {
-                            val sedesRestantes = sucursales.map { it.id }.filter { it != sucursalEfectiva }
-                            val ventasResto = repository.obtenerVentasMultisede(farmaciaId, sedesRestantes, listOf(hoyClave))
-                            val devsResto = repository.obtenerDevolucionesMultisede(farmaciaId, sedesRestantes, listOf(hoyClave), inicioHoyMs, HoraServidor.ahoraMs())
-
-                            val todasVentasPorSede = (ventasResto + (sucursalEfectiva to ventas)).toMutableMap()
-                            val todasDevsPorSede = (devsResto + (sucursalEfectiva to devs)).toMutableMap()
-
-                            procesarDatosMultisede(
-                                farmaciaId = farmaciaId,
-                                sucursales = sucursales,
-                                ventasPorSede = todasVentasPorSede,
-                                devsPorSede = todasDevsPorSede,
-                                estadoCaja = estadoCaja,
-                                inicioMs = inicioHoyMs,
-                                finMs = HoraServidor.ahoraMs(),
-                                jobId = miJobId
-                            )
-                        } else {
-                            procesarDatos(
-                                farmaciaId = farmaciaId,
-                                sucursalId = sucursalEfectiva,
-                                ventas = ventas,
-                                devoluciones = devs,
-                                estadoCaja = estadoCaja,
-                                inicioMs = inicioHoyMs,
-                                finMs = HoraServidor.ahoraMs(),
-                                jobId = miJobId
-                            )
-                        }
-                    }
-                } else {
-                    val (dias, inicioMs, finMs) = resolverRango(periodo)
-
-                    if (sedeSel == "TODAS") {
-                        val sedesIds = sucursales.map { it.id }.ifEmpty { listOf(SessionManager.sucursalIdEfectiva) }
-                        val ventasPorSede = repository.obtenerVentasMultisede(farmaciaId, sedesIds, dias)
-                        val devsPorSede = repository.obtenerDevolucionesMultisede(farmaciaId, sedesIds, dias, inicioMs, finMs)
-                        if (miJobId != cargaJobId) return@launch
-
-                        procesarDatosMultisede(
-                            farmaciaId = farmaciaId,
-                            sucursales = sucursales,
-                            ventasPorSede = ventasPorSede,
-                            devsPorSede = devsPorSede,
-                            estadoCaja = EstadoCaja(),
-                            inicioMs = inicioMs,
-                            finMs = finMs,
-                            jobId = miJobId
-                        )
-                    } else {
-                        val ventas = repository.obtenerVentasPeriodo(farmaciaId, sedeSel, dias)
-                        val devoluciones = repository.obtenerDevolucionesPeriodo(farmaciaId, sedeSel, dias, inicioMs, finMs)
-                        if (miJobId != cargaJobId) return@launch
-
                         procesarDatos(
                             farmaciaId = farmaciaId,
                             sucursalId = sedeSel,
                             ventas = ventas,
-                            devoluciones = devoluciones,
-                            estadoCaja = EstadoCaja(),
-                            inicioMs = inicioMs,
-                            finMs = finMs,
+                            devoluciones = devs,
+                            estadoCaja = estadoCaja,
+                            inicioMs = inicioHoyMs,
+                            finMs = HoraServidor.ahoraMs(),
                             jobId = miJobId
                         )
                     }
+                } else {
+                    val (dias, inicioMs, finMs) = resolverRango(periodo)
+                    // UNA sola lectura ancha (período ∪ 30d) y se parte en memoria:
+                    // antes eran dos lecturas (7 + 30 claves). Misma verdad, mitad de viajes.
+                    val diasLectura = if (dias.size >= 30) dias
+                    else (dias + AnaliticaPeriodoHelper.generarDiasAtras(30).first).distinct()
+
+                    val setPeriodo = dias.toSet()
+                    val ventasDeferred = async { repository.obtenerVentasPeriodo(farmaciaId, sedeSel, diasLectura) }
+                    val devsDeferred = async { repository.obtenerDevolucionesPeriodo(farmaciaId, sedeSel, dias, inicioMs, finMs) }
+                    val ventasLectura = ventasDeferred.await()
+                    val devoluciones = devsDeferred.await()
+                    if (miJobId != cargaJobId) return@launch
+
+                    val ventas = if (diasLectura.size == dias.size) ventasLectura
+                    else ventasLectura.filter { it.diaClave in setPeriodo }
+                    val ventas30d = if (diasLectura.size == dias.size) null else ventasLectura
+                    procesarDatos(
+                        farmaciaId = farmaciaId,
+                        sucursalId = sedeSel,
+                        ventas = ventas,
+                        devoluciones = devoluciones,
+                        estadoCaja = EstadoCaja(),
+                        inicioMs = inicioMs,
+                        finMs = finMs,
+                        jobId = miJobId,
+                        ventas30d = ventas30d
+                    )
                 }
             } catch (e: Exception) {
                 if (miJobId == cargaJobId) {
@@ -274,331 +295,26 @@ class AnaliticaViewModel(
         estadoCaja: EstadoCaja,
         inicioMs: Long,
         finMs: Long,
-        jobId: Long = 0L
+        jobId: Long = 0L,
+        // Ventas ya leídas para velocidad de rotación (30d): si vienen, no se releen.
+        ventas30d: List<Venta>? = null
     ) {
-        val fuentesOK = mutableSetOf(FuenteDatos.VENTAS)
-        val fuentesFallidas = mutableMapOf<FuenteDatos, String>()
-
-        // 1. Cálculo central determinista
-        val metricas = AnaliticaCalculadora.calcular(ventas, devoluciones)
-
-        // 2. Módulo Rentabilidad
-        val rentabilidad = AnaliticaCalculadora.calcularRentabilidad(ventas, devoluciones)
-
-        // 3. Módulo Clientes
-        val clientes = AnaliticaCalculadora.calcularClientes(ventas, devoluciones)
-
-        // 4. Módulo Inventario (sede efectiva)
-        val inventario = try {
-            val productosSede = repository.obtenerInventarioSede(farmaciaId, sucursalId)
-            fuentesOK.add(FuenteDatos.INVENTARIO)
-            AnaliticaCalculadora.calcularInventario(productosSede, ventas, HoraServidor.ahoraMs(), inicioMs, finMs)
-        } catch (e: Exception) {
-            fuentesFallidas[FuenteDatos.INVENTARIO] = e.message ?: "No se pudo sincronizar inventario"
-            InventarioAnalytics()
-        }
-
-        // 5. Módulo Compras (sede efectiva)
-        val compras = try {
-            val facturasCompra = repository.obtenerComprasPeriodo(farmaciaId, sucursalId, inicioMs, finMs)
-            fuentesOK.add(FuenteDatos.COMPRAS)
-            AnaliticaCalculadora.calcularCompras(facturasCompra)
-        } catch (e: Exception) {
-            fuentesFallidas[FuenteDatos.COMPRAS] = e.message ?: "No se pudo sincronizar facturas de proveedores"
-            ComprasAnalytics()
-        }
-
-
-
-        var cajaLegible = true
-
-        val metodosConfig = try {
-            repository.obtenerMetodosPagoConfigurados(farmaciaId, sucursalId)
-        } catch (e: Exception) {
-            fuentesFallidas[FuenteDatos.CAJA] = e.message ?: "No se pudo sincronizar los métodos de pago"
-            emptyList()
-        }
-
-        val sesionesPeriodo = try {
-            repository.obtenerSesionesCajaPeriodo(farmaciaId, sucursalId, inicioMs, finMs)
-        } catch (e: Exception) {
-            cajaLegible = false
-            fuentesFallidas[FuenteDatos.CAJA] = e.message ?: "No se pudo sincronizar los turnos de caja"
-            emptyList()
-        }
-
-        val movsCajaPeriodo = try {
-            repository.obtenerMovimientosCajaPeriodo(farmaciaId, sucursalId, inicioMs, finMs)
-        } catch (e: Exception) {
-            cajaLegible = false
-            fuentesFallidas[FuenteDatos.CAJA] = e.message ?: "No se pudo sincronizar los movimientos de caja"
-            emptyList()
-        }
-
-        val estadoCajaPuntual = if (_periodoSeleccionado.value == PeriodoAnalitica.HOY) {
-            estadoCaja
-        } else {
-            try { repository.obtenerEstadoCajaPuntual(farmaciaId, sucursalId) } catch (e: Exception) {
-                fuentesFallidas[FuenteDatos.CAJA] = e.message ?: "No se pudo sincronizar el estado de caja"
-                estadoCaja
-            }
-        }
-
-        // R3/R9: CAJA solo se declara OK si todas sus lecturas tuvieron éxito.
-        if (cajaLegible && fuentesFallidas[FuenteDatos.CAJA] == null) fuentesOK.add(FuenteDatos.CAJA)
-
-        val esPeriodoHoy = _periodoSeleccionado.value == PeriodoAnalitica.HOY
-
-        // Dimensión 2 y 3: Flujo de Dinero y Arqueos de Caja
-        val dineroYCaja = AnaliticaCalculadora.calcularDineroYCaja(
-            sesiones = sesionesPeriodo,
-            movimientos = movsCajaPeriodo,
-            estadoCajaActual = estadoCajaPuntual,
-            metricasVentas = metricas,
-            esPeriodoHoy = esPeriodoHoy
-        )
-
-        val estadoResultado = AnaliticaCalculadora.calcularEstadoResultadoNegocio(
-            metricas = metricas,
-            gastosOperativos = dineroYCaja.egresosTotales,
-            diferenciaCaja = dineroYCaja.diferenciaCajaTotal
-        )
-
-        // Dimensión 4: Alertas de la Verdad (Faltantes, Cajas Viejas Abiertas, Margen)
-        val alertasVerdad = AnaliticaCalculadora.generarAlertasVerdad(
-            dineroYCaja = dineroYCaja,
-            rentabilidad = rentabilidad,
-            sesiones = sesionesPeriodo,
-            estadoCajaActual = estadoCajaPuntual
-        )
-
-        // Verdad Vigente y Coherencia de Filtros: los turnos mostrados corresponden estrictamente al período elegido (R8/R12)
-        val historialSesiones = sesionesPeriodo
-
-        val hayActividadCaja = sesionesPeriodo.isNotEmpty() || movsCajaPeriodo.isNotEmpty() || (esPeriodoHoy && estadoCajaPuntual.estado == CajaSesion.ESTADO_ABIERTA)
-        val esVacio = ventas.isEmpty() && devoluciones.isEmpty() && !hayActividadCaja
-
-        // Conciliación fiscal POS ↔ SUNAT (documentos reales del período, no ceros).
-        var docsLegibles = true
-        val docsFiscales = try {
-            repository.obtenerFacturacionDocumentos(farmaciaId, sucursalId, inicioMs, finMs)
-        } catch (e: Exception) {
-            docsLegibles = false
-            fuentesFallidas[FuenteDatos.FACTURACION] = e.message ?: "No se pudo sincronizar la facturación electrónica"
-            emptyList()
-        }
-        // R3: si la lectura falló, la conciliación NO se inventa (ni diferencias falsas ni "cuadrada" falsa).
-        val conciliacionFiscal = if (docsLegibles) {
-            AnaliticaCalculadora.construirConciliacionFiscal(ventas, devoluciones, docsFiscales)
-        } else ConciliacionFiscal()
-
-        // Conciliación caja POS ↔ movimientos (cobros netos por método, cuadra con Cierre).
-        val punteroPeriodo = if (cajaLegible) {
-            AnaliticaCalculadora.sumarVentasPorMetodoSesiones(sesionesPeriodo, estadoCajaPuntual, esPeriodoHoy)
-        } else emptyMap()
-        val conciliacionCaja = if (cajaLegible) {
-            AnaliticaCalculadora.construirConciliacionCaja(metricas, movsCajaPeriodo, punteroPeriodo)
-        } else ConciliacionCaja()
-        val sedeNombreUnica = resolverEtiquetaSede(sucursalId, _sucursalesDisponibles.value)
-        val sucursalesUi = AnaliticaCalculadora.calcularSucursales(
-            mapOf(sucursalId to ventas),
-            mapOf(sucursalId to devoluciones),
-            mapOf(sucursalId to sedeNombreUnica)
-        )
-        val insightsUi = AnaliticaCalculadora.calcularInsights(inventario, rentabilidad, conciliacionFiscal, conciliacionCaja)
-
-        if (jobId != 0L && jobId != cargaJobId) return
-
-        _uiState.value = AnaliticaUiState.Exito(
-            metricas = metricas,
-            estadoCaja = estadoCajaPuntual,
-            rentabilidad = rentabilidad,
-            inventario = inventario,
-            compras = compras,
-            clientes = clientes,
-            listaVentas = ventas,
-            listaDevoluciones = devoluciones,
-            listaMovimientosCaja = movsCajaPeriodo,
-            metodosConfigurados = metodosConfig,
-            esVacio = esVacio,
-            estaActualizando = false,
-            leidoEnMs = HoraServidor.ahoraMs(),
-            fuentesOK = fuentesOK,
-            fuentesFallidas = fuentesFallidas,
-            periodoEtiqueta = resolverEtiquetaPeriodo(_periodoSeleccionado.value),
-            sedeEtiqueta = sedeNombreUnica,
-            historialSesionesCaja = historialSesiones,
-            estadoResultado = estadoResultado,
-            dineroYCaja = dineroYCaja,
-            alertasVerdad = alertasVerdad,
-            conciliacionFiscal = conciliacionFiscal,
-            conciliacionCaja = conciliacionCaja,
-            sucursales = sucursalesUi,
-            insights = insightsUi
-        )
-    }
-
-    private suspend fun procesarDatosMultisede(
-        farmaciaId: String,
-        sucursales: List<SucursalInfo>,
-        ventasPorSede: Map<String, List<Venta>>,
-        devsPorSede: Map<String, List<DevolucionVenta>>,
-        estadoCaja: EstadoCaja,
-        inicioMs: Long,
-        finMs: Long,
-        jobId: Long = 0L
-    ) {
-        val fuentesOK = mutableSetOf(FuenteDatos.VENTAS)
-        val fuentesFallidas = mutableMapOf<FuenteDatos, String>()
-        var cajaLegibleMulti = true
-
-        val sedesIds = sucursales.map { it.id }.ifEmpty { ventasPorSede.keys.toList() }
-        val nombresSedes = sucursales.associate {
-            it.id to (if (it.activa) it.nombre else "${it.nombre} (Inactiva)")
-        }
-
-        // Unión exacta y deduplicada por sede + ID para toda la farmacia (R1/R3)
-        val ventasConsolidadas = ventasPorSede.flatMap { (sId, vs) ->
-            vs.map { sId to it }
-        }.distinctBy { (sId, v) ->
-            "${sId.ifBlank { "SIN_SEDE" }}_${v.id}"
-        }.map { it.second }
-
-        val devsConsolidadas = devsPorSede.flatMap { (sId, ds) ->
-            ds.map { sId to it }
-        }.distinctBy { (sId, d) ->
-            "${sId.ifBlank { "SIN_SEDE" }}_${d.id}"
-        }.map { it.second }
-
-        // 1. Cálculo determinista central con la misma fórmula
-        val metricas = AnaliticaCalculadora.calcular(ventasConsolidadas, devsConsolidadas)
-        val rentabilidad = AnaliticaCalculadora.calcularRentabilidad(ventasConsolidadas, devsConsolidadas)
-        val clientes = AnaliticaCalculadora.calcularClientes(ventasConsolidadas, devsConsolidadas)
-
-        // Inventario y compras multisede con try-catch independiente
-        val inventario = try {
-            val invPorSede = repository.obtenerInventarioMultisede(farmaciaId, sedesIds)
-            val invConsolidado = invPorSede.values.flatten()
-            fuentesOK.add(FuenteDatos.INVENTARIO)
-            AnaliticaCalculadora.calcularInventario(invConsolidado, ventasConsolidadas, HoraServidor.ahoraMs(), inicioMs, finMs)
-        } catch (e: Exception) {
-            fuentesFallidas[FuenteDatos.INVENTARIO] = e.message ?: "No se pudo sincronizar inventario multisede"
-            InventarioAnalytics()
-        }
-
-        val compras = try {
-            val comprasPorSede = repository.obtenerComprasMultisede(farmaciaId, sedesIds, inicioMs, finMs)
-            // Dedup por sede + ID (igual que ventas/devoluciones): el mismo ID en dos sedes NO es el mismo documento.
-            val comprasConsolidadas = comprasPorSede.flatMap { (sId, fs) ->
-                fs.map { "${sId.ifBlank { "SIN_SEDE" }}_${it.id}" to it }
-            }.distinctBy { it.first }.map { it.second }
-            fuentesOK.add(FuenteDatos.COMPRAS)
-            AnaliticaCalculadora.calcularCompras(comprasConsolidadas)
-        } catch (e: Exception) {
-            fuentesFallidas[FuenteDatos.COMPRAS] = e.message ?: "No se pudo sincronizar compras multisede"
-            ComprasAnalytics()
-        }
-
-        val todasSesionesMulti = mutableListOf<CajaSesion>()
-        val todosMovsMulti = mutableListOf<MovimientoCaja>()
-        for (sId in sedesIds) {
-            try {
-                todasSesionesMulti.addAll(repository.obtenerSesionesCajaPeriodo(farmaciaId, sId, inicioMs, finMs))
-                todosMovsMulti.addAll(repository.obtenerMovimientosCajaPeriodo(farmaciaId, sId, inicioMs, finMs))
-            } catch (e: Exception) {
-                cajaLegibleMulti = false
-                fuentesFallidas[FuenteDatos.CAJA] = e.message ?: "No se pudo sincronizar la caja de la sede $sId"
-            }
-        }
-        // R3/R9: CAJA solo se declara OK si todas sus lecturas tuvieron éxito.
-        if (cajaLegibleMulti && fuentesFallidas[FuenteDatos.CAJA] == null) fuentesOK.add(FuenteDatos.CAJA)
-
-        val esPeriodoHoyMulti = _periodoSeleccionado.value == PeriodoAnalitica.HOY
-        val dineroYCajaMulti = AnaliticaCalculadora.calcularDineroYCaja(
-            sesiones = todasSesionesMulti,
-            movimientos = todosMovsMulti,
-            estadoCajaActual = estadoCaja,
-            metricasVentas = metricas,
-            esPeriodoHoy = esPeriodoHoyMulti
-        )
-
-        val estadoResultadoMulti = AnaliticaCalculadora.calcularEstadoResultadoNegocio(
-            metricas = metricas,
-            gastosOperativos = dineroYCajaMulti.egresosTotales,
-            diferenciaCaja = dineroYCajaMulti.diferenciaCajaTotal
-        )
-
-        val alertasVerdadMulti = AnaliticaCalculadora.generarAlertasVerdad(
-            dineroYCaja = dineroYCajaMulti,
-            rentabilidad = rentabilidad,
-            sesiones = todasSesionesMulti,
-            estadoCajaActual = estadoCaja
-        )
-
-        val metodosConfigMultisede = try {
-            repository.obtenerMetodosPagoMultisede(farmaciaId, sedesIds)
-        } catch (e: Exception) {
-            fuentesFallidas[FuenteDatos.CAJA] = e.message ?: "No se pudo sincronizar los métodos de pago"
-            emptyList()
-        }
-        // Verdad Vigente y Coherencia de Filtros: turnos consolidados de todas las sedes del período
-        val historialSesionesMulti = todasSesionesMulti
-
-        val hayActividadCajaMulti = todasSesionesMulti.isNotEmpty() || todosMovsMulti.isNotEmpty() || (esPeriodoHoyMulti && estadoCaja.estado == CajaSesion.ESTADO_ABIERTA)
-        val esVacioMulti = ventasConsolidadas.isEmpty() && devsConsolidadas.isEmpty() && !hayActividadCajaMulti
-
-        var docsLegiblesMulti = true
-        val docsFiscalesMulti = try {
-            repository.obtenerFacturacionDocumentosMultisede(farmaciaId, sedesIds, inicioMs, finMs)
-        } catch (e: Exception) {
-            docsLegiblesMulti = false
-            fuentesFallidas[FuenteDatos.FACTURACION] = e.message ?: "No se pudo sincronizar la facturación electrónica"
-            emptyList()
-        }
-        // R3: conciliaciones solo con lecturas completas; jamás fabricar descuadres ni "cuadrada" falsa.
-        val conciliacionFiscalMulti = if (docsLegiblesMulti) {
-            AnaliticaCalculadora.construirConciliacionFiscal(ventasConsolidadas, devsConsolidadas, docsFiscalesMulti)
-        } else ConciliacionFiscal()
-        val punteroMulti = if (cajaLegibleMulti) {
-            AnaliticaCalculadora.sumarVentasPorMetodoSesiones(todasSesionesMulti, estadoCaja, esPeriodoHoyMulti)
-        } else emptyMap()
-        val conciliacionCajaMulti = if (cajaLegibleMulti) {
-            AnaliticaCalculadora.construirConciliacionCaja(metricas, todosMovsMulti, punteroMulti)
-        } else ConciliacionCaja()
-        val nombresMulti = sucursales.associate { it.id to (if (it.activa) it.nombre else "${it.nombre} (Inactiva)") }
-            .ifEmpty { ventasPorSede.keys.associateWith { it } }
-        val sucursalesMulti = AnaliticaCalculadora.calcularSucursales(ventasPorSede, devsPorSede, nombresMulti)
-        val insightsMulti = AnaliticaCalculadora.calcularInsights(inventario, rentabilidad, conciliacionFiscalMulti, conciliacionCajaMulti)
-
-        if (jobId != 0L && jobId != cargaJobId) return
-
-        _uiState.value = AnaliticaUiState.Exito(
-            metricas = metricas,
+        val exito = AnaliticaConsolidador.procesarSedeUnica(
+            repository = repository,
+            farmaciaId = farmaciaId,
+            sucursalId = sucursalId,
+            ventas = ventas,
+            devoluciones = devoluciones,
             estadoCaja = estadoCaja,
-            rentabilidad = rentabilidad,
-            inventario = inventario,
-            compras = compras,
-            clientes = clientes,
-            listaVentas = ventasConsolidadas,
-            listaDevoluciones = devsConsolidadas,
-            listaMovimientosCaja = todosMovsMulti,
-            metodosConfigurados = metodosConfigMultisede,
-            esVacio = esVacioMulti,
-            estaActualizando = false,
-            leidoEnMs = HoraServidor.ahoraMs(),
-            fuentesOK = fuentesOK,
-            fuentesFallidas = fuentesFallidas,
+            inicioMs = inicioMs,
+            finMs = finMs,
+            periodoActivo = _periodoSeleccionado.value,
             periodoEtiqueta = resolverEtiquetaPeriodo(_periodoSeleccionado.value),
-            sedeEtiqueta = resolverEtiquetaSede("TODAS", sucursales),
-            historialSesionesCaja = historialSesionesMulti,
-            estadoResultado = estadoResultadoMulti,
-            dineroYCaja = dineroYCajaMulti,
-            alertasVerdad = alertasVerdadMulti,
-            conciliacionFiscal = conciliacionFiscalMulti,
-            conciliacionCaja = conciliacionCajaMulti,
-            sucursales = sucursalesMulti,
-            insights = insightsMulti
+            sucursalesDisponibles = _sucursalesDisponibles.value,
+            ventas30d = ventas30d
         )
+        if (jobId != 0L && jobId != cargaJobId) return
+        _uiState.value = exito
     }
 
     // ── DRILL DOWN ─────────────────────────────────────────────────────────────
@@ -627,171 +343,37 @@ class AnaliticaViewModel(
         }
     }
 
-    // ── CÁLCULO DE RANGOS DE FECHA Y DIAS-CLAVE ────────────────────────────────
+    // ── CÁLCULO DE RANGOS DE FECHA Y DIAS-CLAVE (Delegado a AnaliticaPeriodoHelper) ──
 
-    private fun resolverRango(periodo: PeriodoAnalitica): Triple<List<String>, Long, Long> {
-        val ahora = HoraServidor.ahoraMs()
-        val cal = Calendar.getInstance(TIMEZONE_LIMA).apply { timeInMillis = ahora }
+    private fun resolverRango(periodo: PeriodoAnalitica): Triple<List<String>, Long, Long> =
+        AnaliticaPeriodoHelper.resolverRango(
+            periodo = periodo,
+            customInicioMs = customInicioMs,
+            customFinMs = customFinMs,
+            customAnio = customAnio,
+            customMes = customMes
+        )
 
-        return when (periodo) {
-            PeriodoAnalitica.HOY -> {
-                val hoyStr = formatoDia().format(cal.time)
-                val (ini, fin) = calcularInicioFinDia(cal.time)
-                Triple(listOf(hoyStr), ini, fin)
-            }
-            PeriodoAnalitica.AYER -> {
-                cal.add(Calendar.DAY_OF_YEAR, -1)
-                val ayerStr = formatoDia().format(cal.time)
-                val (ini, fin) = calcularInicioFinDia(cal.time)
-                Triple(listOf(ayerStr), ini, fin)
-            }
-            PeriodoAnalitica.ULTIMOS_7_DIAS -> {
-                generarDiasAtras(7)
-            }
-            PeriodoAnalitica.ULTIMOS_15_DIAS -> {
-                generarDiasAtras(15)
-            }
-            PeriodoAnalitica.ULTIMOS_30_DIAS -> {
-                generarDiasAtras(30)
-            }
-            PeriodoAnalitica.ESTE_MES -> {
-                cal.set(Calendar.DAY_OF_MONTH, 1)
-                val (ini, _) = calcularInicioFinDia(cal.time)
-                val calFin = Calendar.getInstance(TIMEZONE_LIMA).apply { timeInMillis = ahora }
-                val (_, fin) = calcularInicioFinDia(calFin.time)
-                val dias = generarListaDiasEntre(cal, calFin)
-                Triple(dias, ini, fin)
-            }
-            PeriodoAnalitica.MES_ANTERIOR -> {
-                cal.add(Calendar.MONTH, -1)
-                cal.set(Calendar.DAY_OF_MONTH, 1)
-                val (ini, _) = calcularInicioFinDia(cal.time)
-                val maxDia = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-                val calFin = cal.clone() as Calendar
-                calFin.set(Calendar.DAY_OF_MONTH, maxDia)
-                val (_, fin) = calcularInicioFinDia(calFin.time)
-                val dias = generarListaDiasEntre(cal, calFin)
-                Triple(dias, ini, fin)
-            }
-            PeriodoAnalitica.MES -> {
-                val anio = if (customAnio > 0) customAnio else cal.get(Calendar.YEAR)
-                val mes = if (customMes in 1..12) customMes - 1 else cal.get(Calendar.MONTH)
-                val calIni = Calendar.getInstance(TIMEZONE_LIMA).apply {
-                    clear()
-                    set(Calendar.YEAR, anio)
-                    set(Calendar.MONTH, mes)
-                    set(Calendar.DAY_OF_MONTH, 1)
-                }
-                val (ini, _) = calcularInicioFinDia(calIni.time)
-                val maxDia = calIni.getActualMaximum(Calendar.DAY_OF_MONTH)
-                val calFin = (calIni.clone() as Calendar).apply {
-                    set(Calendar.DAY_OF_MONTH, maxDia)
-                }
-                val (_, fin) = calcularInicioFinDia(calFin.time)
-                val dias = generarListaDiasEntre(calIni, calFin)
-                Triple(dias, ini, fin)
-            }
-            PeriodoAnalitica.PERSONALIZADO -> {
-                val ini = if (customInicioMs > 0) customInicioMs else ahora
-                val fin = if (customFinMs > 0) customFinMs else ahora
-                val calIni = Calendar.getInstance(TIMEZONE_LIMA).apply { timeInMillis = ini }
-                val calFin = Calendar.getInstance(TIMEZONE_LIMA).apply { timeInMillis = fin }
-                val (iniMs, _) = calcularInicioFinDia(calIni.time)
-                val (_, finMs) = calcularInicioFinDia(calFin.time)
-                val dias = generarListaDiasEntre(calIni, calFin)
-                Triple(dias, iniMs, finMs)
-            }
-        }
-    }
+    fun resolverEtiquetaPeriodo(periodo: PeriodoAnalitica): String =
+        AnaliticaPeriodoHelper.resolverEtiquetaPeriodo(periodo, _mesSeleccionado.value, customInicioMs, customFinMs)
 
-    fun resolverEtiquetaPeriodo(periodo: PeriodoAnalitica): String {
-        return when (periodo) {
-            PeriodoAnalitica.MES -> {
-                val mesAnio = _mesSeleccionado.value
-                if (mesAnio != null) {
-                    val nombres = listOf("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic")
-                    "Mes: ${nombres.getOrElse(mesAnio.second - 1) { "${mesAnio.second}" }} ${mesAnio.first}"
-                } else "Mes Específico"
-            }
-            PeriodoAnalitica.PERSONALIZADO -> {
-                val ini = customInicioMs
-                val fin = customFinMs
-                if (ini > 0 && fin > 0) {
-                    val sdf = SimpleDateFormat("dd/MM/yy", Locale.US).apply { timeZone = TIMEZONE_LIMA }
-                    "${sdf.format(Date(ini))} - ${sdf.format(Date(fin))}"
-                } else "Personalizado"
-            }
-            else -> periodo.label
-        }
-    }
-
-    fun resolverEtiquetaSede(sedeSel: String, sucursales: List<SucursalInfo>): String {
-        return if (sedeSel == "TODAS") {
-            "Todas las Sedes"
-        } else {
-            sucursales.firstOrNull { it.id == sedeSel }?.nombre ?: "Sede Actual"
-        }
-    }
-
-    private fun generarDiasAtras(diasCount: Int): Triple<List<String>, Long, Long> {
-        val ahora = HoraServidor.ahoraMs()
-        val cal = Calendar.getInstance(TIMEZONE_LIMA).apply { timeInMillis = ahora }
-        val (_, fin) = calcularInicioFinDia(cal.time)
-
-        val dias = mutableListOf<String>()
-        val calIni = Calendar.getInstance(TIMEZONE_LIMA).apply { timeInMillis = ahora }
-        calIni.add(Calendar.DAY_OF_YEAR, -(diasCount - 1))
-        val (ini, _) = calcularInicioFinDia(calIni.time)
-
-        val cursor = calIni.clone() as Calendar
-        while (!cursor.after(cal)) {
-            dias.add(formatoDia().format(cursor.time))
-            cursor.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return Triple(dias, ini, fin)
-    }
-
-    private fun generarListaDiasEntre(inicio: Calendar, fin: Calendar): List<String> {
-        val dias = mutableListOf<String>()
-        val cursor = inicio.clone() as Calendar
-        while (!cursor.after(fin)) {
-            dias.add(formatoDia().format(cursor.time))
-            cursor.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return dias
-    }
-
-    private fun calcularInicioFinDia(date: Date): Pair<Long, Long> {
-        val cal = Calendar.getInstance(TIMEZONE_LIMA).apply {
-            time = date
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val ini = cal.timeInMillis
-        cal.set(Calendar.HOUR_OF_DAY, 23)
-        cal.set(Calendar.MINUTE, 59)
-        cal.set(Calendar.SECOND, 59)
-        cal.set(Calendar.MILLISECOND, 999)
-        val fin = cal.timeInMillis
-        return ini to fin
-    }
+    fun resolverEtiquetaSede(sedeSel: String, sucursales: List<SucursalInfo>): String =
+        AnaliticaPeriodoHelper.resolverEtiquetaSede(sedeSel, sucursales)
 
     /**
-     * Observador en tiempo real de facturas de compras (R8 Verdad Vigente).
-     * Sincroniza en vivo ante cualquier nuevo registro, abono, anulación o modificación.
+     * Observador en tiempo real de facturas de compras de LA sede en vista (R8).
+     * Ver ≠ operar: solo lee la sede elegida, jamás toca la sesión del POS.
      */
     private fun iniciarObservadorCompras(
         farmaciaId: String,
-        sedesIds: List<String>,
+        sedeId: String,
         inicioMs: Long,
         finMs: Long,
         jobId: Long
     ) {
         comprasObserverJob?.cancel()
         comprasObserverJob = viewModelScope.launch {
-            repository.observarComprasMultisede(farmaciaId, sedesIds, inicioMs, finMs)
+            repository.observarComprasPeriodo(farmaciaId, sedeId, inicioMs, finMs)
                 .collect { facturasVivas ->
                     if (jobId != cargaJobId) return@collect
                     val nuevasCompras = AnaliticaCalculadora.calcularCompras(facturasVivas)

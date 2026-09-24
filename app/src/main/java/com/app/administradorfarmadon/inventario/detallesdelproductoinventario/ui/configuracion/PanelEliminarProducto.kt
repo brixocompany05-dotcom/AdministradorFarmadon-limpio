@@ -7,17 +7,18 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.Color
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
-import com.google.firebase.auth.FirebaseAuth
 
+@Suppress("DEPRECATION")
 @Composable
 fun PanelEliminarProducto(
     product: MoldeProductos,
@@ -41,8 +42,8 @@ fun PanelEliminarProducto(
     val bloqueadoPorStock = tieneStock
     val bloqueadoPorVentas = tieneVentas
     val bloqueado = bloqueadoPorStock || bloqueadoPorVentas
-    val uidActual = FirebaseAuth.getInstance().currentUser?.uid ?: ""
-    val emailActual = FirebaseAuth.getInstance().currentUser?.email ?: ""
+    val uidActual = SessionManager.idCajera
+    val emailActual = SessionManager.email
     val isCreator = product.creadoPorUid.isNotBlank() && product.creadoPorUid == uidActual ||
             product.auditCreatedByEmail.isNotBlank() && product.auditCreatedByEmail.equals(
         emailActual,
@@ -60,13 +61,23 @@ fun PanelEliminarProducto(
         }
 
         bloqueadoPorStock -> {
+            val empaque = product.empaque.ifBlank { product.unidadBase }.ifBlank { "unidades" }
+            val totalFmt = if (totalUnidades % 1.0 == 0.0) totalUnidades.toLong().toString() else String.format(java.util.Locale.US, "%.2f", totalUnidades)
             val ejemplo = product.lotes.values.filter { it.cantidad + it.cantidadBloqueada > 0 }
                 .sortedBy { it.numero }.take(2)
-                .joinToString(", ") { "${it.numero} (${it.cantidad.toInt()})" }
-            "Tiene ${totalUnidades.toInt()} unidades en ${if (ejemplo.isNotBlank()) ejemplo else "$totalLotes lote(s)"}. Anula el lote."
+                .joinToString(", ") { lote ->
+                    val cantFmt = if (lote.cantidad % 1.0 == 0.0) lote.cantidad.toLong().toString() else String.format(java.util.Locale.US, "%.2f", lote.cantidad)
+                    val bloqFmt = if (lote.cantidadBloqueada % 1.0 == 0.0) lote.cantidadBloqueada.toLong().toString() else String.format(java.util.Locale.US, "%.2f", lote.cantidadBloqueada)
+                    when {
+                        lote.cantidad > 0 && lote.cantidadBloqueada > 0 -> "${lote.numero} ($cantFmt + $bloqFmt bloq)"
+                        lote.cantidadBloqueada > 0 -> "${lote.numero} ($bloqFmt en cuarentena)"
+                        else -> "${lote.numero} ($cantFmt)"
+                    }
+                }
+            "Tiene $totalFmt $empaque en ${if (ejemplo.isNotBlank()) ejemplo else "$totalLotes lote(s)"}. Anula el lote."
         }
 
-        !puedeBorrarPorRol -> "Solo el creador o admin puede borrar."
+        !puedeBorrarPorRol -> "Solo el creador o un encargado puede borrar."
         else -> null
     }
 
@@ -170,7 +181,7 @@ fun PanelEliminarProducto(
                     }
                 }
             },
-                    confirmButton = {
+            confirmButton = {
                 Button(
                     onClick = {
                         if (motivo.trim().length < 10 || isProcesando) return@Button

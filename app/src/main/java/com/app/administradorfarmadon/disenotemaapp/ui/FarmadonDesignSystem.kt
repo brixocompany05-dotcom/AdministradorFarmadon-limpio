@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.ColoresClarosFarmadon
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.ColoresOscurosFarmadon
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.navegacion.sidebar.SidebarTheme
 
 // 
@@ -65,16 +66,22 @@ object FDColors {
     // ── Overlays ────────────────────────────────
     val Overlay: Color         get() = if (isDark) ColoresOscurosFarmadon.fondoOverlay else ColoresClarosFarmadon.fondoOverlay
     val Scrim: Color           get() = if (isDark) ColoresOscurosFarmadon.velo else ColoresClarosFarmadon.velo
+
+    // ── Resaltado IA (decisión del dueño) ─────────
+    // Campos rellenados por la IA: borde degradado moderno + tinta suave.
+    // Lo manual queda normal; lo de la IA se distingue de un vistazo, sin botones.
+    val IaDesde: Color         get() = Color(0xFF8B5CF6)
+    val IaHasta: Color         get() = Color(0xFF3B82F6)
 }
 
 // ──── FORMAS ────────────────────────────────────────────────────
 
 object FDShapes {
-    val XSmall  = RoundedCornerShape(6.dp)
-    val Small   = RoundedCornerShape(8.dp)
-    val Medium  = RoundedCornerShape(12.dp)
-    val Large   = RoundedCornerShape(16.dp)
-    val XLarge  = RoundedCornerShape(20.dp)
+    val XSmall  = RoundedCornerShape(8.dp)
+    val Small   = RoundedCornerShape(10.dp)
+    val Medium  = RoundedCornerShape(14.dp)
+    val Large   = RoundedCornerShape(20.dp)
+    val XLarge  = RoundedCornerShape(28.dp)
     val Full    = RoundedCornerShape(50)
 }
 
@@ -82,60 +89,70 @@ object FDShapes {
 
 object FDType {
     val Display: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Bold,     fontSize = 32.sp,
         lineHeight = 40.sp,  letterSpacing = (-0.5).sp,
         color = FDColors.TextPrimary
     )
 
     val Heading1: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.SemiBold, fontSize = 24.sp,
         lineHeight = 32.sp,  letterSpacing = (-0.3).sp,
         color = FDColors.TextPrimary
     )
 
     val Heading2: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.SemiBold, fontSize = 20.sp,
         lineHeight = 28.sp,
         color = FDColors.TextPrimary
     )
 
     val Heading3: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Medium,   fontSize = 15.sp,
         lineHeight = 20.sp,
         color = FDColors.TextPrimary
     )
 
     val Body: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Normal,   fontSize = 13.sp,
         lineHeight = 18.sp,
         color = FDColors.TextPrimary
     )
 
     val BodySmall: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Normal,   fontSize = 11.sp,
         lineHeight = 16.sp,
         color = FDColors.TextSecondary
     )
 
     val Caption: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Medium,   fontSize = 11.sp,
         lineHeight = 16.sp,  letterSpacing = 0.3.sp,
         color = FDColors.TextTertiary
     )
 
     val Label: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.SemiBold, fontSize = 11.sp,
         lineHeight = 16.sp,  letterSpacing = 0.8.sp,
         color = FDColors.TextTertiary
     )
 
     val Numeric: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
         lineHeight = 24.sp,
         color = FDColors.TextPrimary
     )
 
     val NumericLg: TextStyle get() = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Bold,     fontSize = 28.sp,
         lineHeight = 34.sp,
         color = FDColors.TextPrimary

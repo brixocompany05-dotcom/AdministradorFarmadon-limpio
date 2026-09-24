@@ -4,8 +4,10 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.inventario.compartido.modelo.ExpedienteReclamoProveedor
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
@@ -72,7 +74,7 @@ class PreciosEtiquetasRepository(
         val stockBasePre = preSnap?.let {
             it.getDouble("stock") ?: it.getDouble("stockTotal") ?: 0.0
         } ?: 0.0
-        val limiteContenidoPre = preSnap?.getString("contenido")?.toIntOrNull() ?: 0
+        val limiteContenidoPre = preSnap?.get("contenido")?.toString()?.replace(',', '.')?.toDoubleOrNull()?.toInt() ?: 0
         val permiteFraccionarPre = preSnap?.getBoolean("permiteFraccionar") ?: true
         val validacionPre = PreciosYFraccionamientoValidator.validar(
             presentaciones = presentaciones,
@@ -131,19 +133,21 @@ class PreciosEtiquetasRepository(
                 Math.round(it.precioventa * 100.0) / 100.0
             } ?: 0.0
 
+            val monedaSimbolo = SessionManager.monedaSimbolo.ifBlank { "S/" }
             db.runTransaction { tx ->
                 val snapshot = tx.get(productRef)
                 if (!snapshot.exists()) throw Exception("El producto no existe.")
 
                 // Re-validación con costo REAL dentro del candado (verdad final, no 0.0)
                 val costoTx = (snapshot.getDouble("precioCompra") ?: (snapshot.get("precioCompra") as? Number)?.toDouble() ?: 0.0)
-                val limiteTx = (snapshot.getString("contenido")?.toIntOrNull() ?: 0)
+                val limiteTx = (snapshot.get("contenido")?.toString()?.replace(',', '.')?.toDoubleOrNull()?.toInt() ?: 0)
                 val permiteFraccionarTx = snapshot.getBoolean("permiteFraccionar") ?: true
                 val validacionTx = PreciosYFraccionamientoValidator.validar(
                     presentaciones = presentaciones,
                     costoBaseUnitario = costoTx,
                     limiteContenidoMaestro = limiteTx,
-                    permiteFraccionar = permiteFraccionarTx
+                    permiteFraccionar = permiteFraccionarTx,
+                    monedaSimbolo = monedaSimbolo
                 )
                 if (!validacionTx.esValidoParaGuardar) {
                     val primerErrorTx = validacionTx.erroresPorId.values.firstOrNull()?.firstOrNull()
@@ -160,7 +164,7 @@ class PreciosEtiquetasRepository(
                         val precioOriginal = originalesMap[id]?.precioventa ?: continue
                         if (kotlin.math.abs(precioEnServidor - precioOriginal) > 0.01) {
                             val nombrePres = snapPres["nombre"] as? String ?: "presentación"
-                            throw IllegalStateException("Este precio ya no es vigente. '$nombrePres' ahora está en S/ ${String.format(java.util.Locale.US, "%.2f", precioEnServidor)} (otro usuario lo cambió mientras editabas, tú partiste de S/ ${String.format(java.util.Locale.US, "%.2f", precioOriginal)}). Cierra este diálogo y vuelve a abrir la pestaña Precios para ver el valor fresco antes de guardar.")
+                            throw IllegalStateException("Este precio ya no es vigente. '$nombrePres' ahora está en $monedaSimbolo ${String.format(java.util.Locale.US, "%.2f", precioEnServidor)} (otro usuario lo cambió mientras editabas, tú partiste de $monedaSimbolo ${String.format(java.util.Locale.US, "%.2f", precioOriginal)}). Cierra este diálogo y vuelve a abrir la pestaña Precios para ver el valor fresco antes de guardar.")
                         }
                     }
                     if (snapshotPrevias.size != presentacionesOriginales.size) {
@@ -172,8 +176,10 @@ class PreciosEtiquetasRepository(
                 val codigosNuevos = presentacionesData.mapNotNull { it["codigoBarras"] as? String }
                     .filter { it.isNotBlank() }.toSet()
                 // Fase de lecturas completa antes de escribir: verificar que ningún código
-                // de presentación pise a otro producto o a otra presentación.
+                // de presentación pise a otro producto o a otra presentación, y que cada
+                // código tenga la longitud apta para el lector de pistola.
                 for (codigo in codigosNuevos) {
+                    CodigoBarraHelper.problemaDeLongitud(codigo)?.let { throw IllegalArgumentException(it) }
                     CodigoBarraHelper.verificarUnicidadEnTransaccion(tx, db, clienteId, codigo, productId)
                 }
 
@@ -223,23 +229,76 @@ class PreciosEtiquetasRepository(
 
                 val cambiosDetectados = mutableListOf<Map<String, Any>>()
                 val descripcionesCambios = mutableListOf<String>()
-                val currencyFormatter = NumberFormat.getCurrencyInstance(Locale.getDefault()).apply { maximumFractionDigits = 0 }
+                val detalleCambiosPreciosKardex = mutableListOf<String>()
+                val cambiosEstructuradosKardex = mutableListOf<Map<String, Any>>()
 
                 for (nuevaPres in presentaciones) {
-                    val precioNuevo = nuevaPres.precioventa
+                    val nom = nuevaPres.nombre.trim().ifBlank { nuevaPres.empaque.trim().ifBlank { "Presentación" } }
+                    val precioNuevo = Math.round(nuevaPres.precioventa * 100.0) / 100.0
                     val presPrevia = presentacionesPrevias.firstOrNull { (it["presentacionId"] as? String) == nuevaPres.presentacionId }
-                    val precioAnterior = (presPrevia?.get("precioventa") as? Number)?.toDouble() ?: 0.0
+                    val precioAnterior = (presPrevia?.get("precioventa") as? Number)?.toDouble()?.let { Math.round(it * 100.0) / 100.0 } ?: 0.0
                     val codPrevio = previosPorId[nuevaPres.presentacionId]?.first ?: ""
                     val codNuevoPres = CodigoBarraHelper.limpiar(nuevaPres.codigoBarras)
-                    val huboCambioPrecio = precioAnterior > 0 && precioNuevo > 0 && Math.abs(precioNuevo - precioAnterior) > 0.01
+                    val huboCambioPrecio = Math.abs(precioNuevo - precioAnterior) > 0.009
                     val huboCambioCodigo = codPrevio.isNotBlank() && codPrevio != codNuevoPres
-                    if (huboCambioPrecio || huboCambioCodigo) {
-                        val nom = nuevaPres.nombre.ifBlank { "Presentación" }
+
+                    if (presPrevia == null) {
+                        val detalle = if (precioNuevo > 0.0) "$nom (Nueva: $monedaSimbolo ${String.format(Locale.US, "%.2f", precioNuevo)})" else "$nom (Nueva)"
+                        descripcionesCambios.add(detalle)
+                        detalleCambiosPreciosKardex.add(detalle)
+                        cambiosDetectados.add(
+                            mapOf(
+                                "presentacionId" to nuevaPres.presentacionId,
+                                "nombre" to nom,
+                                "precio" to precioNuevo,
+                                "cantidad" to nuevaPres.cantidad
+                            )
+                        )
+                        cambiosEstructuradosKardex.add(
+                            mapOf(
+                                "presentacionId" to nuevaPres.presentacionId,
+                                "nombre" to nom,
+                                "tipo" to "NUEVA",
+                                "precioAnterior" to 0.0,
+                                "precioNuevo" to precioNuevo
+                            )
+                        )
+                    } else if (huboCambioPrecio || huboCambioCodigo) {
                         val motivoCambio = buildString {
-                            if (huboCambioPrecio) append(currencyFormatter.format(precioNuevo))
-                            if (huboCambioCodigo) append(if (huboCambioPrecio) " · " else "").append("código nuevo")
+                            if (huboCambioPrecio) {
+                                if (precioAnterior > 0.0 && precioNuevo > 0.0) {
+                                    append("$monedaSimbolo ${String.format(Locale.US, "%.2f", precioAnterior)} → $monedaSimbolo ${String.format(Locale.US, "%.2f", precioNuevo)}")
+                                } else if (precioNuevo > 0.0) {
+                                    append("$monedaSimbolo ${String.format(Locale.US, "%.2f", precioNuevo)}")
+                                } else {
+                                    append("Sin precio")
+                                }
+                            }
+                            if (huboCambioCodigo) {
+                                if (huboCambioPrecio) append(" · ")
+                                append("código nuevo")
+                            }
                         }
                         descripcionesCambios.add("$nom ($motivoCambio)")
+                        if (huboCambioPrecio) {
+                            val txtKardex = if (precioAnterior > 0.0 && precioNuevo > 0.0) {
+                                "$nom: $monedaSimbolo ${String.format(Locale.US, "%.2f", precioAnterior)} → $monedaSimbolo ${String.format(Locale.US, "%.2f", precioNuevo)}"
+                            } else if (precioNuevo > 0.0) {
+                                "$nom: Fijado en $monedaSimbolo ${String.format(Locale.US, "%.2f", precioNuevo)}"
+                            } else {
+                                "$nom: Precio retirado"
+                            }
+                            detalleCambiosPreciosKardex.add(txtKardex)
+                            cambiosEstructuradosKardex.add(
+                                mapOf(
+                                    "presentacionId" to nuevaPres.presentacionId,
+                                    "nombre" to nom,
+                                    "tipo" to "MODIFICADO",
+                                    "precioAnterior" to precioAnterior,
+                                    "precioNuevo" to precioNuevo
+                                )
+                            )
+                        }
                         cambiosDetectados.add(
                             mapOf(
                                 "presentacionId" to nuevaPres.presentacionId,
@@ -251,11 +310,32 @@ class PreciosEtiquetasRepository(
                     }
                 }
 
+                // Presentaciones eliminadas
+                for (prev in presentacionesPrevias) {
+                    val pid = prev["presentacionId"] as? String ?: continue
+                    if (presentaciones.none { it.presentacionId == pid }) {
+                        val nomElim = (prev["nombre"] as? String)?.ifBlank { prev["empaque"] as? String } ?: "Presentación"
+                        val pElim = (prev["precioventa"] as? Number)?.toDouble() ?: 0.0
+                        val detalle = "$nomElim: Eliminada (era $monedaSimbolo ${String.format(Locale.US, "%.2f", pElim)})"
+                        detalleCambiosPreciosKardex.add(detalle)
+                        cambiosEstructuradosKardex.add(
+                            mapOf(
+                                "presentacionId" to pid,
+                                "nombre" to nomElim,
+                                "tipo" to "ELIMINADA",
+                                "precioAnterior" to pElim,
+                                "precioNuevo" to 0.0
+                            )
+                        )
+                    }
+                }
+
                 val updateMap = mutableMapOf<String, Any>(
                     "unidadBase" to CatalogoEmpaques.normalizarUnidad(unidadBase).ifBlank { unidadBase.trim() },
                     "presentaciones" to presentacionesDataFinales,
                     "precioVenta" to precioVentaPrincipal,
                     "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoEn" to FieldValue.serverTimestamp(),
                     "actualizadoPor" to usuarioEmail
                 )
                 // Alias vivos del producto (códigos viejos de etiquetas físicas) — siempre conservados
@@ -300,14 +380,36 @@ class PreciosEtiquetasRepository(
                     CodigoBarraHelper.crearIndiceEnTransaccion(tx, db, clienteId, codigo, productId, nombreProducto)
                 }
 
+                val precioVentaAnterior = (snapshot.get("precioVenta") as? Number)?.toDouble() ?: 0.0
+                val empaqueProducto = (snapshot.getString("empaque") ?: snapshot.getString("unidadVisualInventario") ?: "").trim()
+                val ahoraMs = HoraServidor.ahoraMs()
+                val resumenCambiosTexto = if (detalleCambiosPreciosKardex.isNotEmpty()) {
+                    detalleCambiosPreciosKardex.joinToString("  ·  ")
+                } else {
+                    "Política comercial confirmada (${presentacionesData.size} presentaciones)"
+                }
+
                 val movData = mapOf(
                     "id" to movimientoRef.id,
                     "tipo" to "AJUSTE_PRECIOS_PRESENTACIONES",
                     "productoId" to productId,
+                    "productoNombre" to nombreProducto,
+                    "empaque" to empaqueProducto,
+                    "empaqueComercial" to empaqueProducto,
                     "cantidad" to 0.0,
-                    "motivo" to "Actualización de política comercial (${presentacionesData.size} presentaciones)",
+                    "cantidadTotal" to 0.0,
+                    "cantidadComercial" to 0.0,
+                    "precioVenta" to precioVentaPrincipal,
+                    "precioAnterior" to precioVentaAnterior,
+                    "costoTotal" to precioVentaPrincipal,
+                    "referenciaNumero" to if (detalleCambiosPreciosKardex.isNotEmpty()) detalleCambiosPreciosKardex.first() else "Ajuste de Precios",
+                    "motivo" to resumenCambiosTexto,
+                    "notas" to "Ajuste de precios: $resumenCambiosTexto",
+                    "cambiosPrecios" to cambiosEstructuradosKardex,
                     "usuarioEmail" to usuarioEmail,
-                    "fecha" to FieldValue.serverTimestamp()
+                    "usuarioNombre" to usuarioEmail.substringBefore("@"),
+                    "fecha" to FieldValue.serverTimestamp(),
+                    "fechaMs" to ahoraMs
                 )
                 tx.set(movimientoRef, movData)
             }.await()
@@ -389,6 +491,7 @@ class PreciosEtiquetasRepository(
 
             // Validación rápida fuera de transacción (UX) —” el blindaje real está DENTRO del candado atómico
             if (codigoLimpioTx.isNotBlank()) {
+                CodigoBarraHelper.problemaDeLongitud(codigoLimpioTx)?.let { throw IllegalArgumentException(it) }
                 val dupOutside = CodigoBarraHelper.buscarDuplicadoOutside(db, clienteId, codigoLimpioTx, productId)
                 if (dupOutside != null) {
                     throw IllegalStateException("El código '$codigoLimpioTx' ya pertenece al producto '${dupOutside.second}'.")
@@ -413,6 +516,7 @@ class PreciosEtiquetasRepository(
                     "activo" to activo,
                     "estado" to (if (activo) "ACTIVO" else "PAUSADO"),
                     "actualizadoEn" to FieldValue.serverTimestamp(),
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
                     "actualizadoPor" to usuarioEmail
                 )
 
@@ -606,22 +710,44 @@ class PreciosEtiquetasRepository(
                 return Result.failure(IllegalStateException("No se puede eliminar: tiene ventas registradas. Usa 'Pausar' para ocultar de caja sin borrar historial."))
             }
             // Facturas donde aparece (no ANULADA)
-            val facturasSnap = tiendaRef.collection("compras_facturas").get().await()
-            val enFacturaViva = facturasSnap.documents.any { doc ->
-                val estado = doc.getString("estadoPago") ?: ""
-                if (estado.equals("ANULADA", true)) return@any false
-                @Suppress("UNCHECKED_CAST")
-                val items = doc.get("items") as? List<Map<String, Any>> ?: emptyList()
-                items.any { it["productoId"] == productId }
+            val facturasNumeros = movSnap.documents.mapNotNull {
+                it.getString("facturaNumero")?.trim()?.takeIf { f -> f.isNotBlank() && f != "S/C" && f != "—" }
+                    ?: it.getString("referenciaNumero")?.trim()?.takeIf { f -> f.isNotBlank() && f != "S/C" && f != "—" }
+            }.toSet()
+
+            var enFacturaViva = false
+            if (facturasNumeros.isNotEmpty()) {
+                // Verificación puntual: solo consultamos las facturas donde el producto realmente ingresó
+                for (numFactura in facturasNumeros) {
+                    val facturasCoincidentes = tiendaRef.collection("compras_facturas")
+                        .whereEqualTo("numeroFactura", numFactura)
+                        .limit(5)
+                        .get()
+                        .await()
+                    for (doc in facturasCoincidentes.documents) {
+                        val estado = doc.getString("estadoPago") ?: ""
+                        if (!estado.equals("ANULADA", true)) {
+                            @Suppress("UNCHECKED_CAST")
+                            val items = doc.get("items") as? List<Map<String, Any>> ?: emptyList()
+                            if (items.any { it["productoId"] == productId }) {
+                                enFacturaViva = true
+                                break
+                            }
+                        }
+                    }
+                    if (enFacturaViva) break
+                }
             }
             if (enFacturaViva) {
                 return Result.failure(IllegalStateException("No se puede eliminar: aparece en facturas de compra vigentes. Anula o regulariza esas facturas primero, o usa 'Pausar'."))
             }
-            // Pedidos con saldo pendiente
-            val pedidosSnap = tiendaRef.collection("pedidos_compra").get().await()
+
+            // Pedidos con saldo pendiente (solo estados activos: BORRADOR, ENVIADO, ENTREGA_PARCIAL)
+            val pedidosSnap = tiendaRef.collection("pedidos_compra")
+                .whereIn("estado", listOf("BORRADOR", "ENVIADO", "ENTREGA_PARCIAL"))
+                .get()
+                .await()
             val enPedidoPendiente = pedidosSnap.documents.any { doc ->
-                val estado = doc.getString("estado") ?: ""
-                if (estado == "CANCELADO" || estado == "RECIBIDO" || estado == "COMPLETADA_AJUSTE") return@any false
                 @Suppress("UNCHECKED_CAST")
                 val items = doc.get("items") as? List<Map<String, Any>> ?: emptyList()
                 items.any { (it["productoId"] as? String) == productId && ((it["cantidad"] as? Number)?.toInt() ?: 0) > ((it["cantidadRecibida"] as? Number)?.toInt() ?: 0) }
@@ -637,6 +763,16 @@ class PreciosEtiquetasRepository(
             }
             if (enCarrito) {
                 return Result.failure(IllegalStateException("No se puede eliminar: está en el carrito de reposición de alguien. Vacía el carrito primero."))
+            }
+            // Ventas suspendidas en caja (POS)
+            val suspSnap = tiendaRef.collection("ventas_suspendidas").get().await()
+            val enVentaSuspendida = suspSnap.documents.any { doc ->
+                @Suppress("UNCHECKED_CAST")
+                val items = doc.get("items") as? List<Map<String, Any>> ?: emptyList()
+                items.any { (it["productoId"] as? String) == productId }
+            }
+            if (enVentaSuspendida) {
+                return Result.failure(IllegalStateException("No se puede eliminar: el producto está retenido en una venta suspendida de caja. Descarta o cobra esa venta primero, o usa 'Pausar'."))
             }
             // Reclamos / Canjes abiertos
             val reclamosSnap = tiendaRef.collection("reclamos_proveedores").whereEqualTo("productoId", productId).limit(5).get().await()
@@ -654,15 +790,25 @@ class PreciosEtiquetasRepository(
                 .get()
                 .await()
 
-            // Guardia física: una transacción Firestore admite máx. 500 escrituras
-            // (archivar + borrar = 2 por movimiento + ~6 de cierre). Si el historial
-            // es grande, la transacción reventaría con un error técnico cada vez;
-            // mejor decir la verdad humana ANTES de intentar lo imposible.
-            if (movimientosAEliminar.size() > 240) {
-                return Result.failure(IllegalStateException(
-                    "Este producto tiene ${movimientosAEliminar.size()} movimientos de historial y no cabe en una sola operación segura. " +
-                    "Usa 'Pausar' para ocultarlo de caja —el historial queda intacto— o pide a soporte BRIXO la baja definitiva."
-                ))
+            // Documento de auditoría única para archivar los movimientos y la ficha
+            val auditRefPre = tiendaRef.collection("auditorias").document("inventario").collection("productos").document("listaeliminado").collection("items").document()
+
+            // Si tiene más de 200 movimientos de prueba, los archivamos y borramos en lotes de 200 (WriteBatch)
+            // antes de la transacción final de la ficha, respetando el límite estricto de 500 operaciones de Firestore.
+            val movimientosMasivos = movimientosAEliminar.size() > 200
+            if (movimientosMasivos) {
+                val chunks = movimientosAEliminar.documents.chunked(200)
+                for (chunk in chunks) {
+                    val batch = db.batch()
+                    for (movDoc in chunk) {
+                        val movData = movDoc.data?.toMutableMap() ?: mutableMapOf()
+                        movData["archivadoDe"] = movDoc.reference.path
+                        movData["archivadoEn"] = FieldValue.serverTimestamp()
+                        batch.set(auditRefPre.collection("kardexArchivado").document(movDoc.id), movData)
+                        batch.delete(movDoc.reference)
+                    }
+                    batch.commit().await()
+                }
             }
 
             db.runTransaction { tx ->
@@ -691,8 +837,10 @@ class PreciosEtiquetasRepository(
                 }
                 val stockDisp = snap.getDouble("stock") ?: 0.0
                 val stockTotal = snap.getDouble("stockTotal") ?: stockDisp
+                val empaqueUnidad = (snap.getString("empaque") ?: snap.getString("unidadBase") ?: "unidades").ifBlank { "unidades" }
+                val cantFmt = if (totalLotes % 1.0 == 0.0) totalLotes.toLong().toString() else String.format(Locale.US, "%.2f", totalLotes)
                 if (stockDisp > 0.01 || stockTotal > 0.01 || totalLotes > 0.01) {
-                    throw IllegalStateException("No se puede eliminar: aún tiene ${totalLotes.toInt()} unidades en ${lotesMap.size} lote(s). Anula primero cada lote.")
+                    throw IllegalStateException("No se puede eliminar: aún tiene $cantFmt $empaqueUnidad en ${lotesMap.size} lote(s). Anula primero cada lote.")
                 }
                 // Solo creador o admin puede borrar prueba sin ventas (evita que empleado borre producto real de otro)
                 val creadoPorSnap = snap.getString("creadoPor") ?: snap.getString("creadoPorUid") ?: snap.getString("auditCreatedByEmail") ?: ""
@@ -730,12 +878,24 @@ class PreciosEtiquetasRepository(
                     CodigoBarraHelper.borrarIndiceFichaEnTransaccion(tx, db, clienteId, claveFichaSnap)
                 }
 
+                // Libera el candado de identidad (fin de los candados fantasma):
+                // si el producto se vuelve a registrar, la clave queda libre de verdad.
+                val identidadClaveSnap = snap.getString("identidadClave")?.takeIf { it.isNotBlank() }
+                    ?: IdentidadProductoHelper.claveIdentidad(
+                        nombreSnap,
+                        empaqueSnap,
+                        snap.getString("contenido") ?: "",
+                        snap.getString("contenidoUnidad") ?: snap.getString("unidadBase") ?: "",
+                        medidaSnap
+                    )
+                IdentidadProductoHelper.liberarIndiceIdentidadEnTransaccion(
+                    tx, db, clienteId, SessionManager.sucursalIdEfectiva, identidadClaveSnap
+                )
+
                 // Archiva el Kardex en auditoría (no se borra) para preservar historia DIGEMID — R13 bien o nada
-                val auditRefPre = tiendaRef.collection("auditorias").document("inventario").collection("productos").document("listaeliminado").collection("items").document()
-                // Primero crear auditoría para tener ID y luego archivar kardex debajo
+                // Si fueron más de 200, ya fueron archivados y borrados en lotes limpios previo a la transacción.
                 val productoNombrePre = snap.getString("nombre") ?: ""
                 val codigoPre = CodigoBarraHelper.leerCodigo(snap)
-                val labPre = snap.getString("laboratorio") ?: snap.getString("proveedorBaseNombre") ?: ""
                 val catPre = snap.getString("categoriaNombre") ?: snap.getString("categoriaPrincipal") ?: ""
                 tx.set(
                     auditRefPre,
@@ -744,7 +904,6 @@ class PreciosEtiquetasRepository(
                         "productoId" to productId,
                         "productoNombre" to productoNombrePre,
                         "codigoBarras" to codigoPre,
-                        "laboratorio" to labPre,
                         "categoria" to catPre,
                         "stockAlEliminar" to stockTotal,
                         "lotesAlEliminar" to lotesMap.size,
@@ -754,12 +913,14 @@ class PreciosEtiquetasRepository(
                         "fecha" to FieldValue.serverTimestamp()
                     )
                 )
-                for (movDoc in movimientosAEliminar.documents) {
-                    val movData = movDoc.data?.toMutableMap() ?: mutableMapOf()
-                    movData["archivadoDe"] = movDoc.reference.path
-                    movData["archivadoEn"] = FieldValue.serverTimestamp()
-                    tx.set(auditRefPre.collection("kardexArchivado").document(movDoc.id), movData)
-                    tx.delete(movDoc.reference)
+                if (!movimientosMasivos) {
+                    for (movDoc in movimientosAEliminar.documents) {
+                        val movData = movDoc.data?.toMutableMap() ?: mutableMapOf()
+                        movData["archivadoDe"] = movDoc.reference.path
+                        movData["archivadoEn"] = FieldValue.serverTimestamp()
+                        tx.set(auditRefPre.collection("kardexArchivado").document(movDoc.id), movData)
+                        tx.delete(movDoc.reference)
+                    }
                 }
 
                 tx.delete(productRef)

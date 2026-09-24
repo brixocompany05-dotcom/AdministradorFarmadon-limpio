@@ -310,14 +310,6 @@ class SucursalesRepository(
                 val proximoIndice = (seriesSnap.getLong("proximoIndice") ?: 1L).coerceAtLeast(1L)
                 val seriesNuevas = derivarSeriesPorIndice(proximoIndice)
 
-                // Leer posConfig de la sede principal para heredar copia-borrador (FASE ALTA POS)
-                val principalMap = rawSucursales.firstOrNull { it["esPrincipal"] == true }
-                val principalId = (principalMap?.get("id") as? String).orEmpty()
-                val posPrincipalDocRef = if (principalId.isNotBlank()) {
-                    FarmadonPaths.sucursal(db, clienteId, principalId).collection("catalogos").document("posConfig")
-                } else null
-                val posPrincipalSnap = if (posPrincipalDocRef != null) tx.get(posPrincipalDocRef) else null
-
                 val data = mutableMapOf<String, Any?>(
                     "id" to sucursalId,
                     "clienteId" to clienteId,
@@ -374,36 +366,10 @@ class SucursalesRepository(
                 // 1c. Incrementar atómicamente el contador de series fiscales de la farmacia
                 tx.set(seriesRef, mapOf("proximoIndice" to proximoIndice + 1L), SetOptions.merge())
 
-                // 1d. HERENCIA DE BORRADOR POS (sin defaults silenciosos ni doble tipeo):
-                //     La nueva sede nace con copia-borrador de Principal pero en estado PENDIENTE (esBorrador = true).
-                //     El POS bloqueará cobros hasta que el administrador abra Configuración > Ventas/POS y presione Guardar.
-                val nuevaPosConfigRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
-                    .collection("catalogos").document("posConfig")
-                val posBorradorData: Map<String, Any?> = if (posPrincipalSnap != null && posPrincipalSnap.exists()) {
-                    val map = posPrincipalSnap.data?.toMutableMap() ?: mutableMapOf()
-                    map["sucursalId"] = sucursalId
-                    map["esBorrador"] = true
-                    map["guardadoEnMs"] = 0L
-                    map["guardadoPorId"] = ""
-                    map["guardadoPorNombre"] = ""
-                    map["guardadoPorRol"] = ""
-                    map
-                } else {
-                    mapOf(
-                        "farmaciaId" to clienteId,
-                        "sucursalId" to sucursalId,
-                        "esBorrador" to true,
-                        "guardadoEnMs" to 0L,
-                        "guardadoPorId" to "",
-                        "guardadoPorNombre" to "",
-                        "guardadoPorRol" to "",
-                        "descuento" to mapOf("maxPct" to 10.0, "maxMonto" to 50.0),
-                        "caja" to mapOf("retiroMax" to 500.0, "vueltoMax" to 200.0, "entregaCiegaTurno" to true),
-                        "ticket" to mapOf("copias" to 1, "pie" to "Gracias por su compra"),
-                        "receta" to mapOf("exigirConfirmacion" to true)
-                    )
-                }
-                tx.set(nuevaPosConfigRef, posBorradorData, SetOptions.merge())
+                // 1d. SIN BORRADOR AUTOMÁTICO: la sede nueva nace SIN documento posConfig.
+                //     Nada de números copiados ni valores de código: todo lo escribe el
+                //     administrador en Configuración > Ventas/POS. Sin documento guardado
+                //     el POS muestra el formulario vacío y bloquea cobros (APERTURA PENDIENTE).
 
                 // 2. Array resumen = ESPEJO de la subcolección real (mismo tamaño, mismo id).
                 //    Fuente de verdad: la subcolección. El array nunca miente porque
@@ -785,6 +751,29 @@ class SucursalesRepository(
             throw IllegalStateException(
                 "La sede fue eliminada, pero no se pudo confirmar la reubicación de colaboradores por un fallo de red. " +
                     "Abre la pantalla Personal y confirma el estado de las cuentas; si el problema persiste, contacta a soporte."
+            )
+        }
+    }
+
+    /**
+     * Consulta los colaboradores asignados a una sucursal específica.
+     * Encapsula la consulta de Firestore fuera del ViewModel (R6).
+     */
+    suspend fun obtenerColaboradoresDeSucursal(
+        clienteId: String,
+        sucursalId: String
+    ): List<com.app.administradorfarmadon.configuracion.sucursales.logica.ColaboradorItem> {
+        if (clienteId.isBlank() || sucursalId.isBlank()) return emptyList()
+        val usersSnap = SucursalesPaths.usuarios(db, clienteId)
+            .whereEqualTo("sucursalId", sucursalId)
+            .get()
+            .await()
+
+        return usersSnap.documents.map { doc ->
+            com.app.administradorfarmadon.configuracion.sucursales.logica.ColaboradorItem(
+                id = doc.id,
+                nombre = doc.getString("nombre") ?: doc.getString("usuario") ?: "Colaborador",
+                rol = doc.getString("rol") ?: "Personal"
             )
         }
     }

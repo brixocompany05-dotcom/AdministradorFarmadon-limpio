@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -16,10 +19,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO_FIJOS
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
+import com.app.administradorfarmadon.ventas.compartido.logica.esAjusteCierre
+import com.app.administradorfarmadon.ventas.compartido.logica.esEgresoContable
+import com.app.administradorfarmadon.ventas.compartido.logica.esIngresoContable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,9 +41,11 @@ fun PanelDetalleTurnoCaja(
     sesion: CajaSesion?,
     movimientos: List<MovimientoCaja>,
     simboloMoneda: String = "S/",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    imprimiendoReporte: Boolean = false,
+    onReimprimirCierre: ((CajaSesion) -> Unit)? = null
 ) {
-    val tzLima = remember { TimeZone.getTimeZone("America/Lima") }
+    val tzLima = remember { com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria() }
     val fmtHora = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()).apply { timeZone = tzLima } }
     val fmtFechaCorta = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).apply { timeZone = tzLima } }
 
@@ -85,6 +94,30 @@ fun PanelDetalleTurnoCaja(
                             style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                             color = if (esAbiertaDet) FDColors.Success else FDColors.TextSecondary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (!esAbiertaDet && onReimprimirCierre != null) {
+                    OutlinedButton(
+                        onClick = { onReimprimirCierre(sDet) },
+                        enabled = !imprimiendoReporte,
+                        shape = FDShapes.Small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Print,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = FDColors.Primary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (imprimiendoReporte) "IMPRIMIENDO..." else "REIMPRIMIR REPORTE",
+                            style = FDType.Label.copy(fontWeight = FontWeight.Bold, fontSize = 11.5.sp),
+                            color = FDColors.Primary
                         )
                     }
                 }
@@ -265,10 +298,10 @@ fun PanelDetalleTurnoCaja(
                     movimientos.filter { it.cajaSesionId == sDet.id }
                 }
                 val egresosTurno = remember(movsTurno) {
-                    movsTurno.filter { it.tipo == MovimientoCaja.TIPO_RETIRO }
+                    movsTurno.filter { it.esEgresoContable() }
                 }
                 val ingresosTurno = remember(movsTurno) {
-                    movsTurno.filter { it.tipo == MovimientoCaja.TIPO_INGRESO }
+                    movsTurno.filter { it.esIngresoContable() }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -286,7 +319,7 @@ fun PanelDetalleTurnoCaja(
                             if (egresosTurno.isNotEmpty()) {
                                 Text(
                                     text = "${egresosTurno.size} ticket(s) de salida registrado(s)",
-                                    style = FDType.Caption.copy(fontSize = 9.5.sp),
+                                    style = FDType.Caption.copy(fontSize = 11.sp),
                                     color = FDColors.TextSecondary
                                 )
                             }
@@ -330,10 +363,23 @@ fun PanelDetalleTurnoCaja(
                                             ) {
                                                 Text(
                                                     text = "TICKET #$numTicket",
-                                                    style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Black),
+                                                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
                                                     color = FDColors.Error,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
+                                            }
+                                            if (mov.esAjusteCierre()) {
+                                                Surface(
+                                                    color = FDColors.Warning.copy(alpha = 0.15f),
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "AJUSTE DE CIERRE",
+                                                        style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
+                                                        color = FDColors.Warning,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                             Text(
                                                 text = horaStr,
@@ -352,7 +398,7 @@ fun PanelDetalleTurnoCaja(
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             text = "MOTIVO / JUSTIFICACIÓN:",
-                                            style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                            style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                                             color = FDColors.TextTertiary
                                         )
                                         Text(
@@ -360,6 +406,13 @@ fun PanelDetalleTurnoCaja(
                                             style = FDType.BodySmall.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
                                             color = FDColors.TextPrimary
                                         )
+                                        if (mov.esAjusteCierre() && mov.observacion.isNotBlank()) {
+                                            Text(
+                                                text = mov.observacion,
+                                                style = FDType.BodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                                                color = FDColors.TextSecondary
+                                            )
+                                        }
                                     }
 
                                     HorizontalDivider(color = FDColors.Border.copy(alpha = 0.25f))
@@ -375,13 +428,6 @@ fun PanelDetalleTurnoCaja(
                                             style = FDType.Caption.copy(fontSize = 10.sp),
                                             color = FDColors.TextSecondary
                                         )
-                                        if (mov.autorizadoPorNombre.isNotBlank()) {
-                                            Text(
-                                                text = "Visto bueno: ${mov.autorizadoPorNombre}",
-                                                style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                                                color = FDColors.Primary
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -408,7 +454,7 @@ fun PanelDetalleTurnoCaja(
                                     ) {
                                         Text(
                                             text = "TICKET DE SALIDA",
-                                            style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Black),
+                                            style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
                                             color = FDColors.Error,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
@@ -422,7 +468,7 @@ fun PanelDetalleTurnoCaja(
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = "MOTIVO / JUSTIFICACIÓN:",
-                                        style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                        style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                                         color = FDColors.TextTertiary
                                     )
                                     Text(
@@ -484,10 +530,23 @@ fun PanelDetalleTurnoCaja(
                                             ) {
                                                 Text(
                                                     text = "INGRESO #$numIngreso",
-                                                    style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Black),
+                                                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
                                                     color = FDColors.Success,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
+                                            }
+                                            if (mov.esAjusteCierre()) {
+                                                Surface(
+                                                    color = FDColors.Warning.copy(alpha = 0.15f),
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "AJUSTE DE CIERRE",
+                                                        style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
+                                                        color = FDColors.Warning,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                             Text(horaStr, style = FDType.Caption.copy(fontSize = 11.sp, fontFamily = InterPremium), color = FDColors.TextSecondary)
                                         }
@@ -500,7 +559,7 @@ fun PanelDetalleTurnoCaja(
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             text = "CONCEPTO:",
-                                            style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                            style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                                             color = FDColors.TextTertiary
                                         )
                                         Text(
@@ -508,6 +567,13 @@ fun PanelDetalleTurnoCaja(
                                             style = FDType.BodySmall.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
                                             color = FDColors.TextPrimary
                                         )
+                                        if (mov.esAjusteCierre() && mov.observacion.isNotBlank()) {
+                                            Text(
+                                                text = mov.observacion,
+                                                style = FDType.BodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                                                color = FDColors.TextSecondary
+                                            )
+                                        }
                                     }
                                     HorizontalDivider(color = FDColors.Border.copy(alpha = 0.25f))
                                     Text(

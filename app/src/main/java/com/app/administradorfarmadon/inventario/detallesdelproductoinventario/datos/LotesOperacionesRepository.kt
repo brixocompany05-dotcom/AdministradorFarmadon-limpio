@@ -22,7 +22,7 @@ class LotesOperacionesRepository(
     /**
      * PRIORIDAD DE VENTA: define qué lote se consume primero. loteId = null/vacío vuelve a FEFO.
      * AUDITORÍA OBLIGATORIA: dentro de la misma transacción se registra QUIÉN (email), CON QUÉ
-     * ROL, qué lote anterior quedaba y cuál queda ahora —” la decisión nunca es anónima.
+     * ROL, qué lote anterior quedaba y cuál queda ahora — la decisión nunca es anónima.
      */
     suspend fun definirLotePrioritario(clienteId: String, productId: String, loteId: String?, usuarioRol: String, usuarioEmail: String): Result<Unit> {
         if (clienteId.isBlank() || productId.isBlank()) return Result.failure(Exception("Sesión no válida."))
@@ -33,18 +33,21 @@ class LotesOperacionesRepository(
             val loteFinal = loteId?.trim().orEmpty()
             db.runTransaction { tx ->
                 val snap = tx.get(productRef)
-                if (!snap.exists()) throw Exception("El producto no existe.")
+                if (!snap.exists()) throw IllegalStateException("El producto no existe en inventario.")
                 if (snap.getBoolean("fefoAutomatico") ?: true) {
-                    throw Exception("El FEFO automático está activo. Apágalo en Configuración del producto para elegir manualmente.")
+                    throw IllegalStateException("El FEFO automático está activo. Apágalo en Configuración del producto para elegir manualmente.")
                 }
                 if (loteFinal.isNotBlank()) {
                     val lotes = snap.get("lotes") as? Map<*, *> ?: emptyMap<Any?, Any?>()
-                    val existe = lotes.keys.any { it.toString().equals(loteFinal, ignoreCase = true) } ||
-                        lotes.values.mapNotNull { it as? Map<*, *> }.any {
+                    val existe = lotes.values.mapNotNull { it as? Map<*, *> }.any {
+                        val cDisp = (it["cantidad"] as? Number)?.toDouble() ?: 0.0
+                        val cBloq = (it["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
+                        (cDisp > 0.001 || cBloq > 0.001) && (
                             (it["loteId"] as? String)?.equals(loteFinal, ignoreCase = true) == true ||
                             (it["numero"] as? String)?.equals(loteFinal, ignoreCase = true) == true
-                        }
-                    if (!existe) throw Exception("El lote indicado ya no existe en este producto.")
+                        )
+                    }
+                    if (!existe) throw IllegalStateException("El lote indicado ya no está disponible en este producto.")
                 }
                 val loteAnterior = snap.getString("lotePrioritarioId") ?: ""
 
@@ -53,6 +56,7 @@ class LotesOperacionesRepository(
                     "lotePrioritarioPor" to usuarioEmail,
                     "lotePrioritarioPorRol" to usuarioRol,
                     "actualizadoEl" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                    "actualizadoEn" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                     "actualizadoPor" to usuarioEmail
                 ))
 

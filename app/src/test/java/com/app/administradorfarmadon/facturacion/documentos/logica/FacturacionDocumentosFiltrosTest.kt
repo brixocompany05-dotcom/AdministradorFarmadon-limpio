@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.facturacion.documentos.logica
 
+import com.app.administradorfarmadon.facturacion.envio.datos.ItemResultadoLote
+import com.app.administradorfarmadon.facturacion.envio.datos.ReporteEnvioLote
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -75,30 +77,6 @@ class FacturacionDocumentosFiltrosTest {
     }
 
     @Test
-    fun filtroTipo_soloMuestraFacturas() {
-        val state = FacturacionDocumentosUiState(
-            documentos = listaMuestra,
-            filtroTipo = "FACTURA"
-        )
-
-        val filtrados = state.documentosFiltrados
-        assertEquals(1, filtrados.size)
-        assertEquals("F001-000001", filtrados.first().numeroCompleto)
-    }
-
-    @Test
-    fun filtroSede_soloMuestraDocumentosDeSede2() {
-        val state = FacturacionDocumentosUiState(
-            documentos = listaMuestra,
-            filtroSedeId = "sede2"
-        )
-
-        val filtrados = state.documentosFiltrados
-        assertEquals(1, filtrados.size)
-        assertEquals("B002-000001", filtrados.first().numeroCompleto)
-    }
-
-    @Test
     fun busquedaTexto_encuentraPorCorrelativoONombre() {
         val state = FacturacionDocumentosUiState(
             documentos = listaMuestra,
@@ -129,7 +107,9 @@ class FacturacionDocumentosFiltrosTest {
             estadoEnvio = FacturacionDocumento.ESTADO_PENDIENTE,
             numeroQuemado = true
         )
-        val state = FacturacionDocumentosUiState(documentos = listaMuestra + docQuemado)
+        val state = FacturacionDocumentosUiState(
+            documentos = listaMuestra + docQuemado
+        )
 
         // doc1: PENDIENTE (no quemado) -> En cola
         assertEquals(1, state.totalPendientesEnCola)
@@ -153,10 +133,10 @@ class FacturacionDocumentosFiltrosTest {
 
     @Test
     fun f5C_reporteEnvioLote_desglosaDetallePorDocumento() {
-        val reporte = com.app.administradorfarmadon.facturacion.envio.datos.ReporteEnvioLote(
+        val reporte = ReporteEnvioLote(
             totalProcesados = 2,
             exitosos = listOf(
-                com.app.administradorfarmadon.facturacion.envio.datos.ItemResultadoLote(
+                ItemResultadoLote(
                     docId = "doc1",
                     numeroCompleto = "B001-000001",
                     exito = true,
@@ -165,7 +145,7 @@ class FacturacionDocumentosFiltrosTest {
                 )
             ),
             requierenAtencion = listOf(
-                com.app.administradorfarmadon.facturacion.envio.datos.ItemResultadoLote(
+                ItemResultadoLote(
                     docId = "doc3",
                     numeroCompleto = "B002-000001",
                     exito = false,

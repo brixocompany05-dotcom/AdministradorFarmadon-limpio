@@ -38,8 +38,9 @@ fun FilaProductoDetalleProveedor(
     esSinProveedor: Boolean,
     proveedores: List<Proveedor>,
     s: MedidaAdaptativa,
+    enviandoPedido: Boolean = false,
     onModificarCantidad: (Int) -> Unit,
-    onVincular: ((PharmProduct, Proveedor) -> Unit)?
+    onVincular: ((PharmProduct, Proveedor, Int) -> Unit)?
 ) {
     val tienePedido = cantPedir > 0
     var mostrarDialogoCambiar by remember { mutableStateOf(false) }
@@ -50,7 +51,7 @@ fun FilaProductoDetalleProveedor(
     val empaqueStr = prod.empaque.ifBlank { "Und" }
 
     val textoStock = when {
-        esAgotado -> "Agotado en tienda · Mín $stockMinimo"
+        esAgotado -> if (stockMinimo > 0) "Agotado en tienda · Mín $stockMinimo" else "Agotado en tienda"
         esCritico -> "En tienda: $stockActual · Mín $stockMinimo"
         else -> "En tienda: $stockActual"
     }
@@ -63,13 +64,7 @@ fun FilaProductoDetalleProveedor(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                when {
-                    esAgotado -> FDColors.Warning.copy(alpha = 0.05f)
-                    esCritico -> FDColors.Warning.copy(alpha = 0.035f)
-                    else -> Color.Transparent
-                }
-            )
+            .background(Color.Transparent)
     ) {
         Row(
             modifier = Modifier
@@ -94,8 +89,7 @@ fun FilaProductoDetalleProveedor(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(3.dp))
-                val detalleSub = prod.laboratory.takeIf { it.isNotBlank() && it != "Genérico" }.orEmpty()
-                val subTexto = if (detalleSub.isNotBlank()) "$detalleSub  ·  $empaqueStr" else empaqueStr
+                val subTexto = empaqueStr
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -121,7 +115,7 @@ fun FilaProductoDetalleProveedor(
                             )
                         }
                     }
-                    if (!esSinProveedor) {
+                    if (!esSinProveedor && !enviandoPedido) {
                         Icon(
                             imageVector = Icons.Default.SwapHoriz,
                             contentDescription = "Cambiar proveedor",
@@ -162,7 +156,7 @@ fun FilaProductoDetalleProveedor(
                 )
             }
 
-            // Columna derecha: cantidad siempre visible (- 0 +) o Vincular.
+            // Columna derecha: cantidad siempre visible (- 0 +) o Asignar a...
             // No se esconde el control: en 0 se ve apagado para que se entienda solo mirando.
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -173,15 +167,15 @@ fun FilaProductoDetalleProveedor(
                         color = FDColors.Primary.copy(alpha = 0.10f),
                         shape = RoundedCornerShape(s.radiusInput * 0.55f),
                         border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.4f)),
-                        modifier = Modifier.clickable { mostrarDialogoCambiar = true }
+                        modifier = Modifier.clickable(enabled = !enviandoPedido) { mostrarDialogoCambiar = true }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(Icons.Default.Link, null, tint = FDColors.Primary, modifier = Modifier.size(14.dp))
-                            Text("VINCULAR", style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Black), color = FDColors.Primary)
+                            Icon(Icons.Default.Storefront, null, tint = FDColors.Primary, modifier = Modifier.size(14.dp))
+                            Text("Asignar a...", style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold), color = FDColors.Primary)
                         }
                     }
                 } else {
@@ -191,7 +185,7 @@ fun FilaProductoDetalleProveedor(
                     ) {
                         BotonMasMenos(
                             icono = Icons.Default.Remove,
-                            habilitado = cantPedir > 0,
+                            habilitado = cantPedir > 0 && !enviandoPedido,
                             onClick = { onModificarCantidad(-1) },
                             s = s
                         )
@@ -211,7 +205,7 @@ fun FilaProductoDetalleProveedor(
                         }
                         BotonMasMenos(
                             icono = Icons.Default.Add,
-                            habilitado = true,
+                            habilitado = !enviandoPedido,
                             onClick = { onModificarCantidad(1) },
                             s = s
                         )
@@ -226,8 +220,8 @@ fun FilaProductoDetalleProveedor(
         DialogoCambiarProveedor(
             producto = prod,
             proveedores = proveedores,
-            onGuardar = { nuevoProv ->
-                onVincular?.invoke(prod, nuevoProv)
+            onGuardar = { nuevoProv, cant ->
+                onVincular?.invoke(prod, nuevoProv, cant)
                 mostrarDialogoCambiar = false
             },
             onDismiss = { mostrarDialogoCambiar = false }

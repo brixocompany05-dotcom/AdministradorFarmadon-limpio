@@ -3,13 +3,9 @@ package com.app.administradorfarmadon.configuracion.sucursales.ui
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,7 +21,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -33,6 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,16 +37,21 @@ import com.app.administradorfarmadon.configuracion.sucursales.logica.SucursalesV
 import com.app.administradorfarmadon.configuracion.sucursales.ui.componentes.*
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDSizes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.FDSpacing
+import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.shape.RoundedCornerShape
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 
+/**
+ * PANTALLA DE GESTIÓN DE SEDES Y SUCURSALES (ENTERPRISE / MOUSE OPTIMIZED).
+ *
+ * Diseño amplio, cómodo y profesional para uso con mouse y teclado:
+ * - Cabecera amplia con selector de filtros por estado.
+ * - Panel Izquierdo: Directorio de Sedes con Banner de Capacidad del Plan y lista de sucursales.
+ * - Panel Derecho: Detalle de Sede o Formulario de Registro / Edición.
+ */
 @Composable
 fun SucursalesScreen(
     viewModel: SucursalesViewModel,
@@ -58,17 +59,24 @@ fun SucursalesScreen(
     onIrAConfiguracionFiscal: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentDensity = LocalDensity.current
+    val scaledDensity = remember(currentDensity) {
+        Density(
+            density = currentDensity.density * 0.85f,
+            fontScale = currentDensity.fontScale * 0.85f
+        )
+    }
+
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
     val s = recordarMedidaAdaptativa()
     val context = LocalContext.current
-    val colores = TokensFarmadon.colores
     val panelAbierto = state.esModoCreacion || state.sucursalSeleccionada != null
     val listState = rememberLazyListState()
 
     var mostrarSelectorMapa by remember { mutableStateOf(false) }
     var dispararConfeti by remember { mutableStateOf(false) }
 
-    // R3: Éxito visible — la animación de confeti se dispara al registrar exitosamente una nueva sede
     val mensajeExito = state.mensajeExito
     LaunchedEffect(mensajeExito) {
         if (!mensajeExito.isNullOrBlank()) {
@@ -80,29 +88,17 @@ fun SucursalesScreen(
         }
     }
 
-    // La ubicación se elige solo por acción explícita del usuario desde el mapa.
-    // No se dispara un diálogo de dirección al iniciar ni al intentar crear una sucursal.
-
-    // ── ANIMACIÓN DE CORRIENTE ELÉCTRICA (PULSO VIVO) ──
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseOffset by infiniteTransition.animateFloat(
-        initialValue = -1f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseOffset"
-    )
-
-    // Interceptor de botón Atrás — teclado primero, luego diálogos/panel, nunca cierre accidental
     val focusManagerSuc = LocalFocusManager.current
     val keyboardControllerSuc = LocalSoftwareKeyboardController.current
     val densitySuc = LocalDensity.current
     val isKeyboardVisibleSuc = WindowInsets.ime.getBottom(densitySuc) > 0
+
     BackHandler(enabled = true) {
         when {
-            isKeyboardVisibleSuc -> { keyboardControllerSuc?.hide(); focusManagerSuc.clearFocus(force = true) }
+            isKeyboardVisibleSuc -> {
+                keyboardControllerSuc?.hide()
+                focusManagerSuc.clearFocus(force = true)
+            }
             mostrarSelectorMapa -> mostrarSelectorMapa = false
             state.mostrarDialogoDescartar -> viewModel.seguirEditando()
             state.mostrarDialogoEliminar || state.mostrarDialogoLimite || state.mostrarDialogoEmisorIncompleto -> viewModel.cerrarDialogos()
@@ -111,7 +107,7 @@ fun SucursalesScreen(
         }
     }
 
-    // Manejo de diálogos
+    // Diálogos de alerta y confirmación
     if (state.mostrarDialogoEmisorIncompleto) {
         DialogoEmisorFiscalIncompleto(
             onIrAConfiguracionFiscal = {
@@ -121,9 +117,11 @@ fun SucursalesScreen(
             onDismiss = { viewModel.cerrarDialogoEmisorIncompleto() }
         )
     }
+
     if (state.mostrarDialogoLimite) {
         DialogoLimitePlan(state.planNombre, state.maxSucursales) { viewModel.cerrarDialogos() }
     }
+
     if (state.mostrarDialogoEliminar && state.sucursalSeleccionada != null) {
         DialogoEliminarSedePasos(
             nombreSucursal = state.sucursalSeleccionada!!.nombre,
@@ -143,9 +141,11 @@ fun SucursalesScreen(
             onDismiss = viewModel::cerrarDialogos
         )
     }
+
     if (state.mostrarDialogoDescartar) {
         DialogoDescartarCambios({ viewModel.confirmarDescartar() }) { viewModel.seguirEditando() }
     }
+
     if (mostrarSelectorMapa) {
         AddressPickerDialog(
             onDismiss = { mostrarSelectorMapa = false },
@@ -160,29 +160,42 @@ fun SucursalesScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colores.fondoBase)
+                .background(FDColors.Background)
                 .windowInsetsPadding(WindowInsets.systemBars)
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                color = colores.cardBase,
-                shape = RoundedCornerShape(s.radiusCard),
-                border = BorderStroke(s.borderWidth, colores.cardBorde)
+                color = FDColors.Surface,
+                shape = FDShapes.Large,
+                border = BorderStroke(1.dp, FDColors.Border)
             ) {
                 Column(
-                    modifier = Modifier.padding(s.padCardLarge),
+                    modifier = Modifier.padding(FDSpacing.xxl),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(s.gapMedium)
+                    verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
                 ) {
-                    Icon(Icons.Default.Storefront, null, tint = colores.estadoAlerta, modifier = Modifier.size(s.iconLarge))
-                    Text("ACCESO RESTRINGIDO", style = FDType.Label.copy(fontWeight = FontWeight.Black), color = colores.textoTerciario)
-                    Text("Solo la sede principal puede gestionar sucursales.", style = FDType.Body.copy(fontSize = s.textBody.value.sp), color = colores.textoPrincipal)
-                    Text("Desde otra sede el módulo queda oculto y no se permiten crear, activar, desactivar ni eliminar sedes.", style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.9f), color = colores.textoSecundario, textAlign = TextAlign.Center)
+                    Icon(
+                        Icons.Default.Storefront,
+                        contentDescription = null,
+                        tint = FDColors.Warning,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Text(
+                        "ACCESO RESTRINGIDO",
+                        style = FDType.Heading2.copy(fontWeight = FontWeight.Bold),
+                        color = FDColors.TextPrimary
+                    )
+                    Text(
+                        "Solo la sede principal puede gestionar el alta y baja de sucursales.",
+                        style = FDType.Body,
+                        color = FDColors.TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }
-        return
+        return@CompositionLocalProvider
     }
 
     BoxWithConstraints(
@@ -190,218 +203,331 @@ fun SucursalesScreen(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars)
             .imePadding()
-            .background(colores.fondoBase)
+            .background(FDColors.Background)
     ) {
-        val ancho = maxWidth.value
-        val padH = s.padScreenH
-        val padV = s.padScreenV
-        val gapPrincipal = s.gapLarge
-        val gapColumnas = s.gapColumnas(ancho)
+        val isWide = maxWidth >= 880.dp
 
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = padH, vertical = padV),
-            verticalArrangement = Arrangement.spacedBy(gapPrincipal)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = FDSpacing.xl, vertical = FDSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
         ) {
-        // ── NIVEL 1: CABECERA — adaptativa (nada fijo 44dp)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(s.gapMedium)
-        ) {
-            IconButton(
-                onClick = {
-                    if (panelAbierto) {
-                        viewModel.solicitarCerrarPanel()
-                    } else {
-                        viewModel.solicitarVolver(onVolver)
-                    }
-                },
-                modifier = Modifier
-                    .size(s.btnSmallH * 1.15f)
-                    .clip(RoundedCornerShape(s.radiusButton))
-                    .background(colores.cardBase)
-                    .border(s.borderWidth, colores.cardBorde, RoundedCornerShape(s.radiusButton))
+            // ── 1. CABECERA PRINCIPAL CON NAVEGACIÓN ──
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = colores.textoPrincipal, modifier = Modifier.size(s.iconSmall))
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "GESTIÓN OPERATIVA",
-                    style = FDType.Label.copy(fontSize = s.textLabel.value.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Black),
-                    color = colores.textoTerciario
-                )
-                Text(
-                    text = "Sedes y Sucursales",
-                    style = FDType.Heading1.copy(fontSize = s.textTitle.value.sp, fontWeight = FontWeight.Black),
-                    color = colores.textoPrincipal
-                )
-            }
-        }
-
-        // ── NIVEL 2: FILTROS OPERATIVOS (BARRA LIMPIA) ──
-        Box(modifier = Modifier.fillMaxWidth()) {
-            SucursalesFilterTabs(
-                selectedFilter = state.filtroEstado,
-                counts = mapOf(
-                    "TODAS" to state.sucursales.size,
-                    "OPERANDO" to state.sucursales.count { it.activa },
-                    "MANTENIMIENTO" to state.sucursales.count { !it.activa }
-                ),
-                onFilterSelected = { viewModel.setFiltroEstado(it) }
-            )
-        }
-
-        // ── NIVEL 3: ÁREA TRABAJO — geometría 35/65 con gap físico
-        Row(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(gapColumnas * 0.5f)
-        ) {
-            // PANEL IZQUIERDO: 35% — gaps y bordes adaptativos
-            Column(
-                modifier = Modifier.weight(0.35f).fillMaxHeight(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(0.dp)
-            ) {
-                PlanCapacidadBanner(
-                    planNombre = state.planNombre,
-                    totalSucursales = state.totalSucursales,
-                    maxSucursales = state.maxSucursales,
-                    porcentaje = state.porcentajeOcupado,
-                    puedeCrearMas = state.puedeCrearMas,
-                    limiteNoConfigurado = state.limiteNoConfigurado,
-                    s = s
-                )
-
-                Box(
-                    modifier = Modifier
-                        .width(s.separatorH)
-                        .height(s.sm)
-                        .background(FDColors.Border)
-                )
-
-                val esTemaOscuro = !colores.esTemaClaro
-                val fondoPanelContenedor = if (esTemaOscuro) Color(0xFF11151F) else Color(0xFFF1F5F9)
-                val bordePanelContenedor = if (esTemaOscuro) Color.White.copy(alpha = 0.12f) else Color(0xFFCBD5E1)
-
-                Surface(
-                    color = fondoPanelContenedor,
-                    shape = RoundedCornerShape(s.radiusCard * 0.75f),
-                    border = BorderStroke(s.borderWidth, bordePanelContenedor),
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
                 ) {
-                    if (state.cargando) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = colores.textoPrincipal, strokeWidth = 2.dp, modifier = Modifier.size(s.iconLarge))
+                    Surface(
+                        onClick = {
+                            if (panelAbierto) viewModel.solicitarCerrarPanel()
+                            else viewModel.solicitarVolver(onVolver)
+                        },
+                        shape = CircleShape,
+                        color = FDColors.Surface,
+                        border = BorderStroke(1.dp, FDColors.Border),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Volver",
+                                tint = FDColors.TextPrimary
+                            )
                         }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().padding(s.xs),
-                            verticalArrangement = Arrangement.spacedBy(s.xs)
+                    }
+
+                    Column {
+                        Text(
+                            text = "Sedes y Sucursales",
+                            style = FDType.Heading2.copy(fontFamily = InterPremium, fontWeight = FontWeight.Bold),
+                            color = FDColors.TextPrimary
+                        )
+                        Text(
+                            text = "Administración de locales, direcciones físicas y series de facturación",
+                            style = FDType.Caption.copy(fontFamily = InterPremium),
+                            color = FDColors.TextSecondary
+                        )
+                    }
+                }
+
+                // Resumen de sedes del plan
+                Surface(
+                    color = FDColors.Surface,
+                    shape = FDShapes.Medium,
+                    border = BorderStroke(1.dp, FDColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = FDSpacing.md, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Storefront,
+                            contentDescription = null,
+                            tint = FDColors.Primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${state.totalSucursales} de ${if (state.limiteNoConfigurado) "∞" else state.maxSucursales} sedes",
+                            style = FDType.Label.copy(fontWeight = FontWeight.Bold),
+                            color = FDColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            // ── 2. PESTAÑAS DE FILTRO POR ESTADO (FUERA DE LOS PANELES) ──
+            Surface(
+                color = FDColors.Surface,
+                shape = FDShapes.Medium,
+                border = BorderStroke(1.dp, FDColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SucursalesFilterTabs(
+                    selectedFilter = state.filtroEstado,
+                    counts = mapOf(
+                        "TODAS" to state.sucursales.size,
+                        "OPERANDO" to state.sucursales.count { it.activa },
+                        "MANTENIMIENTO" to state.sucursales.count { !it.activa }
+                    ),
+                    onFilterSelected = { viewModel.setFiltroEstado(it) },
+                    modifier = Modifier.padding(horizontal = FDSpacing.md, vertical = 4.dp)
+                )
+            }
+
+            // ── 3. PANELES DE TRABAJO (IZQUIERDO VS DERECHO) ──
+            if (isWide) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FDSpacing.xl)
+                ) {
+                    // ── PANEL IZQUIERDO: Directorio de Sedes (35% ancho) ──
+                    Surface(
+                        color = FDColors.Surface,
+                        shape = FDShapes.Large,
+                        border = BorderStroke(1.dp, FDColors.Border),
+                        modifier = Modifier
+                            .weight(0.35f)
+                            .fillMaxHeight()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(FDSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
                         ) {
-                            if (state.esModoCreacion) {
-                                item(key = "creacion_activa") {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(s.radiusChip)).border(s.borderWidth * 1.5f, colores.textoPrincipal, RoundedCornerShape(s.radiusChip)),
-                                        shape = RoundedCornerShape(s.radiusChip), color = colores.cardElevada
-                                    ) {
-                                        Row(modifier = Modifier.padding(s.sm), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(s.sm)) {
-                                            Box(modifier = Modifier.size(s.iconLarge).clip(RoundedCornerShape(s.radiusChip * 0.6f)).background(colores.textoPrincipal.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                                                Icon(Icons.Default.Add, null, tint = colores.textoPrincipal, modifier = Modifier.size(s.iconSmall))
-                                            }
-                                            Column {
-                                                Text("Nueva Sucursal", style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = s.textBody.value.sp), color = colores.textoPrincipal)
-                                                Text("Completando datos...", style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.92f), color = colores.textoSecundario)
+                            Text(
+                                text = "DIRECTORIO DE SEDES",
+                                style = FDType.Label.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = FDColors.TextSecondary
+                            )
+
+                            // Banner de Plan de Capacidad
+                            PlanCapacidadBanner(
+                                planNombre = state.planNombre,
+                                totalSucursales = state.totalSucursales,
+                                maxSucursales = state.maxSucursales,
+                                porcentaje = state.porcentajeOcupado,
+                                puedeCrearMas = state.puedeCrearMas,
+                                limiteNoConfigurado = state.limiteNoConfigurado,
+                                s = s
+                            )
+
+                            // Lista de Sedes
+                            if (state.cargando) {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = FDColors.Primary, strokeWidth = 3.dp)
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(FDSpacing.xs)
+                                ) {
+                                    if (state.esModoCreacion) {
+                                        item(key = "creacion_activa") {
+                                            Surface(
+                                                color = FDColors.Primary.copy(alpha = 0.08f),
+                                                shape = FDShapes.Medium,
+                                                border = BorderStroke(1.5.dp, FDColors.Primary),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(FDSpacing.md),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(36.dp)
+                                                            .clip(CircleShape)
+                                                            .background(FDColors.Primary.copy(alpha = 0.15f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Add,
+                                                            contentDescription = null,
+                                                            tint = FDColors.Primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    Column {
+                                                        Text(
+                                                            "Nueva Sede",
+                                                            style = FDType.Body.copy(fontWeight = FontWeight.Bold),
+                                                            color = FDColors.Primary
+                                                        )
+                                                        Text(
+                                                            "Completando dirección...",
+                                                            style = FDType.Caption,
+                                                            color = FDColors.TextSecondary
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
+                                    }
+
+                                    items(state.sucursalesFiltradas, key = { it.id }) { sucursal ->
+                                        val sel = !state.esModoCreacion && state.sucursalSeleccionada?.id == sucursal.id
+                                        SucursalItemCard(
+                                            sucursal = sucursal,
+                                            estaSeleccionada = sel,
+                                            onClick = { viewModel.solicitarSeleccionarSucursal(sucursal) }
+                                        )
                                     }
                                 }
                             }
 
-                            items(state.sucursalesFiltradas, key = { it.id }) { sucursal ->
-                                val sel = !state.esModoCreacion && state.sucursalSeleccionada?.id == sucursal.id
-                                SucursalItemCard(
-                                    sucursal = sucursal,
-                                    estaSeleccionada = sel,
-                                    onClick = { viewModel.solicitarSeleccionarSucursal(sucursal) }
+                            // Botón para Crear Nueva Sede
+                            if (state.puedeCrearMas) {
+                                FDBotonPrimario(
+                                    texto = if (state.esModoCreacion) "Registrando sede..." else "Crear Nueva Sede",
+                                    onClick = { viewModel.solicitarIniciarNuevaSucursal() },
+                                    icono = Icons.Default.Add,
+                                    habilitado = !state.esModoCreacion && !state.cargando,
+                                    modifier = Modifier.fillMaxWidth().height(44.dp)
                                 )
                             }
                         }
                     }
-                }
 
-                // Quiet premium: una acción primaria por pantalla — ocultar crear cuando el panel está abierto (el guardar domina)
-                if (state.puedeCrearMas && !panelAbierto) {
-                    Spacer(Modifier.height(s.sm))
-                    FDBotonPrimario(
-                        texto = "CREAR NUEVA SEDE",
-                        onClick = { viewModel.solicitarIniciarNuevaSucursal() },
-                        icono = Icons.Default.Add,
-                        modifier = Modifier.fillMaxWidth().height(s.btnMediumH)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .width(gapColumnas)
-                    .height(s.separatorH * 2f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                this.AnimatedVisibility(
-                    visible = panelAbierto,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    Box(
+                    // ── PANEL DERECHO: Detalle / Formulario de Sede (65% ancho) ──
+                    Surface(
+                        color = FDColors.Surface,
+                        shape = FDShapes.Large,
+                        border = BorderStroke(1.dp, FDColors.Border),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(FDColors.Border, FDColors.Primary, FDColors.Border),
-                                    start = androidx.compose.ui.geometry.Offset(x = pulseOffset * 100f, y = 0f),
-                                    end = androidx.compose.ui.geometry.Offset(x = (pulseOffset + 0.5f) * 100f, y = 0f)
-                                )
+                            .weight(0.65f)
+                            .fillMaxHeight()
+                    ) {
+                        if (panelAbierto) {
+                            SucursalFormularioPanel(
+                                state,
+                                viewModel::onFieldChanged,
+                                viewModel::onActivaChanged,
+                                viewModel::onPagoSeleccionadoChanged,
+                                { mostrarSelectorMapa = true },
+                                { viewModel.avanzarPasoCreacion() },
+                                { viewModel.retrocederPasoCreacion() },
+                                { viewModel.guardarSucursal() },
+                                { viewModel.solicitarEliminar() },
+                                { viewModel.solicitarCerrarPanel() },
+                                s,
+                                onAddressSelected = viewModel::onAddressSelected
                             )
-                    )
+                        } else {
+                            EmptyDetailPlaceholder()
+                        }
+                    }
                 }
-                if (!panelAbierto) {
-                    Box(modifier = Modifier.fillMaxWidth().height(s.separatorH * 2f).background(FDColors.Border.copy(alpha = 0.5f)))
-                }
-            }
+            } else {
+                // Layout vertical para pantallas estrechas
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(FDSpacing.lg)
+                ) {
+                    if (panelAbierto) {
+                        Surface(
+                            color = FDColors.Surface,
+                            shape = FDShapes.Large,
+                            border = BorderStroke(1.dp, FDColors.Border),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            SucursalFormularioPanel(
+                                state,
+                                viewModel::onFieldChanged,
+                                viewModel::onActivaChanged,
+                                viewModel::onPagoSeleccionadoChanged,
+                                { mostrarSelectorMapa = true },
+                                { viewModel.avanzarPasoCreacion() },
+                                { viewModel.retrocederPasoCreacion() },
+                                { viewModel.guardarSucursal() },
+                                { viewModel.solicitarEliminar() },
+                                { viewModel.solicitarCerrarPanel() },
+                                s,
+                                onAddressSelected = viewModel::onAddressSelected
+                            )
+                        }
+                    } else {
+                        Surface(
+                            color = FDColors.Surface,
+                            shape = FDShapes.Large,
+                            border = BorderStroke(1.dp, FDColors.Border),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(FDSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "DIRECTORIO DE SEDES",
+                                        style = FDType.Label.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                                        color = FDColors.TextSecondary
+                                    )
+                                    if (state.puedeCrearMas) {
+                                        Button(
+                                            onClick = { viewModel.solicitarIniciarNuevaSucursal() },
+                                            shape = FDShapes.Small,
+                                            colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
+                                        ) {
+                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Nueva", style = FDType.Label.copy(fontWeight = FontWeight.Bold))
+                                        }
+                                    }
+                                }
 
-            // Panel derecho con fondo mate contrastante y borde definido
-            val esTemaOscuroPanel = !colores.esTemaClaro
-            val fondoPanelDerecho = if (esTemaOscuroPanel) Color(0xFF11151F) else Color(0xFFF1F5F9)
-            val bordePanelDerecho = if (esTemaOscuroPanel) Color.White.copy(alpha = 0.12f) else Color(0xFFCBD5E1)
-
-            Box(
-                modifier = Modifier
-                    .weight(0.65f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(s.radiusCard * 0.75f))
-                    .background(fondoPanelDerecho)
-                    .border(s.borderWidth, if (panelAbierto) FDColors.Primary.copy(alpha = 0.5f) else bordePanelDerecho, RoundedCornerShape(s.radiusCard * 0.75f))
-            ) {
-                if (panelAbierto) {
-                    SucursalFormularioPanel(
-                        state,
-                        viewModel::onFieldChanged,
-                        viewModel::onActivaChanged,
-                        viewModel::onPagoSeleccionadoChanged,
-                        { mostrarSelectorMapa = true },
-                        { viewModel.avanzarPasoCreacion() },
-                        { viewModel.retrocederPasoCreacion() },
-                        { viewModel.guardarSucursal() },
-                        { viewModel.solicitarEliminar() },
-                        { viewModel.solicitarCerrarPanel() },
-                        s,
-                        onAddressSelected = viewModel::onAddressSelected
-                    )
-                } else {
-                    EmptyDetailPlaceholder(colores, s)
+                                LazyColumn(
+                                    verticalArrangement = Arrangement.spacedBy(FDSpacing.xs),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    items(state.sucursalesFiltradas, key = { it.id }) { sucursal ->
+                                        SucursalItemCard(
+                                            sucursal = sucursal,
+                                            estaSeleccionada = false,
+                                            onClick = { viewModel.solicitarSeleccionarSucursal(sucursal) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -411,18 +537,44 @@ fun SucursalesScreen(
             onTerminado = { dispararConfeti = false },
             modifier = Modifier.fillMaxSize()
         )
-        } // BoxWithConstraints
     }
+}
 }
 
 @Composable
-private fun EmptyDetailPlaceholder(colores: com.app.administradorfarmadon.disenotemaapp.ui.tokens.ColoresFarmadon, s: com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(s.gapMedium)) {
-            Box(modifier = Modifier.size(s.iconLarge * 2f).clip(CircleShape).background(colores.textoPrincipal.copy(alpha = 0.03f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Storefront, null, tint = colores.textoTerciario.copy(alpha = 0.5f), modifier = Modifier.size(s.iconLarge))
+private fun EmptyDetailPlaceholder() {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(FDColors.Primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Storefront,
+                    contentDescription = null,
+                    tint = FDColors.Primary,
+                    modifier = Modifier.size(28.dp)
+                )
             }
-            Text("Selecciona una sede para ver su configuración", style = FDType.Body.copy(fontSize = s.textBody.value.sp), color = colores.textoTerciario)
+            Text(
+                "Configuración de la Sede",
+                style = FDType.Heading3.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
+                color = FDColors.TextPrimary
+            )
+            Text(
+                "Selecciona una sede de la lista izquierda para ver su dirección, series fiscales y datos de atención.",
+                style = FDType.Caption,
+                color = FDColors.TextSecondary
+            )
         }
     }
 }
@@ -439,7 +591,7 @@ fun DialogoEmisorFiscalIncompleto(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.WarningAmber, null, tint = FDColors.Warning)
+                Icon(Icons.Default.WarningAmber, contentDescription = null, tint = FDColors.Warning)
                 Text(
                     "Facturación Electrónica Requerida",
                     style = FDType.Heading2.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -449,12 +601,12 @@ fun DialogoEmisorFiscalIncompleto(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Antes de abrir una nueva sucursal, la farmacia debe tener su Emisor Fiscal (RUC, datos y credenciales de APISUNAT) configurado y verificado desde la Sede Principal.",
+                    "Antes de abrir una nueva sucursal, la farmacia debe tener su Emisor Fiscal (RUC, datos y credenciales) configurado y verificado desde la Sede Principal.",
                     style = FDType.Body,
                     color = FDColors.TextPrimary
                 )
                 Text(
-                    "Esto garantiza que la nueva sede nazca con sus series fiscales oficiales (B00n, F00n, BC0n, FC0n) y pueda operar legalmente ante SUNAT.",
+                    "Esto garantiza que la nueva sede nazca con sus series fiscales oficiales (B00n, F00n) y pueda emitir comprobantes legalmente ante SUNAT.",
                     style = FDType.Caption,
                     color = FDColors.TextSecondary
                 )

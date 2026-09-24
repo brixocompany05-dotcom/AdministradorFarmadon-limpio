@@ -5,8 +5,10 @@ import android.util.Log
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.app.administradorfarmadon.appconexioninternet.NetworkHealthMonitor
 import com.app.administradorfarmadon.appconexioninternet.NetworkStatus
+import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.autenticacion.login.datos.ListaNegraRepository
 import com.app.administradorfarmadon.autenticacion.login.datos.ErrorVerificacionListaNegra
+import com.app.administradorfarmadon.autenticacion.login.datos.LoginIncidenteAccion
 import com.app.administradorfarmadon.autenticacion.login.datos.LoginIncidenteTipo
 import com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel
 import com.google.android.gms.tasks.Tasks
@@ -18,6 +20,8 @@ import io.mockk.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.*
 import org.junit.*
 import org.junit.Assert.*
@@ -60,6 +64,8 @@ class LoginViewModelTest {
         mockkStatic(FirebaseFirestore::class)
         every { FirebaseAuth.getInstance() } returns mockAuth
         every { FirebaseFirestore.getInstance() } returns mockFirestore
+        mockkObject(FarmadonFirestore)
+        every { FarmadonFirestore.db } returns mockFirestore
         every { mockAuth.currentUser } returns mockUser
         every { mockUser.uid } returns "test-uid"
         
@@ -132,6 +138,45 @@ class LoginViewModelTest {
     }
 
     @Test
+    fun `cuenta deshabilitada en Auth responde ACCESO_BLOQUEADO`() = runTest {
+        viewModel.onUsuarioChange("suspendido@test.com")
+        viewModel.onContrasenaChange("Pass1234")
+
+        every { mockAuth.signInWithEmailAndPassword(any(), any()) } returns Tasks.forException(
+            com.google.firebase.auth.FirebaseAuthInvalidUserException("ERROR_USER_DISABLED", "User disabled")
+        )
+        every { mockAuth.currentUser } returns null
+
+        viewModel.iniciarSesion()
+        advanceUntilIdle()
+
+        assertEquals(LoginIncidenteTipo.ACCESO_BLOQUEADO, viewModel.uiState.value.incidente?.tipo)
+        assertFalse(viewModel.uiState.value.cargando)
+    }
+
+    @Test
+    fun `cancelarCarga libera el overlay y devuelve al formulario`() = runTest {
+        viewModel.onUsuarioChange("admin@farmacia.com")
+        viewModel.onContrasenaChange("Pass1234")
+
+        val authPendiente = com.google.android.gms.tasks.TaskCompletionSource<AuthResult>()
+        every { mockAuth.signInWithEmailAndPassword(any(), any()) } returns authPendiente.task
+
+        viewModel.iniciarSesion()
+        advanceUntilIdle()
+        assertTrue("La operación debe quedar en vuelo", viewModel.uiState.value.cargando)
+
+        viewModel.cancelarCarga()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.cargando)
+        assertNull(viewModel.uiState.value.incidente)
+        assertNull(viewModel.uiState.value.estadoSolicitud)
+        assertEquals("admin@farmacia.com", viewModel.uiState.value.usuario)
+        verify { mockAuth.signOut() }
+    }
+
+    @Test
     fun `iniciarSesion aplica fail-closed si falla verificacion de ban`() = runTest {
         viewModel.onUsuarioChange("test@test.com")
         viewModel.onContrasenaChange("Pass1234")
@@ -159,5 +204,133 @@ class LoginViewModelTest {
 
         verify { mockAuth.sendPasswordResetEmail("admin@farmacia.com") }
         assertEquals("Correo Enviado", viewModel.uiState.value.mensajeDialogo?.first)
+    }
+
+@Test
+    fun `reintentar tras fallo de red con credenciales validas logra entrar`() = runTest {
+        viewModel.onUsuarioChange("admin@farmacia.com")
+        viewModel.onContrasenaChange("Pass1234")
+
+        // ── PRIMER INTENTO: Firebase Auth no responde (red caída) ──
+        every { mockAuth.signInWithEmailAndPassword(any(), any()) } returns Tasks.forException(
+            com.google.firebase.FirebaseNetworkException("A network error has occurred")
+        )
+        viewModel.iniciarSesion()
+        advanceUntilIdle()
+
+        val incidenteInicial = viewModel.uiState.value.incidente
+        assertEquals(LoginIncidenteTipo.SIN_INTERNET, incidenteInicial?.tipo)
+        assertEquals(LoginIncidenteAccion.Reintentar, incidenteInicial?.accionPrincipal)
+        assertFalse(viewModel.uiState.value.cargando)
+
+        // ── REINTENTO: la red se recuperó; Auth acepta y el perfil está completo ──
+        val mockAuthResult = mockk<AuthResult>()
+        every { mockAuth.signInWithEmailAndPassword(any(), any()) } returns Tasks.forResult(mockAuthResult)
+
+        // Perfil en usuarios_farmacia (farmacia activa de BRIXO con 1 sede)
+        val userDoc = mockk<DocumentSnapshot>()
+        every { userDoc.exists() } returns true
+        every { userDoc.getString("clienteId") } returns "cli-1"
+        every { userDoc.get("acceso") } returns true
+        every { userDoc.getString("nombre") } returns "Admin"
+        every { userDoc.getString("rol") } returns "Administrador"
+        every { userDoc.getString("rolId") } returns "rol-admin"
+        every { userDoc.getString("sucursalId") } returns "principal"
+        every { userDoc.getString("sucursalNombre") } returns "Sede Principal"
+        every { userDoc.getString("dni") } returns "12345678"
+        every { mockUserDocRef.get() } returns Tasks.forResult(userDoc)
+
+        val farmaciaDoc = mockk<DocumentSnapshot>()
+        every { farmaciaDoc.exists() } returns true
+        every { farmaciaDoc.getString("estado") } returns "activo"
+        every { mockFarmaciaDocRef.get() } returns Tasks.forResult(farmaciaDoc)
+
+        val sucursalCol = mockk<CollectionReference>(relaxed = true)
+        val sucursalDocRef = mockk<DocumentReference>(relaxed = true)
+        val sucursalDoc = mockk<DocumentSnapshot>()
+        every { mockFarmaciaDocRef.collection("sucursales") } returns sucursalCol
+        every { sucursalCol.document("principal") } returns sucursalDocRef
+        every { sucursalDocRef.get() } returns Tasks.forResult(sucursalDoc)
+        every { sucursalDoc.exists() } returns true
+        every { sucursalDoc.getBoolean("activa") } returns true
+        every { sucursalDoc.getString("nombre") } returns "Sede Principal"
+
+        val clientesCol = mockk<CollectionReference>(relaxed = true)
+        val clienteDocRef = mockk<DocumentReference>(relaxed = true)
+        val clienteDoc = mockk<DocumentSnapshot>()
+        every { mockAppDoc.collection("clientes") } returns clientesCol
+        every { clientesCol.document("cli-1") } returns clienteDocRef
+        every { clienteDocRef.get() } returns Tasks.forResult(clienteDoc)
+        every { clienteDoc.getString("monedaOperativa") } returns "PEN"
+        every { clienteDoc.getString("simboloMoneda") } returns "S/"
+
+        // El usuario presiona REINTENTAR en la burbuja de incidente (red ya recuperada)
+        val estados = mutableListOf<String>()
+        val tracer = viewModel.uiState
+            .onEach {
+                estados.add(
+                    "cargando=${it.cargando}, exito=${it.loginExitoso}, inc=${it.incidente?.tipo}, " +
+                        "solicitud=${it.estadoSolicitud?.estado}"
+                )
+            }
+            .launchIn(backgroundScope)
+        viewModel.ejecutarAccionIncidente(
+            incidente = viewModel.uiState.value.incidente,
+            onIrARegistro = {},
+            onContactarSoporte = {}
+        )
+        advanceUntilIdle()
+        tracer.cancel()
+
+        val estadoFinal = viewModel.uiState.value
+        // ── Diagnóstico: marcar hasta dónde avanzó la coroutine del reintento ──
+        verify(atLeast = 2) { mockAuth.signInWithEmailAndPassword(any(), any()) }
+        verify { mockUserDocRef.get() }
+        verify { mockFarmaciaDocRef.get() }
+        verify { sucursalDocRef.get() }
+        verify { clienteDocRef.get() }
+        assertTrue(
+            "Tras reintentar con red recuperada debe entrar. " +
+                "loginExitoso=${estadoFinal.loginExitoso}, cargando=${estadoFinal.cargando}, " +
+                "incidente=${estadoFinal.incidente?.tipo} | ${estadoFinal.incidente?.mensaje}, " +
+                "estadoSolicitud=${estadoFinal.estadoSolicitud?.estado}, " +
+                "mensajeDialogo=${estadoFinal.mensajeDialogo}. " +
+                "TRAZA=${estados.takeLast(8).joinToString(" >> ")}",
+            estadoFinal.loginExitoso
+        )
+        assertNull(viewModel.uiState.value.incidente)
+        assertNull(viewModel.uiState.value.estadoSolicitud)
+    }
+
+    @Test
+    fun `reintentar con credenciales invalidas sigue fallando hasta corregir la clave`() = runTest {
+        viewModel.onUsuarioChange("admin@farmacia.com")
+        viewModel.onContrasenaChange("incorrecta")
+
+        every { mockAuth.signInWithEmailAndPassword(any(), any()) } returns Tasks.forException(
+            com.google.firebase.auth.FirebaseAuthInvalidCredentialsException(
+                "ERROR_INVALID_CREDENTIAL",
+                "The supplied auth credential is incorrect, malformed or has expired."
+            )
+        )
+
+        viewModel.iniciarSesion()
+        advanceUntilIdle()
+        assertEquals(LoginIncidenteTipo.CREDENCIALES_INCORRECTAS, viewModel.uiState.value.incidente?.tipo)
+
+        // REINTENTAR con la misma clave mala: falla igual (no hay datos que cambiar de estado)
+        viewModel.ejecutarAccionIncidente(
+            incidente = viewModel.uiState.value.incidente,
+            onIrARegistro = {},
+            onContactarSoporte = {}
+        )
+        advanceUntilIdle()
+        assertEquals(LoginIncidenteTipo.CREDENCIALES_INCORRECTAS, viewModel.uiState.value.incidente?.tipo)
+        assertFalse(viewModel.uiState.value.loginExitoso)
+
+        // Al corregir la clave (onContrasenaChange) el incidente se limpia y el botón vuelve a estar activo
+        viewModel.onContrasenaChange("PassCorregida")
+        assertNull(viewModel.uiState.value.incidente)
+        assertFalse(viewModel.uiState.value.cargando)
     }
 }

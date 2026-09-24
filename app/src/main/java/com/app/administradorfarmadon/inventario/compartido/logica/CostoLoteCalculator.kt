@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.app.administradorfarmadon.inventario.compartido.logica
 
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto

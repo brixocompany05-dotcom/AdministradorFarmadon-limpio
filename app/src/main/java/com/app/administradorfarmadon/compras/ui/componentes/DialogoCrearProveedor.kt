@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +36,8 @@ import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 import com.app.administradorfarmadon.compartido.datos.ApiDocumentosPeru
 import com.app.administradorfarmadon.compartido.datos.ResultadoConsultaDoc
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -83,16 +86,48 @@ fun DialogoCrearProveedor(
     val scope = rememberCoroutineScope()
     var consultandoRuc by remember { mutableStateOf(false) }
 
+    // Lo que la persona YA escribió jamás se sobrescribe con la respuesta de SUNAT:
+    // cada campo recuerda si fue tocado a mano en esta sesión del diálogo.
+    var nombreEditadoPorUsuario by remember(claveEdicion) {
+        mutableStateOf(proveedorEditando?.nombre?.isNotBlank() == true)
+    }
+    var direccionEditadaPorUsuario by remember(claveEdicion) {
+        mutableStateOf(proveedorEditando?.direccion?.isNotBlank() == true)
+    }
+    // Una sola consulta viva a la vez: cada tecla cancela la anterior y espera
+    // 700 ms de pausa antes de llamar a la red (cero parpadeo por tecla).
+    var trabajoConsultaDoc by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(claveEdicion) {
+        onDispose { trabajoConsultaDoc?.cancel() }
+    }
+
     val rucLimpio = idFiscal.trim()
-    val rucFormatoValido = (rucLimpio.length == 11 || rucLimpio.length == 8) && rucLimpio.all { it.isDigit() }
-    val rucValido = rucLimpio.isBlank() || rucFormatoValido
+    // Documento fiscal nacional publicado (o legado explícito): vale si algún
+    // documento del país acepta esa longitud.
+    val (paisProv, errorLecturaPais) = remember {
+        try {
+            com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso to false
+        } catch (e: Exception) {
+            android.util.Log.e("DialogoCrearProveedor", "Error leyendo país de sesión: ${e.message}", e)
+            "" to true
+        }
+    }
+    val rucFormatoValido = com.app.administradorfarmadon.compartido.logica.ConfigNacional.longitudDocumentoValida(rucLimpio, paisProv)
+    val rucValido = rucLimpio.isNotBlank() && rucFormatoValido
     val proveedorConMismoRuc = remember(rucLimpio, proveedoresExistentes) {
         if (rucLimpio.isNotBlank() && rucFormatoValido) {
             proveedoresExistentes.firstOrNull { it.id != proveedorEditando?.id && it.idFiscal.trim() == rucLimpio }
         } else null
     }
     val esRucDuplicado = proveedorConMismoRuc != null
-    val formularioValido = nombre.trim().isNotBlank() && rucValido && !esRucDuplicado
+    val nombreLimpio = nombre.trim()
+    val proveedorConMismoNombre = remember(nombreLimpio, proveedoresExistentes) {
+        if (nombreLimpio.isNotBlank()) {
+            proveedoresExistentes.firstOrNull { it.id != proveedorEditando?.id && it.nombre.trim().equals(nombreLimpio, ignoreCase = true) }
+        } else null
+    }
+    val esNombreDuplicado = proveedorConMismoNombre != null
+    val formularioValido = nombreLimpio.isNotBlank() && rucValido && !esRucDuplicado && !esNombreDuplicado
 
     FDDialogoContenedor(
         titulo = if (esEdicion) "EDITAR PROVEEDOR" else "REGISTRAR NUEVO PROVEEDOR",
@@ -103,6 +138,10 @@ fun DialogoCrearProveedor(
     ) {
         // Regla "Bloquear Teclado": este diálogo tampoco abre el teclado si está activada.
         AplicarBloqueoTecladoVentana()
+        // Teclado visible = botones de acción ocultos (vuelven al ocultarse).
+        // Se lee DENTRO del diálogo (su propia ventana), no afuera: reacciona
+        // solo a abrir/cerrar el teclado, no a cada letra.
+        val tecladoVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         // ── FORMULARIO EN CUADRÍCULA 50% / 50% ESPACIOSA ──
         Column(
             modifier = Modifier
@@ -111,6 +150,33 @@ fun DialogoCrearProveedor(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (errorLecturaPais) {
+                Surface(
+                    color = colores.estadoAlerta.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, colores.estadoAlerta.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = colores.estadoAlerta,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "No se pudo leer el país; revisa el formato del documento a mano.",
+                            style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 12.sp),
+                            color = colores.textoPrincipal
+                        )
+                    }
+                }
+            }
+
             // FILA 1 (50% / 50%): Razón Social + RUC / Documento Fiscal
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -118,11 +184,18 @@ fun DialogoCrearProveedor(
             ) {
                 FDCampoTexto(
                     valor = nombre,
-                    onValorCambio = { nombre = it },
-                    etiqueta = "RAZÓN SOCIAL O DROGUERÍA",
+                    onValorCambio = {
+                        nombre = it
+                        nombreEditadoPorUsuario = true
+                    },
+                    etiqueta = "RAZÓN SOCIAL O NOMBRE COMERCIAL",
                     placeholder = "",
                     iconoInicio = Icons.Default.Business,
                     esObligatorio = true,
+                    textoError = when {
+                        esNombreDuplicado -> "Ya existe un proveedor con este nombre"
+                        else -> null
+                    },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         keyboardType = KeyboardType.Text,
@@ -135,17 +208,28 @@ fun DialogoCrearProveedor(
                 FDCampoTexto(
                     valor = idFiscal,
                     onValorCambio = { nuevo ->
-                        val soloDigitos = nuevo.filter { it.isDigit() }.take(11)
+                        // Tope amplio de digitación; la longitud real la valida la ficha del país.
+                        val soloDigitos = nuevo.filter { it.isDigit() }.take(15)
                         idFiscal = soloDigitos
-                        if ((soloDigitos.length == 11 || soloDigitos.length == 8) && !esEdicion) {
-                            scope.launch {
+                        // Cada tecla cancela la consulta anterior: solo se llama a la
+                        // red tras 700 ms de pausa, y la respuesta solo rellena los
+                        // campos que la persona NO tocó (jamás pisa lo escrito).
+                        trabajoConsultaDoc?.cancel()
+                        trabajoConsultaDoc = null
+                        if (com.app.administradorfarmadon.compartido.logica.ConfigNacional.longitudDocumentoValida(soloDigitos, paisProv) && !esEdicion) {
+                            trabajoConsultaDoc = scope.launch {
                                 try {
+                                    delay(700)
                                     consultandoRuc = true
-                                    val tipo = if (soloDigitos.length == 11) "RUC" else "DNI"
+                                    val tipo = com.app.administradorfarmadon.compartido.logica.ConfigNacional.tipoPorLongitud(soloDigitos, paisProv) ?: "RUC"
                                     when (val res = ApiDocumentosPeru.consultar(tipo, soloDigitos)) {
                                         is ResultadoConsultaDoc.Encontrado -> {
-                                            if (nombre.isBlank()) nombre = res.nombreCompleto
-                                            if (direccion.isBlank() && res.direccion.isNotBlank()) direccion = res.direccion
+                                            // Si la persona cambió el RUC o escribió los
+                                            // campos mientras la red respondía, se respeta.
+                                            if (soloDigitos == idFiscal.trim()) {
+                                                if (!nombreEditadoPorUsuario) nombre = res.nombreCompleto
+                                                if (!direccionEditadaPorUsuario && res.direccion.isNotBlank()) direccion = res.direccion
+                                            }
                                         }
                                         else -> {}
                                     }
@@ -157,15 +241,16 @@ fun DialogoCrearProveedor(
                             }
                         }
                     },
-                    etiqueta = if (consultandoRuc) "RUC / DNI (CONSULTANDO SUNAT...)" else "RUC (11 DÍGITOS) O DNI (8 DÍGITOS) (OPCIONAL)",
-                    placeholder = "20... / 10... (RUC) u 8 dígitos (DNI)",
+                    etiqueta = if (consultandoRuc) "Documento fiscal (consultando padrón...)" else "Documento fiscal (${com.app.administradorfarmadon.compartido.logica.ConfigNacional.descripcionDocs(paisProv)})",
+                    placeholder = "Documento fiscal del proveedor",
                     iconoInicio = if (consultandoRuc) Icons.Default.HourglassTop else Icons.Default.Badge,
-                    esObligatorio = false,
+                    esObligatorio = true,
                     textoError = when {
                         esRucDuplicado -> "Documento ya registrado en '${proveedorConMismoRuc?.nombre}'"
-                        rucLimpio.isNotBlank() && !rucFormatoValido -> "Si ingresas documento, debe tener 11 dígitos (RUC) u 8 dígitos (DNI)"
+                        rucLimpio.isNotBlank() && !rucFormatoValido -> "Debe cumplir el formato de tu país (${com.app.administradorfarmadon.compartido.logica.ConfigNacional.descripcionDocs(paisProv)})"
                         else -> null
                     },
+                    textoAyuda = if (errorLecturaPais) "No se pudo leer el país; revisa el formato del documento a mano." else null,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next
@@ -180,8 +265,20 @@ fun DialogoCrearProveedor(
                 valor = contacto,
                 onValorCambio = { contacto = it },
                 etiqueta = "ASESOR COMERCIAL (OPCIONAL)",
-                placeholder = "Nombre del vendedor de la droguería",
+                placeholder = "Nombre del vendedor del proveedor",
                 iconoInicio = Icons.Default.Person,
+                iconoFin = if (contacto.isNotBlank() && !guardando) {
+                    {
+                        IconButton(onClick = { contacto = "" }) {
+                            Icon(
+                                Icons.Default.Clear,
+                                contentDescription = "Limpiar asesor",
+                                tint = colores.textoSecundario,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                } else null,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Words,
                     keyboardType = KeyboardType.Text,
@@ -203,6 +300,18 @@ fun DialogoCrearProveedor(
                     placeholder = "",
                     iconoInicio = Icons.Default.Phone,
                     iconoInicioColor = if (telefono.isNotBlank()) Color(0xFF25D366) else null,
+                    iconoFin = if (telefono.isNotBlank() && !guardando) {
+                        {
+                            IconButton(onClick = { telefono = "" }) {
+                                Icon(
+                                    Icons.Default.Clear,
+                                    contentDescription = "Limpiar teléfono",
+                                    tint = colores.textoSecundario,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else null,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Phone,
                         imeAction = ImeAction.Next
@@ -220,13 +329,25 @@ fun DialogoCrearProveedor(
                         placeholder = "",
                         iconoInicio = Icons.Outlined.AlternateEmail,
                         iconoFin = {
-                            IconButton(onClick = { menuDominioExpandido = true }) {
-                                Icon(
-                                    Icons.Default.ArrowDropDown,
-                                    contentDescription = "Elegir dominio",
-                                    tint = colores.botonPrimarioFondo,
-                                    modifier = Modifier.size(24.dp)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (email.isNotBlank() && !guardando) {
+                                    IconButton(onClick = { email = "" }) {
+                                        Icon(
+                                            Icons.Default.Clear,
+                                            contentDescription = "Limpiar correo",
+                                            tint = colores.textoSecundario,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { menuDominioExpandido = true }) {
+                                    Icon(
+                                        Icons.Default.ArrowDropDown,
+                                        contentDescription = "Elegir dominio",
+                                        tint = colores.botonPrimarioFondo,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
                             }
                         },
                         keyboardOptions = KeyboardOptions(
@@ -276,10 +397,28 @@ fun DialogoCrearProveedor(
             ) {
                 FDCampoTexto(
                     valor = direccion,
-                    onValorCambio = { direccion = it },
+                    onValorCambio = {
+                        direccion = it
+                        direccionEditadaPorUsuario = true
+                    },
                     etiqueta = "DIRECCIÓN FISCAL / ALMACÉN (OPCIONAL)",
                     placeholder = "Ciudad, avenida o sede de despacho",
                     iconoInicio = Icons.Default.LocationOn,
+                    iconoFin = if (direccion.isNotBlank() && !guardando) {
+                        {
+                            IconButton(onClick = {
+                                direccion = ""
+                                direccionEditadaPorUsuario = true
+                            }) {
+                                Icon(
+                                    Icons.Default.Clear,
+                                    contentDescription = "Limpiar dirección",
+                                    tint = colores.textoSecundario,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else null,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         keyboardType = KeyboardType.Text,
@@ -300,7 +439,7 @@ fun DialogoCrearProveedor(
                     placeholder = "0.00",
                     iconoInicio = Icons.Default.ShoppingBag,
                     textoError = errorMontoMinimo,
-                    textoAyuda = if (errorMontoMinimo == null) "ℹ️ Monto mínimo exigido por la droguería para despachar pedido." else null,
+                    textoAyuda = if (errorMontoMinimo == null) "ℹ️ Monto mínimo exigido por el proveedor para despachar pedido." else null,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Done
@@ -351,50 +490,55 @@ fun DialogoCrearProveedor(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider(color = colores.divisor.copy(alpha = 0.5f))
-        Spacer(Modifier.height(14.dp))
+        // Zona de acción: invisible mientras el teclado está abierto (el formulario
+        // respira a pantalla completa) y reaparece al ocultarse. Vale para crear
+        // y editar porque es el mismo diálogo.
+        if (!tecladoVisible) {
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = colores.divisor.copy(alpha = 0.5f))
+            Spacer(Modifier.height(14.dp))
 
-        // ── BOTONES DE ACCIÓN SIMÉTRICOS (50% / 50%) ──
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            FDBotonSecundario(
-                texto = "CANCELAR",
-                onClick = onDismiss,
-                habilitado = !guardando,
-                modifier = Modifier.weight(1f)
-            )
+            // ── BOTONES DE ACCIÓN SIMÉTRICOS (50% / 50%) ──
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                FDBotonSecundario(
+                    texto = "CANCELAR",
+                    onClick = onDismiss,
+                    habilitado = !guardando,
+                    modifier = Modifier.weight(1f)
+                )
 
-            FDBotonPrimario(
-                texto = if (esEdicion) "ACTUALIZAR PROVEEDOR" else "GUARDAR PROVEEDOR",
-                icono = Icons.Default.Check,
-                onClick = {
-                    // La coma decimal peruana se acepta y se normaliza. Un texto no
-                    // numérico JAMÁS se convierte en 0 a escondidas: se bloquea aquí.
-                    val textoMonto = montoMinimoTexto.trim()
-                    val montoDouble = if (textoMonto.isBlank()) 0.0
+                FDBotonPrimario(
+                    texto = if (esEdicion) "ACTUALIZAR PROVEEDOR" else "GUARDAR PROVEEDOR",
+                    icono = Icons.Default.Check,
+                    onClick = {
+                        // La coma decimal peruana se acepta y se normaliza. Un texto no
+                        // numérico JAMÁS se convierte en 0 a escondidas: se bloquea aquí.
+                        val textoMonto = montoMinimoTexto.trim()
+                        val montoDouble = if (textoMonto.isBlank()) 0.0
                         else textoMonto.replace(',', '.').toDoubleOrNull() ?: -1.0
-                    if (montoDouble < 0.0) {
-                        errorMontoMinimo = "Escribe un monto válido (ej. 0.00 o 50.00) o déjalo vacío."
-                    } else {
-                        errorMontoMinimo = null
-                        onGuardar(
-                            nombre.trim(),
-                            idFiscal.trim(),
-                            contacto.trim(),
-                            telefono.trim(),
-                            email.trim(),
-                            direccion.trim(),
-                            montoDouble
-                        )
-                    }
-                },
-                habilitado = !guardando && formularioValido,
-                cargando = guardando,
-                modifier = Modifier.weight(1f)
-            )
+                        if (montoDouble < 0.0) {
+                            errorMontoMinimo = "Escribe un monto válido (ej. 0.00 o 50.00) o déjalo vacío."
+                        } else {
+                            errorMontoMinimo = null
+                            onGuardar(
+                                nombre.trim(),
+                                idFiscal.trim(),
+                                contacto.trim(),
+                                telefono.trim(),
+                                email.trim(),
+                                direccion.trim(),
+                                montoDouble
+                            )
+                        }
+                    },
+                    habilitado = !guardando && formularioValido,
+                    cargando = guardando,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }

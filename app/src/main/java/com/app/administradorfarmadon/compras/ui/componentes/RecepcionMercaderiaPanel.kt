@@ -42,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDDialogoContenedor
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecundario
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
@@ -54,8 +56,7 @@ import java.util.Locale
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
-import com.app.administradorfarmadon.compras.datos.ItemRecepcionEntrega
-import com.app.administradorfarmadon.compras.datos.PedidoCompra
+import com.app.administradorfarmadon.compras.modelo.*
 import com.app.administradorfarmadon.compras.recepcion.logica.RecepcionMercaderiaEstado
 import com.app.administradorfarmadon.compras.saldoafavor.ui.SaldoAFavorBanner
 import com.app.administradorfarmadon.compras.pagos.logica.EtiquetaMetodoPago
@@ -64,16 +65,20 @@ import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaP
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 
 @Composable
 fun RecepcionMercaderiaPanel(
     pedido: PedidoCompra,
     facturaExistente: FacturaCompra? = null,
     procesando: Boolean = false,
-    indiceLotes: Map<String, List<com.app.administradorfarmadon.compras.datos.LoteExistenteVista>> = emptyMap(),
+    indiceLotes: Map<String, List<LoteExistenteVista>> = emptyMap(),
     saldoAFavorDisponible: Double = 0.0,
     metodosPago: List<InstanciaPago> = emptyList(),
     facturasExistentes: List<FacturaCompra> = emptyList(),
+    catalogoProductos: List<PharmProduct> = emptyList(),
+    errorServidor: String? = null,
+    errorIndiceLotes: String? = null,
     onDismiss: () -> Unit,
     onAsentarRecepcion: (
         numeroFactura: String,
@@ -86,7 +91,8 @@ fun RecepcionMercaderiaPanel(
         pagosRecepcion: List<com.app.administradorfarmadon.compras.pagos.datos.PagoDetalle>,
         saldoAFavorUsado: Double,
         itemsRecepcion: List<ItemRecepcionEntrega>,
-        cerrarConAjuste: Boolean
+        cerrarConAjuste: Boolean,
+        notasActa: String
     ) -> Unit
 ) {
     val colores = TokensFarmadon.colores
@@ -96,13 +102,16 @@ fun RecepcionMercaderiaPanel(
     // La verdad del saldo se re-verifica dentro de la transacción al guardar —
     // si otro lo usó mientras tanto, la operación aborta con la cifra real.
     val estado = remember(pedido.id, facturaExistente?.id) {
-        RecepcionMercaderiaEstado(pedido, indiceLotes, facturaExistente, saldoAFavorDisponible, metodosPago, facturasExistentes)
+        RecepcionMercaderiaEstado(pedido, indiceLotes, facturaExistente, saldoAFavorDisponible, metodosPago, facturasExistentes, catalogoProductos)
     }
 
     var indexFilaEnFoco by remember { mutableIntStateOf(-1) }
     var yFilaSeleccionada by remember { mutableFloatStateOf(0f) }
     var yTotalLiquidacion by remember { mutableFloatStateOf(0f) }
+    // C4: el descuadre papel vs filas exige confirmación explícita antes de asentar.
+    var mostrarConfirmacionDescuadre by remember { mutableStateOf(false) }
     var rootY by remember { mutableFloatStateOf(0f) }
+    var mostrarDialogoAgregarAdicional by remember { mutableStateOf(false) }
     
     val yAnimada by animateFloatAsState(
         targetValue = yFilaSeleccionada,
@@ -110,50 +119,38 @@ fun RecepcionMercaderiaPanel(
         label = "CableY"
     )
 
-    Surface(
-        color = FDColors.Background,
-        modifier = Modifier.fillMaxSize().imePadding().onGloballyPositioned { rootY = it.positionInRoot().y }
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            //    TOP BAR EJECUTIVA (ADAPTATIVA AL TEMA)   
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(FDColors.Surface)
-                    .padding(horizontal = 28.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically, 
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "RECEPCIÓN FÍSICA · ${pedido.numeroOrden}", 
-                        style = FDType.Label.copy(fontWeight = FontWeight.Black, fontSize = 9.sp, letterSpacing = 1.2.sp), 
-                        color = FDColors.TextTertiary
-                    )
-                    Text(
-                        text = pedido.proveedorNombre, 
-                        style = FDType.Heading2.copy(fontSize = 19.sp, fontWeight = FontWeight.Black), 
-                        color = FDColors.TextPrimary
-                    )
-                }
-                IconButton(
-                    onClick = { if (!procesando) onDismiss() }, 
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(FDColors.TextPrimary.copy(alpha = 0.08f))
-                ) {
-                    Icon(Icons.Default.Close, null, tint = FDColors.TextPrimary)
-                }
-            }
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.6f), thickness = 1.dp)
+    var mostrarAvisoDescartar by remember { mutableStateOf(false) }
 
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
+    val intentarCerrar = {
+        if (!procesando) {
+            if (estado.hayDatosSinGuardar) {
+                mostrarAvisoDescartar = true
+            } else {
+                onDismiss()
+            }
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = !procesando) {
+        intentarCerrar()
+    }
+
+    FDDialogoContenedor(
+        titulo = pedido.proveedorNombre,
+        subtitulo = "RECEPCIÓN FÍSICA · ${pedido.numeroOrden.ifBlank { "ORDEN SIN N°" }}",
+        onDismiss = intentarCerrar,
+        iconoCabecera = Icons.Default.Inventory,
+        anchoMaximo = 1060.dp,
+        bloqueado = procesando,
+        modifier = Modifier.onGloballyPositioned { rootY = it.positionInRoot().y }
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
                 // PANEL IZQUIERDA: MATRIZ INDUSTRIAL (60%)
                 Surface(
                     modifier = Modifier.weight(1.5f).fillMaxHeight(),
@@ -172,13 +169,13 @@ fun RecepcionMercaderiaPanel(
                                 .padding(horizontal = 18.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("DESCRIPCIÓN", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, modifier = Modifier.weight(2.0f))
-                            Text("RECIBIR", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.Center, modifier = Modifier.weight(0.8f))
-                            Text("LOTE", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, modifier = Modifier.weight(1.1f))
-                            Text("VENCE", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.Center, modifier = Modifier.weight(0.9f))
-                            Text("COSTO", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
-                            Text("BONIF.", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.Center, modifier = Modifier.weight(0.6f))
-                            Text("SUBTOTAL", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
+                            Text("DESCRIPCIÓN", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 11.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, modifier = Modifier.weight(2.0f))
+                            Text("RECIBIR", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 11.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.Center, modifier = Modifier.weight(0.8f))
+                            Text("LOTE", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 11.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, modifier = Modifier.weight(1.1f))
+                            Text("VENCE", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 11.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.Center, modifier = Modifier.weight(0.9f))
+                            Text("COSTO", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 11.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
+                            Text("BONIF.", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 11.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.Center, modifier = Modifier.weight(0.6f))
+                            Text("SUBTOTAL", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 11.sp, fontWeight = FontWeight.Black), color = colores.textoTerciario, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
                         }
                         HorizontalDivider(thickness = 1.dp, color = colores.cardBorde.copy(alpha = 0.4f))
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -216,23 +213,24 @@ fun RecepcionMercaderiaPanel(
                                         Row(modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(2.0f).padding(end = 6.dp)) {
                                                 Text(item.productoNombre, style = TokensFarmadon.tipografia.titulo3.copy(fontSize = 13.sp, fontWeight = if(enfocado) FontWeight.Black else FontWeight.Bold), color = if (item.esCompleta) colores.textoTerciario else colores.textoPrincipal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${item.presentacion.ifBlank { "Und" }} · ped. ${item.cantidadPedida} · recib. ${item.cantidadPrevia} · falta ${item.saldoPendiente}", style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 9.sp), color = if (item.esCompleta) colores.estadoExito else colores.textoTerciario, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${item.presentacion.ifBlank { "Und" }} · ped. ${item.cantidadPedida} · recib. ${item.cantidadPrevia} · falta ${item.saldoPendiente}", style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 11.sp), color = if (item.esCompleta) colores.estadoExito else colores.textoTerciario, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
-                                            CeldaIndustrialInput(item.cantidadRecibir, { item.cantidadRecibir = it.filter { c -> c.isDigit() } }, 0.8f, TextAlign.Center, KeyboardType.Number, pista = "0", enfocado = enfocado)
-                                            CeldaIndustrialInput(item.loteNumero, { item.loteNumero = it.uppercase() }, 1.1f, pista = "LOTE", enfocado = enfocado, alerta = item.loteNumero.isBlank() && (item.cantidadRecibir.toIntOrNull() ?: 0) > 0)
+                                            CeldaIndustrialInput(item.cantidadRecibir, { item.cantidadRecibir = it.filter { c -> c.isDigit() } }, 0.8f, TextAlign.Center, KeyboardType.Number, pista = "0", habilitado = !procesando, enfocado = enfocado)
+                                            CeldaIndustrialInput(item.loteNumero, { item.loteNumero = it.uppercase() }, 1.1f, pista = "LOTE", habilitado = !procesando, enfocado = enfocado, alerta = item.loteNumero.isBlank() && (item.cantidadRecibir.toIntOrNull() ?: 0) > 0)
                                             
                                             // VENCE: Selector con validación visual inmediata (R3)
                                             CeldaSelectorFecha(
                                                 valor = item.vencimiento,
-                                                onClick = { mostrarSelectorVencimiento = true },
+                                                onClick = { if (!procesando) mostrarSelectorVencimiento = true },
                                                 peso = 0.9f,
                                                 pista = "MM/AA",
+                                                habilitado = !procesando,
                                                 enfocado = enfocado,
                                                 alerta = vtoInvalido || (item.vencimiento.isBlank() && (item.cantidadRecibir.toIntOrNull() ?: 0) > 0)
                                             )
 
-                                            CeldaIndustrialInput(item.costoUnitario, { item.costoUnitario = it.filter { c -> c.isDigit() || c == '.' || c == ',' } }, 0.9f, TextAlign.End, KeyboardType.Decimal, enfocado = enfocado)
-                                            CeldaIndustrialInput(item.bonificacionGratis, { item.bonificacionGratis = it.filter { c -> c.isDigit() } }, 0.6f, TextAlign.Center, KeyboardType.Number, "0", enfocado = enfocado)
+                                            CeldaIndustrialInput(item.costoUnitario, { item.costoUnitario = it.filter { c -> c.isDigit() || c == '.' || c == ',' } }, 0.9f, TextAlign.End, KeyboardType.Decimal, habilitado = !procesando, enfocado = enfocado)
+                                            CeldaIndustrialInput(item.bonificacionGratis, { item.bonificacionGratis = it.filter { c -> c.isDigit() } }, 0.6f, TextAlign.Center, KeyboardType.Number, "0", habilitado = !procesando, enfocado = enfocado)
                                             Text(String.format(Locale.US, "%.2f", subtotal), style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 12.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace), color = colores.textoPrincipal, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
                                         }
                                         // Inteligencia de lote en vivo: protege contra duplicados y mezclas.
@@ -243,7 +241,7 @@ fun RecepcionMercaderiaPanel(
                                                     Icon(Icons.Default.Info, null, tint = colores.estadoAlerta, modifier = Modifier.size(12.dp))
                                                     Text(
                                                         "Lote ${primera.numero} YA EXISTE · quedan ${primera.cantidad.toInt()} · vence ${primera.vencimiento.ifBlank { "?" }}" + if (coincidencias.size > 1) " (+${coincidencias.size - 1} prod.)" else "",
-                                                        style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                                        style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
                                                         color = colores.estadoAlerta
                                                     )
                                                 }
@@ -256,14 +254,66 @@ fun RecepcionMercaderiaPanel(
                                                 Icon(Icons.Default.Warning, null, tint = colores.estadoAlerta, modifier = Modifier.size(12.dp))
                                                 Text(
                                                     "Excede lo pedido en $exceso und. (entrega mayor a la orden)",
-                                                    style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                                    style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
                                                     color = colores.estadoAlerta
                                                 )
                                             }
                                         }
+                                        // Traducción de la presentación al contenido (solo informativo).
+                                        // El ESTANTE se cuenta en la unidad física del lote (la de mayor
+                                        // contenido). No se multiplica: 2 cajas entran como 2 cajas.
+                                        val cantRec = item.cantidadRecibir.toIntOrNull() ?: 0
+                                        val cantReg = item.bonificacionGratis.toIntOrNull() ?: 0
+                                        val totRec = cantRec + cantReg
+                                        val contenidoPres = item.contenidoPresentacion
+                                        val factorInv = item.factorContenido
+                                        if (totRec > 0 && contenidoPres > 1.0) {
+                                            val equivaleContenido = (totRec * contenidoPres).toInt()
+                                            val fisicoEstante = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+                                                .unidadesFisicasParaEstante(totRec.toDouble(), contenidoPres, factorInv)
+                                            val unidadNombre = item.unidadBaseNombre.ifBlank { "unidades" }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Default.Calculate, null, tint = FDColors.Primary, modifier = Modifier.size(12.dp))
+                                                Text(
+                                                    text = "Equivale a $equivaleContenido $unidadNombre · Entra al estante: $fisicoEstante und. del lote",
+                                                    style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                                    color = FDColors.Primary
+                                                )
+                                            }
+                                        }
+
                                         if (index < estado.items.lastIndex) HorizontalDivider(thickness = 0.5.dp, color = colores.cardBorde.copy(alpha = 0.2f))
                                     }
                                 }
+                            }
+                        }
+
+                        // Botón para agregar producto adicional de la factura (Point 4)
+                        Surface(
+                            color = FDColors.Primary.copy(alpha = 0.08f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                                .clickable { mostrarDialogoAgregarAdicional = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.Add, null, tint = FDColors.Primary, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "+ Agregar producto adicional de la factura",
+                                    style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                                    color = FDColors.Primary
+                                )
                             }
                         }
                     }
@@ -286,7 +336,7 @@ fun RecepcionMercaderiaPanel(
                         verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text("LIQUIDACIÓN EJECUTIVA", style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp), color = FDColors.TextTertiary)
+                            Text("LIQUIDACIÓN EJECUTIVA", style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp), color = FDColors.TextTertiary)
                             Surface(
                                 color = FDColors.Background,
                                 shape = RoundedCornerShape(16.dp),
@@ -307,20 +357,26 @@ fun RecepcionMercaderiaPanel(
                                     ) {
                                         Text(
                                             "MERCADERÍA EN ESTA ENTREGA",
-                                            style = FDType.Label.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp),
-                                            color = FDColors.TextTertiary
+                                            style = FDType.Label.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
+                                            color = FDColors.TextTertiary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        Spacer(Modifier.width(8.dp))
                                         Surface(
                                             color = if (estado.unidadesPendientesDespues > 0) FDColors.WarningSubtle else FDColors.SuccessSubtle,
-                                            shape = RoundedCornerShape(6.dp)
+                                            shape = RoundedCornerShape(50)
                                         ) {
                                             Text(
                                                 text = if (estado.unidadesPendientesDespues > 0) {
-                                                    "Parcial (falta ${estado.unidadesPendientesDespues})"
-                                                } else "Entrega Completa",
-                                                style = FDType.BodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                    "Falta ${estado.unidadesPendientesDespues} und"
+                                                } else "Completa",
+                                                style = FDType.BodySmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
                                                 color = if (estado.unidadesPendientesDespues > 0) FDColors.Warning else FDColors.Success,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                                             )
                                         }
                                     }
@@ -331,7 +387,7 @@ fun RecepcionMercaderiaPanel(
                                     if (estado.unidadesPendientesDespues > 0) {
                                         Text(
                                             "El saldo queda pendiente para la próxima entrega.",
-                                            style = FDType.Caption.copy(fontSize = 9.5.sp),
+                                            style = FDType.Caption.copy(fontSize = 11.sp),
                                             color = FDColors.TextTertiary
                                         )
                                     }
@@ -347,7 +403,7 @@ fun RecepcionMercaderiaPanel(
                                             border = BorderStroke(0.5.dp, FDColors.Border)
                                         ) {
                                             Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                                Text("Items", style = FDType.Label.copy(fontSize = 9.sp), color = FDColors.TextTertiary)
+                                                Text("Items", style = FDType.Label.copy(fontSize = 11.sp), color = FDColors.TextTertiary)
                                                 Text(
                                                     "${estado.items.count { (it.cantidadRecibir.toIntOrNull() ?: 0) > 0 }} de ${estado.items.size}",
                                                     style = FDType.BodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Black),
@@ -362,7 +418,7 @@ fun RecepcionMercaderiaPanel(
                                             border = BorderStroke(0.5.dp, FDColors.Border)
                                         ) {
                                             Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                                Text("Unidades hoy", style = FDType.Label.copy(fontSize = 9.sp), color = FDColors.TextTertiary)
+                                                Text("Unidades hoy", style = FDType.Label.copy(fontSize = 11.sp), color = FDColors.TextTertiary)
                                                 Text(
                                                     "${estado.unidadesEstaEntrega} und",
                                                     style = FDType.BodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Black),
@@ -379,7 +435,7 @@ fun RecepcionMercaderiaPanel(
                                     val totalManualHoy = estado.montoFacturaManual.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
                                     Text(
                                         if (totalManualHoy != null) "TOTAL DEL PAPEL" else "TOTAL DE ESTA RECEPCIÓN",
-                                        style = FDType.Label.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp),
+                                        style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp),
                                         color = FDColors.TextTertiary
                                     )
                                     Text(
@@ -390,17 +446,26 @@ fun RecepcionMercaderiaPanel(
                                     if (totalManualHoy != null) {
                                         Text(
                                             "Filas suman $simboloMoneda " + String.format(Locale.US, "%.2f", estado.totalCostoCalculado),
-                                            style = FDType.Caption.copy(fontSize = 10.sp),
+                                            style = FDType.Caption.copy(fontSize = 11.sp),
                                             color = FDColors.TextTertiary
+                                        )
+                                    }
+                                    // C4 (raíz): el descuadre papel vs filas se dice ALTO y a la vista,
+                                    // no se esconde ni se deja adivinar. La persona ve la cifra real.
+                                    if (estado.hayDescuadrePapel) {
+                                        Text(
+                                            estado.textoDescuadrePapel(simboloMoneda),
+                                            style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                                            color = FDColors.Warning
                                         )
                                     }
                                     // Papel que continúa: su total ya quedó fijo, no se duplica.
                                     // Lo grande de arriba es SOLO lo que llega hoy.
                                     if (estado.facturaContinua && estado.montoPapelFijo != null) {
                                         Text(
-                                            "Papel ${estado.numeroFactura.ifBlank { "S/C" }} · total S/ " +
+                                            "Papel ${estado.numeroFactura.ifBlank { "S/C" }} · total $simboloMoneda " +
                                                 String.format(Locale.US, "%.2f", estado.montoPapelFijo) + " (fijo)",
-                                            style = FDType.Caption.copy(fontSize = 10.sp),
+                                            style = FDType.Caption.copy(fontSize = 11.sp),
                                             color = FDColors.TextTertiary
                                         )
                                     }
@@ -410,7 +475,7 @@ fun RecepcionMercaderiaPanel(
                                         OutlinedTextField(
                                             value = estado.montoFacturaManual,
                                             onValueChange = { estado.onMontoFacturaChanged(it.filter { c -> c.isDigit() || c == '.' || c == ',' }) },
-                                            label = { Text("TOTAL DEL PAPEL (si difiere)", fontSize = 10.sp) },
+                                            label = { Text("TOTAL DEL PAPEL (si difiere)", fontSize = 11.sp) },
                                             singleLine = true,
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             shape = RoundedCornerShape(12.dp),
@@ -503,6 +568,7 @@ fun RecepcionMercaderiaPanel(
                             OutlinedTextField(
                                 value = estado.numeroFactura,
                                 onValueChange = { estado.onFacturaChanged(it) },
+                                enabled = !procesando,
                                 readOnly = estado.facturaContinua,
                                 isError = estado.esFacturaDuplicada,
                                 label = { Text("N° FACTURA PROVEEDOR", fontSize = 10.sp) },
@@ -597,37 +663,42 @@ fun RecepcionMercaderiaPanel(
                             }
                         }
 
-                        // ── SELECTOR DE CONDICIÓN DE PAGO (CONTADO / CRÉDITO) PRIMERO ──
+                        // ── SELECTOR DE CONDICIÓN DE PAGO (CONTADO / CRÉDITO) ──
                         Text(
                             "CONDICIÓN DE PAGO",
-                            style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp),
-                            color = FDColors.TextTertiary
+                            style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
+                            color = FDColors.TextSecondary
                         )
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .background(FDColors.Background, RoundedCornerShape(12.dp))
-                                .border(1.dp, FDColors.Border, RoundedCornerShape(12.dp))
-                                .padding(4.dp)
+                        Surface(
+                            color = FDColors.InputBackground,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.8.dp, FDColors.InputBorder),
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
                         ) {
-                            listOf("Contado", "Crédito").forEach { cond ->
-                                val sel = estado.condicionPago == cond
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable(enabled = !estado.facturaContinua) { estado.onCondicionPagoChanged(cond) },
-                                    color = if (sel) FDColors.SurfaceElevated else Color.Transparent,
-                                    shape = RoundedCornerShape(9.dp),
-                                    border = if (sel) BorderStroke(1.dp, FDColors.Border) else null
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            cond.uppercase(),
-                                            style = FDType.Label.copy(fontSize = 10.5.sp, fontWeight = if (sel) FontWeight.Black else FontWeight.Medium),
-                                            color = if (sel) FDColors.TextPrimary else FDColors.TextTertiary
-                                        )
+                            Row(
+                                modifier = Modifier.padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf("Contado", "Crédito").forEach { cond ->
+                                    val sel = estado.condicionPago == cond
+                                    Surface(
+                                        onClick = { if (!estado.facturaContinua) estado.onCondicionPagoChanged(cond) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (sel) FDColors.SurfaceElevated else Color.Transparent,
+                                        border = if (sel) BorderStroke(0.8.dp, FDColors.Border) else null,
+                                        modifier = Modifier.weight(1f).fillMaxHeight()
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                cond.uppercase(),
+                                                style = FDType.Label.copy(
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                    letterSpacing = 0.5.sp
+                                                ),
+                                                color = if (sel) FDColors.TextPrimary else FDColors.TextSecondary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -692,7 +763,10 @@ fun RecepcionMercaderiaPanel(
                             }
                         } else {
                             // CONTADO: Medios de pago (1 método = auto 100%, 2+ métodos = divide montos)
-                            if (estado.liquidacionSaldoAFavor.netoAPagar <= 0.0 && estado.totalFacturaFinal > 0.0) {
+                            if (estado.esSinComprobanteActual) {
+                                // S/C no lleva pago: no hay editor de dinero que mostrar
+                                // (si quedó plata de antes, la bloquea el aviso de "S/C no lleva pago").
+                            } else if (estado.liquidacionSaldoAFavor.netoAPagar <= 0.0 && estado.totalFacturaFinal > 0.0) {
                                 Surface(
                                     color = FDColors.SuccessSubtle,
                                     shape = RoundedCornerShape(12.dp),
@@ -727,7 +801,8 @@ fun RecepcionMercaderiaPanel(
                             )
                         }
 
-                        estado.errorGeneral?.let { err ->
+                        val errorVisible = errorServidor ?: estado.errorGeneral
+                        errorVisible?.let { err ->
                             Surface(color = FDColors.ErrorSubtle, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.4f))) {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(Icons.Default.Warning, null, tint = FDColors.Error, modifier = Modifier.size(16.dp))
@@ -736,7 +811,24 @@ fun RecepcionMercaderiaPanel(
                             }
                         }
 
-                        if (!estado.puedeAsentar && !procesando && estado.errorGeneral == null) {
+                        if (errorVisible == null && errorIndiceLotes != null) {
+                            Surface(
+                                color = FDColors.WarningSubtle,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.4f))
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.Warning, null, tint = FDColors.Warning, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        "No se pudieron cargar los lotes existentes: $errorIndiceLotes. Verifica cada lote a mano antes de asentar.",
+                                        style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                        color = FDColors.Warning
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!estado.puedeAsentar && !procesando && errorVisible == null) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 estado.razonesBloqueo.forEach { razon ->
                                     Text(" ·  $razon", style = FDType.BodySmall.copy(fontSize = 11.sp), color = FDColors.TextTertiary)
@@ -744,39 +836,167 @@ fun RecepcionMercaderiaPanel(
                             }
                         }
 
-                        Button(
-                            onClick = {
-                                val items = estado.construirItemsAAsentar()
-                                if (items != null) {
-                                    estado.onErrorMostrado()
-                                    onAsentarRecepcion(
-                                        estado.numeroFactura.trim().uppercase(),
-                                        estado.condicionPago,
-                                        if (estado.condicionPago == "Crédito") estado.fechaPagoCredito() ?: "" else "",
-                                        estado.fechaEmisionFinal,
-                                        estado.totalFacturaFinal,
-                                        if (estado.condicionPago == "Crédito") 0.0 else estado.montoPagadoFinal,
-                                        if (estado.condicionPago == "Crédito") "" else (estado.editorPagos.pagos.firstOrNull()?.metodoPago ?: ""),
-                                        if (estado.condicionPago == "Crédito") emptyList() else estado.editorPagos.pagos,
-                                        estado.saldoAFavorAplicado,
-                                        items,
-                                        // La recepción asienta SOLO lo que llegó físicamente. El destino del
-                                        // faltante (esperar o descartar) se decide por producto en la orden.
-                                        false
-                                    )
-                                }
-                            }, 
-                            enabled = estado.puedeAsentar && !procesando, 
-                            modifier = Modifier.fillMaxWidth().height(56.dp).bounceClick(), 
-                            colors = ButtonDefaults.buttonColors(containerColor = FDColors.TextPrimary, contentColor = FDColors.PrimaryText), 
-                            shape = RoundedCornerShape(14.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (procesando) CircularProgressIndicator(modifier = Modifier.size(24.dp), color = FDColors.PrimaryText, strokeWidth = 2.dp)
-                            else Text("ASENTAR RECEPCIÓN", style = FDType.Label.copy(color = FDColors.PrimaryText, fontWeight = FontWeight.Black, fontSize = 13.sp))
+                            FDBotonSecundario(
+                                texto = "CANCELAR",
+                                onClick = intentarCerrar,
+                                habilitado = !procesando,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FDBotonPrimario(
+                                texto = if (procesando) "ASENTANDO RECEPCIÓN…" else "ASENTAR RECEPCIÓN",
+                                onClick = {
+                                    if (procesando) return@FDBotonPrimario
+                                    val items = estado.construirItemsAAsentar()
+                                    if (items != null) {
+                                        // C4: si el papel no cuadra con las filas, NO se asienta
+                                        // a ciegas. Primero la persona confirma el descuadre.
+                                        if (estado.hayDescuadrePapel) {
+                                            mostrarConfirmacionDescuadre = true
+                                            return@FDBotonPrimario
+                                        }
+                                        estado.onErrorMostrado()
+                                        onAsentarRecepcion(
+                                            estado.numeroFactura.trim().uppercase(),
+                                            estado.condicionPago,
+                                            if (estado.condicionPago == "Crédito") estado.fechaPagoCredito() ?: "" else "",
+                                            estado.fechaEmisionFinal,
+                                            estado.totalFacturaFinal,
+                                            if (estado.condicionPago == "Crédito") 0.0 else estado.montoPagadoFinal,
+                                            if (estado.condicionPago == "Crédito") "" else (estado.editorPagos.pagos.firstOrNull()?.metodoPago ?: ""),
+                                            if (estado.condicionPago == "Crédito") emptyList() else estado.editorPagos.pagos,
+                                            estado.saldoAFavorAplicado,
+                                            items,
+                                            false,
+                                            ""
+                                        )
+                                    }
+                                },
+                                habilitado = estado.puedeAsentar && !procesando,
+                                cargando = procesando,
+                                icono = Icons.Default.Inventory,
+                                modifier = Modifier.weight(1.5f)
+                            )
                         }
                     }
                 }
             }
+
+        if (mostrarDialogoAgregarAdicional) {
+            DialogoAgregarProductoAdicionalFactura(
+                catalogoProductos = catalogoProductos,
+                proveedorId = pedido.proveedorId,
+                proveedorNombre = pedido.proveedorNombre,
+                onProductoSeleccionado = { prod ->
+                    estado.agregarProductoAdicional(prod)
+                    mostrarDialogoAgregarAdicional = false
+                },
+                onDismiss = { mostrarDialogoAgregarAdicional = false }
+            )
+        }
+
+        if (mostrarConfirmacionDescuadre) {
+            val textoDesc = estado.textoDescuadrePapel(simboloMoneda)
+            AlertDialog(
+                onDismissRequest = { mostrarConfirmacionDescuadre = false },
+                containerColor = FDColors.SurfaceElevated,
+                title = {
+                    Text(
+                        "El papel no cuadra con las filas",
+                        style = FDType.Heading3.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                        color = FDColors.Warning
+                    )
+                },
+                text = {
+                    Text(
+                        textoDesc + "\n\nSi asientas así, el stock entrará por las filas y la deuda quedará por el monto del papel. Esta diferencia quedará escrita en el acta.",
+                        style = FDType.Body.copy(fontSize = 13.sp),
+                        color = FDColors.TextSecondary
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            mostrarConfirmacionDescuadre = false
+                            val items = estado.construirItemsAAsentar() ?: return@Button
+                            estado.onErrorMostrado()
+                            onAsentarRecepcion(
+                                estado.numeroFactura.trim().uppercase(),
+                                estado.condicionPago,
+                                if (estado.condicionPago == "Crédito") estado.fechaPagoCredito() ?: "" else "",
+                                estado.fechaEmisionFinal,
+                                estado.totalFacturaFinal,
+                                if (estado.condicionPago == "Crédito") 0.0 else estado.montoPagadoFinal,
+                                if (estado.condicionPago == "Crédito") "" else (estado.editorPagos.pagos.firstOrNull()?.metodoPago ?: ""),
+                                if (estado.condicionPago == "Crédito") emptyList() else estado.editorPagos.pagos,
+                                estado.saldoAFavorAplicado,
+                                items,
+                                false,
+                                estado.notasActaDescuadre(simboloMoneda)
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FDColors.Warning,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("SÍ, ASENTAR CON ESTA DIFERENCIA")
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { mostrarConfirmacionDescuadre = false }) {
+                        Text("VOLVER A REVISAR")
+                    }
+                }
+            )
+        }
+
+        if (mostrarAvisoDescartar) {
+            AlertDialog(
+                onDismissRequest = { mostrarAvisoDescartar = false },
+                containerColor = FDColors.SurfaceElevated,
+                title = {
+                    Text(
+                        "Hay datos sin guardar",
+                        style = FDType.Heading3.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                        color = FDColors.TextPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        "Has ingresado datos en esta recepción. Si sales ahora, se perderán las cantidades y lotes digitados.",
+                        style = FDType.Body.copy(fontSize = 13.sp),
+                        color = FDColors.TextSecondary
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            mostrarAvisoDescartar = false
+                            onDismiss()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FDColors.Error,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("DESCARTAR", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(
+                        onClick = { mostrarAvisoDescartar = false },
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("SEGUIR EDITANDO", color = FDColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    }
+                }
+            )
         }
     }
 }
@@ -787,6 +1007,7 @@ private fun RowScope.CeldaSelectorFecha(
     onClick: () -> Unit,
     peso: Float,
     pista: String,
+    habilitado: Boolean = true,
     enfocado: Boolean = false,
     alerta: Boolean = false
 ) {
@@ -799,7 +1020,7 @@ private fun RowScope.CeldaSelectorFecha(
             .weight(peso)
             .padding(horizontal = 4.dp)
             .height(38.dp)
-            .clickable { onClick() }
+            .clickable(enabled = habilitado) { onClick() }
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
             Text(

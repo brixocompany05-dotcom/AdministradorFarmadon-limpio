@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -52,8 +53,12 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Update
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,7 +69,9 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,6 +82,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
@@ -87,41 +95,6 @@ import java.util.Locale
  * COMPONENTES COMPARTIDOS POS
  * Estandarización visual para el módulo de Ventas (SaaS Enterprise).
  */
-
-@Composable
-fun POSNotificationBar(
-    mensaje: String,
-    tipo: TipoEstadoFarmadon = TipoEstadoFarmadon.ALERTA,
-    icono: ImageVector = Icons.Default.Info
-) {
-    val (fondo, texto) = when (tipo) {
-        TipoEstadoFarmadon.EXITO -> FDColors.SuccessSubtle to FDColors.Success
-        TipoEstadoFarmadon.ALERTA -> FDColors.WarningSubtle to FDColors.Warning
-        TipoEstadoFarmadon.PELIGRO -> FDColors.ErrorSubtle to FDColors.Error
-        TipoEstadoFarmadon.NEUTRO -> FDColors.InputBackground to FDColors.TextPrimary
-    }
-
-    Surface(
-        color = fondo,
-        shape = FDShapes.Small,
-        border = BorderStroke(1.dp, texto.copy(alpha = 0.2f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(icono, null, modifier = Modifier.size(18.dp), tint = texto)
-            Text(
-                text = mensaje,
-                style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
-                color = texto,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
 
 @Composable
 fun POSStatusOverlay(
@@ -185,19 +158,19 @@ fun POSEmptyState(
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Surface(
                 color = FDColors.InputBackground.copy(alpha = 0.5f),
                 shape = CircleShape,
-                modifier = Modifier.size(100.dp)
+                modifier = Modifier.size(64.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(icono, null, modifier = Modifier.size(48.dp), tint = FDColors.TextTertiary.copy(alpha = 0.5f))
+                    Icon(icono, null, modifier = Modifier.size(32.dp), tint = FDColors.TextTertiary.copy(alpha = 0.5f))
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = titulo, style = FDType.Heading3.copy(fontWeight = FontWeight.Black), color = FDColors.TextPrimary)
-                Text(text = subtitulo, style = FDType.Body, color = FDColors.TextSecondary, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 320.dp))
+                Text(text = titulo, style = FDType.Heading3.copy(fontWeight = FontWeight.Black, fontSize = 15.sp), color = FDColors.TextPrimary)
+                Text(text = subtitulo, style = FDType.Body.copy(fontSize = 12.sp), color = FDColors.TextSecondary, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 320.dp))
             }
         }
     }
@@ -239,7 +212,7 @@ fun POSShortcutHint(tecla: String, label: String = "") {
             }
         }
         if (label.isNotEmpty()) {
-            Text(text = label, style = FDType.Label.copy(fontSize = 9.sp), color = FDColors.TextTertiary)
+            Text(text = label, style = FDType.Label.copy(fontSize = 11.sp), color = FDColors.TextTertiary)
         }
     }
 }
@@ -250,6 +223,8 @@ fun POSSideSheet(
     onClose: () -> Unit,
     titulo: String,
     subtitulo: String = "",
+    cerrable: Boolean = true,
+    ancho: Dp = 500.dp,
     acciones: @Composable (RowScope.() -> Unit)? = null,
     contenido: @Composable ColumnScope.() -> Unit
 ) {
@@ -258,16 +233,16 @@ fun POSSideSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .background(FDColors.Scrim.copy(alpha = 0.4f))
-                .clickable(onClick = onClose),
+                .clickable(onClick = { if (cerrable) onClose() }),
             contentAlignment = Alignment.CenterEnd
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(500.dp)
+                    .width(ancho)
                     .clickable(enabled = false, onClick = {}),
                 color = FDColors.Surface,
-                tonalElevation = 8.dp,
+                tonalElevation = 0.dp,
                 border = BorderStroke(1.dp, FDColors.Border)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -283,7 +258,7 @@ fun POSSideSheet(
                                 Text(text = subtitulo, style = FDType.Caption, color = FDColors.TextTertiary)
                             }
                         }
-                        IconButton(onClick = onClose) {
+                        IconButton(onClick = { if (cerrable) onClose() }) {
                             Icon(Icons.Default.Close, null)
                         }
                     }
@@ -411,13 +386,13 @@ fun POSSurfacePanel(
         border = BorderStroke(s.borderWidth, FDColors.Border),
         modifier = modifier.fillMaxHeight()
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = titulo,
-                style = FDType.Heading3.copy(fontWeight = FontWeight.Black, fontSize = 16.sp),
+                style = FDType.Heading3.copy(fontWeight = FontWeight.Black, fontSize = 14.5.sp),
                 color = FDColors.TextPrimary
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
             content()
         }
     }
@@ -429,9 +404,11 @@ fun POSDenominationCounter(
     cantidad: Int,
     onCantidadChange: (Int) -> Unit,
     simbolo: String = "S/",
-    esMoneda: Boolean = false
+    esMoneda: Boolean = false,
+    enabled: Boolean = true
 ) {
-    val totalRow = try { denominacion.toDouble() * cantidad } catch (e: Exception) { 0.0 }
+    val valorDenom = denominacion.trim().toDoubleOrNull()
+    val totalRow = if (valorDenom != null) valorDenom * cantidad else null
 
     Row(
         modifier = Modifier
@@ -466,7 +443,8 @@ fun POSDenominationCounter(
             modifier = Modifier.weight(1f)
         ) {
             Surface(
-                onClick = { if (cantidad > 0) onCantidadChange(cantidad - 1) },
+                onClick = { if (enabled && cantidad > 0) onCantidadChange(cantidad - 1) },
+                enabled = enabled,
                 color = FDColors.InputBackground,
                 shape = CircleShape,
                 modifier = Modifier.size(34.dp),
@@ -480,29 +458,30 @@ fun POSDenominationCounter(
             Text(
                 text = "$cantidad",
                 style = FDType.Numeric.copy(fontSize = 18.sp, fontWeight = FontWeight.Black),
-                color = FDColors.TextPrimary,
+                color = if (enabled) FDColors.TextPrimary else FDColors.TextTertiary,
                 modifier = Modifier.widthIn(min = 36.dp),
                 textAlign = TextAlign.Center
             )
 
             Surface(
-                onClick = { onCantidadChange(cantidad + 1) },
+                onClick = { if (enabled) onCantidadChange(cantidad + 1) },
+                enabled = enabled,
                 color = FDColors.Primary.copy(alpha = 0.12f),
                 shape = CircleShape,
                 modifier = Modifier.size(34.dp),
                 border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.3f))
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = FDColors.Primary)
+                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = if (enabled) FDColors.Primary else FDColors.TextTertiary)
                 }
             }
         }
 
-        // Subtotal acumulado por Denominación
+        // Subtotal acumulado por Denominación (denominación inválida: se marca, jamás 0 engañoso).
         Text(
-            text = "$simbolo " + String.format(Locale.US, "%.2f", totalRow),
+            text = if (totalRow != null) "$simbolo " + String.format(Locale.US, "%.2f", totalRow) else "¡Revisar!",
             style = FDType.Numeric.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-            color = if (cantidad > 0) FDColors.TextPrimary else FDColors.TextDisabled,
+            color = if (totalRow == null) FDColors.Error else if (cantidad > 0) FDColors.TextPrimary else FDColors.TextDisabled,
             modifier = Modifier.width(90.dp),
             textAlign = TextAlign.End
         )
@@ -605,7 +584,8 @@ fun FDTextField(
     leadingIcon: ImageVector? = null,
     singleLine: Boolean = true,
     minLines: Int = 1,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    enabled: Boolean = true
 ) {
     val s = recordarMedidaAdaptativa()
     val interactionSource = remember { MutableInteractionSource() }
@@ -638,8 +618,9 @@ fun FDTextField(
                     BasicTextField(
                         value = value,
                         onValueChange = onValueChange,
+                        enabled = enabled,
                         interactionSource = interactionSource,
-                        textStyle = FDType.Body.copy(color = FDColors.TextPrimary, fontSize = s.textBody.value.sp),
+                        textStyle = FDType.Body.copy(color = if (enabled) FDColors.TextPrimary else FDColors.TextTertiary, fontSize = s.textBody.value.sp),
                         cursorBrush = SolidColor(FDColors.Primary),
                         singleLine = singleLine,
                         minLines = minLines,
@@ -649,6 +630,166 @@ fun FDTextField(
                 }
 
                 suffix?.invoke()
+            }
+        }
+    }
+}
+
+/**
+ * Selector de motivo de catálogo (doctrina 2026-09-07): se elige de la lista,
+ * no se inventa texto. Una sola pieza para caja y devoluciones.
+ */
+@Composable
+fun FDMotivoDropdown(
+    label: String,
+    motivos: List<String>,
+    seleccionado: String,
+    onSeleccionar: (String) -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    var expandido by remember { mutableStateOf(false) }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label.uppercase(),
+            style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp),
+            color = FDColors.TextTertiary
+        )
+        Box {
+            Surface(
+                onClick = { if (enabled) expandido = true },
+                enabled = enabled,
+                color = if (enabled) FDColors.InputBackground else FDColors.InputBackground.copy(alpha = 0.5f),
+                shape = FDShapes.Small,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = seleccionado.ifBlank { "Seleccionar motivo…" },
+                        style = FDType.Body.copy(fontSize = 13.sp),
+                        color = if (seleccionado.isBlank()) FDColors.TextTertiary
+                        else if (enabled) FDColors.TextPrimary else FDColors.TextTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        tint = FDColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            DropdownMenu(
+                expanded = expandido,
+                onDismissRequest = { expandido = false },
+                containerColor = FDColors.Surface
+            ) {
+                motivos.forEach { motivo ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                motivo,
+                                style = FDType.Body.copy(fontSize = 13.sp),
+                                color = FDColors.TextPrimary
+                            )
+                        },
+                        trailingIcon = if (motivo == seleccionado) {
+                            { Icon(Icons.Default.Check, null, tint = FDColors.Success, modifier = Modifier.size(18.dp)) }
+                        } else null,
+                        onClick = {
+                            expandido = false
+                            onSeleccionar(motivo)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Puerta única visual de caja cerrada (una sola verdad):
+ * el mismo aviso y el mismo botón en todas las pestañas del POS.
+ * Cada pestaña solo aporta su descripción; el camino de salida
+ * (abrir turno) es el mismo para no inventar estados por pantalla.
+ */
+@Composable
+fun PanelCajaCerrada(
+    descripcion: String,
+    textoBoton: String = "IR A ABRIR TURNO",
+    onAbrirCaja: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    titulo: String = "Caja cerrada",
+    icono: ImageVector = Icons.Default.Lock
+) {
+    Surface(
+        color = FDColors.Surface,
+        shape = FDShapes.Medium,
+        border = BorderStroke(1.dp, FDColors.Border),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = FDColors.ErrorSubtle,
+                    shape = CircleShape,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            icono,
+                            contentDescription = null,
+                            tint = FDColors.Error,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        titulo,
+                        style = FDType.Heading2.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                        color = FDColors.TextPrimary
+                    )
+                    Text(
+                        descripcion,
+                        style = FDType.Body.copy(fontSize = 12.5.sp),
+                        color = FDColors.TextSecondary
+                    )
+                }
+            }
+            Button(
+                onClick = onAbrirCaja,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = FDShapes.Small,
+                colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
+            ) {
+                Icon(Icons.Default.VpnKey, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    textoBoton,
+                    style = FDType.Label.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                )
             }
         }
     }

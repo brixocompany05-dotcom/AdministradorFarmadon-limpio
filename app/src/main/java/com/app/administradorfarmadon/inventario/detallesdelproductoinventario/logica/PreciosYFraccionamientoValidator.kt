@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica
 
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.CodigoEtiquetaRegla
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
 import java.util.Locale
@@ -27,7 +29,8 @@ object PreciosYFraccionamientoValidator {
         presentaciones: List<PresentacionProducto>,
         costoBaseUnitario: Double,
         limiteContenidoMaestro: Int = 0,
-        permiteFraccionar: Boolean = true
+        permiteFraccionar: Boolean = true,
+        monedaSimbolo: String = SessionManager.monedaSimbolo.ifBlank { "S/" }
     ): ResultadoValidacion {
         if (presentaciones.isEmpty()) {
             return ResultadoValidacion(esValidoParaGuardar = false)
@@ -107,9 +110,29 @@ object PreciosYFraccionamientoValidator {
                 }
             }
 
+            // B.2 Unicidad de códigos escritos: dos presentaciones con el MISMO código
+            // propio hacen que la pistola cobre siempre la primera (precio equivocado).
+            // Aquí se bloquea lo que la persona escribió repetido; la verificación del
+            // código FINAL (derivados incluidos) vive en CodigoEtiquetaRegla.
+            val codigoPropio = CodigoEtiquetaRegla.baseLimpia(pres.codigoBarras)
+            if (codigoPropio.isNotBlank()) {
+                val gemela = presentaciones.firstOrNull {
+                    it.presentacionId != pres.presentacionId &&
+                        CodigoEtiquetaRegla.baseLimpia(it.codigoBarras) == codigoPropio
+                }
+                if (gemela != null) {
+                    listaErrores.add(ErrorFila(
+                        pres.presentacionId,
+                        "Código repetido: '${gemela.nombre.ifBlank { "otra presentación" }}' ya usa $codigoPropio. Cada presentación debe tener su propio código.",
+                        esBloqueante = true
+                    ))
+                    hayBloqueante = true
+                }
+            }
+
             // C. Validación de Precio al Público
             if (pres.precioventa <= 0.0) {
-                listaErrores.add(ErrorFila(pres.presentacionId, "Debes asignar un precio de venta mayor a $0.00", esBloqueante = true))
+                listaErrores.add(ErrorFila(pres.presentacionId, "Debes asignar un precio de venta mayor a $monedaSimbolo 0.00", esBloqueante = true))
                 hayBloqueante = true
             } else {
                 // D. Validación de Venta a Pérdida
@@ -123,7 +146,7 @@ object PreciosYFraccionamientoValidator {
                     val perdida = costoProporcional - pres.precioventa
                     listaErrores.add(ErrorFila(
                         pres.presentacionId,
-                        "Venta a pérdida: Margen negativo (-$ ${String.format("%.2f", perdida)})",
+                        "Venta a pérdida: Margen negativo (-$monedaSimbolo ${String.format(Locale.US, "%.2f", perdida)})",
                         esBloqueante = false
                     ))
                     hayPerdida = true
@@ -134,7 +157,7 @@ object PreciosYFraccionamientoValidator {
                 if (pres.presentacionId != paqueteMayor?.presentacionId && precioUnitarioReferencia > 0 && precioUnitario < precioUnitarioReferencia) {
                     listaErrores.add(ErrorFila(
                         pres.presentacionId,
-                        "Precio unitario ($ ${String.format("%.2f", precioUnitario)}) menor al paquete mayor ($ ${String.format("%.2f", precioUnitarioReferencia)})",
+                        "Precio unitario ($monedaSimbolo ${String.format(Locale.US, "%.2f", precioUnitario)}) menor al paquete mayor ($monedaSimbolo ${String.format(Locale.US, "%.2f", precioUnitarioReferencia)})",
                         esBloqueante = false
                     ))
                 }
@@ -144,7 +167,7 @@ object PreciosYFraccionamientoValidator {
                     if (pres.presentacionId != otra.presentacionId && pres.cantidad > otra.cantidad && pres.precioventa <= otra.precioventa && pres.precioventa > 0 && otra.precioventa > 0) {
                         listaErrores.add(ErrorFila(
                             pres.presentacionId,
-                            "Inconsistencia: Contiene más unidades (${pres.cantidad}) pero cuesta igual o menos que '${otra.nombre.ifBlank { "otra presentación" }}' —” revisa promoción",
+                            "Inconsistencia: Contiene más unidades (${pres.cantidad}) pero cuesta igual o menos que '${otra.nombre.ifBlank { "otra presentación" }}': revisa promoción",
                             esBloqueante = false
                         ))
                     }

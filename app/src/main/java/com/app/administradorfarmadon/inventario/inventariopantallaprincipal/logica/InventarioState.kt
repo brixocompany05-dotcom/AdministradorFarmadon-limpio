@@ -1,7 +1,17 @@
 package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica
 
 import androidx.compose.runtime.Immutable
+import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.google.firebase.firestore.DocumentSnapshot
+
+@Immutable
+data class PresentacionResumen(
+    val id: String = "",
+    val nombre: String = "",
+    val precio: Double = 0.0,
+    // Unidades base que consume UNA unidad de esta presentación en caja.
+    val unidades: Int = 1
+)
 
 @Immutable
 data class PharmProduct(
@@ -13,12 +23,12 @@ data class PharmProduct(
     val stockBaseReadable: String = "",
     val minStockHumanReadable: String = "",
     val code: String,
-    val laboratory: String,
     val category: String,
     val categories: List<String> = emptyList(),
     val empaque: String = "",
     val stock: Int,
     val stockBloqueado: Int = 0, // unidades en cuarentena/bloqueo (NO vendibles)
+    val stockFisico: Double = 0.0, // Cantidad física real disponible en decimal (ej: 0.4 cajas = 4 tabletas)
     val minStock: Int,
     val expiryDate: String,
     val status: String, // "Disponible", "Stock bajo", "Por vencer"
@@ -27,6 +37,7 @@ data class PharmProduct(
     val nearestLoteNumero: String = "", // Lote vendible más próximo a vencer (el vencimiento es DEL lote)
     val totalValue: Double = 0.0,
     val useCases: List<String> = emptyList(),
+    val lotes: List<LoteProducto> = emptyList(), // Lotes físicos individuales con existencia activa
     // Campos para filtrado avanzado
     val clasificacionControl: String = "VENTA_LIBRE",
     val requiereRefrigeracion: Boolean = false,
@@ -43,8 +54,14 @@ data class PharmProduct(
     val activo: Boolean = true,
     val estado: String = "ACTIVO",
     val permiteFraccionar: Boolean = false,
-    val proveedor: String = "", // Proveedor comercial / Droguería a quien se le compra (distinto del laboratorio fabricante)
-    val proveedorId: String = ""
+    val proveedor: String = "", // Proveedor comercial a quien se le compra
+    val proveedorId: String = "",
+    // Días antes del vencimiento en que el DUEÑO pidió avisar (ficha → Configuración).
+    // El motor de alertas lo honra: nadie impone 30/90 desde el código.
+    val diasAlertaVencimiento: Int = 90,
+    // Resumen de presentaciones para verdad por presentación (precio y alcance).
+    // Vacío = sin dato: jamás se afirma nada por presentación.
+    val presentaciones: List<PresentacionResumen> = emptyList()
 )
 
 enum class InventarioSortColumn {
@@ -94,9 +111,9 @@ data class InventarioUIStateLegacy(
     val isFilterPanelOpen: Boolean = false,
     val categoriesWithCounts: List<Pair<String, Int>> = emptyList(),
     val useCasesWithCounts: List<Pair<String, Int>> = emptyList(),
-    val sortColumn: InventarioSortColumn = InventarioSortColumn.NONE,
-    val sortDirection: InventarioSortDirection = InventarioSortDirection.DESC,
-    val selectedSortOption: SortOption = SortOption.FECHA_CREACION,
+    val sortColumn: InventarioSortColumn = InventarioSortColumn.PRODUCTO,
+    val sortDirection: InventarioSortDirection = InventarioSortDirection.ASC,
+    val selectedSortOption: SortOption = SortOption.ALFABETICO_AZ,
     val readAlertIds: Set<String> = emptySet(),
     val pendingNewProductIds: Set<String> = emptySet(),
     val isRealtimeConnected: Boolean = false,

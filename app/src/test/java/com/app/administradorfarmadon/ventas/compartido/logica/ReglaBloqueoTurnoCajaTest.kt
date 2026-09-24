@@ -8,23 +8,20 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 class ReglaBloqueoTurnoCajaTest {
 
     private fun obtenerTimestampHoy(): Long = System.currentTimeMillis()
 
     private fun obtenerTimestampAyer(): Long {
-        val cal = Calendar.getInstance(ReglaBloqueoTurnoCaja.TIMEZONE_LIMA)
+        val cal = Calendar.getInstance(zonaLima())
         cal.add(Calendar.DAY_OF_YEAR, -1)
         return cal.timeInMillis
     }
 
     private fun obtenerTimestampHaceTresDias(): Long {
-        val cal = Calendar.getInstance(ReglaBloqueoTurnoCaja.TIMEZONE_LIMA)
+        val cal = Calendar.getInstance(zonaLima())
         cal.add(Calendar.DAY_OF_YEAR, -3)
         return cal.timeInMillis
     }
@@ -32,9 +29,9 @@ class ReglaBloqueoTurnoCajaTest {
     @Test
     fun `caja cerrada se clasifica como CAJA_CERRADA y no como vencida`() {
         val caja = EstadoCaja(estado = CajaSesion.ESTADO_CERRADA, aperturaMs = obtenerTimestampAyer())
-        val estadoOp = ReglaBloqueoTurnoCaja.obtenerEstadoOperativo(caja)
+        val estadoOp = estadoOperativoDe(caja)
         assertEquals(EstadoOperativoTurno.CAJA_CERRADA, estadoOp)
-        assertFalse(ReglaBloqueoTurnoCaja.esTurnoVencido(caja))
+        assertFalse(caja.esTurnoVencido)
         assertFalse(ReglaBloqueoTurnoCaja.esOperativo(caja))
     }
 
@@ -45,9 +42,9 @@ class ReglaBloqueoTurnoCajaTest {
             sesionId = "sesion_hoy",
             aperturaMs = obtenerTimestampHoy()
         )
-        val estadoOp = ReglaBloqueoTurnoCaja.obtenerEstadoOperativo(caja)
+        val estadoOp = estadoOperativoDe(caja)
         assertEquals(EstadoOperativoTurno.OPERATIVO, estadoOp)
-        assertFalse(ReglaBloqueoTurnoCaja.esTurnoVencido(caja))
+        assertFalse(caja.esTurnoVencido)
         assertTrue(ReglaBloqueoTurnoCaja.esOperativo(caja))
     }
 
@@ -58,9 +55,9 @@ class ReglaBloqueoTurnoCajaTest {
             sesionId = "sesion_ayer",
             aperturaMs = obtenerTimestampAyer()
         )
-        val estadoOp = ReglaBloqueoTurnoCaja.obtenerEstadoOperativo(caja)
+        val estadoOp = estadoOperativoDe(caja)
         assertEquals(EstadoOperativoTurno.TURNO_VENCIDO, estadoOp)
-        assertTrue(ReglaBloqueoTurnoCaja.esTurnoVencido(caja))
+        assertTrue(caja.esTurnoVencido)
         assertFalse(ReglaBloqueoTurnoCaja.esOperativo(caja))
     }
 
@@ -71,9 +68,9 @@ class ReglaBloqueoTurnoCajaTest {
             sesionId = "sesion_antigua",
             aperturaMs = obtenerTimestampHaceTresDias()
         )
-        val estadoOp = ReglaBloqueoTurnoCaja.obtenerEstadoOperativo(caja)
+        val estadoOp = estadoOperativoDe(caja)
         assertEquals(EstadoOperativoTurno.TURNO_VENCIDO, estadoOp)
-        assertTrue(ReglaBloqueoTurnoCaja.esTurnoVencido(caja))
+        assertTrue(caja.esTurnoVencido)
         assertFalse(ReglaBloqueoTurnoCaja.esOperativo(caja))
     }
 
@@ -85,45 +82,27 @@ class ReglaBloqueoTurnoCajaTest {
             aperturaMs = obtenerTimestampAyer()
         )
 
-        // 1. Venta
-        val resVenta = ReglaBloqueoTurnoCaja.validarPermiteVenta(cajaVencida)
-        assertTrue(resVenta.isFailure)
-        assertTrue(resVenta.exceptionOrNull()?.message?.contains("turno de caja") == true)
-
-        // 2. Agregar al carrito
-        val resAgregar = ReglaBloqueoTurnoCaja.validarPermiteAgregarAlCarrito(cajaVencida)
-        assertTrue(resAgregar.isFailure)
-        assertTrue(resAgregar.exceptionOrNull()?.message?.contains("vencido") == true)
-
-        // 3. Modificar carrito
-        val resModificar = ReglaBloqueoTurnoCaja.validarPermiteModificarCarrito(cajaVencida)
-        assertTrue(resModificar.isFailure)
-        assertTrue(resModificar.exceptionOrNull()?.message?.contains("vencido") == true)
-
-        // 4. Devoluciones
-        val resDev = ReglaBloqueoTurnoCaja.validarPermiteDevolucion(cajaVencida)
-        assertTrue(resDev.isFailure)
-        assertTrue(resDev.exceptionOrNull()?.message?.contains("vencido") == true)
-
-        // 5. Anulaciones
-        val resAnular = ReglaBloqueoTurnoCaja.validarPermiteAnulacion(cajaVencida)
-        assertTrue(resAnular.isFailure)
-        assertTrue(resAnular.exceptionOrNull()?.message?.contains("vencido") == true)
-
-        // 6. Suspender ventas
-        val resSuspender = ReglaBloqueoTurnoCaja.validarPermiteSuspension(cajaVencida)
-        assertTrue(resSuspender.isFailure)
-        assertTrue(resSuspender.exceptionOrNull()?.message?.contains("vencido") == true)
-
-        // 7. Reanudar ventas suspendidas
-        val resReanudar = ReglaBloqueoTurnoCaja.validarPermiteReanudacion(cajaVencida)
-        assertTrue(resReanudar.isFailure)
-        assertTrue(resReanudar.exceptionOrNull()?.message?.contains("vencido") == true)
-
-        // 8. Movimientos manuales de efectivo (ingresos / retiros)
-        val resMov = ReglaBloqueoTurnoCaja.validarPermiteMovimientoManual(cajaVencida)
-        assertTrue(resMov.isFailure)
-        assertTrue(resMov.exceptionOrNull()?.message?.contains("vencido") == true)
+        val acciones = listOf(
+            "cobrar o registrar ventas",
+            "agregar productos al carrito",
+            "modificar el carrito de venta",
+            "procesar devoluciones o reembolsos",
+            "anular comprobantes de venta",
+            "suspender ventas en curso",
+            "recuperar ventas suspendidas",
+            "registrar ingresos o retiros de caja"
+        )
+        acciones.forEach { accion ->
+            val res = ReglaBloqueoTurnoCaja.validarOperacionMutante(cajaVencida, accion)
+            assertTrue("Acción '$accion' debe bloquearse en turno vencido", res.isFailure)
+            assertTrue(res.exceptionOrNull()?.message?.contains("vencido", ignoreCase = true) == true ||
+                res.exceptionOrNull()?.message?.contains("BLOQUEO", ignoreCase = true) == true)
+        }
+        // El ajuste de cierre SÍ permite vencido (acto del cierre).
+        val ajuste = ReglaBloqueoTurnoCaja.validarOperacionMutante(
+            cajaVencida, "registrar ajustes de cierre", permiteVencido = true
+        )
+        assertTrue(ajuste.isSuccess)
     }
 
     @Test
@@ -154,14 +133,18 @@ class ReglaBloqueoTurnoCajaTest {
             aperturaMs = obtenerTimestampHoy()
         )
 
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteVenta(cajaOperativa).isSuccess)
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteAgregarAlCarrito(cajaOperativa).isSuccess)
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteModificarCarrito(cajaOperativa).isSuccess)
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteDevolucion(cajaOperativa).isSuccess)
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteAnulacion(cajaOperativa).isSuccess)
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteSuspension(cajaOperativa).isSuccess)
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteReanudacion(cajaOperativa).isSuccess)
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteMovimientoManual(cajaOperativa).isSuccess)
+        listOf(
+            "cobrar o registrar ventas",
+            "agregar productos al carrito",
+            "modificar el carrito de venta",
+            "procesar devoluciones o reembolsos",
+            "anular comprobantes de venta",
+            "suspender ventas en curso",
+            "recuperar ventas suspendidas",
+            "registrar ingresos o retiros de caja"
+        ).forEach { accion ->
+            assertTrue(ReglaBloqueoTurnoCaja.validarOperacionMutante(cajaOperativa, accion).isSuccess)
+        }
 
         // exigirTurnoOperativo no debe lanzar excepción
         ReglaBloqueoTurnoCaja.exigirTurnoOperativo(cajaOperativa, "cobrar la venta")
@@ -191,33 +174,19 @@ class ReglaBloqueoTurnoCajaTest {
         assertTrue(exAislamiento.message!!.contains("AISLAMIENTO DE CAJA"))
         assertTrue(exAislamiento.message!!.contains("Cajero Beta"))
 
-        // Todas las validaciones de mutación deben fallar para cajero A
-        val resVenta = ReglaBloqueoTurnoCaja.validarPermiteVenta(cajaDeB, cajeroIdEsperado = "cajero_A")
-        assertTrue(resVenta.isFailure)
-        assertTrue(resVenta.exceptionOrNull()?.message?.contains("AISLAMIENTO DE CAJA") == true)
-
-        val resCarrito = ReglaBloqueoTurnoCaja.validarPermiteAgregarAlCarrito(cajaDeB, cajeroIdEsperado = "cajero_A")
-        assertTrue(resCarrito.isFailure)
-        assertTrue(resCarrito.exceptionOrNull()?.message?.contains("AISLAMIENTO DE CAJA") == true)
-
-        val resDev = ReglaBloqueoTurnoCaja.validarPermiteDevolucion(cajaDeB, cajeroIdEsperado = "cajero_A")
-        assertTrue(resDev.isFailure)
-        assertTrue(resDev.exceptionOrNull()?.message?.contains("AISLAMIENTO DE CAJA") == true)
-
-        val resAnular = ReglaBloqueoTurnoCaja.validarPermiteAnulacion(cajaDeB, cajeroIdEsperado = "cajero_A")
-        assertTrue(resAnular.isFailure)
-        assertTrue(resAnular.exceptionOrNull()?.message?.contains("AISLAMIENTO DE CAJA") == true)
-
-        val resMov = ReglaBloqueoTurnoCaja.validarPermiteMovimientoManual(cajaDeB, cajeroIdEsperado = "cajero_A")
-        assertTrue(resMov.isFailure)
-        assertTrue(resMov.exceptionOrNull()?.message?.contains("AISLAMIENTO DE CAJA") == true)
+        // Todas las validaciones de mutación deben fallar para cajero A (una sola puerta).
+        listOf("cobrar o registrar ventas", "agregar productos al carrito", "procesar devoluciones o reembolsos", "anular comprobantes de venta", "registrar ingresos o retiros de caja").forEach { accion ->
+            val res = ReglaBloqueoTurnoCaja.validarOperacionMutante(cajaDeB, accion, cajeroIdEsperado = "cajero_A")
+            assertTrue(res.isFailure)
+            assertTrue(res.exceptionOrNull()?.message?.contains("AISLAMIENTO DE CAJA") == true)
+        }
 
         // esOperativo debe retornar false para el cajero A
         assertFalse(ReglaBloqueoTurnoCaja.esOperativo(cajaDeB, cajeroIdEsperado = "cajero_A"))
 
         // Pero para el cajero B legítimo, debe ser totalmente operativo
         assertTrue(ReglaBloqueoTurnoCaja.esOperativo(cajaDeB, cajeroIdEsperado = "cajero_B"))
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteVenta(cajaDeB, cajeroIdEsperado = "cajero_B").isSuccess)
+        assertTrue(ReglaBloqueoTurnoCaja.validarOperacionMutante(cajaDeB, "cobrar o registrar ventas", cajeroIdEsperado = "cajero_B").isSuccess)
     }
 
     @Test
@@ -243,7 +212,7 @@ class ReglaBloqueoTurnoCajaTest {
         )
 
         // Cajero A está completamente bloqueado en su propio turno vencido
-        assertTrue(ReglaBloqueoTurnoCaja.esTurnoVencido(cajaVencidaA))
+        assertTrue(cajaVencidaA.esTurnoVencido)
         assertFalse(ReglaBloqueoTurnoCaja.esOperativo(cajaVencidaA, cajeroIdEsperado = "cajero_A"))
         val exA = assertThrows(IllegalStateException::class.java) {
             ReglaBloqueoTurnoCaja.exigirTurnoOperativo(cajaVencidaA, "cobrar", cajeroIdEsperado = "cajero_A")
@@ -251,12 +220,11 @@ class ReglaBloqueoTurnoCajaTest {
         assertTrue(exA.message!!.contains("BLOQUEO OPERATIVO"))
 
         // Cajero B está 100% operativo en su caja, sin ninguna interferencia
-        assertFalse(ReglaBloqueoTurnoCaja.esTurnoVencido(cajaOperativaB))
+        assertFalse(cajaOperativaB.esTurnoVencido)
         assertTrue(ReglaBloqueoTurnoCaja.esOperativo(cajaOperativaB, cajeroIdEsperado = "cajero_B"))
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteVenta(cajaOperativaB, cajeroIdEsperado = "cajero_B").isSuccess)
-        assertTrue(ReglaBloqueoTurnoCaja.validarPermiteAgregarAlCarrito(cajaOperativaB, cajeroIdEsperado = "cajero_B").isSuccess)
+        assertTrue(ReglaBloqueoTurnoCaja.validarOperacionMutante(cajaOperativaB, "cobrar o registrar ventas", cajeroIdEsperado = "cajero_B").isSuccess)
+        assertTrue(ReglaBloqueoTurnoCaja.validarOperacionMutante(cajaOperativaB, "agregar productos al carrito", cajeroIdEsperado = "cajero_B").isSuccess)
         // No lanza excepción
         ReglaBloqueoTurnoCaja.exigirTurnoOperativo(cajaOperativaB, "cobrar", cajeroIdEsperado = "cajero_B")
     }
 }
-

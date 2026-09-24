@@ -4,6 +4,7 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.modulos.domain.CatalogoHerramienta
 import com.app.administradorfarmadon.modulos.domain.CatalogoHijo
 import com.app.administradorfarmadon.modulos.domain.ModulosResueltos
@@ -28,13 +29,11 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Sidebar dinámico en tiempo real = f(plan + rol + catálogo + overrides del cliente).
+ * Sidebar dinámico en tiempo real = f(plan + switches por persona + catálogo + overrides).
  *
- * Resiliente:
- * 1. Usa rutas jerárquicas seguras para colecciones compartidas.
- * 2. Si rolId es vacío, el usuario es dueño/admin y ve todo lo contratado.
- * 3. Lee planId tanto del cliente como de su suscripción.
- * 4. Incluye siempre la herramienta fija de Configuración.
+ * El rol es solo etiqueta (quién es quién). Lo que ve cada persona lo decide
+ * el dueño al crearle su usuario (switches por herramienta del plan).
+ * Si la persona no tiene switches marcados, ve todo su plan contratado.
  */
 class SidebarViewModel : ViewModel() {
 
@@ -191,13 +190,13 @@ class SidebarViewModel : ViewModel() {
     val diasRestantesPausa: StateFlow<Long> = _diasRestantesPausa.asStateFlow()
 
     private val listeners = mutableListOf<ListenerRegistration>()
-    private var rolListenerRegistration: ListenerRegistration? = null
 
     private var catalogo: List<CatalogoHerramienta> = emptyList()
     private var featuresPlan: Set<String> = emptySet()
     private var overridesCliente: Map<String, Boolean> = emptyMap()
-    private var permisosRol: Map<String, Any> = emptyMap()
     private var permisosUsuario: Map<String, Boolean> = emptyMap()
+    private var esGestionPersonal: Boolean = false
+
     private var sucursalIdInicialCargada: Boolean = false
 
     // Bloqueo de sesión del usuario en tiempo real (R1/R3): si se borra al
@@ -217,9 +216,8 @@ class SidebarViewModel : ViewModel() {
         timeoutJob = null
         listeners.forEach { it.remove() }
         listeners.clear()
-        detenerEscuchaRol()
-        permisosRol = emptyMap()
         permisosUsuario = emptyMap()
+        esGestionPersonal = false
         featuresPlan = emptySet()
         overridesCliente = emptyMap()
         catalogo = emptyList()
@@ -290,6 +288,7 @@ class SidebarViewModel : ViewModel() {
                 ?: snapshot?.getString("email")
                 ?: auth.currentUser?.email
                 ?: "Personal"
+            _usuarioNombre.value = nombreUser
             val rawSucursalId = snapshot?.getString("sucursalId") ?: ""
             val rawSucursalNombre = snapshot?.getString("sucursalNombre") ?: "Sede Principal"
 
@@ -330,25 +329,17 @@ class SidebarViewModel : ViewModel() {
             _rolNombre.value = rolNombreDirecto
             _rolIdEfectivo.value = if (rolId.isNotBlank()) rolId else rolNombreDirecto
 
-            // Permisos por usuario (selector bonito): si el colaborador tiene mapa personalizado,
-            // esa es la verdad final por encima del rol. Si está vacío, hereda del rol.
+            // Puerta de Configuración: SOLO el dueño (puerta única de raíz).
+            esGestionPersonal = PuertaDueno.esDueno(
+                esDueno = snapshot?.getBoolean("esDueno") == true,
+                rolNombre = rolNombreDirecto
+            )
+
+            // Switches por persona: lo que el dueño le marcó al crearle su usuario.
+            // Si está vacío, ve todo su plan contratado. El rol es solo etiqueta.
             @Suppress("UNCHECKED_CAST")
             permisosUsuario = (snapshot?.get("permisosModulos") as? Map<String, Boolean>) ?: emptyMap()
-
-            if (rolId.isNotBlank()) {
-                escucharRol(rolId)
-            } else {
-                // Es Dueño / Administrador Principal -> Cero restricciones de rol (ve todos los módulos del plan contratado)
-                // Pero si dueño tiene permisosUsuario (raro), también respetar
-                detenerEscuchaRol()
-                permisosRol = emptyMap()
-                actualizarSidebar()
-            }
-            // Si es colaborador, el sidebar se actualizará cuando llegue el rol; si es dueño, ya actualizamos.
-            // Forzar actualización por si permisosUsuario cambió aunque rol sea mismo
-            if (permisosUsuario.isNotEmpty() || snapshot?.contains("permisosModulos") == true) {
-                actualizarSidebar()
-            }
+            actualizarSidebar()
 
             // Determinar clienteId (aislamiento estricto por farmacia - R1)
             val clienteId = snapshot?.getString("clienteId")
@@ -577,6 +568,8 @@ class SidebarViewModel : ViewModel() {
             ?: snap.getString("razonSocial")
             ?: "Mi Farmacia"
         _nombreFarmacia.value = farmaciaName
+        com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.farmaciaNombre = farmaciaName
+        com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.farmaciaRuc = snap.getString("ruc") ?: ""
 
         val planNombreDoc = snap.getString("plan")
             ?: snap.getString("planNombre")
@@ -594,6 +587,36 @@ class SidebarViewModel : ViewModel() {
                 simboloVivo != com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo) {
                 com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaCodigo = codigoVivo
                 com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo = simboloVivo
+            }
+            // País vivo por cliente (R16): sin relogin, igual que la moneda.
+            val paisVivo = snap.getString("pais")?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+            if (paisVivo != null && paisVivo != com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso) {
+                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso = paisVivo
+            }
+            // Snapshot fiscal vivo (ficha PUBLICADA): versiona desglose y reportes sin relogin.
+            val impCodVivo = snap.getString("impuestoCodigo")?.trim()?.takeIf { it.isNotBlank() }
+            val impTasaViva = (snap.get("impuestoTasa") as? Number)?.toDouble()
+            if (impCodVivo != null && impTasaViva != null && impTasaViva >= 0) {
+                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.guardarPaisFiscal(
+                    iso = paisVivo ?: com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso,
+                    version = snap.getLong("paisVersion") ?: 0L,
+                    impCodigo = impCodVivo,
+                    impTasa = impTasaViva,
+                    impIncluido = snap.getBoolean("impuestoIncluido") ?: true
+                )
+            }
+            // Refresca la ficha PUBLICADA en memoria (rige nuevas operaciones al publicarse).
+            // Ausencia confirmada → NO_PUBLICADA; fallo de red → se conserva la última verdad.
+            viewModelScope.launch {
+                try {
+                    val isoPub = paisVivo ?: com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso
+                    val pub = com.app.administradorfarmadon.organizacion.datos.PaisNacionalRepository().obtenerPais(isoPub)
+                    com.app.administradorfarmadon.compartido.logica.ConfigNacional.actualizar(pub, confirmadaAusencia = (pub == null))
+                    val zonaPub = pub?.zonaHorariaId?.trim().orEmpty()
+                    if (zonaPub.isNotBlank()) {
+                        com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.zonaHorariaId = zonaPub
+                    }
+                } catch (_: Exception) { }
             }
         } catch (_: Exception) {}
 
@@ -729,40 +752,8 @@ class SidebarViewModel : ViewModel() {
         listeners.add(subListener)
     }
 
-    private fun detenerEscuchaRol() {
-        rolListenerRegistration?.remove()
-        rolListenerRegistration = null
-    }
-
-    private fun escucharRol(rolId: String) {
-        detenerEscuchaRol()
-        if (rolId.isBlank()) {
-            permisosRol = emptyMap()
-            actualizarSidebar()
-            return
-        }
-
-        val rolRef = EcosistemaPaths.rolesFarmacia(db).document(rolId)
-        val rolListener = rolRef.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.e(TAG, "Error escuchando rol: ${error.message}")
-                _isLoading.value = false
-                _errorCarga.value = "Error de conexión. Reintenta."
-                timeoutJob?.cancel()
-                return@addSnapshotListener
-            }
-
-            val nombreRol = snapshot?.getString("nombre")
-            if (!nombreRol.isNullOrBlank()) {
-                _rolNombre.value = nombreRol
-            }
-            @Suppress("UNCHECKED_CAST")
-            permisosRol = (snapshot?.get("permisos") as? Map<String, Any>) ?: emptyMap()
-            actualizarSidebar()
-        }
-        rolListenerRegistration = rolListener
-        listeners.add(rolListener)
-    }
+    // El rol es solo etiqueta: no se escucha ni se lee su contenido.
+    // Lo que ve cada persona sale de su plan + sus switches (permisosUsuario).
 
     private fun esSuscripcionVencida(fechaFin: Any?): Boolean {
         val ahora = System.currentTimeMillis()
@@ -831,7 +822,7 @@ class SidebarViewModel : ViewModel() {
                     ),
                     ModuloResuelto(
                         modulo = "analitica_reportes",
-                        nombre = "Analítica & Reportes",
+                        nombre = "Analítica de Farmacia",
                         categoria = "GERENCIA",
                         orden = 30,
                         icono = "analytics"
@@ -897,23 +888,19 @@ class SidebarViewModel : ViewModel() {
             else -> listOf(m)
         }
 
-        // 1. Permisos explícitos asignados al usuario individual
+        // Configuración (personal, sedes) es zona de gestión: solo dueño o
+        // administrador. Los switches del plan no la incluyen, así que aquí
+        // no aplica el "vacío = ve todo".
+        if (alias.any { it == "configuracion" || it == "config_farmacia" || it == "settings" }) {
+            return esGestionPersonal
+        }
+        // Switches que el dueño le marcó a esta persona al crearle su usuario.
+        // Si no tiene nada marcado, ve todo su plan contratado.
         for (a in alias) {
             if (permisosUsuario.containsKey(a)) {
                 return permisosUsuario[a] == true
             }
         }
-
-        // 2. Permisos del rol
-        if (permisosRol.isNotEmpty()) {
-            for (a in alias) {
-                val perm = (permisosRol[a] as? Map<*, *>)?.get("ver")
-                if (perm != null) return perm == true
-            }
-            return false
-        }
-
-        // 3. Fallback libre (dueño / sin restricciones de rol)
         return true
     }
 

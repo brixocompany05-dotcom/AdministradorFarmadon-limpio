@@ -11,13 +11,17 @@ import com.app.administradorfarmadon.compartido.sha256
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.GeoPoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.Date
 
 internal fun RegistroFarmaciaViewModel.ejecutarRegistroConFirebaseImpl() {
@@ -31,6 +35,7 @@ internal fun RegistroFarmaciaViewModel.ejecutarRegistroConFirebaseImpl() {
         )
     }
     viewModelScope.launch {
+        var cuentaCreada: FirebaseUser? = null
         try {
             val email = _state.value.paso1.email.trim().lowercase()
             val ruc = _state.value.paso1.ruc.trim()
@@ -74,27 +79,22 @@ internal fun RegistroFarmaciaViewModel.ejecutarRegistroConFirebaseImpl() {
             val authResult = FirebaseAuth.getInstance()
                 .createUserWithEmailAndPassword(email, contrasena)
                 .await()
-            val authUid = authResult.user?.uid
+            cuentaCreada = authResult.user
+            val authUid = cuentaCreada?.uid
                 ?: throw Exception("No se pudo crear la cuenta de usuario")
 
             _state.update { it.copy(progresoEnvio = 0.85f, mensajeProgreso = "Guardando expediente en la central...") }
-            try {
-                guardarEnFirestoreConTransaccion(authUid)
-            } catch (firestoreError: Exception) {
-                // Rollback atómico: Si falla el guardado del expediente, eliminar la cuenta Auth
-                // recién creada para no dejar un usuario huérfano ni atrapar al postulante (Regla R3)
-                try {
-                    authResult.user?.delete()?.await()
-                } catch (delEx: Exception) {
-                    android.util.Log.e("VIORA_REGISTRO", "Fallo al revertir cuenta Auth huérfana", delEx)
-                }
-                throw firestoreError
-            }
+            guardarEnFirestoreConTransaccion(authUid)
+            cuentaCreada = null
             FirebaseAuth.getInstance().signOut()
 
             borrarBorrador()
             _state.update { it.copy(cargando = false, progresoEnvio = 1.0f, mensajeProgreso = "¡Completado exitosamente!", exitoso = true) }
+        } catch (e: CancellationException) {
+            limpiarCuentaAMedias(cuentaCreada)
+            throw e
         } catch (e: Exception) {
+            limpiarCuentaAMedias(cuentaCreada)
             val errorMsg = e.message ?: e.toString()
             android.util.Log.e("VIORA_REGISTRO", "Error durante el registro: $errorMsg", e)
             val incidente = when (e) {
@@ -212,12 +212,25 @@ internal suspend fun RegistroFarmaciaViewModel.guardarEnFirestoreConTransaccion(
         tx.set(AuthPaths.usuariosFarmacia(db).document(authUid), mapOf(
             "uid" to authUid,
             "email" to emailLimpio,
-            "nombre" to currentState.paso1.nombreFarmacia.trim(),
-            "rol" to "Administrador",
+            "nombre" to currentState.paso1.dueno.trim(),
+            "rol" to "Dueño",
+            "dni" to rucLimpio,
+            "esDueno" to true,
             "acceso" to false,
             "clienteId" to "",
             "clienteIds" to listOf<String>(),
             "creadoEn" to FieldValue.serverTimestamp()
         ))
     }.await()
+}
+
+private suspend fun limpiarCuentaAMedias(cuenta: FirebaseUser?) {
+    if (cuenta == null) return
+    withContext(NonCancellable) {
+        try {
+            cuenta.delete().await()
+        } catch (delEx: Exception) {
+            Log.e("VIORA_REGISTRO", "No se pudo limpiar la cuenta a medio crear", delEx)
+        }
+    }
 }

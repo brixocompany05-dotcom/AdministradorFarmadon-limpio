@@ -2,20 +2,93 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // --- ÁREA GLOBAL BRIXO (Solo Lectura para Farmadon) ---
+    // ═══ 0. CATÁLOGOS BRIXO (solo lectura farmacia autenticada) ═══
     match /compartido/ecosistema/planes/{doc} {
-      allow read: if true;
-    }
-    match /compartido/ecosistema/{document=**} {
       allow read: if request.auth != null;
+      allow write: if false;
+    }
+    match /compartido/ecosistema/roles_farmacia/{doc} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    match /compartido/ecosistema/herramientas_plan/{doc} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    // Candados de unicidad + pagos + auditoría: los escribe la app en transacción
+    // junto a la ficha (usuario nuevo, reportes de pago). Requieren login.
+    match /compartido/ecosistema/unicidad_usuarios/{doc} {
+      allow read, write: if request.auth != null;
+    }
+    match /compartido/ecosistema/solicitudes_pago/{doc} {
+      allow read, write: if request.auth != null;
+    }
+    match /compartido/ecosistema/auditoria_clientes/{doc} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow update, delete: if false;
+    }
+
+    // ═══ 1. REGISTRO / LOGIN (flujo pre-cuenta: crear solicitud sin login) ═══
+    // Solicitudes de alta: crear/consultar por documento es abierto (el postulante
+    // sigue su trámite por RUC sin cuenta). El LISTADO exige login: así nadie
+    // anónimo vuelca el padrón de postulantes de todas las farmacias.
+    match /farmaciapp/app/solicitudes/{solId} {
+      allow create: if true;
+      allow get: if true;
+      allow list: if request.auth != null;
+      allow update: if true;
+      allow delete: if false;
     }
     match /brixo/panel/historialdetiemposolicitudes/{autoId} {
       allow create: if true;
       allow read, update, delete: if false;
     }
-    match /brixo/clientes_restringidos/lista_negra/{doc} {
-      allow get: if false;
+    match /farmaciapp/app/documentos/{doc} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+    match /farmaciapp/app/clientes/{clienteId} {
+      allow get: if request.auth != null;
       allow list: if false;
+      allow write: if request.auth != null;
+    }
+    // Índice global de login: cada cuenta lee la suya; un admin lee las de su
+    // farmacia (mismo clienteId). El listado lo usa el alta para el chequeo
+    // previo de duplicados y solo con login (nunca anónimo). El candado real
+    // de unicidad son los locks atómicos de la transacción.
+    function fichaGlobal(uid) {
+      return get(/databases/$(database)/documents/farmaciapp/app/usuarios_farmacia/$(uid)).data;
+    }
+    function fichaGlobalExiste(uid) {
+      return exists(/databases/$(database)/documents/farmaciapp/app/usuarios_farmacia/$(uid));
+    }
+    match /farmaciapp/app/usuarios_farmacia/{userId} {
+      allow get: if request.auth != null && (
+        request.auth.uid == userId ||
+        (fichaGlobalExiste(request.auth.uid) && fichaGlobal(request.auth.uid).clienteId == resource.data.clienteId)
+      );
+      allow list: if request.auth != null;
+      allow create: if request.auth != null;
+      // clienteId inmutable: nadie muda una cuenta a otra farmacia por escritura
+      // directa (las fichas viejas sin campo siguen administrables).
+      allow update: if request.auth != null && (
+        !("clienteId" in resource.data) || request.resource.data.clienteId == resource.data.clienteId
+      );
+      allow delete: if false;
+    }
+    match /farmaciapp/app/sesiones/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+    match /farmaciapp/app/correos/{hash} {
+      allow get: if true;
+      allow create: if true;
+      allow list: if false;
+      allow update, delete: if false;
+    }
+    // Listas de seguridad BRIXO (lectura app, escritura solo panel/AdminSDK).
+    match /brixo/clientes_restringidos/lista_negra/{doc} {
+      allow read: if true;
       allow write: if false;
     }
     match /brixo/existencia/{document=**} {
@@ -26,63 +99,101 @@ service cloud.firestore {
       allow get: if true;
       allow list, write: if false;
     }
+    match /brixo_configuracion/empresa {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
     match /processed_requests/{requestId} {
       allow read: if request.auth != null;
       allow create: if request.auth != null;
       allow update, delete: if false;
     }
 
-    // --- ÁREA OPERATIVA FARMADON — AISLAMIENTO ESTRICTO POR FARMACIA (R1) ---
-    // FarmadonPaths: farmacias/{farmaciaId}/sucursales/{sucursalId}/{inventario,movimientos,...}
-    // farmaciaId == uid del dueño (clienteId). Solo su farmacia.
-    // R1 + lógica real: dueño (uid==farmaciaId) O colaborador con ficha vigente y acceso=true.
-    // La comprobación de acceso es en el SERVIDOR: aunque la tablet de un suspendido
-    // esté sin internet al momento de la suspensión, sus operaciones en cola son
-    // RECHAZADAS al reconectar (cero fantasmas, cero datos que no deban existir).
+    // ═══ 2. TENANT FARMADON — AISLAMIENTO POR FARMACIA + SEDE (R1) ═══
+    // La app ya solo consulta su sede (imposibilidad por construcción);
+    // la rule es el candado mudo que jamás debe dispararse en uso normal.
+    function fichaExiste(farmaciaId) {
+      return exists(/databases/$(database)/documents/farmaciapp/app/farmacias/$(farmaciaId)/usuarios/$(request.auth.uid));
+    }
+    function fichaTenant(farmaciaId) {
+      return get(/databases/$(database)/documents/farmaciapp/app/farmacias/$(farmaciaId)/usuarios/$(request.auth.uid)).data;
+    }
+    function tieneAccesoFarmacia(farmaciaId) {
+      return request.auth != null && (
+        request.auth.uid == farmaciaId ||
+        (fichaExiste(farmaciaId) && fichaTenant(farmaciaId).acceso == true && fichaTenant(farmaciaId).dadoDeBaja != true)
+      );
+    }
+    function sedePermitida(farmaciaId, sucursalId) {
+      return tieneAccesoFarmacia(farmaciaId) && (
+        request.auth.uid == farmaciaId ||
+        fichaTenant(farmaciaId).sucursalId == "todas" ||
+        fichaTenant(farmaciaId).sucursalId == sucursalId
+      );
+    }
     match /farmaciapp/app/farmacias/{farmaciaId} {
-      allow get: if true;
-      allow list, write: if request.auth != null && (
-        request.auth.uid == farmaciaId ||
-        get(/databases/$(database)/documents/farmaciapp/app/farmacias/$(farmaciaId)/usuarios/$(request.auth.uid)).data.acceso == true
-      );
-    }
-    match /farmaciapp/app/farmacias/{farmaciaId}/{path=**} {
-      allow read, write: if request.auth != null && (
-        request.auth.uid == farmaciaId ||
-        get(/databases/$(database)/documents/farmaciapp/app/farmacias/$(farmaciaId)/usuarios/$(request.auth.uid)).data.acceso == true
-      );
-    }
-
-    // --- LEGACY / SOPORTE (mantener compatibilidad) ---
-    match /farmaciapp/app/usuarios_farmacia/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-    match /farmaciapp/app/solicitudes/{solId} {
-      allow create: if request.auth == null;
-      allow get: if true;
-      allow list: if true;
-      allow update: if request.auth == null;
-      allow delete: if false;
-    }
-    match /farmaciapp/app/correos/{hash} {
-      allow get: if true;
-      allow create: if true;
-      allow list: if false;
-      allow update, delete: if false;
-    }
-    match /farmaciapp/app/sesiones/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-    match /farmaciapp/app/documentos/{doc} {
-      allow read: if request.auth != null;
-    }
-    match /farmaciapp/app/clientes/{clienteId} {
       allow get: if request.auth != null;
       allow list: if false;
-      allow write: if request.auth != null;
+      allow write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    // Nivel farmacia compartido (aprobado por dueño): todas las sedes los ven.
+    match /farmaciapp/app/farmacias/{farmaciaId}/usuarios/{uid} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/suscripciones/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/suscripciones/{subId}/auditoria/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/clientes/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    // Diccionario propio de categorías (aprobado por dueño 2026-09-19):
+    // UNO por farmacia, compartido entre sus sucursales. Misma cerradura.
+    match /farmaciapp/app/farmacias/{farmaciaId}/categorias/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/facturacion_documentos/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/facturacion_config/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/facturacion_config/emisor/historial/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/soporte_tickets/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/soporte_tickets/{ticketId}/mensajes/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/soporte_tickets/{ticketId}/auditoria/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/auditoria/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/notificaciones_leidas/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    // Doc de sede: lectura para conocer el nombre propio; el operativo exige sede.
+    match /farmaciapp/app/farmacias/{farmaciaId}/sucursales {
+      allow list: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/sucursales/{sucursalId} {
+      allow get: if tieneAccesoFarmacia(farmaciaId);
+      allow list: if tieneAccesoFarmacia(farmaciaId);
+      allow create, update, delete: if tieneAccesoFarmacia(farmaciaId);
+    }
+    // Operativo por sede (ventas, inventario, caja_*, movimientos, contadores,
+    // devoluciones, pedidos_compra, etc.): SOLO la sede permitida.
+    match /farmaciapp/app/farmacias/{farmaciaId}/sucursales/{sucursalId}/{sub=**} {
+      allow read, write: if sedePermitida(farmaciaId, sucursalId);
     }
 
-    // Defensa en profundidad: denegado por defecto
+    // Defensa en profundidad: denegado por defecto.
     match /{document=**} {
       allow read, write: if false;
     }

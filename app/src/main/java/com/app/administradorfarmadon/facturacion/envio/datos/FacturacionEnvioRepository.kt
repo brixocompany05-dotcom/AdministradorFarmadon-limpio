@@ -174,7 +174,7 @@ class FacturacionEnvioRepository(
         // para no dejar un comprobante imposible de enviar a SUNAT (pérdida fiscal).
         if (devolucionVinculada == null && docModelo.tipo.equals("NOTA_CREDITO", ignoreCase = true) && ventaVinculada != null) {
             val v = ventaVinculada
-            val factorDesc = if (v.subtotal > 0.0) (v.total / v.subtotal).coerceIn(0.0, 1.0) else 1.0
+            val factorDesc = if (v.subtotal > 0.0) (v.total / v.subtotal).coerceAtLeast(0.0) else 1.0
             fun red2(x: Double) = kotlin.math.round(x * 100.0) / 100.0
             val itemsSint = v.items.map { it ->
                 val precioNeto = red2(it.precioUnitario * factorDesc)
@@ -700,6 +700,9 @@ class FacturacionEnvioRepository(
             .await()
 
         val todosLosDocs = (snapPendientes.documents + snapEnviados.documents).distinctBy { it.id }
+            // Oportunidad fiscal (R3): lo más antiguo se declara primero. Sin
+            // orden de servidor aquí: orden en memoria por fecha del documento.
+            .sortedBy { (it.get("fechaMs") as? Number)?.toLong() ?: Long.MAX_VALUE }
 
         val listaExitosos = mutableListOf<ItemResultadoLote>()
         val listaEnTramite = mutableListOf<ItemResultadoLote>()

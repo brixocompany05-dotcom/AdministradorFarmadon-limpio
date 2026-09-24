@@ -20,10 +20,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
+import com.app.administradorfarmadon.ventas.compartido.logica.diaLimaDeFechaUtc
+import com.app.administradorfarmadon.ventas.compartido.logica.esDeJornadaAnterior
+import com.app.administradorfarmadon.ventas.compartido.logica.inicioDiaLima
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,74 +35,72 @@ import java.util.TimeZone
 import kotlin.math.abs
 
 /**
- * MÓDULO CAJA & PAGOS — PANEL DE NAVEGACIÓN DUAL MASTER-DETAIL (60% TABLA / 40% DESGLOSE).
+ * MÓDULO CAJA & PAGOS — PANEL DUAL MASTER-DETAIL (60% TABLA / 40% DESGLOSE).
  *
- * Cumple R1, R3, R4, R5, R6, R8, R12:
- * - Paginación ergonómica de alto rendimiento para miles de turnos (10, 15, 25, 50 por página).
- * - Cero sobrecarga de memoria en Compose.
- * - Desacoplado de responsabilidades: tabla 60% aquí, auditoría 40% en [PanelDetalleTurnoCaja].
+ * Verdad honesta R3/R8/R12:
+ * - La fuente trae en vivo los últimos 50 turnos (límite del repositorio).
+ * - Aquí se muestran TODOS los recibidos, con scroll, sin partir en páginas.
+ * - Filtro por fecha a elegir (día contable Lima) + filtro por cajero según modo.
+ * - En POS (soloMisTurnos=true) cada cajero ve SOLO sus turnos, sin selector ajeno.
+ * - Tabla 60% aquí, auditoría 40% en [PanelDetalleTurnoCaja].
  */
 @Composable
 fun TablaHistorialCajaSesiones(
     sesiones: List<CajaSesion>,
     movimientos: List<MovimientoCaja> = emptyList(),
     simboloMoneda: String = "S/",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    soloMisTurnos: Boolean = false,
+    imprimiendoReporte: Boolean = false,
+    onReimprimirCierre: ((CajaSesion) -> Unit)? = null
 ) {
-    val tzLima = remember { TimeZone.getTimeZone("America/Lima") }
+    val tzLima = remember { com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria() }
     val fmtHora = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()).apply { timeZone = tzLima } }
     val fmtFechaCorta = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).apply { timeZone = tzLima } }
 
-    var queryBusqueda by remember { mutableStateOf("") }
+    var diaFiltroMs by remember { mutableStateOf<Long?>(null) }
+    var cajeroFiltroId by remember { mutableStateOf<String?>(null) }
+    var mostrarDatePicker by remember { mutableStateOf(false) }
     var sesionSeleccionadaId by remember { mutableStateOf<String?>(null) }
 
-    // ── ESTADO DE PAGINACIÓN DE ALTO RENDIMIENTO ──
-    var paginaActual by remember { mutableIntStateOf(1) }
-    var itemsPorPagina by remember { mutableIntStateOf(15) }
-
-    // Filtrado en memoria ordenado por fecha descendente
-    val sesionesFiltradas = remember(sesiones, queryBusqueda) {
-        sesiones.filter { s ->
-            if (queryBusqueda.isNotBlank()) {
-                val q = queryBusqueda.trim().lowercase()
-                val fechaAperturaLegible = fmtFechaCorta.format(Date(s.aperturaMs)).lowercase()
-                val nombreAbre = s.abiertoPorNombre.lowercase()
-                val nombreCierra = s.cerradoPorNombre.lowercase()
-                val obs = s.observaciones.lowercase()
-                q in nombreAbre || q in nombreCierra || q in fechaAperturaLegible || q in obs
-            } else {
-                true
-            }
-        }.sortedByDescending { if (it.aperturaMs > 0L) it.aperturaMs else it.cierreMs }
+    // Cajeros presentes en lo ya cargado (solo filtra lo visible, no pide nada nuevo).
+    // En POS (soloMisTurnos=true) no se ofrece selector: la fuente ya trae solo lo del cajero.
+    val cajerosDisponibles = remember(sesiones) {
+        sesiones.map { s ->
+            s.abiertoPorId.ifBlank { s.abiertoPorNombre.ifBlank { "Sin cajero" } } to
+                s.abiertoPorNombre.ifBlank { "Cajero" }
+        }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
     }
-
-    // Resetear a página 1 al cambiar el filtro de búsqueda o el tamaño de la lista
-    LaunchedEffect(queryBusqueda, sesiones.size) {
-        paginaActual = 1
-    }
-
-    // Cálculo matemático de páginas
-    val totalPaginas = remember(sesionesFiltradas.size, itemsPorPagina) {
-        maxOf(1, (sesionesFiltradas.size + itemsPorPagina - 1) / itemsPorPagina)
-    }
-
-    // Asegurar que paginaActual no desborde si se filtran resultados
-    LaunchedEffect(totalPaginas) {
-        if (paginaActual > totalPaginas) {
-            paginaActual = totalPaginas
+    // Si el cajero filtrado desaparece de la lista, se suelta el filtro.
+    LaunchedEffect(cajerosDisponibles, soloMisTurnos) {
+        if (soloMisTurnos) {
+            cajeroFiltroId = null
+        } else if (cajeroFiltroId != null && cajerosDisponibles.none { it.first == cajeroFiltroId }) {
+            cajeroFiltroId = null
         }
     }
 
-    // Ventana paginada para LazyColumn (solo se procesan y renderizan los elementos de la página activa)
-    val sesionesPaginadas = remember(sesionesFiltradas, paginaActual, itemsPorPagina) {
-        val start = (paginaActual - 1) * itemsPorPagina
-        sesionesFiltradas.drop(start).take(itemsPorPagina)
+    // Filtrado honesto en memoria: día exacto de apertura (Lima, día contable) + cajero si aplica.
+    val sesionesFiltradas = remember(sesiones, diaFiltroMs, cajeroFiltroId, soloMisTurnos) {
+        sesiones.filter { s ->
+            val pasaDia = diaFiltroMs == null ||
+                (s.aperturaMs > 0L && inicioDiaLima(s.aperturaMs) == diaFiltroMs)
+            val pasaCajero = soloMisTurnos || cajeroFiltroId == null ||
+                s.abiertoPorId.ifBlank { s.abiertoPorNombre.ifBlank { "Sin cajero" } } == cajeroFiltroId
+            pasaDia && pasaCajero
+        }.sortedByDescending { if (it.aperturaMs > 0L) it.aperturaMs else it.cierreMs }
     }
 
-    // Auto-selección del turno (selecciona el actual si existe en la lista, o el primero de la página)
-    val sesionActivaDetalle = remember(sesionesFiltradas, sesionesPaginadas, sesionSeleccionadaId) {
+    // Si lo seleccionado desaparece por filtro, se suelta para no mostrar detalle fantasma.
+    LaunchedEffect(sesionesFiltradas) {
+        if (sesionSeleccionadaId != null && sesionesFiltradas.none { it.id == sesionSeleccionadaId }) {
+            sesionSeleccionadaId = null
+        }
+    }
+
+    // Detalle vivo: lo elegido si sigue en lista, si no el primero real.
+    val sesionActivaDetalle = remember(sesionesFiltradas, sesionSeleccionadaId) {
         sesionesFiltradas.find { it.id == sesionSeleccionadaId }
-            ?: sesionesPaginadas.firstOrNull()
             ?: sesionesFiltradas.firstOrNull()
     }
 
@@ -106,52 +108,209 @@ fun TablaHistorialCajaSesiones(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ── 1. BUSCADOR FIJO ALTO (44dp) ──
-        OutlinedTextField(
-            value = queryBusqueda,
-            onValueChange = { queryBusqueda = it },
-            placeholder = {
-                Text(
-                    "Buscar turno por cajero, fecha u observaciones (ej: Juan, 02/09)...",
-                    style = FDType.BodySmall.copy(fontSize = 12.5.sp)
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null,
-                    tint = FDColors.InputPlaceholder,
-                    modifier = Modifier.size(18.dp)
-                )
-            },
-            trailingIcon = {
-                if (queryBusqueda.isNotBlank()) {
-                    IconButton(onClick = { queryBusqueda = "" }) {
+        // ── 1. FILTROS: FECHA EXACTA + CAJERO (el día contable del turno) ──
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Fecha exacta
+            Surface(
+                onClick = { mostrarDatePicker = true },
+                color = if (diaFiltroMs != null) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (diaFiltroMs != null) FDColors.Primary else FDColors.InputBorder
+                ),
+                modifier = Modifier.height(44.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Default.CalendarMonth,
+                        contentDescription = null,
+                        tint = if (diaFiltroMs != null) FDColors.Primary else FDColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (diaFiltroMs != null) fmtFechaCorta.format(Date(diaFiltroMs!!)) else "Fecha: todas",
+                        style = FDType.Label.copy(
+                            fontSize = 12.sp,
+                            fontWeight = if (diaFiltroMs != null) FontWeight.Black else FontWeight.SemiBold
+                        ),
+                        color = if (diaFiltroMs != null) FDColors.Primary else FDColors.TextSecondary
+                    )
+                    if (diaFiltroMs != null) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = null,
-                            tint = FDColors.InputPlaceholder,
-                            modifier = Modifier.size(16.dp)
+                            contentDescription = "Quitar filtro de fecha",
+                            tint = FDColors.Primary,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { diaFiltroMs = null }
                         )
                     }
                 }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(8.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = FDColors.BorderFocus,
-                unfocusedBorderColor = FDColors.InputBorder,
-                focusedContainerColor = FDColors.InputBackground,
-                unfocusedContainerColor = FDColors.InputBackground,
-                focusedTextColor = FDColors.InputText,
-                unfocusedTextColor = FDColors.InputText,
-                focusedPlaceholderColor = FDColors.InputPlaceholder,
-                unfocusedPlaceholderColor = FDColors.InputPlaceholder
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-        )
+            }
+
+            // Cajero: en POS cada cajero ve solo lo suyo, sin selector ajeno.
+            // En reportes (jefe) sí se ofrece cuando hay más de uno.
+            if (!soloMisTurnos && cajerosDisponibles.size > 1) {
+                var expandidoCajero by remember { mutableStateOf(false) }
+                val nombreCajeroSel = cajeroFiltroId?.let { id ->
+                    cajerosDisponibles.firstOrNull { it.first == id }?.second
+                }
+                Box {
+                    Surface(
+                        onClick = { expandidoCajero = true },
+                        color = if (cajeroFiltroId != null) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (cajeroFiltroId != null) FDColors.Primary else FDColors.InputBorder
+                        ),
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Person,
+                                contentDescription = null,
+                                tint = if (cajeroFiltroId != null) FDColors.Primary else FDColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = nombreCajeroSel ?: "Cajero: todos",
+                                style = FDType.Label.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = if (cajeroFiltroId != null) FontWeight.Black else FontWeight.SemiBold
+                                ),
+                                color = if (cajeroFiltroId != null) FDColors.Primary else FDColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = null,
+                                tint = FDColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = expandidoCajero,
+                        onDismissRequest = { expandidoCajero = false },
+                        containerColor = FDColors.Surface
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Todos los cajeros",
+                                    style = FDType.Body.copy(fontSize = 13.sp),
+                                    color = FDColors.TextPrimary
+                                )
+                            },
+                            trailingIcon = if (cajeroFiltroId == null) {
+                                { Icon(Icons.Default.Check, null, tint = FDColors.Success, modifier = Modifier.size(18.dp)) }
+                            } else null,
+                            onClick = {
+                                expandidoCajero = false
+                                cajeroFiltroId = null
+                            }
+                        )
+                        cajerosDisponibles.forEach { (id, nombre) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        nombre,
+                                        style = FDType.Body.copy(fontSize = 13.sp),
+                                        color = FDColors.TextPrimary
+                                    )
+                                },
+                                trailingIcon = if (id == cajeroFiltroId) {
+                                    { Icon(Icons.Default.Check, null, tint = FDColors.Success, modifier = Modifier.size(18.dp)) }
+                                } else null,
+                                onClick = {
+                                    expandidoCajero = false
+                                    cajeroFiltroId = id
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            Text(
+                text = if (soloMisTurnos) "${sesionesFiltradas.size} mi(s) turno(s) · últimos 50 en vivo"
+                else "${sesionesFiltradas.size} turno(s) · últimos 50 en vivo",
+                style = FDType.Caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                color = FDColors.TextSecondary
+            )
+        }
+
+        if (mostrarDatePicker) {
+            val datePickerState = rememberDatePickerState()
+            POSSideSheet(
+                visible = true,
+                onClose = { mostrarDatePicker = false },
+                titulo = "Filtrar Turno por Fecha",
+                subtitulo = "Selecciona el día del turno de caja que deseas consultar",
+                ancho = 560.dp,
+                acciones = {
+                    OutlinedButton(
+                        onClick = { mostrarDatePicker = false },
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        shape = FDShapes.Small
+                    ) {
+                        Text("CANCELAR", color = FDColors.TextSecondary)
+                    }
+                    Button(
+                        onClick = {
+                            datePickerState.selectedDateMillis?.let { ms ->
+                                diaFiltroMs = diaLimaDeFechaUtc(ms)
+                            }
+                            mostrarDatePicker = false
+                        },
+                        modifier = Modifier.weight(1.3f).height(42.dp),
+                        shape = FDShapes.Small,
+                        colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
+                    ) {
+                        Text("VER TURNO(S)", style = FDType.Label.copy(fontWeight = FontWeight.Black))
+                    }
+                },
+                contenido = {
+                    DatePicker(
+                        state = datePickerState,
+                        colors = DatePickerDefaults.colors(
+                            containerColor = FDColors.Surface,
+                            titleContentColor = FDColors.TextPrimary,
+                            headlineContentColor = FDColors.Primary,
+                            weekdayContentColor = FDColors.TextSecondary,
+                            subheadContentColor = FDColors.TextSecondary,
+                            yearContentColor = FDColors.TextPrimary,
+                            currentYearContentColor = FDColors.Primary,
+                            selectedYearContentColor = FDColors.PrimaryText,
+                            selectedYearContainerColor = FDColors.Primary,
+                            dayContentColor = FDColors.TextPrimary,
+                            selectedDayContentColor = FDColors.PrimaryText,
+                            selectedDayContainerColor = FDColors.Primary,
+                            todayContentColor = FDColors.Primary,
+                            todayDateBorderColor = FDColors.Primary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            )
+        }
 
         // ── 2. PANEL DUAL MASTER-DETAIL (60% TABLA TIPO EXCEL / 40% AUDITORÍA DETALLADA) ──
         Row(
@@ -228,7 +387,7 @@ fun TablaHistorialCajaSesiones(
 
                     HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f))
 
-                    // Cuerpo de la Tabla (Filas Paginadas)
+                    // Cuerpo de la Tabla (lista completa honesta, con scroll)
                     if (sesionesFiltradas.isEmpty()) {
                         Box(
                             modifier = Modifier
@@ -241,13 +400,22 @@ fun TablaHistorialCajaSesiones(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.SearchOff,
+                                    Icons.Default.CalendarMonth,
                                     contentDescription = null,
                                     tint = FDColors.TextTertiary,
                                     modifier = Modifier.size(32.dp)
                                 )
                                 Text(
-                                    if (queryBusqueda.isNotBlank()) "No se encontraron turnos con el término '$queryBusqueda'"
+                                    text = if (diaFiltroMs != null || (cajeroFiltroId != null && !soloMisTurnos)) {
+                                        val partes = mutableListOf<String>()
+                                        if (diaFiltroMs != null) partes.add("el ${fmtFechaCorta.format(Date(diaFiltroMs!!))}")
+                                        if (cajeroFiltroId != null && !soloMisTurnos) {
+                                            val nom = cajerosDisponibles.firstOrNull { it.first == cajeroFiltroId }?.second ?: "cajero"
+                                            partes.add("de $nom")
+                                        }
+                                        if (soloMisTurnos) "No tienes turnos ${partes.joinToString(" ")}"
+                                        else "No hay turnos ${partes.joinToString(" ")}"
+                                    } else if (soloMisTurnos) "Aún no tienes turnos registrados"
                                     else "No se registraron turnos en el período seleccionado",
                                     style = FDType.Body.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
                                     color = FDColors.TextSecondary
@@ -262,7 +430,7 @@ fun TablaHistorialCajaSesiones(
                             verticalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
                             items(
-                                items = sesionesPaginadas,
+                                items = sesionesFiltradas,
                                 key = { it.id }
                             ) { sesion ->
                                 val esSel = sesionActivaDetalle?.id == sesion.id
@@ -322,22 +490,26 @@ fun TablaHistorialCajaSesiones(
                                                 )
                                                 Text(
                                                     text = if (esAbierta) "En curso" else horaCierra,
-                                                    style = FDType.Caption.copy(fontSize = 9.5.sp, fontFamily = InterPremium),
+                                                    style = FDType.Caption.copy(fontSize = 11.sp, fontFamily = InterPremium),
                                                     color = if (esAbierta) FDColors.Success else FDColors.TextTertiary
                                                 )
                                             }
 
                                             // 3. Cobrado
-                                            Text(
-                                                text = "$simboloMoneda %.2f".format(Locale.US, sesion.totalVentas),
-                                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium, textAlign = TextAlign.End),
-                                                color = FDColors.TextPrimary,
+                                            Column(
+                                                horizontalAlignment = Alignment.End,
                                                 modifier = Modifier.weight(1.2f)
-                                            )
+                                            ) {
+                                                Text(
+                                                    text = "$simboloMoneda %.2f".format(Locale.US, sesion.totalVentas),
+                                                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium, textAlign = TextAlign.End),
+                                                    color = FDColors.TextPrimary
+                                                )
+                                            }
 
                                             // 4. Egresos / Retiros
                                             Text(
-                                                text = if (sesion.retiros > 0.0) "−$simboloMoneda %.2f".format(Locale.US, sesion.retiros) else "S/ 0.00",
+                                                text = if (sesion.retiros > 0.0) "−$simboloMoneda %.2f".format(Locale.US, sesion.retiros) else "$simboloMoneda 0.00",
                                                 style = FDType.Label.copy(fontSize = 11.sp, fontWeight = if (sesion.retiros > 0.0) FontWeight.Bold else FontWeight.Normal, fontFamily = InterPremium, textAlign = TextAlign.End),
                                                 color = if (sesion.retiros > 0.0) FDColors.Error else FDColors.TextTertiary,
                                                 modifier = Modifier.weight(1.2f)
@@ -351,13 +523,14 @@ fun TablaHistorialCajaSesiones(
                                                 modifier = Modifier.weight(1.2f)
                                             )
 
-                                            // 6. Diferencia
+                                            // 6. Diferencia: con turno abierto aún no hay arqueo;
+                                            // se pinta "—", jamás un cero que parezca cuadrado (R12).
                                             val dif = sesion.diferenciaEfectivo
                                             val textDif = when {
-                                                esAbierta -> "S/ 0.00"
-                                                dif < -0.01 -> "-S/ %.2f".format(Locale.US, abs(dif))
-                                                dif > 0.01 -> "+S/ %.2f".format(Locale.US, dif)
-                                                else -> "S/ 0.00"
+                                                esAbierta -> "—"
+                                                dif < -0.01 -> "-$simboloMoneda %.2f".format(Locale.US, abs(dif))
+                                                dif > 0.01 -> "+$simboloMoneda %.2f".format(Locale.US, dif)
+                                                else -> "$simboloMoneda 0.00"
                                             }
                                             Text(
                                                 text = textDif,
@@ -366,19 +539,33 @@ fun TablaHistorialCajaSesiones(
                                                 modifier = Modifier.weight(1.2f)
                                             )
 
-                                            // 7. Estado Badge
+                                            // 7. Estado Badge: el turno abierto de día anterior
+                                            // no está "al día": es PENDIENTE DE CIERRE.
+                                            val esPendiente = esAbierta && sesion.esDeJornadaAnterior()
                                             Box(
                                                 modifier = Modifier.weight(1.0f),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Surface(
-                                                    color = if (esAbierta) FDColors.SuccessSubtle else FDColors.InputBackground,
+                                                    color = when {
+                                                        esPendiente -> FDColors.Warning.copy(alpha = 0.15f)
+                                                        esAbierta -> FDColors.SuccessSubtle
+                                                        else -> FDColors.InputBackground
+                                                    },
                                                     shape = RoundedCornerShape(4.dp)
                                                 ) {
                                                     Text(
-                                                        text = if (esAbierta) "ABIERTA" else "CERRADA",
-                                                        style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                                        color = if (esAbierta) FDColors.Success else FDColors.TextSecondary,
+                                                        text = when {
+                                                            esPendiente -> "PENDIENTE"
+                                                            esAbierta -> "ABIERTA"
+                                                            else -> "CERRADA"
+                                                        },
+                                                        style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                                        color = when {
+                                                            esPendiente -> FDColors.Warning
+                                                            esAbierta -> FDColors.Success
+                                                            else -> FDColors.TextSecondary
+                                                        },
                                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                                     )
                                                 }
@@ -391,7 +578,7 @@ fun TablaHistorialCajaSesiones(
                         }
                     }
 
-                    // ── 3. BARRA DE PAGINACIÓN ERGONÓMICA AL PIE DE LA TABLA ──
+                    // ── 3. PIE HONESTO: conteo real, sin páginas falsas ──
                     HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f))
                     Surface(
                         color = FDColors.SurfaceElevated,
@@ -400,127 +587,21 @@ fun TablaHistorialCajaSesiones(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Izquierda: Resumen y selector de items por página
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                val startIdx = if (sesionesFiltradas.isEmpty()) 0 else (paginaActual - 1) * itemsPorPagina + 1
-                                val endIdx = minOf(paginaActual * itemsPorPagina, sesionesFiltradas.size)
-
-                                Text(
-                                    text = "Mostrando $startIdx - $endIdx de ${sesionesFiltradas.size} turnos",
-                                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                    color = FDColors.TextSecondary
-                                )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "Ver:",
-                                        style = FDType.Caption.copy(fontSize = 10.5.sp),
-                                        color = FDColors.TextTertiary
-                                    )
-                                    listOf(10, 15, 25, 50).forEach { cant ->
-                                        val esSelCant = itemsPorPagina == cant
-                                        Surface(
-                                            color = if (esSelCant) FDColors.Primary else FDColors.InputBackground,
-                                            shape = RoundedCornerShape(4.dp),
-                                            border = if (!esSelCant) BorderStroke(0.5.dp, FDColors.Border) else null,
-                                            modifier = Modifier.clickable {
-                                                itemsPorPagina = cant
-                                                paginaActual = 1
-                                            }
-                                        ) {
-                                            Text(
-                                                text = "$cant",
-                                                style = FDType.Caption.copy(
-                                                    fontSize = 10.sp,
-                                                    fontWeight = if (esSelCant) FontWeight.Bold else FontWeight.Normal
-                                                ),
-                                                color = if (esSelCant) Color.White else FDColors.TextSecondary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Derecha: Controles de navegación de página
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Primera página
-                                if (totalPaginas > 2) {
-                                    OutlinedButton(
-                                        onClick = { paginaActual = 1 },
-                                        enabled = paginaActual > 1,
-                                        shape = RoundedCornerShape(6.dp),
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(28.dp)
-                                    ) {
-                                        Text("1...", style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold))
-                                    }
-                                }
-
-                                // Anterior
-                                OutlinedButton(
-                                    onClick = { if (paginaActual > 1) paginaActual-- },
-                                    enabled = paginaActual > 1,
-                                    shape = RoundedCornerShape(6.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(28.dp)
-                                ) {
-                                    Icon(Icons.Default.ChevronLeft, null, modifier = Modifier.size(16.dp))
-                                    Text("Anterior", style = FDType.Caption.copy(fontSize = 10.sp))
-                                }
-
-                                // Indicador de página
-                                Surface(
-                                    color = FDColors.InputBackground,
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, FDColors.Border)
-                                ) {
-                                    Text(
-                                        text = "$paginaActual / $totalPaginas",
-                                        style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium),
-                                        color = FDColors.TextPrimary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-
-                                // Siguiente
-                                OutlinedButton(
-                                    onClick = { if (paginaActual < totalPaginas) paginaActual++ },
-                                    enabled = paginaActual < totalPaginas,
-                                    shape = RoundedCornerShape(6.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(28.dp)
-                                ) {
-                                    Text("Siguiente", style = FDType.Caption.copy(fontSize = 10.sp))
-                                    Icon(Icons.Default.ChevronRight, null, modifier = Modifier.size(16.dp))
-                                }
-
-                                // Última página
-                                if (totalPaginas > 2) {
-                                    OutlinedButton(
-                                        onClick = { paginaActual = totalPaginas },
-                                        enabled = paginaActual < totalPaginas,
-                                        shape = RoundedCornerShape(6.dp),
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(28.dp)
-                                    ) {
-                                        Text("...$totalPaginas", style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold))
-                                    }
-                                }
-                            }
+                            Text(
+                                text = if (soloMisTurnos) "${sesionesFiltradas.size} mi(s) turno(s)"
+                                else "${sesionesFiltradas.size} turno(s)",
+                                style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                color = FDColors.TextSecondary
+                            )
+                            Text(
+                                text = "Lista en vivo · últimos 50",
+                                style = FDType.Caption.copy(fontSize = 10.5.sp),
+                                color = FDColors.TextTertiary
+                            )
                         }
                     }
                 }
@@ -533,7 +614,9 @@ fun TablaHistorialCajaSesiones(
                 simboloMoneda = simboloMoneda,
                 modifier = Modifier
                     .weight(0.4f)
-                    .fillMaxHeight()
+                    .fillMaxHeight(),
+                imprimiendoReporte = imprimiendoReporte,
+                onReimprimirCierre = onReimprimirCierre
             )
         }
     }

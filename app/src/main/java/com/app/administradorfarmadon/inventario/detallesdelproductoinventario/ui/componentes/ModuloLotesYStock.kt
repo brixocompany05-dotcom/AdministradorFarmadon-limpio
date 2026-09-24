@@ -14,14 +14,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +37,12 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.ProductDetailMapper
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
+import java.util.Locale
+
+private fun formatearCantidadLote(valor: Double): String {
+    return if (valor % 1.0 == 0.0) valor.toLong().toString()
+    else String.format(Locale.US, "%.2f", valor)
+}
 
 /**
  * Lotes —” RE-DISEÑO 10/10 QUIET (2026)
@@ -67,16 +77,83 @@ fun ModuloLotesYStock(
     }
     val maxStock = remember(sorted) { sorted.maxOfOrNull { it.cantidad } ?: 1.0 }
 
-    if (p.lotes.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Icon(Icons.Outlined.Inventory2, null, tint = FDColors.TextTertiary.copy(alpha = 0.5f), modifier = Modifier.size(64.dp))
-                Text("No hay lotes registrados", style = FDType.Heading3, color = FDColors.TextPrimary)
-                Text("El inventario está vacío para este producto", style = FDType.Body, color = FDColors.TextSecondary)
-                Button(onClick = { onAdjustStock(null) }, shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)) {
-                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Registrar primera entrada", style = FDType.Label.copy(fontWeight = FontWeight.Bold))
+    val tieneStockActivo = remember(p.lotes) {
+        p.lotes.values.any { it.cantidad > 0.001 || it.cantidadBloqueada > 0.001 }
+    }
+
+    if (!tieneStockActivo) {
+        val esProductoNuevo = p.lotes.isEmpty()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                color = FDColors.Surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, FDColors.Border),
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Surface(
+                        color = FDColors.SurfaceElevated,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, FDColors.Border),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Inventory2,
+                                contentDescription = null,
+                                tint = FDColors.TextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (esProductoNuevo) "Sin existencias" else "Stock agotado",
+                            style = FDType.Heading3.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                            color = FDColors.TextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (esProductoNuevo)
+                                "Este producto aún no tiene unidades ingresadas en estantería."
+                            else
+                                "Todos los lotes anteriores se encuentran agotados.",
+                            style = FDType.Body.copy(fontSize = 12.sp),
+                            color = FDColors.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    FDBotonPrimario(
+                        texto = if (esProductoNuevo) "INGRESAR STOCK INICIAL" else "INGRESAR STOCK",
+                        onClick = { onAdjustStock(null) },
+                        icono = Icons.Default.Add,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bounceClick()
+                    )
+
+                    Text(
+                        text = "Para carga física sin factura. Si compraste con factura de proveedor, regístralo en Compras.",
+                        style = FDType.Caption.copy(fontSize = 10.5.sp, color = FDColors.TextTertiary),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -88,7 +165,7 @@ fun ModuloLotesYStock(
             // ── 1. CONTEXTUAL TOOLBAR (SaaS Pattern) ──
             Column {
                 Text(
-                    text = "GESTIÓN DE LOTES Y STOCK",
+                    text = "LOTES ACTIVOS Y TRAZABILIDAD",
                     style = FDType.Label.copy(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
@@ -141,75 +218,69 @@ fun ModuloLotesYStock(
                             HorizontalDivider(color = FDColors.BorderStrong.copy(alpha = 0.6f), thickness = 1.dp)
 
                             // Lista con scroll interno y reorden animado
-                            val conStock = ordenados.filter { it.cantidad > 0 }
-                            val sinStock = ordenados.filter { it.cantidad <= 0 }
+                            val conStock = ordenados.filter { it.cantidad > 0.001 || it.cantidadBloqueada > 0.001 }
 
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(0.dp)
-                            ) {
-                                items(conStock, key = { "lote|${it.loteId}|${it.numero}|${it.vencimiento}" }) { lote ->
-                                    val isAct = lote == loteEnUso
-                                    val dias = ProductDetailMapper.diasHastaVencer(lote.vencimiento)
-                                    val col = when { dias != null && dias < 0 -> FDColors.Error; dias != null && dias <= 30 -> FDColors.Warning; else -> FDColors.Success }
-                                    val esPri = ProductDetailMapper.esLotePrioritario(lote, p.lotePrioritarioId)
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth()
-                                            .animateItem()
-                                            .background(
-                                                if (isAct) FDColors.Primary.copy(alpha = if (FDColors.isDark) 0.04f else 0.08f) 
-                                                else Color.Transparent
-                                            )
- .clickable { onAdjustStock(lote) }.padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(Modifier.weight(1.2f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Box(Modifier.size(8.dp).clip(CircleShape).background(col))
-                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Text(lote.numero.ifBlank { "Sin número" }.uppercase(), style = FDType.Body.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium), color = FDColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                if (esPri) Text("Lote principal de consumo", style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium), color = FDColors.Primary)
-                                            }
-                                        }
-                                        Text("${Math.round(lote.cantidad).toInt()}", modifier = Modifier.weight(0.8f), style = FDType.Body.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium), color = FDColors.TextPrimary)
-                                        Text(lote.vencimiento.ifBlank { "Sin fecha" }, modifier = Modifier.weight(1f), style = FDType.Body.copy(fontSize = 13.sp, fontFamily = InterPremium), color = FDColors.TextSecondary)
-                                        Text(
-                                            when { dias == null -> "Sin fecha"; dias < 0 -> "Vencido"; dias <= 30 -> "En ${dias}d"; else -> "Vigente" },
-                                            modifier = Modifier.weight(0.9f),
-                                            style = FDType.Caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium), color = col
-                                        )
-                                        Box(
- modifier = Modifier.width(80.dp).clip(RoundedCornerShape(8.dp)).background(if (isAct) FDColors.Primary.copy(alpha = 0.12f) else FDColors.SurfaceElevated).border(0.5.dp, if (isAct) FDColors.Primary.copy(alpha = 0.3f) else FDColors.BorderStrong, RoundedCornerShape(8.dp)).clickable { onAdjustStock(lote) }.padding(vertical = 6.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = "Gestionar",
-                                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium),
-                                                color = if (isAct) FDColors.Primary else FDColors.TextSecondary
-                                            )
-                                        }
-                                    }
-                                    HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f), thickness = 0.5.dp)
+                            if (conStock.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "No hay lotes con existencias activas.",
+                                        style = FDType.BodySmall,
+                                        color = FDColors.TextTertiary,
+                                        textAlign = TextAlign.Center
+                                    )
                                 }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(0.dp)
+                                ) {
+                                    items(conStock, key = { "lote|${it.loteId}|${it.numero}|${it.vencimiento}" }) { lote ->
+                                        val isAct = lote == loteEnUso
+                                        val dias = ProductDetailMapper.diasHastaVencer(lote.vencimiento)
+                                        val col = when { dias != null && dias < 0 -> FDColors.Error; dias != null && dias <= 30 -> FDColors.Warning; else -> FDColors.Success }
+                                        val esPri = ProductDetailMapper.esLotePrioritario(lote, p.lotePrioritarioId)
 
-                                if (sinStock.isNotEmpty()) {
-                                    item(key = "agotados_cabecera") {
-                                        Row(Modifier.fillMaxWidth().background(FDColors.Background.copy(alpha = 0.6f)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text("HISTORIAL AGOTADOS (${sinStock.size})", style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp, fontFamily = InterPremium), color = FDColors.TextTertiary)
-                                        }
-                                    }
-                                    items(sinStock, key = { "agotado|${it.loteId}|${it.numero}|${it.vencimiento}" }) { lote ->
                                         Row(
- modifier = Modifier.fillMaxWidth().background(FDColors.Background.copy(alpha = 0.3f)).clickable { onAdjustStock(lote) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                                .animateItem()
+                                                .background(
+                                                    if (isAct) FDColors.Primary.copy(alpha = if (FDColors.isDark) 0.04f else 0.08f) 
+                                                    else Color.Transparent
+                                                )
+                                                .clickable { onAdjustStock(lote) }.padding(horizontal = 16.dp, vertical = 14.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(lote.numero.ifBlank { "Sin número" }.uppercase(), modifier = Modifier.weight(1.2f), style = FDType.Body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium, fontFamily = InterPremium), color = FDColors.TextTertiary)
-                                            Text("${Math.round(lote.cantidad).toInt()}", modifier = Modifier.weight(0.8f), style = FDType.Body.copy(fontSize = 12.5.sp, fontFamily = InterPremium), color = FDColors.TextTertiary)
-                                            Text(lote.vencimiento.ifBlank { "Sin fecha" }, modifier = Modifier.weight(1f), style = FDType.Caption.copy(fontSize = 12.sp, fontFamily = InterPremium), color = FDColors.TextTertiary)
-                                            Text("Agotado", modifier = Modifier.weight(0.9f), style = FDType.Caption.copy(fontSize = 11.5.sp, fontFamily = InterPremium), color = FDColors.TextTertiary)
-                                            Spacer(Modifier.width(80.dp))
+                                            Row(Modifier.weight(1.2f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Box(Modifier.size(8.dp).clip(CircleShape).background(col))
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(lote.numero.ifBlank { "Sin número" }.uppercase(), style = FDType.Body.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium), color = FDColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    if (esPri) Text("Lote principal de consumo", style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium), color = FDColors.Primary)
+                                                }
+                                            }
+                                            Text(formatearCantidadLote(lote.cantidad), modifier = Modifier.weight(0.8f), style = FDType.Body.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium), color = FDColors.TextPrimary)
+                                            Text(lote.vencimiento.ifBlank { "Sin fecha" }, modifier = Modifier.weight(1f), style = FDType.Body.copy(fontSize = 13.sp, fontFamily = InterPremium), color = FDColors.TextSecondary)
+                                            Text(
+                                                when { dias == null -> "Sin fecha"; dias < 0 -> "Vencido"; dias <= 30 -> "En ${dias}d"; else -> "Vigente" },
+                                                modifier = Modifier.weight(0.9f),
+                                                style = FDType.Caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium), color = col
+                                            )
+                                            Box(
+                                                modifier = Modifier.width(80.dp).clip(RoundedCornerShape(8.dp)).background(if (isAct) FDColors.Primary.copy(alpha = 0.12f) else FDColors.SurfaceElevated).border(0.5.dp, if (isAct) FDColors.Primary.copy(alpha = 0.3f) else FDColors.BorderStrong, RoundedCornerShape(8.dp)).clickable { onAdjustStock(lote) }.padding(vertical = 6.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Ver lote",
+                                                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium),
+                                                    color = if (isAct) FDColors.Primary else FDColors.TextSecondary
+                                                )
+                                            }
                                         }
-                                        HorizontalDivider(color = FDColors.Border.copy(alpha = 0.2f), thickness = 0.5.dp)
+                                        HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f), thickness = 0.5.dp)
                                     }
                                 }
                             }
@@ -240,7 +311,7 @@ fun ModuloLotesYStock(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Column(Modifier.weight(1f)) {
                                     Text("STOCK TOTAL", style = FDType.Caption.copy(fontSize = 9.sp, color = FDColors.TextTertiary))
-                                    Text("${Math.round(totalStock).toInt()} ${p.empaque.ifBlank { "Und" }}", style = FDType.Body.copy(fontSize = 15.sp, fontWeight = FontWeight.Black, fontFamily = InterPremium), color = FDColors.TextPrimary)
+                                    Text("${formatearCantidadLote(totalStock)} ${p.empaque.ifBlank { p.unidadBase }.ifBlank { "Und" }}", style = FDType.Body.copy(fontSize = 15.sp, fontWeight = FontWeight.Black, fontFamily = InterPremium), color = FDColors.TextPrimary)
                                 }
                                 Column(Modifier.weight(1f)) {
                                     Text("VALOR COSTO", style = FDType.Caption.copy(fontSize = 9.sp, color = FDColors.TextTertiary))
@@ -297,7 +368,7 @@ fun ModuloLotesYStock(
                                 Text(loteEnUso.numero.ifBlank { "Sin número" }.uppercase(), style = FDType.Heading2.copy(fontSize = 24.sp, fontWeight = FontWeight.Black, fontFamily = InterPremium), color = FDColors.TextPrimary)
                                 
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${Math.round(loteEnUso.cantidad).toInt()} ${p.empaque} en stock", style = FDType.Body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium), color = FDColors.TextPrimary)
+                                    Text("${formatearCantidadLote(loteEnUso.cantidad)} ${p.empaque.ifBlank { p.unidadBase }.ifBlank { "Und" }} en stock", style = FDType.Body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium), color = FDColors.TextPrimary)
                                     Text("Vencimiento: ${loteEnUso.vencimiento.ifBlank { "Sin fecha" }}", style = FDType.Caption.copy(fontSize = 12.sp, fontFamily = InterPremium), color = FDColors.TextSecondary)
                                 }
 

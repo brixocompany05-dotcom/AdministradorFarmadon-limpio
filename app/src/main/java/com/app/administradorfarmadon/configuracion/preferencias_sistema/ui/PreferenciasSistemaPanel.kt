@@ -1,225 +1,337 @@
 package com.app.administradorfarmadon.configuracion.preferencias_sistema.ui
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.datos.TecladoPrefs
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.datos.ImpresionPrefs
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.ui.TarjetaMiImpresora
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.datos.TecladoPrefs
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.disenotemaapp.ui.*
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 
+/**
+ * VENTANA DE PREFERENCIAS DEL SISTEMA (MODO ESCRITORIO / ENTERPRISE).
+ *
+ * Diseño amplio, limpio y cómodo para pantalla con mouse y teclado:
+ * - Tarjetas interactivas con interruptores (On/Off) de respuesta inmediata.
+ * - Categorías organizadas y explicaciones concisas.
+ * - Guardado automático instantáneo en el dispositivo.
+ */
 @Composable
 fun PreferenciasSistemaPanel(
     isVisible: Boolean,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
-    LaunchedEffect(Unit) { 
-        TecladoPrefs.init(context)
-        ImpresionPrefs.init(context)
-        UxPrefs.init(context)
+    if (!isVisible) return
+
+    val currentDensity = LocalDensity.current
+    val scaledDensity = remember(currentDensity) {
+        Density(
+            density = currentDensity.density * 0.85f,
+            fontScale = currentDensity.fontScale * 0.85f
+        )
     }
 
-    AnimatedVisibility(
-        visible = isVisible,
-        enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) + fadeIn(),
-        exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(300)) + fadeOut()
-    ) {
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        val context = LocalContext.current
+        LaunchedEffect(Unit) {
+            TecladoPrefs.init(context)
+            ImpresionPrefs.init(context)
+            UxPrefs.init(context)
+        }
+
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false
+            )
+        ) {
         Surface(
             modifier = Modifier
-                .fillMaxHeight()
-                .width(420.dp),
-            color = FDColors.Background,
+                .widthIn(min = 480.dp, max = 580.dp)
+                .fillMaxHeight(0.85f)
+                .padding(FDSpacing.lg),
+            shape = FDShapes.Large,
+            color = FDColors.Surface,
             border = BorderStroke(1.dp, FDColors.Border),
-            shadowElevation = 8.dp
+            shadowElevation = 12.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(FDSpacing.xxl)
-                    .verticalScroll(rememberScrollState())
+                    .padding(FDSpacing.xl)
             ) {
-                // Header
+                // Cabecera tipo Escritorio con icono y botón de cierre
                 Row(
-                    Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            "Preferencias del Sistema",
-                            style = FDType.Heading2.copy(fontFamily = InterPremium),
-                            color = FDColors.TextPrimary
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(FDColors.Primary.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Tune,
+                                contentDescription = null,
+                                tint = FDColors.Primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                "Preferencias de la Terminal",
+                                style = FDType.Heading2.copy(
+                                    fontFamily = InterPremium,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp
+                                ),
+                                color = FDColors.TextPrimary
+                            )
+                            Text(
+                                "Ajustes de comodidad para teclado, impresión y pantalla",
+                                style = FDType.Caption.copy(fontFamily = InterPremium),
+                                color = FDColors.TextSecondary
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(FDColors.InputBackground)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Cerrar",
+                            tint = FDColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = FDSpacing.md),
+                    color = FDColors.Border.copy(alpha = 0.5f)
+                )
+
+                // Contenido desplazable con tarjetas interactivas
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(FDSpacing.lg)
+                ) {
+                    // SECCIÓN 1: TECLADO Y PERIFÉRICOS
+                    GrupoEncabezado(
+                        titulo = "Teclado y Periféricos",
+                        icono = Icons.Default.Keyboard
+                    )
+
+                    TarjetaSwitchPreferencia(
+                        titulo = "Ocultar teclado táctil en pantalla",
+                        icono = Icons.Default.KeyboardHide,
+                        checked = TecladoPrefs.bloquearTeclado,
+                        onCheckedChange = { TecladoPrefs.bloquearTeclado = it }
+                    )
+
+                    TarjetaSwitchPreferencia(
+                        titulo = "Sonidos del sistema",
+                        icono = Icons.AutoMirrored.Filled.VolumeUp,
+                        checked = UxPrefs.sonidosOperacion,
+                        onCheckedChange = { UxPrefs.sonidosOperacion = it }
+                    )
+
+                    // SECCIÓN 2: IMPRESIÓN — ÚNICA puerta (mi impresora: tickets Y etiquetas).
+                    GrupoEncabezado(
+                        titulo = "Impresión de Comprobantes",
+                        icono = Icons.Default.Print
+                    )
+
+                    TarjetaSwitchPreferencia(
+                        titulo = "Impresión automática de ticket",
+                        icono = Icons.Default.Receipt,
+                        checked = ImpresionPrefs.impresionAutomatica,
+                        onCheckedChange = { ImpresionPrefs.impresionAutomatica = it }
+                    )
+
+                    TarjetaMiImpresora()
+
+                    Spacer(Modifier.height(FDSpacing.sm))
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = FDSpacing.md),
+                    color = FDColors.Border.copy(alpha = 0.5f)
+                )
+
+                // Pie con confirmación y botón de cierre
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FDSpacing.xs)
+                    ) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = FDColors.Success,
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            "Configuración avanzada de la terminal",
-                            style = FDType.BodySmall.copy(fontFamily = InterPremium),
+                            "Guardado automático instantáneo",
+                            style = FDType.Caption.copy(fontWeight = FontWeight.Medium),
                             color = FDColors.TextSecondary
                         )
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, null, tint = FDColors.TextTertiary)
-                    }
+
+                    FDBotonPrimario(
+                        texto = "Entendido",
+                        onClick = onDismiss,
+                        modifier = Modifier.width(130.dp)
+                    )
                 }
-
-                Spacer(modifier = Modifier.height(FDSpacing.xxxl))
-
-                // SUBMÓDULO: TECLADO Y ENTRADA
-                ConfigGroupHeader("TECLADO Y ENTRADA")
-                
-                SwitchPreference(
-                    titulo = "Bloquear Teclado",
-                    desc = "Con esta opción activada, el teclado del dispositivo NUNCA se abrirá en ningún campo de la app, ni siquiera en ventanas emergentes. Ideal para pistolas de escaneo.",
-                    icon = Icons.Default.KeyboardHide,
-                    checked = TecladoPrefs.bloquearTeclado,
-                    onCheckedChange = { TecladoPrefs.bloquearTeclado = it }
-                )
-
-                Spacer(modifier = Modifier.height(FDSpacing.xxxl))
-
-                // SUBMÓDULO: IMPRESIÓN
-                ConfigGroupHeader("IMPRESIÓN")
-                
-                SwitchPreference(
-                    titulo = "Impresión Automática",
-                    desc = "Genera el comprobante físico de inmediato al cobrar.",
-                    icon = Icons.Default.Print,
-                    checked = ImpresionPrefs.impresionAutomatica,
-                    onCheckedChange = { ImpresionPrefs.impresionAutomatica = it }
-                )
-
-                Spacer(modifier = Modifier.height(FDSpacing.xxxl))
-
-                // SUBMÓDULO: EXPERIENCIA (UX)
-                ConfigGroupHeader("EXPERIENCIA DE USO (UX)")
-
-                SwitchPreference(
-                    titulo = "Modo de Lista Compacta",
-                    desc = "Mayor densidad de datos para flujos rápidos.",
-                    icon = Icons.Default.ViewStream,
-                    checked = UxPrefs.modoListaCompacta,
-                    onCheckedChange = { UxPrefs.modoListaCompacta = it }
-                )
-
-                SwitchPreference(
-                    titulo = "Sonidos de Operación",
-                    desc = "Alertas auditivas en procesos críticos.",
-                    icon = Icons.Default.VolumeUp,
-                    checked = UxPrefs.sonidosOperacion,
-                    onCheckedChange = { UxPrefs.sonidosOperacion = it }
-                )
-
-                SwitchPreference(
-                    titulo = "Confirmar Salida en Ventas",
-                    desc = "Evita cierres accidentales en el POS.",
-                    icon = Icons.Default.Warning,
-                    checked = UxPrefs.confirmarSalidaVentas,
-                    onCheckedChange = { UxPrefs.confirmarSalidaVentas = it }
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-                Spacer(modifier = Modifier.height(FDSpacing.xxl))
-
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().height(FDSizes.buttonHeight),
-                    shape = FDShapes.Medium,
-                    colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
-                ) {
-                    Text("CERRAR PANEL", style = FDType.Label.copy(color = FDColors.PrimaryText, fontFamily = InterPremium))
-                }
-                
-                Spacer(modifier = Modifier.height(FDSpacing.md))
-                Text(
-                    "Los cambios se guardan automáticamente.",
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    style = FDType.Caption.copy(fontSize = 10.sp, fontFamily = InterPremium),
-                    color = FDColors.TextTertiary.copy(alpha = 0.7f)
-                )
             }
         }
     }
 }
-
-@Composable
-private fun ConfigGroupHeader(titulo: String) {
-    Text(
-        titulo,
-        style = FDType.Label.copy(letterSpacing = 1.2.sp, fontFamily = InterPremium, fontSize = 10.sp),
-        color = FDColors.TextTertiary,
-        modifier = Modifier.padding(bottom = FDSpacing.md)
-    )
 }
 
 @Composable
-private fun SwitchPreference(
+private fun GrupoEncabezado(
     titulo: String,
-    desc: String,
-    icon: ImageVector,
+    icono: ImageVector
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FDSpacing.xs),
+        modifier = Modifier.padding(top = FDSpacing.xs)
+    ) {
+        Icon(
+            icono,
+            contentDescription = null,
+            tint = FDColors.Primary,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            titulo.uppercase(),
+            style = FDType.Label.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                letterSpacing = 0.8.sp
+            ),
+            color = FDColors.TextSecondary
+        )
+    }
+}
+
+/**
+ * Tarjeta interactiva clicable para cada preferencia (On/Off).
+ */
+@Composable
+private fun TarjetaSwitchPreferencia(
+    titulo: String,
+    descripcion: String = "",
+    icono: ImageVector,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    var isChecked by remember(checked) { mutableStateOf(checked) }
+    var estadoLocal by remember(checked) { mutableStateOf(checked) }
 
     Surface(
-        color = Color.Transparent,
-        modifier = Modifier.fillMaxWidth().padding(vertical = FDSpacing.sm)
+        onClick = {
+            val nuevo = !estadoLocal
+            estadoLocal = nuevo
+            onCheckedChange(nuevo)
+        },
+        shape = FDShapes.Medium,
+        color = if (estadoLocal) FDColors.Primary.copy(alpha = 0.04f) else FDColors.InputBackground,
+        border = BorderStroke(
+            1.dp,
+            if (estadoLocal) FDColors.Primary.copy(alpha = 0.35f) else FDColors.Border.copy(alpha = 0.6f)
+        ),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            verticalAlignment = Alignment.Top,
+            modifier = Modifier.padding(horizontal = FDSpacing.lg, vertical = FDSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
         ) {
             Box(
-                Modifier
-                    .size(36.dp)
+                modifier = Modifier
+                    .size(38.dp)
                     .clip(FDShapes.Small)
-                    .background(FDColors.PrimarySubtle),
+                    .background(if (estadoLocal) FDColors.Primary.copy(alpha = 0.12f) else FDColors.Surface),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, tint = FDColors.Primary, modifier = Modifier.size(FDSizes.iconSm))
+                Icon(
+                    icono,
+                    contentDescription = null,
+                    tint = if (estadoLocal) FDColors.Primary else FDColors.TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
-            Column(Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     titulo,
-                    style = FDType.Heading3.copy(fontFamily = InterPremium, fontSize = 14.sp),
+                    style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
                     color = FDColors.TextPrimary
                 )
-                Text(
-                    desc,
-                    style = FDType.BodySmall.copy(fontFamily = InterPremium, lineHeight = 16.sp),
-                    color = FDColors.TextSecondary
-                )
+                if (descripcion.isNotBlank()) {
+                    Text(
+                        descripcion,
+                        style = FDType.Caption,
+                        color = FDColors.TextSecondary,
+                        lineHeight = 16.sp
+                    )
+                }
             }
 
             Switch(
-                checked = isChecked,
-                onCheckedChange = { 
-                    isChecked = it
+                checked = estadoLocal,
+                onCheckedChange = {
+                    estadoLocal = it
                     onCheckedChange(it)
                 },
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = FDColors.PrimaryText,
-                    checkedTrackColor = FDColors.Primary,
-                    uncheckedThumbColor = FDColors.TextDisabled,
+                    checkedThumbColor = FDColors.Primary,
+                    checkedTrackColor = FDColors.Primary.copy(alpha = 0.3f),
+                    uncheckedThumbColor = FDColors.TextSecondary,
                     uncheckedTrackColor = FDColors.Border
                 )
             )

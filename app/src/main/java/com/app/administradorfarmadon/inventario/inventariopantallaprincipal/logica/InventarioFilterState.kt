@@ -4,7 +4,6 @@ data class InventarioFilterState(
     val estadoStock: Set<String> = emptySet(),
     val clasificacion: Set<String> = emptySet(),
     val categorias: Set<String> = emptySet(),
-    val laboratorio: String = "",
     val vencimiento: String = "",
     val precioMax: Float = Float.MAX_VALUE,
     val ubicacion: String = "",
@@ -15,7 +14,7 @@ data class InventarioFilterState(
 ) {
     val hayFiltrosActivos: Boolean get() =
         estadoStock.isNotEmpty() || clasificacion.isNotEmpty() ||
-        categorias.isNotEmpty() || laboratorio.isNotEmpty() ||
+        categorias.isNotEmpty() ||
         vencimiento.isNotEmpty() || precioMax < Float.MAX_VALUE ||
         ubicacion.isNotEmpty() || soloConLotes || requiereReceta ||
         soloRefrigerados || stockBajoMinimo

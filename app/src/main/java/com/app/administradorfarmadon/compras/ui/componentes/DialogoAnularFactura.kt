@@ -3,6 +3,7 @@ package com.app.administradorfarmadon.compras.ui.componentes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,10 +25,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
-import com.app.administradorfarmadon.compras.logica.LineaAnulacionVista
+import com.app.administradorfarmadon.compras.modelo.LineaAnulacionVista
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDDialogoContenedor
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecundario
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonDestructivo
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import java.util.Locale
@@ -55,6 +59,8 @@ fun DialogoAnularFactura(
     cargandoLineas: Boolean,
     procesando: Boolean,
     autorizadoPlata: Boolean,
+    errorAnulacion: String? = null,
+    saldoYaAcreditado: Double = 0.0,
     onDismiss: () -> Unit,
     onConfirmar: (motivo: String, respuestaPlata: String?, metodoDevolucion: String?, referenciaDevolucion: String?, conDevolucion: Boolean) -> Unit
 ) {
@@ -70,76 +76,30 @@ fun DialogoAnularFactura(
     var respuestaPlata by remember { mutableStateOf<String?>(null) }
     var metodoDevolucion by remember { mutableStateOf<String?>(null) }
     var referenciaDevolucion by remember { mutableStateOf("") }
-    // Si la mercadería ya se vendió, la deuda igual debe poder anularse sin tocar el estante.
+    // Si la mercadería ya se vendió en parte, el usuario puede elegir entre:
+    // Camino 1: Devolución física de lo que queda en estante hoy (soloDeuda = false)
+    // Camino 2: Anulación administrativa sin mover mercadería física (soloDeuda = true)
     var soloDeuda by remember { mutableStateOf(false) }
 
-    // La anulación con devolución devuelve TODO el lote o no se hace (nunca a medias).
-    // Si falta stock, lote o producto, se ofrece anular SOLO la deuda (el pedido queda recibido).
     val sinLineas = !cargandoLineas && lineas.isEmpty()
-    val bloqueoDevolucion = lineas.firstOrNull { it.noVuelve > 0.01 || !it.loteExiste || !it.productoExiste }
-    val puedeConfirmar = !cargandoLineas && motivoSeleccionado != null &&
-        (!hayDineroEnJuego || (respuestaPlata != null && (respuestaPlata != "DEVOLUCION_RECIBIDA" || metodoDevolucion != null))) &&
-        !sinLineas && (bloqueoDevolucion == null || soloDeuda)
 
-    val motivoBloqueo = when {
-        cargandoLineas -> "Contando el estante… espera a que termine el conteo para anular."
-        sinLineas -> "Esta factura no tiene productos para devolver. No se puede anular con devolución de stock."
-        bloqueoDevolucion == null -> null
-        soloDeuda -> null
-        !bloqueoDevolucion.productoExiste -> "El producto '${bloqueoDevolucion.productoNombre}' ya no existe en inventario. Marca solo-deuda para anular sin tocar el estante."
-        !bloqueoDevolucion.loteExiste -> "El lote '${bloqueoDevolucion.loteNumero}' de '${bloqueoDevolucion.productoNombre}' ya no existe (se vendió o se borró). Marca solo-deuda para anular sin tocar el estante."
-        else -> "Falta stock para devolver el lote '${bloqueoDevolucion.loteNumero}' de '${bloqueoDevolucion.productoNombre}': la factura dice ${bloqueoDevolucion.entro.toInt()}u y hoy hay ${bloqueoDevolucion.hoy.toInt()}u. Marca solo-deuda para anular sin tocar el estante."
-    }
+    // Plata ya devuelta por notas: solo queda por decidir el resto (jamás se duplica).
+    // Si todo ya quedó en saldo, no se exige decidir sobre cero.
+    val plataADecidir = (plataPagada - saldoYaAcreditado).coerceAtLeast(0.0)
+    val faltaDecidirPlata = plataADecidir > 0.01
+    val puedeConfirmar = !cargandoLineas && motivoSeleccionado != null &&
+        (!faltaDecidirPlata || (respuestaPlata != null && (respuestaPlata != "DEVOLUCION_RECIBIDA" || metodoDevolucion != null)))
 
     BackHandler(enabled = true) { if (!procesando) onDismiss() }
 
-    // ═══ PANEL COMPLETO (no diálogo) ═══
-    Surface(
-        color = FDColors.Background,
-        modifier = Modifier.fillMaxSize()
+    FDDialogoContenedor(
+        titulo = "Anular Factura ${factura.numeroFactura.ifBlank { "sin número" }}",
+        subtitulo = "${factura.proveedorNombre} · ${factura.fechaRegistro} · ${if (factura.esContado) "Contado" else "Crédito"}",
+        onDismiss = { if (!procesando) onDismiss() },
+        iconoCabecera = Icons.Default.Cancel,
+        anchoMaximo = 980.dp,
+        bloqueado = procesando
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // ── BARRA SUPERIOR ──
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(FDColors.Surface)
-                    .padding(horizontal = s.padCardLarge, vertical = s.padCard),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(s.gapMedium)
-                ) {
-                    IconButton(onClick = { if (!procesando) onDismiss() }) {
-                        Icon(Icons.Default.Close, "Cerrar", tint = FDColors.TextSecondary)
-                    }
-                    Surface(
-                        color = FDColors.Error.copy(alpha = 0.1f),
-                        shape = RoundedCornerShape(s.radiusChip),
-                        modifier = Modifier.size(s.iconLarge + s.xs)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Cancel, null, tint = FDColors.Error, modifier = Modifier.size(s.iconMedium))
-                        }
-                    }
-                    Column {
-                        Text(
-                            "Anular Factura ${factura.numeroFactura.ifBlank { "sin número" }}",
-                            style = FDType.Heading2.copy(fontSize = s.textTitle.value.sp, fontWeight = FontWeight.Black),
-                            color = FDColors.TextPrimary
-                        )
-                        Text(
-                            "${factura.proveedorNombre} · ${factura.fechaRegistro} · ${if (factura.esContado) "Contado" else "Crédito"}",
-                            style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.9f),
-                            color = FDColors.TextSecondary
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = FDColors.Border, thickness = s.separatorH)
 
             // ── CONTENIDO: DOS PANELES ──
             Row(
@@ -148,12 +108,12 @@ fun DialogoAnularFactura(
             ) {
 
                 // ═══════════════════════════════════════════════════════
-                // PANEL IZQUIERDO (55%): TABLA DE PRODUCTOS
+                // PANEL IZQUIERDO (55%): TABLA DE PRODUCTOS (Inset Grouped Card)
                 // ═══════════════════════════════════════════════════════
                 Surface(
                     color = FDColors.Surface,
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(s.borderWidth, FDColors.Border),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(0.8.dp, FDColors.Border),
                     modifier = Modifier.weight(0.55f).fillMaxHeight()
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -225,8 +185,8 @@ fun DialogoAnularFactura(
                 // ═══════════════════════════════════════════════════════
                 Surface(
                     color = FDColors.Surface,
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(s.borderWidth, FDColors.Border),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(0.8.dp, FDColors.Border),
                     modifier = Modifier.weight(0.45f).fillMaxHeight()
                 ) {
                     Column(
@@ -278,35 +238,81 @@ fun DialogoAnularFactura(
                             placeholder = "Elige el motivo…"
                         )
 
-                        // ── SOLO DEUDA (cuando el estante ya no tiene lo que entró) ──
-                        if (!cargandoLineas && bloqueoDevolucion != null) {
-                            Surface(
-                                color = FDColors.WarningSubtle,
-                                shape = FDShapes.Small,
-                                border = BorderStroke(s.borderWidth * 0.8f, FDColors.Warning.copy(alpha = 0.35f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(s.padCard * 0.7f),
-                                    horizontalArrangement = Arrangement.spacedBy(s.gapSmall),
-                                    verticalAlignment = Alignment.CenterVertically
+                        // ── TRATAMIENTO DEL STOCK EN ESTANTE (Point 5) ──
+                        if (!cargandoLineas && !sinLineas) {
+                            Text(
+                                "TRATAMIENTO DEL STOCK EN ESTANTE",
+                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
+                                color = FDColors.TextSecondary
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(
+                                    onClick = { if (!procesando) soloDeuda = false },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (!soloDeuda) FDColors.SurfaceHover else FDColors.InputBackground,
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (!soloDeuda) FDColors.BorderFocus else FDColors.InputBorder
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Checkbox(
-                                        checked = soloDeuda,
-                                        onCheckedChange = { soloDeuda = it },
-                                        enabled = !procesando
-                                    )
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            "Anular SOLO la deuda (no tocar el estante)",
-                                            style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold),
-                                            color = FDColors.TextPrimary
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        RadioButton(
+                                            selected = !soloDeuda,
+                                            onClick = { if (!procesando) soloDeuda = false },
+                                            enabled = !procesando
                                         )
-                                        Text(
-                                            "El stock vendido se queda vendido. Solo se anula el papel y su deuda; el pedido queda como recibido.",
-                                            style = FDType.Caption,
-                                            color = FDColors.TextSecondary
+                                        Column {
+                                            Text(
+                                                "Camino 1: Devolución física de lo que queda hoy en estante",
+                                                style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold),
+                                                color = FDColors.TextPrimary
+                                            )
+                                            Text(
+                                                "Se descontará del inventario únicamente el stock que queda en tienda. Lo ya vendido en mostrador permanece intacto.",
+                                                style = FDType.Caption,
+                                                color = FDColors.TextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = { if (!procesando) soloDeuda = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (soloDeuda) FDColors.SurfaceHover else FDColors.InputBackground,
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (soloDeuda) FDColors.BorderFocus else FDColors.InputBorder
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        RadioButton(
+                                            selected = soloDeuda,
+                                            onClick = { if (!procesando) soloDeuda = true },
+                                            enabled = !procesando
                                         )
+                                        Column {
+                                            Text(
+                                                "Camino 2: Anulación administrativa (Sin tocar estante físico)",
+                                                style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold),
+                                                color = FDColors.TextPrimary
+                                            )
+                                            Text(
+                                                "Para errores formales de RUC, serie o razón social. No se resta stock del estante; la factura queda anulada y la orden lista para el nuevo comprobante.",
+                                                style = FDType.Caption,
+                                                color = FDColors.TextSecondary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -314,13 +320,26 @@ fun DialogoAnularFactura(
 
                         // ── PLATA (solo si existe un pago real) ──
                         if (hayDineroEnJuego) {
-                            val montoEnJuego = plataPagada
+                            val montoEnJuego = plataADecidir
                             Text(
                                 "¿QUÉ PASA CON $simboloMoneda ${String.format(Locale.US, "%.2f", montoEnJuego)}?",
                                 style = FDType.Label.copy(fontSize = s.textLabel.value.sp * 0.9f, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp),
                                 color = FDColors.TextTertiary
                             )
-                            if (autorizadoPlata) {
+                            if (saldoYaAcreditado > 0.01) {
+                                Text(
+                                    "Pagaste $simboloMoneda ${String.format(Locale.US, "%.2f", plataPagada)} y $simboloMoneda ${String.format(Locale.US, "%.2f", saldoYaAcreditado)} ya quedaron como saldo a favor con notas de crédito: aquí solo se decide el resto, jamás se duplica.",
+                                    style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.92f, fontWeight = FontWeight.SemiBold),
+                                    color = FDColors.Warning
+                                )
+                            }
+                            if (!faltaDecidirPlata) {
+                                Text(
+                                    "Todo lo pagado ya quedó como saldo a favor: no hay nada más que decidir.",
+                                    style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.92f, fontWeight = FontWeight.SemiBold),
+                                    color = FDColors.Success
+                                )
+                            } else if (autorizadoPlata) {
                                 SelectorOpcion(
                                     opcionSeleccionada = when (respuestaPlata) {
                                         "SALDO_A_FAVOR" -> "El proveedor me lo debe (queda a mi favor)"
@@ -438,10 +457,11 @@ fun DialogoAnularFactura(
                         ResumenFila(
                             Icons.Default.Inventory2, "INVENTARIO",
                             if (cargandoLineas) "Contando…"
+                            else if (sinLineas) "Sin líneas en la factura: solo se anula papel y deuda, el estante no se toca."
                             else if (soloDeuda) "No se toca el estante: solo se anula la deuda del papel."
                             else {
-                                val textoDevuelve = "$totalDevuelve producto${if (totalDevuelve != 1) "s" else ""} se ${if (totalDevuelve == 1) "devuelve" else "devuelven"} al inventario"
-                                if (totalNoVuelve > 0) "$textoDevuelve · $totalNoVuelve sin stock: marca solo-deuda o la anulación queda bloqueada"
+                                val textoDevuelve = "$totalDevuelve unidades se devuelven del estante"
+                                if (totalNoVuelve > 0) "$textoDevuelve ($totalNoVuelve unidades ya fueron vendidas previamente en mostrador y no se restan)"
                                 else textoDevuelve
                             },
                             FDColors.Primary
@@ -449,14 +469,26 @@ fun DialogoAnularFactura(
                         ResumenFila(
                             Icons.Default.Payments, "EL PAGO",
                             when {
-                                plataPagada > 0.01 -> "$simboloMoneda ${String.format(Locale.US, "%.2f", plataPagada)} ya abonados quedan como ${textoRespuestaPlata(respuestaPlata).ifBlank { "falta decidir" }}"
+                                plataADecidir > 0.01 -> "$simboloMoneda ${String.format(Locale.US, "%.2f", plataADecidir)} ya abonados quedan como ${textoRespuestaPlata(respuestaPlata).ifBlank { "falta decidir" }}"
+                                plataPagada > 0.01 -> "Todo lo pagado ya quedó como saldo a favor con notas: nada más que decidir"
                                 factura.esContado -> "Contado, pero todavía no hay un pago registrado"
                                 else -> "Crédito sin abonos — nada que decidir"
                             },
-                            if (plataPagada > 0.01) FDColors.Primary else FDColors.TextTertiary
+                            if (plataADecidir > 0.01) FDColors.Primary else FDColors.TextTertiary
                         )
+                        // El pedido se dice en una línea, sin jerga: no se deshace.
+                        if (factura.pedidoId.isNotBlank() && !soloDeuda) {
+                            ResumenFila(
+                                Icons.Default.LocalShipping, "EL PEDIDO",
+                                "El pedido se queda como estaba. Aquí solo se anota la devolución.",
+                                FDColors.TextTertiary
+                            )
+                        }
 
-                        if (motivoBloqueo != null) {
+                        Spacer(Modifier.weight(1f))
+
+                        // Error REAL del servidor, aquí donde se decide (R3).
+                        errorAnulacion?.let { err ->
                             Surface(
                                 color = FDColors.Error.copy(alpha = 0.08f),
                                 shape = FDShapes.Small,
@@ -470,57 +502,38 @@ fun DialogoAnularFactura(
                                 ) {
                                     Icon(Icons.Default.WarningAmber, null, tint = FDColors.Error, modifier = Modifier.size(s.iconSmall))
                                     Text(
-                                        motivoBloqueo,
+                                        err,
                                         style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.92f, fontWeight = FontWeight.SemiBold),
-                                        color = FDColors.TextPrimary
+                                        color = FDColors.Error
                                     )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.weight(1f))
-
+                        // ── BOTONES DE ACCIÓN ──
                         // ── BOTONES DE ACCIÓN ──
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(s.gapSmall)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedButton(
+                            FDBotonSecundario(
+                                texto = "CANCELAR",
                                 onClick = { if (!procesando) onDismiss() },
-                                enabled = !procesando,
-                                shape = RoundedCornerShape(s.radiusButton),
-                                border = BorderStroke(s.borderWidth, FDColors.Border),
-                                modifier = Modifier.weight(1f).height(s.btnMediumH)
-                            ) {
-                                Text("CANCELAR", style = FDType.Label.copy(fontSize = s.textLabel.value.sp, fontWeight = FontWeight.Bold), color = FDColors.TextSecondary)
-                            }
-                            Button(
-                                onClick = { onConfirmar(motivoSeleccionado ?: "", respuestaPlata, metodoDevolucion, referenciaDevolucion, !soloDeuda) },
-                                enabled = !procesando && puedeConfirmar,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FDColors.Error,
-                                    contentColor = FDColors.Surface,
-                                    disabledContainerColor = FDColors.Error.copy(alpha = 0.3f),
-                                    disabledContentColor = FDColors.Surface.copy(alpha = 0.5f)
-                                ),
-                                shape = RoundedCornerShape(s.radiusButton),
-                                modifier = Modifier.weight(1.4f).height(s.btnMediumH)
-                            ) {
-                                if (procesando) {
-                                    CircularProgressIndicator(modifier = Modifier.size(s.iconSmall), color = FDColors.Surface, strokeWidth = 2.dp)
-                                    Spacer(Modifier.width(s.xs))
-                                    Text("ANULANDO…", style = FDType.Label.copy(fontSize = s.textLabel.value.sp, fontWeight = FontWeight.Black))
-                                } else {
-                                    Icon(Icons.Default.Cancel, null, modifier = Modifier.size(s.iconSmall))
-                                    Spacer(Modifier.width(s.xs * 0.7f))
-                                    Text("ANULAR Y CERRAR", style = FDType.Label.copy(fontSize = s.textLabel.value.sp, fontWeight = FontWeight.Black))
-                                }
-                            }
+                                habilitado = !procesando,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FDBotonDestructivo(
+                                texto = if (procesando) "ANULANDO…" else "ANULAR Y CERRAR",
+                                onClick = { onConfirmar(motivoSeleccionado ?: "", respuestaPlata, metodoDevolucion, referenciaDevolucion, !soloDeuda && !sinLineas) },
+                                habilitado = !procesando && puedeConfirmar,
+                                cargando = procesando,
+                                icono = Icons.Default.Cancel,
+                                modifier = Modifier.weight(1.4f)
+                            )
                         }
                     }
                 }
             }
-        }
     }
 }
 

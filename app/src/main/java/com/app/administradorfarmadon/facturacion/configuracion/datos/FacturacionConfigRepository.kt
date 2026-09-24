@@ -338,14 +338,11 @@ class FacturacionConfigRepository(
             return Result.failure(IllegalArgumentException("ID de farmacia no válido."))
         }
 
-        // 1. Control de Rol: Solo Dueño o Administrador
+        // 1. Control de Rol: puerta única de raíz, solo el dueño.
         val rolActual = SessionManager.rol
-        val esAdminODueno = rolActual.equals("Administrador", ignoreCase = true) ||
-                rolActual.equals("Dueño", ignoreCase = true) ||
-                rolActual.equals("Dueno", ignoreCase = true)
-        if (!esAdminODueno) {
+        if (!com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = rolActual)) {
             return Result.failure(
-                IllegalStateException("Acceso denegado: Solo el Dueño o un Administrador tiene autorización para modificar la configuración fiscal.")
+                IllegalStateException("Acceso denegado: Solo el dueño tiene autorización para modificar la configuración fiscal.")
             )
         }
 
@@ -425,6 +422,7 @@ class FacturacionConfigRepository(
             val actaRef = FarmadonPaths.facturacionEmisorHistorial(db, farmaciaId).document()
             val ahoraMs = System.currentTimeMillis()
             val sdfLegible = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.getDefault()).apply {
+                // Acta SUNAT (ley peruana): fecha legal del Perú, no zona comercial.
                 timeZone = java.util.TimeZone.getTimeZone("America/Lima")
             }
             val fechaLegibleInicial = sdfLegible.format(java.util.Date(ahoraMs))

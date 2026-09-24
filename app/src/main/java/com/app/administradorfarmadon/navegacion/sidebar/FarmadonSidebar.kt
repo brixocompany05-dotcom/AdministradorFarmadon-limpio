@@ -52,6 +52,7 @@ fun FarmadonSidebar(
             .width(sidebarWidth)
             .background(SidebarTheme.Background)
             .windowInsetsPadding(WindowInsets.systemBars)
+            .consumeWindowInsets(WindowInsets.systemBars)
             .imePadding()
     ) {
         // Borde derecho degradado sutil —” profundidad premium
@@ -136,14 +137,7 @@ fun FarmadonSidebar(
                                 .sortedBy { (_, list) -> list.minOfOrNull { it.orden } ?: 0 }
                         }
 
-                        // Grupos OPERACIÓN / GESTIÓN etc — quiet
-                        val (sistemaGrupos, restoGrupos) = categorias.partition {
-                            it.first.equals(
-                                "SISTEMA",
-                                ignoreCase = true
-                            )
-                        }
-                        restoGrupos.forEach { (categoria, itemsModulo) ->
+                        categorias.forEach { (categoria, itemsModulo) ->
                             SidebarGrupo(
                                 label = categoria.uppercase(),
                                 isActive = itemsModulo.any { esRutaActivaDeModulo(it.modulo, currentRoute) }
@@ -159,73 +153,6 @@ fun FarmadonSidebar(
                                 }
                             }
                         }
-                    // SISTEMA —” Configuración como tarjeta premium pinned, imposible confundir
-                    sistemaGrupos.forEach { (_, itemsModulo) ->
-                        // Separador premium antes de SISTEMA
-                        Spacer(Modifier.height(s.gapMedium))
-                        androidx.compose.foundation.layout.Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(s.separatorH)
-                                .background(SidebarTheme.Border.copy(alpha = 0.18f))
-                                .padding(horizontal = s.padCard)
-                        )
-                        androidx.compose.material3.Surface(
-                            color = SidebarTheme.ActiveBg.copy(alpha = 0.06f),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(s.radiusCard * 0.7f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                s.borderWidth * 0.7f,
-                                SidebarTheme.Border.copy(alpha = 0.22f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = s.xs, vertical = s.xs)
-                        ) {
-                            Column(Modifier.padding(vertical = s.xs * 0.6f)) {
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = s.sm, vertical = s.xs * 0.7f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(s.xs * 0.6f)
-                                ) {
-                                    androidx.compose.foundation.layout.Box(
-                                        Modifier
-                                            .size(14.dp)
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .background(SidebarTheme.Accent.copy(alpha = 0.13f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        androidx.compose.foundation.layout.Box(
-                                            Modifier
-                                                .size(6.dp)
-                                                .clip(androidx.compose.foundation.shape.CircleShape)
-                                                .background(SidebarTheme.Accent)
-                                        )
-                                    }
-                                    androidx.compose.material3.Text(
-                                        "SISTEMA",
-                                        style = com.app.administradorfarmadon.disenotemaapp.ui.FDType.Label.copy(
-                                            color = SidebarTheme.TextSecondary.copy(alpha = 0.62f),
-                                            fontFamily = com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium,
-                                            fontSize = s.textLabel.value.sp * 0.74f,
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
-                                            letterSpacing = 1.1.sp
-                                        )
-                                    )
-                                }
-                                itemsModulo.forEach { item ->
-                                    SidebarItem(
-                                        label = item.nombre,
-                                        icon = getIconForName(item.icono),
-                                        selected = esRutaActivaDeModulo(item.modulo, currentRoute),
-                                        badge = item.badge,
-                                        onClick = { onNavigate(item.modulo) }
-                                    )
-                                }
-                            }
-                        }
-                    }
 
                     if (items.isEmpty()) {
                         Box(modifier = Modifier.padding(s.padCard)) {
@@ -241,11 +168,10 @@ fun FarmadonSidebar(
             }
 
             SidebarFooter(
-                usuarioNombre = usuarioNombre,
-                rolNombre = rolNombre,
                 isDarkMode = isDarkMode,
-                isLoading = isLoading,
-                onToggleTheme = onToggleTheme
+                onToggleTheme = onToggleTheme,
+                usuarioNombre = usuarioNombre,
+                rolNombre = rolNombre
             )
         }
     }

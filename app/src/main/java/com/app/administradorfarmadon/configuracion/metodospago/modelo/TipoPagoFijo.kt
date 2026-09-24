@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.Wallet
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -77,6 +78,7 @@ private val azulPlin = Color(0xFF0B7AC9)
 private val azulTransferencia = Color(0xFF1E6FD9)
 private val indigoTarjeta = Color(0xFF5C6BC0)
 private val cafeCheque = Color(0xFF8D6E63)
+private val tealBilletera = Color(0xFF00897B)
 
 val TIPOS_PAGO_FIJOS: List<TipoPagoFijo> = listOf(
     TipoPagoFijo(
@@ -145,5 +147,16 @@ val TIPOS_PAGO_FIJOS: List<TipoPagoFijo> = listOf(
         ),
         // El cheque sí deja constancia: su número va en el campo de operación.
         requiereOperacion = true
+    ),
+    TipoPagoFijo(
+        id = "BILLETERA_DIGITAL",
+        nombre = "Billetera digital",
+        descripcion = "Billetera móvil de tu país (Nequi, Daviplata, Mercado Pago…). La farmacia la activa solo si la usa.",
+        icono = Icons.Outlined.Wallet,
+        colorMarca = tealBilletera,
+        campos = listOf(
+            CampoTipoPago("numero", "N° de billetera", "Número de la billetera", esNumerico = true),
+            CampoTipoPago("titular", "Titular", "Nombre del titular")
+        )
     ),
 )

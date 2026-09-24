@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.navegacion.sidebar
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,14 +20,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 
 @Composable
 fun SidebarHeader(
@@ -54,11 +54,10 @@ fun SidebarHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 28.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Nombre de la Farmacia —” Look Apple Premium
+        // Nombre de la Farmacia — Look Apple Premium
         if (isLoading || nombreFarmacia.isBlank()) {
             Box(
                 modifier = Modifier
@@ -72,11 +71,11 @@ fun SidebarHeader(
                 text = nombreFarmacia.uppercase(),
                 style = FDType.Heading2.copy(
                     color = SidebarTheme.TextPrimary,
-                    fontFamily = InterPremium,
-                    fontWeight = FontWeight.Black, // Más peso para identidad Apple Premium
-                    fontSize = 17.5.sp,
-                    letterSpacing = 2.sp,
-                    lineHeight = 24.sp
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 19.sp,
+                    letterSpacing = 2.2.sp,
+                    lineHeight = 25.sp
                 ),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -100,7 +99,7 @@ fun SidebarHeader(
                     onClick = { menuSedesExpandido = true },
                     shape = RoundedCornerShape(10.dp),
                     color = SidebarTheme.ActiveBg.copy(alpha = 0.08f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SidebarTheme.Border.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, SidebarTheme.Border.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -115,20 +114,6 @@ fun SidebarHeader(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(SidebarTheme.Accent.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Storefront,
-                                    contentDescription = null,
-                                    tint = SidebarTheme.Accent,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
                             Column {
                                 Text(
                                     text = "SEDE ACTIVA",
@@ -216,20 +201,6 @@ fun SidebarHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(SidebarTheme.Accent.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Storefront,
-                            contentDescription = null,
-                            tint = SidebarTheme.Accent,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
                     Column {
                         Text(
                             text = "SEDE",

@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -26,6 +27,7 @@ object SessionManager {
     var idCajera: String by StringPreference("id", "")
     var nombreUsuario: String by StringPreference("usuario", "")
     var rol: String by StringPreference("rol", "Administrador")
+    var posTerminalId: String by StringPreference("posTerminalId", UUID.randomUUID().toString().take(6).uppercase())
     var clienteId: String
         get() = prefs?.getString("cliente_id", "") ?: ""
         set(value) {
@@ -50,7 +52,8 @@ object SessionManager {
             _sucursalFlow.value = value
         }
     var sucursalNombre: String by StringPreference("sucursal_nombre", "")
-    var dni: String by StringPreference("dni", "")
+    var farmaciaNombre: String by StringPreference("farmacia_nombre", "")
+    var farmaciaRuc: String by StringPreference("farmacia_ruc", "")
     var email: String by StringPreference("email", "")
 
     private val _cajeroFlow = kotlinx.coroutines.flow.MutableStateFlow(idCajera)
@@ -58,6 +61,22 @@ object SessionManager {
 
     var monedaCodigo: String by StringPreference("moneda_codigo", "PEN")
     var monedaSimbolo: String by StringPreference("moneda_simbolo", "S/")
+    // País ISO de la farmacia (ej: "PE"). Vacío = legado (reglas Perú por compatibilidad).
+    // Puertas: documentos (CatalogoPaises), moneda e impuestos lo leen de aquí.
+    var paisIso: String by StringPreference("pais_iso", "")
+    /**
+     * Configuración fiscal nacional aplicada a esta farmacia (grupo fiscal de la venta).
+     * Nace de la ficha PUBLICADA al entrar; la venta la congela al cobrar.
+     * paisVersion = 0 → legado pre-ficha (constantes Perú por compatibilidad explícita).
+     */
+    var paisVersion: Long by LongPreference("pais_version", 0L)
+    var impuestoCodigo: String by StringPreference("impuesto_codigo", "")
+    var impuestoTasa: Double by DoublePreference("impuesto_tasa", -1.0)
+    var impuestoIncluido: Boolean by BooleanPreference("impuesto_incluido", true)
+    // Zona horaria IANA de la farmacia (ej: "America/Lima"). Vacío = Lima
+    // (verdad actual de todas las sedes). Puerta: ZonaComercial. Sin inventar
+    // mapeos país→zona: se configura por sede cuando exista la pantalla.
+    var zonaHorariaId: String by StringPreference("zona_horaria_id", "")
 
     // ── CONTEXTO DE ORGANIZACIÓN (esquema Organization-first, Fase 0) ──
     var orgIdActiva: String by StringPreference("org_id_activa", "")
@@ -107,6 +126,21 @@ object SessionManager {
         monedaSimbolo = simbolo.ifBlank { "S/" }
     }
 
+    /** Guarda el snapshot fiscal nacional vigente (ficha PUBLICADA o legado explícito). */
+    fun guardarPaisFiscal(
+        iso: String,
+        version: Long,
+        impCodigo: String,
+        impTasa: Double,
+        impIncluido: Boolean
+    ) {
+        if (iso.isNotBlank()) paisIso = iso.uppercase().trim()
+        paisVersion = version
+        impuestoCodigo = impCodigo
+        impuestoTasa = impTasa
+        impuestoIncluido = impIncluido
+    }
+
     // ── MEMBRESÍAS Y CONTEXTO ORGANIZATIVO ──
 
     /** El login alimenta aquí las organizaciones a las que pertenece la persona. */
@@ -132,7 +166,6 @@ object SessionManager {
     fun limpiarSesion(context: Context) {
         cargarSesion(context)
         prefs?.edit()?.clear()?.apply()
-        
         idCajera = ""
         nombreUsuario = ""
         _cajeroFlow.value = ""
@@ -140,23 +173,36 @@ object SessionManager {
         clienteId = ""
         sucursalId = ""
         sucursalNombre = ""
-        dni = ""
+        farmaciaNombre = ""
+        farmaciaRuc = ""
         email = ""
         orgIdActiva = ""
         farmaciaIdActiva = ""
         membresiasJson = "[]"
         monedaCodigo = "PEN"
         monedaSimbolo = "S/"
+        paisIso = ""
+        paisVersion = 0L
+        impuestoCodigo = ""
+        impuestoTasa = -1.0
+        impuestoIncluido = true
+        zonaHorariaId = ""
 
         // ── HIGIENE ESTRICTA ANTI-MEMORIA LOCAL Y ANTI-FANTASMA ──
         // Elimina cualquier caché local en disco de sedes, borradores viejos y carritos
         // para que ninguna sucursal ni farmacia deje rastros en memoria local del dispositivo.
+        // NOTA: la impresora (pref_sistema_impresion) y demás ajustes POR TABLET
+        // sobreviven a propósito: cerrar sesión termina la SESIÓN de la persona,
+        // no desconfigura la CAJA. El siguiente cajero usa los mismos dispositivos.
         try {
             context.getSharedPreferences("farmadon_ultimas_sedes", Context.MODE_PRIVATE).edit().clear().apply()
             context.getSharedPreferences("registro_draft_prefs", Context.MODE_PRIVATE).edit().clear().apply()
             context.getSharedPreferences("farmadon_drafts", Context.MODE_PRIVATE).edit().clear().apply()
             com.app.administradorfarmadon.ventas.compartido.datos.VentaBorradorLocalStore.limpiarTodo(context)
-            com.app.administradorfarmadon.analitica_reportes.exportacion.ReporteExportador.limpiarCache(context)
+            try {
+                val dirReportes = java.io.File(context.cacheDir, "reportes")
+                if (dirReportes.exists() && dirReportes.isDirectory) dirReportes.deleteRecursively()
+            } catch (_: Exception) {}
         } catch (_: Exception) {}
 
         // La caché offline de Firestore vive en el DISPOSITIVO, fuera de la sesión.
@@ -187,6 +233,37 @@ object SessionManager {
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
             prefs?.edit()?.putString(key, value)?.apply()
+        }
+    }
+
+    private class LongPreference(val key: String, val defaultValue: Long) : ReadWriteProperty<Any?, Long> {
+        override fun getValue(thisRef: Any?, property: KProperty<*>): Long {
+            return prefs?.getLong(key, defaultValue) ?: defaultValue
+        }
+
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Long) {
+            prefs?.edit()?.putLong(key, value)?.apply()
+        }
+    }
+
+    private class DoublePreference(val key: String, val defaultValue: Double) : ReadWriteProperty<Any?, Double> {
+        override fun getValue(thisRef: Any?, property: KProperty<*>): Double {
+            val raw = prefs?.getString(key, null) ?: return defaultValue
+            return raw.toDoubleOrNull() ?: defaultValue
+        }
+
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Double) {
+            prefs?.edit()?.putString(key, value.toString())?.apply()
+        }
+    }
+
+    private class BooleanPreference(val key: String, val defaultValue: Boolean) : ReadWriteProperty<Any?, Boolean> {
+        override fun getValue(thisRef: Any?, property: KProperty<*>): Boolean {
+            return prefs?.getBoolean(key, defaultValue) ?: defaultValue
+        }
+
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Boolean) {
+            prefs?.edit()?.putBoolean(key, value)?.apply()
         }
     }
 }

@@ -2,10 +2,11 @@ package com.app.administradorfarmadon.inventario.editarproductosinventario.ui.co
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
@@ -24,8 +25,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.R
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
+import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.filasResultado
+import com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes.FilaVerificacionItem
+import com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes.PanelVerificacionGuardado
 import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.EditarProductoUiState
 import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.EstadoGuardadoEdicion
 
@@ -47,11 +52,11 @@ fun EditarResumenPanel(
     Surface(
         modifier = modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(12.dp)),
-        shadowElevation = 10.dp,
-        tonalElevation = 2.dp,
-        color = Color(0xFFFDFDFE), // Satin White
-        shape = RoundedCornerShape(12.dp),
+            .clip(FDShapes.Medium),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        color = FDColors.Surface,
+        shape = FDShapes.Medium,
         border = BorderStroke(1.dp, FDColors.Border)
     ) {
         Column(
@@ -138,14 +143,8 @@ fun EditarResumenPanel(
                                         overflow = TextOverflow.Ellipsis
                                     )
 
-                                    val subLabel = if (state.laboratorio.isNotBlank()) {
-                                        "${state.laboratorio}  ·  ${state.categoriaNombre}"
-                                    } else {
-                                        state.categoriaNombre
-                                    }
-
                                     Text(
-                                        text = subLabel,
+                                        text = state.categoriaNombre,
                                         style = FDType.Caption.copy(
                                             fontSize = 12.sp,
                                             color = FDColors.TextSecondary
@@ -153,6 +152,37 @@ fun EditarResumenPanel(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+
+                                    // Badges sanitarios y comerciales sobrios
+                                    val badges = buildList {
+                                        if (state.permiteFraccionar) add("FRACCIONABLE")
+                                        if (state.requiereReceta) add("RECETA MÉDICA")
+                                        if (state.esRefrigerado) add("REFRIGERADO")
+                                    }
+                                    if (badges.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            badges.forEach { b ->
+                                                Surface(
+                                                    color = FDColors.Primary.copy(alpha = 0.08f),
+                                                    shape = FDShapes.XSmall,
+                                                    border = BorderStroke(0.8.dp, FDColors.Primary.copy(alpha = 0.3f))
+                                                ) {
+                                                    Text(
+                                                        text = b,
+                                                        style = FDType.Caption.copy(
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = FDColors.Primary
+                                                        ),
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
@@ -163,6 +193,12 @@ fun EditarResumenPanel(
                                         icon = Icons.Outlined.Inventory2,
                                         label = "Presentación",
                                         value = if (state.medidaConcentracion.isNotBlank()) "${state.empaque} · ${state.medidaConcentracion}" else state.empaque
+                                    )
+
+                                    ResumenRowSimetrico(
+                                        icon = Icons.Outlined.LocalShipping,
+                                        label = "Proveedor habitual",
+                                        value = state.proveedorNombre.ifBlank { "Ninguna (opcional)" }
                                     )
 
                                     if (esMedicamento && state.principioActivo.isNotBlank()) {
@@ -176,7 +212,7 @@ fun EditarResumenPanel(
                                     ResumenRowSimetrico(
                                         icon = Icons.Outlined.QrCodeScanner,
                                         label = "Código de Barras",
-                                        value = state.codigoBarras.ifBlank { "—”" }
+                                        value = state.codigoBarras.ifBlank { "—" }
                                     )
 
                                     if (esMedicamento) {
@@ -197,10 +233,21 @@ fun EditarResumenPanel(
                                 }
                             }
 
-                            // Botón Primario Dominante (52dp) - SOLO ACTIVO SI HUBO CAMBIOS REALES
+                            // Botón Primario Dominante Guiado (52dp) - SOLO ACTIVO SI ESTÁ LISTO PARA GUARDAR
+                            val listoParaGuardar = state.listoParaGuardar
+                            val botonTexto = when {
+                                !isChanged -> "SIN CAMBIOS PENDIENTES"
+                                state.productoExistenteDuplicado != null -> "CÓDIGO DE BARRAS DUPLICADO"
+                                state.avisoCategoriaParecida != null -> "GUARDAR OTRA VEZ: CREAR CATEGORÍA NUEVA"
+                                state.contenidoMenorQuePresentacion -> "CONTENIDO MENOR A PRESENTACIÓN (${state.maxPresentacionSecundaria})"
+                                !state.envaseYUnidadCombinan -> "ENVASE Y UNIDAD NO COMBINAN"
+                                listoParaGuardar -> "GUARDAR CAMBIOS EN FICHA"
+                                else -> "COMPLETA LOS CAMPOS OBLIGATORIOS (*)"
+                            }
+
                             Button(
                                 onClick = onSave,
-                                enabled = isChanged,
+                                enabled = listoParaGuardar,
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = FDColors.Primary,
@@ -208,20 +255,20 @@ fun EditarResumenPanel(
                                     disabledContainerColor = FDColors.Surface,
                                     disabledContentColor = FDColors.TextDisabled
                                 ),
-                                border = if (!isChanged) BorderStroke(0.5.dp, FDColors.Border) else null,
+                                border = if (!listoParaGuardar) BorderStroke(0.5.dp, FDColors.Border) else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp)
-                                    .let { if (isChanged) it.bounceClick() else it }
+                                    .let { if (listoParaGuardar) it.bounceClick() else it }
                             ) {
                                 Icon(
-                                    imageVector = if (isChanged) Icons.Filled.Check else Icons.Filled.Lock,
+                                    imageVector = if (listoParaGuardar) Icons.Filled.Check else Icons.Filled.Lock,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (isChanged) "GUARDAR CAMBIOS EN FICHA" else "SIN CAMBIOS PENDIENTES",
+                                    text = botonTexto,
                                     style = FDType.Label.copy(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
@@ -233,30 +280,11 @@ fun EditarResumenPanel(
                     }
 
                     EstadoGuardadoEdicion.GUARDANDO -> {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDLottieFeedback(
-                                resId = R.raw.anim_guardando,
-                                isLoop = true,
-                                size = 90.dp
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            Text(
-                                text = "ACTUALIZANDO FICHA...",
-                                style = FDType.Heading3.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Guardando cambios de \"${state.nombre}\" en el inventario.",
-                                style = FDType.Body.copy(fontSize = 12.5.sp, color = FDColors.TextSecondary, textAlign = TextAlign.Center),
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
-                        }
+                        PanelVerificacionGuardado(
+                            nombre = state.nombre,
+                            fasesCompletadas = state.fasesCompletadas,
+                            faseActual = state.faseVerificacionActual
+                        )
                     }
 
                     EstadoGuardadoEdicion.EXITO -> {
@@ -322,7 +350,10 @@ fun EditarResumenPanel(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
@@ -348,6 +379,23 @@ fun EditarResumenPanel(
                                         style = FDType.Body.copy(fontSize = 12.5.sp, color = FDColors.TextSecondary, textAlign = TextAlign.Center),
                                         modifier = Modifier.padding(horizontal = 16.dp)
                                     )
+                                }
+
+                                // Resultado real del intento: lo verificado, el paso exacto
+                                // que falló y lo que no llegó a revisarse. Sin huecos.
+                                val filasResultadoIntento = filasResultado(
+                                    fasesCompletadas = state.fasesCompletadas,
+                                    faseFallida = state.faseFallida
+                                )
+                                if (filasResultadoIntento.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        filasResultadoIntento.forEach { fila ->
+                                            FilaVerificacionItem(fila = fila)
+                                        }
+                                    }
                                 }
                             }
 

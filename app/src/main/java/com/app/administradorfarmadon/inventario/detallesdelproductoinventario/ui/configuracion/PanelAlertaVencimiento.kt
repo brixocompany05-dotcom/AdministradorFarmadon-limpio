@@ -70,7 +70,7 @@ fun PanelAlertaVencimiento(
 
     // Cálculo en vivo del lote más próximo a vencer y su fecha exacta de alerta
     val lotesActivos = remember(lotes, FDColors.isDark) {
-        lotes.values.filter { it.cantidad > 0 }
+        lotes.values.filter { it.cantidad > 0 || it.cantidadBloqueada > 0 }
     }
 
     val infoLoteCritico = remember(lotesActivos, diasVencimientoActual, FDColors.isDark) {
@@ -208,7 +208,7 @@ fun PanelAlertaVencimiento(
                             .bounceClick()
                     ) {
                         Text(
-                            text = if (diasChip == 90) "$diasChip Días antes (Recomendado droguerías)" else "$diasChip Días antes",
+                            text = "$diasChip Días antes",
                             style = FDType.Caption.copy(
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
@@ -267,8 +267,14 @@ private fun calcularLoteMasProximo(
                 val fechaInicioAlerta = hoy.plusDays((dias - diasAnticipacion).toLong())
                 val fechaInicioTexto = fechaInicioAlerta.format(outFormatter)
 
+                val etiqueta = if (lote.cantidad <= 0 && lote.cantidadBloqueada > 0) {
+                    "${lote.numero.ifBlank { "Sin número" }} (En cuarentena)"
+                } else {
+                    lote.numero.ifBlank { "Sin número" }
+                }
+
                 mejorLote = LoteProximoInfo(
-                    numeroLote = lote.numero.ifBlank { "Sin número" },
+                    numeroLote = etiqueta,
                     fechaVencimiento = raw,
                     diasRestantes = dias.toLong().coerceAtLeast(0L),
                     fechaInicioAlertaTexto = fechaInicioTexto

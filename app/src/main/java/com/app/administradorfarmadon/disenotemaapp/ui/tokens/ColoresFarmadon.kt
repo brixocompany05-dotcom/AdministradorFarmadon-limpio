@@ -84,55 +84,55 @@ data class ColoresFarmadon(
     val superficieElevada: Color get() = cardElevada
 }
 
-/** Paleta Comercial Modo Oscuro (Grafito Obsidiana · Alto Confort) */
+/** Paleta Comercial Modo Oscuro (OLED Negro Puro · Alto Confort iOS/SaaS) */
 val ColoresOscurosFarmadon = ColoresFarmadon(
-    // Fondos
-    fondoBase = Color(0xFF0C0D0F),
-    fondoSidebar = Color(0xFF131417),
-    fondoModal = Color(0xFF181A1E),
-    fondoOverlay = Color(0xCC000000),
+    // Fondos (Negro Puro OLED)
+    fondoBase = Color(0xFF000000),
+    fondoSidebar = Color(0xFF000000),
+    fondoModal = Color(0xFF121212),
+    fondoOverlay = Color(0xE6000000),
 
-    // Cards
-    cardBase = Color(0xFF16181C),
-    cardElevada = Color(0xFF1D2025),
-    cardHover = Color(0xFF24272E),
-    cardBorde = Color(0xFF282B32),
+    // Cards (Oscuro Puro Nivel 1 y 2)
+    cardBase = Color(0xFF121212),
+    cardElevada = Color(0xFF181818),
+    cardHover = Color(0xFF222222),
+    cardBorde = Color(0xFF262626),
 
-    // Inputs
-    inputFondo = Color(0xFF13151A), // Más profundo que cardBase (Efecto "Hueco")
-    inputFondoFoco = Color(0xFF1C1F26), // Sutilmente más claro al enfocar (+5% aprox)
-    inputBorde = Color(0xFF374151),
-    inputTexto = Color(0xFFF9FAFB),
-    inputPlaceholder = Color(0xFF6B7280),
+    // Inputs (Hueco Oscuro Profundo)
+    inputFondo = Color(0xFF0A0A0A),
+    inputFondoFoco = Color(0xFF161616),
+    inputBorde = Color(0xFF2E2E2E),
+    inputTexto = Color(0xFFFFFFFF),
+    inputPlaceholder = Color(0xFF71717A),
 
-    // Textos
-    textoPrincipal = Color(0xFFF9FAFB),
-    textoSecundario = Color(0xFF9CA3AF),
-    textoTerciario = Color(0xFF6B7280),
-    textoInvertido = Color(0xFF111827),
+    // Textos (Blanco Puro e Impecable)
+    textoPrincipal = Color(0xFFFFFFFF),
+    textoSecundario = Color(0xFFA1A1AA),
+    textoTerciario = Color(0xFF71717A),
+    textoInvertido = Color(0xFF000000),
 
     // Botones
-    botonPrimarioFondo = Color(0xFFF9FAFB),
-    botonPrimarioTexto = Color(0xFF111827),
-    botonSecundarioFondo = Color(0xFF1E2026),
-    botonSecundarioBorde = Color(0xFF2E323B),
-    botonSecundarioTexto = Color(0xFFF9FAFB),
-    botonGhostTexto = Color(0xFF9CA3AF),
+    botonPrimarioFondo = Color(0xFFFFFFFF),
+    botonPrimarioTexto = Color(0xFF000000),
+    botonSecundarioFondo = Color(0xFF181818),
+    botonSecundarioBorde = Color(0xFF2E2E2E),
+    botonSecundarioTexto = Color(0xFFFFFFFF),
+    botonGhostTexto = Color(0xFFA1A1AA),
 
     // Sidebar
-    sidebarFondo = Color(0xFF111215),
-    sidebarBorde = Color(0xFF1F2126),
-    sidebarItemActivoFondo = Color(0xFF22252C),
+    sidebarFondo = Color(0xFF000000),
+    sidebarBorde = Color(0xFF1F1F1F),
+    sidebarItemActivoFondo = Color(0xFF1C1C1E),
     sidebarItemActivoTexto = Color(0xFFFFFFFF),
     sidebarItemActivoIcono = Color(0xFFFFFFFF),
-    sidebarItemInactivoTexto = Color(0xFF8E939D),
-    sidebarItemInactivoIcono = Color(0xFF717682),
+    sidebarItemInactivoTexto = Color(0xFF8E8E93),
+    sidebarItemInactivoIcono = Color(0xFF7C7C80),
 
-    // Bordes y Divisores
-    bordeSutil = Color(0xFF1E2025),
-    bordeDefecto = Color(0xFF282B32),
-    bordeEnfoque = Color(0xFF4B5563),
-    divisor = Color(0xFF1F2126),
+    // Bordes y Divisores (Finos y Neutros)
+    bordeSutil = Color(0xFF1C1C1E),
+    bordeDefecto = Color(0xFF262626),
+    bordeEnfoque = Color(0xFF404040),
+    divisor = Color(0xFF1F1F1F),
 
     // Estados
     estadoExito = Color(0xFF10B981),
@@ -141,8 +141,8 @@ val ColoresOscurosFarmadon = ColoresFarmadon(
     alertaSutil = Color(0x1AF59E0B),
     estadoPeligro = Color(0xFFEF4444),
     peligroSutil = Color(0x1AEF4444),
-    estadoNeutral = Color(0xFF6B7280),
-    neutroSutil = Color(0x1A6B7280),
+    estadoNeutral = Color(0xFF71717A),
+    neutroSutil = Color(0x1A71717A),
 
     // Efectos
     cristal = Color(0x0AFFFFFF),
@@ -150,26 +150,26 @@ val ColoresOscurosFarmadon = ColoresFarmadon(
     esTemaClaro = false
 )
 
-/** Paleta Comercial Modo Claro (Platino Puro · Enterprise Mate) */
+/** Paleta Comercial Modo Claro (Blanco Aire · Enterprise Suave) */
 val ColoresClarosFarmadon = ColoresFarmadon(
     // Fondos
-    fondoBase = Color(0xFFF8FAFC), // Neutro Níveo (Fondo de página limpio)
+    fondoBase = Color(0xFFF6F8FB), // Gris niebla: aire entre tarjetas blancas
     fondoSidebar = Color(0xFFFFFFFF),
     fondoModal = Color(0xFFFFFFFF),
     fondoOverlay = Color(0xB3000000), // Negro 70% para enfoque total (Enterprise Focus)
 
-    // Cards
-    cardBase = Color(0xFFE2E8F0), // Gris Acero (Estructura sólida y definida)
-    cardElevada = Color(0xFFCBD5E1), // Gris Mercurio para sub-secciones
-    cardHover = Color(0xFFBCC1C9),
-    cardBorde = Color(0xFF94A3B8), // Borde más presente para definición
+    // Cards: blancas con borde capilar (adiós gris acero pesado)
+    cardBase = Color(0xFFFFFFFF),
+    cardElevada = Color(0xFFF1F5F9), // Sub-secciones en niebla sutil
+    cardHover = Color(0xFFE8EEF5),
+    cardBorde = Color(0xFFE3E9F1), // Línea capilar, casi invisible
 
     // Inputs
     inputFondo = Color(0xFFFFFFFF), // Blanco puro para inputs
     inputFondoFoco = Color(0xFFF1F3F5),
-    inputBorde = Color(0xFF64748B),
+    inputBorde = Color(0xFFC3CDD9),
     inputTexto = Color(0xFF0F172A),
-    inputPlaceholder = Color(0xFF4B5563),
+    inputPlaceholder = Color(0xFF8A94A6),
 
     // Textos
     textoPrincipal = Color(0xFF0F172A), // Negro Profundo para máxima nitidez
@@ -178,27 +178,27 @@ val ColoresClarosFarmadon = ColoresFarmadon(
     textoInvertido = Color(0xFFFFFFFF),
 
     // Botones
-    botonPrimarioFondo = Color(0xFF000000), // Negro Puro para máxima autoridad
+    botonPrimarioFondo = Color(0xFF000000), // Negro Puro para máxima autoridad (iOS Light)
     botonPrimarioTexto = Color(0xFFFFFFFF), // Blanco Puro
-    botonSecundarioFondo = Color(0xFFFFFFFF),
-    botonSecundarioBorde = Color(0xFF9CA3AF),
-    botonSecundarioTexto = Color(0xFF000000),
-    botonGhostTexto = Color(0xFF374151),
+    botonSecundarioFondo = Color(0xFFF2F2F7), // SystemGray6 iOS Light (#F2F2F7)
+    botonSecundarioBorde = Color(0xFFE5E5EA), // Borde capilar fino iOS
+    botonSecundarioTexto = Color(0xFF000000), // Negro Puro
+    botonGhostTexto = Color(0xFF48484A), // SystemGray iOS Light
 
     // Sidebar
-    sidebarFondo = Color(0xFFF1F5F9),
-    sidebarBorde = Color(0xFFCBD5E1),
-    sidebarItemActivoFondo = Color(0xFFE2E8F0),
+    sidebarFondo = Color(0xFFFFFFFF),
+    sidebarBorde = Color(0xFFE3E9F1),
+    sidebarItemActivoFondo = Color(0xFFF1F5F9),
     sidebarItemActivoTexto = Color(0xFF000000),
     sidebarItemActivoIcono = Color(0xFF000000),
     sidebarItemInactivoTexto = Color(0xFF64748B),
     sidebarItemInactivoIcono = Color(0xFF64748B),
 
-    // Bordes y Divisores
-    bordeSutil = Color(0xFFE2E8F0),
-    bordeDefecto = Color(0xFFCBD5E1),
+    // Bordes y Divisores (capilares)
+    bordeSutil = Color(0xFFE8EEF5),
+    bordeDefecto = Color(0xFFD7DEE8),
     bordeEnfoque = Color(0xFF000000),
-    divisor = Color(0xFFCBD5E1),
+    divisor = Color(0xFFE8EEF5),
 
     // Estados
     estadoExito = Color(0xFF059669),

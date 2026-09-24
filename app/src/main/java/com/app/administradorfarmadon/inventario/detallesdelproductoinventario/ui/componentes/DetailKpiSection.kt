@@ -133,7 +133,7 @@ private fun RibbonKpiItem(
         
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = if (value == "N/A" || value == "Sin fecha") "—”" else value,
+                text = if (value == "N/A" || value == "Sin fecha") "—" else value,
                 color = valueColor,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Black,

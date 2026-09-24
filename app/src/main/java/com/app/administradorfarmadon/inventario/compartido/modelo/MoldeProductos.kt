@@ -1,10 +1,12 @@
+@file:Suppress("DEPRECATION")
+
 package com.app.administradorfarmadon.inventario.compartido.modelo
 
 
 /**
- * MoldeProductos â€” Fachada UNIFICADA con fuente Ãºnica.
+ * MoldeProductos  -  Fachada UNIFICADA con fuente única.
  * Fuente real: productoBase + precioStock + loteInfo (3 objetos).
- * Los 65 vars antiguos delegan a esos 3 â€” no hay duplicaciÃ³n, no hay dato a medias.
+ * Los 65 vars antiguos delegan a esos 3  -  no hay duplicación, no hay dato a medias.
  * Nuevas pantallas: usen ProductoBase / PrecioStock / LoteInfo directo.
  * Pantallas viejas: siguen usando molde.nombre etc. (delegado).
  */
@@ -190,9 +192,9 @@ data class MoldeProductos(
         get() = productoBase.principioActivo
         set(value) { productoBase.principioActivo = value }
 
-    var laboratorio: String
-        get() = productoBase.laboratorio
-        set(value) { productoBase.laboratorio = value }
+    var tipoProducto: String
+        get() = productoBase.tipoProducto
+        set(value) { productoBase.tipoProducto = value }
 
     var registroSanitario: String
         get() = productoBase.registroSanitario
@@ -202,7 +204,7 @@ data class MoldeProductos(
         get() = precioStock.presentaciones
         set(value) { precioStock.presentaciones = value }
 
-    /** Verdad de precio: hay al menos una presentaciÃ³n con precio de venta mayor a 0. */
+    /** Verdad de precio: hay al menos una presentación con precio de venta mayor a 0. */
     val tienePrecioVenta: Boolean
         get() = presentaciones.any { it.precioventa > 0.0 }
 
@@ -290,7 +292,6 @@ data class MoldeProductos(
         ubicacionSecundaria: String = "",
         proveedorBaseId: String = "",
         proveedorBaseNombre: String = "",
-        laboratorio: String = "",
         clasificacionControl: String = "",
         temperaturaAlmacenamiento: String = "",
         inventarioPerfilUnidadSingular: String = "",
@@ -308,6 +309,7 @@ data class MoldeProductos(
         sugerenciasEnvase: List<String> = emptyList(),
         sugerenciasPerfil: List<String> = emptyList(),
         principioActivo: String = "",
+        tipoProducto: String = "",
         registroSanitario: String = "",
         presentaciones: MutableList<PresentacionProducto> = mutableListOf(),
         lotes: Map<String, LoteProducto> = emptyMap(),
@@ -347,7 +349,6 @@ data class MoldeProductos(
         this.ubicacionSecundaria = ubicacionSecundaria
         this.proveedorBaseId = proveedorBaseId
         this.proveedorBaseNombre = proveedorBaseNombre
-        this.laboratorio = laboratorio
         this.clasificacionControl = clasificacionControl
         this.temperaturaAlmacenamiento = temperaturaAlmacenamiento
         this.inventarioPerfilUnidadSingular = inventarioPerfilUnidadSingular
@@ -365,6 +366,7 @@ data class MoldeProductos(
         this.sugerenciasEnvase = sugerenciasEnvase
         this.sugerenciasPerfil = sugerenciasPerfil
         this.principioActivo = principioActivo
+        this.tipoProducto = tipoProducto
         this.registroSanitario = registroSanitario
         this.presentaciones = presentaciones
         this.lotes = lotes
@@ -397,17 +399,17 @@ data class PresentacionProducto(
     var precioventa: Double = 0.0,
     var codigoBarras: String = "",
     /**
-     * CÃ³digos que ESTA presentaciÃ³n tuvo antes (etiquetas fÃ­sicas ya impresas en la tienda).
-     * JamÃ¡s se borran mientras el producto viva: escanear la etiqueta vieja debe seguir
-     * cobrando ESTA presentaciÃ³n al precio actual, nunca dar "no existe" ni otra presentaciÃ³n.
+     * Códigos que ESTA presentación tuvo antes (etiquetas físicas ya impresas en la tienda).
+     * Jamás se borran mientras el producto viva: escanear la etiqueta vieja debe seguir
+     * cobrando ESTA presentación al precio actual, nunca dar "no existe" ni otra presentación.
      */
     var codigosAnteriores: List<String> = emptyList()
 )
 
 /**
- * Resultado de resoluciÃ³n de cÃ³digo para mostrador de caja o inventario.
- * Si una presentaciÃ³n fue descontinuada/eliminada pero la etiqueta fÃ­sica sigue en el estante,
- * devuelve el cÃ¡lculo proporcional seguro sin romper la operaciÃ³n.
+ * Resultado de resolución de código para mostrador de caja o inventario.
+ * Si una presentación fue descontinuada/eliminada pero la etiqueta física sigue en el estante,
+ * devuelve el cálculo proporcional seguro sin romper la operación.
  */
 data class ResolvedProductPresentation(
     val presentacionId: String,
@@ -418,7 +420,7 @@ data class ResolvedProductPresentation(
 )
 
 /**
- * Resuelve de forma infalible la presentaciÃ³n, cantidad y precio que corresponden a un cÃ³digo escaneado.
+ * Resuelve de forma infalible la presentación, cantidad y precio que corresponden a un código escaneado.
  */
 fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): ResolvedProductPresentation {
     val codLimpio = codigoEscaneado.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase()
@@ -426,7 +428,7 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         if (it.cantidad > 0) it.precioventa / it.cantidad else it.precioventa
     } ?: 0.0
 
-    // 1. Coincidencia directa en cÃ³digos personalizados de presentaciones activas
+    // 1. Coincidencia directa en códigos personalizados de presentaciones activas
     val coincidenciaDirecta = presentaciones.firstOrNull {
         it.codigoBarras.isNotBlank() && it.codigoBarras.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase() == codLimpio
     }
@@ -439,9 +441,9 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         )
     }
 
-    // 1.5 ETIQUETA VIEJA FÃSICA: el cÃ³digo fue EDITADO pero el papel ya estÃ¡ en el
+    // 1.5 ETIQUETA VIEJA FÍSICA: el código fue EDITADO pero el papel ya está en el
     // estante. El alias garantiza que escanear la etiqueta vieja cobra ESA misma
-    // presentaciÃ³n con su precio ACTUAL (nunca el de otra, nunca "no existe").
+    // presentación con su precio ACTUAL (nunca el de otra, nunca "no existe").
     val porAlias = presentaciones.firstOrNull { pres ->
         pres.codigosAnteriores.any { it.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase() == codLimpio }
     }
@@ -454,12 +456,12 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         )
     }
 
-    // 2. Extraer sufijo de fracciÃ³n (-B{cant} o -U{cant})
+    // 2. Extraer sufijo de fracción (-B{cant} o -U{cant})
     val matchFraccion = Regex("-(B|U)(\\d+)$", RegexOption.IGNORE_CASE).find(codLimpio)
     if (matchFraccion != null) {
         val cantidad = matchFraccion.groupValues[2].toIntOrNull() ?: 1
 
-        // 2.1 Buscar si existe una presentaciÃ³n activa con esa misma cantidad
+        // 2.1 Buscar si existe una presentación activa con esa misma cantidad
         val presPorCantidad = presentaciones.firstOrNull { it.cantidad == cantidad }
         if (presPorCantidad != null) {
             return ResolvedProductPresentation(
@@ -470,9 +472,9 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
             )
         }
 
-        // 2.2 Fallback Infalible: La presentaciÃ³n fue eliminada, pero la etiqueta fÃ­sica tiene la cantidad
+        // 2.2 Fallback Infalible: La presentación fue eliminada, pero la etiqueta física tiene la cantidad
         val precioCalculado = Math.round(precioBaseUnitario * cantidad * 100.0) / 100.0
-        val nombreGenerico = if (cantidad == 1) "Unidad suelta" else "FracciÃ³n x $cantidad unidades"
+        val nombreGenerico = if (cantidad == 1) "Unidad suelta" else "Fracción x $cantidad unidades"
         return ResolvedProductPresentation(
             presentacionId = "descontinuada_$cantidad",
             nombrePresentacion = nombreGenerico,
@@ -482,7 +484,7 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         )
     }
 
-    // 3. CÃ³digo base del producto (Caja o presentaciÃ³n principal)
+    // 3. Código base del producto (Caja o presentación principal)
     val presPrincipal = presentaciones.maxByOrNull { it.cantidad } ?: presentaciones.firstOrNull()
     return ResolvedProductPresentation(
         presentacionId = presPrincipal?.presentacionId ?: "base",
@@ -492,31 +494,30 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
     )
 }
 
-// â”€â”€ REGLA ÃšNICA DE UNIDADES â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-// lote.cantidad          = unidades FÃSICAS del producto (cajas, frascos, etc.)
-// PresentacionProducto.cantidad = unidades de CONTENIDO en esa presentaciÃ³n (tabletas, mL, etc.)
-// factorContenido        = cantidad de la presentaciÃ³n mayor = contenido declarado al crear el producto
+// -- REGLA ÚNICA DE UNIDADES ------------------------------------------------
+// lote.cantidad          = unidades FÍSICAS del producto (cajas, frascos, etc.)
+// PresentacionProducto.cantidad = unidades de CONTENIDO en esa presentación (tabletas, mL, etc.)
+// factorContenido        = cantidad de la presentación mayor = contenido declarado al crear el producto
 //
 // EJEMPLO: Panadol 180 Tab, stock 3 Cajas
-//   Vender "1 Caja"    (cantidad=180) â†’ 180Ã·180 = 1.0 caja  â†’ quedan 2 Cajas (360 Tab)
-//   Vender "1 Tableta" (cantidad=1)   â†’ 1Ã·180   = 0.00556 c â†’ quedan 2.994 Cajas (539 Tab)
+//   Vender "1 Caja"    (cantidad=180) -> 180/180 = 1.0 caja  -> quedan 2 Cajas (360 Tab)
+//   Vender "1 Tableta" (cantidad=1)   -> 1/180   = 0.00556 c -> quedan 2.994 Cajas (539 Tab)
 //
-// EL MÃ“DULO DE VENTAS DEBE USAR UnidadVentaHelper.stockFisicoParaVender()
-// para calcular cuÃ¡nto descontar del lote. Nunca descontar presentacion.cantidad directo.
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// EL MÓDULO DE VENTAS DEBE USAR UnidadVentaHelper.stockFisicoParaVender()
+// para calcular cuánto descontar del lote. Nunca descontar presentacion.cantidad directo.
+// --------------------------------------------------------------------------
 
 /**
- * Stock disponible en UNIDADES FÃSICAS (cajas, frascos).
- * Es la suma de lote.cantidad de todos los lotes vigentes y vendibles (excluye bloqueados y muestras no valorizadas).
+ * Stock disponible en UNIDADES FÍSICAS (cajas, frascos).
+ * Es la suma de lote.cantidad de todos los lotes vigentes y no bloqueados.
  */
 val MoldeProductos.stockDisponibleFisico: Double
     get() = lotes.values.filter {
         val dias = com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper.diasHastaVencer(it.vencimiento)
-        val tieneCosto = (it.costoCompraUnitario > 0.0 || it.costoUltimoIngreso > 0.0 || precioCompra > 0.0) && !it.noValorizado
-        (dias == null || dias > 0) && tieneCosto
+        (dias == null || dias > 0)
     }.sumOf { it.cantidad.coerceAtLeast(0.0) }
 
-/** Alias de compatibilidad â€” apunta a stockDisponibleFisico. */
+/** Alias de compatibilidad  -  apunta a stockDisponibleFisico. */
 val MoldeProductos.stockDisponibleUnidades: Double
     get() = stockDisponibleFisico
 
@@ -527,8 +528,8 @@ val MoldeProductos.stockTotalUnidades: Double
     get() = stockDisponibleFisico
 
 /**
- * Stock disponible expresado en UNIDADES DE CONTENIDO (tabletas, mL) â€” SOLO PARA MOSTRAR.
- * Nunca usar este valor para calcular descuentos: el cÃ¡lculo correcto es UnidadVentaHelper.
+ * Stock disponible expresado en UNIDADES DE CONTENIDO (tabletas, mL)  -  SOLO PARA MOSTRAR.
+ * Nunca usar este valor para calcular descuentos: el cálculo correcto es UnidadVentaHelper.
  */
 val MoldeProductos.stockDisponibleEnContenido: Double
     get() {
@@ -538,8 +539,8 @@ val MoldeProductos.stockDisponibleEnContenido: Double
     }
 
 /**
- * Valida si hay stock suficiente para vender la presentaciÃ³n dada.
- * Delega directamente a UnidadVentaHelper.calcularDescuentoFEFO (Fuente Ãšnica de Verdad).
+ * Valida si hay stock suficiente para vender la presentación dada.
+ * Delega directamente a UnidadVentaHelper.calcularDescuentoFEFO (Fuente Única de Verdad).
  */
 fun MoldeProductos.validarDisponibilidadVenta(presentacion: PresentacionProducto): Pair<Boolean, String?> {
     val res = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
@@ -584,4 +585,45 @@ fun MoldeProductos.calcularStockMaximoPresentacion(presentacionId: String): Int 
         .sumOf { it.cantidad }
 
     return (stockFisicoDisponible / fisicoPorUnidad).toInt().coerceAtLeast(0)
+}
+
+/**
+ * Unidades FÍSICAS de inventario que consume UNA unidad de la presentación
+ * (ej: caja de 100 → 1.0; tableta suelta → 0.0056). Fuente única para que el
+ * mostrador y la cola offline resten en la misma unidad que el stock físico.
+ * Si la presentación no existe, se asume 1 (comportamiento histórico seguro).
+ */
+fun MoldeProductos.fisicoPorUnidadDePresentacion(presentacionId: String): Double {
+    val pres = presentaciones.firstOrNull { it.presentacionId == presentacionId }
+        ?: return 1.0
+    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones)
+    val unidadProducto = contenidoUnidad.ifBlank { empaque }
+    val cantUnidadProd = com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.normalizarA(
+        pres.cantidad.toDouble(),
+        pres.unidadMedida,
+        unidadProducto
+    )
+    return com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+        .stockFisicoParaVender(cantUnidadProd, factor).coerceAtLeast(0.0)
+}
+
+/**
+ * Variante para presentaciones resueltas por escáner que ya no existen en el
+ * catálogo (`descontinuada_N`, donde N son unidades de contenido): convierte
+ * ese contenido a físico con el factor vigente del producto. Si la presentación
+ * vive en el catálogo, delega a [fisicoPorUnidadDePresentacion].
+ */
+fun MoldeProductos.fisicoPorUnidadDeResuelto(presentacionId: String, cantidadContenido: Int): Double {
+    if (presentaciones.any { it.presentacionId == presentacionId }) {
+        return fisicoPorUnidadDePresentacion(presentacionId)
+    }
+    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones)
+    val unidadProducto = contenidoUnidad.ifBlank { empaque }
+    val cantUnidadProd = com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.normalizarA(
+        cantidadContenido.toDouble(),
+        unidadProducto,
+        unidadProducto
+    )
+    return com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+        .stockFisicoParaVender(cantUnidadProd, factor).coerceAtLeast(0.0)
 }

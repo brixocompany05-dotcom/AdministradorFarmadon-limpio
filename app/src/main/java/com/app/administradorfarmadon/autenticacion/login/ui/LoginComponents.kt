@@ -88,11 +88,19 @@ fun AccesoRestringidoContent(
 }
 
 @Composable
-internal fun LoadingOverlay(s: MedidaAdaptativa) {
+internal fun LoadingOverlay(
+    s: MedidaAdaptativa,
+    onCancelar: () -> Unit
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(FDColors.Overlay),
+            .background(FDColors.Overlay)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -120,6 +128,17 @@ internal fun LoadingOverlay(s: MedidaAdaptativa) {
                     style = TokensFarmadon.tipografia.cuerpo,
                     color = FDColors.TextSecondary
                 )
+                Spacer(modifier = Modifier.height(s.gapLarge))
+                TextButton(
+                    onClick = onCancelar,
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(
+                        "CANCELAR",
+                        style = FDType.Label.copy(fontWeight = FontWeight.Bold),
+                        color = FDColors.TextTertiary
+                    )
+                }
             }
         }
     }

@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes
 
 import androidx.compose.animation.*
@@ -438,7 +440,7 @@ internal fun motivosPorModalidad(esCanjesFisico: Boolean): List<String> =
         "Mercadería No Solicitada / Error de Despacho",
         "Devolución Definitiva por Sobrestock",
         "Producto Defectuoso Sin Reposición Física",
-        "Retiro Sanitario / Alerta de Laboratorio"
+        "Retiro sanitario"
     )
 
 

@@ -21,8 +21,10 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.ui.LectorCodigoBarrasCamaraDialog
 import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.EditarProductoViewModel
+import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.EstadoGuardadoEdicion
 import com.app.administradorfarmadon.inventario.editarproductosinventario.ui.componentes.EditarFormularioPanel
 import com.app.administradorfarmadon.inventario.editarproductosinventario.ui.componentes.EditarResumenPanel
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.ZoomInventario
 
 /**
  * Pantalla de Edición de Producto Enterprise para Tablet Horizontal (v2026).
@@ -43,7 +45,11 @@ fun EditarProductoScreen(
     }
 
     fun intentarVolver() {
-        if (state.isAnyFieldChanged) {
+        // Mientras la app guarda, salir abandonaría una operación en vuelo (R14).
+        if (state.estadoGuardado == EstadoGuardadoEdicion.GUARDANDO) return
+        if (state.estadoGuardado == EstadoGuardadoEdicion.EXITO) {
+            onSuccess()
+        } else if (state.isAnyFieldChanged) {
             showDiscardDialog = true
         } else {
             onNavigateBack()
@@ -54,6 +60,8 @@ fun EditarProductoScreen(
         intentarVolver()
     }
 
+    // Todo lo visible (diálogos incluidos) va con el zoom fijo del módulo.
+    ZoomInventario {
     // Diálogo del Escáner de Cámara integrado
     if (state.mostrarCamaraScanner) {
         LectorCodigoBarrasCamaraDialog(
@@ -112,6 +120,46 @@ fun EditarProductoScreen(
         )
     }
 
+    // Aviso por nombre muy parecido (typo de 2 letras): no bloquea solo.
+    state.parecidoPorConfirmar?.let { similar ->
+        AlertDialog(
+            onDismissRequest = { viewModel.descartarParecido() },
+            title = {
+                Text(
+                    text = "Se parece a un producto que ya tienes",
+                    style = FDType.Heading3.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
+                )
+            },
+            text = {
+                Text(
+                    text = "\"${similar.nombre} — ${similar.presentacionVisible()}\"\n\nSi es el mismo producto con otro nombre, revisa el nombre. Si es distinto, confirma para guardar.",
+                    style = FDType.Body.copy(fontSize = 13.sp, color = FDColors.TextSecondary)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.descartarParecido() },
+                    colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("REVISAR EL NOMBRE", style = FDType.Label.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold))
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { viewModel.confirmarParecidoYGuardar() },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = FDColors.TextPrimary),
+                    border = BorderStroke(0.5.dp, FDColors.Border),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Es un producto distinto, guardar", style = FDType.Label.copy(fontSize = 12.sp))
+                }
+            },
+            containerColor = FDColors.SurfaceElevated,
+            shape = RoundedCornerShape(14.dp)
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -142,6 +190,7 @@ fun EditarProductoScreen(
                     ) {
                         IconButton(
                             onClick = { intentarVolver() },
+                            enabled = state.estadoGuardado != EstadoGuardadoEdicion.GUARDANDO,
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(8.dp))
@@ -151,7 +200,11 @@ fun EditarProductoScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Volver",
-                                tint = FDColors.TextPrimary,
+                                tint = if (state.estadoGuardado == EstadoGuardadoEdicion.GUARDANDO) {
+                                    FDColors.TextTertiary
+                                } else {
+                                    FDColors.TextPrimary
+                                },
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -207,10 +260,9 @@ fun EditarProductoScreen(
                     EditarFormularioPanel(
                         state = state,
                         onNombreChange = viewModel::onNombreChanged,
-                        onTipoProductoChange = viewModel::onTipoProductoChanged,
                         onPrincipioActivoChange = viewModel::onPrincipioActivoChanged,
                         onCategoriaChange = viewModel::onCategoriaChanged,
-                        onLaboratorioChange = viewModel::onLaboratorioChanged,
+                        onProveedorChange = viewModel::onProveedorChanged,
                         onEmpaqueChange = viewModel::onEmpaqueChanged,
                         onCantidadContenidoChange = viewModel::onCantidadContenidoChanged,
                         onUnidadMedidaChange = viewModel::onUnidadMedidaChanged,
@@ -233,5 +285,6 @@ fun EditarProductoScreen(
                 }
             }
         }
+    }
     }
 }

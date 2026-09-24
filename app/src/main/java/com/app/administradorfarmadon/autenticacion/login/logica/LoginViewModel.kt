@@ -19,10 +19,12 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +41,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     private val firestore = FarmadonFirestore.db
     private var solicitudListener: ListenerRegistration? = null
     private var verificacionJob: Job? = null
+    private var loginJob: Job? = null
     private var loginEnProceso = false
     private val TAG = "LoginViewModel"
     private var limpiado = false
@@ -112,6 +115,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         solicitudListener = null
         verificacionJob?.cancel()
         verificacionJob = null
+        loginEnProceso = false
         actualizarEstado { it.copy(estadoSolicitud = null) }
     }
 
@@ -134,6 +138,35 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                 loginExitosoReciente = false,
                 mensajeRestringido = null,
                 contrasena = "",
+                incidente = null,
+                mensajeDialogo = null,
+                estadoSolicitud = null
+            )
+        }
+    }
+
+    /**
+     * Escape del overlay de carga: corta la operación en vuelo (clave, perfil,
+     * solicitud o recuperación), cierra cualquier sesión a medias y devuelve al
+     * formulario con lo escrito intacto para reintentar. Nadie queda encerrado
+     * en "Conectando con el servidor...".
+     */
+    fun cancelarCarga() {
+        loginJob?.cancel()
+        loginJob = null
+        solicitudListener?.remove()
+        solicitudListener = null
+        verificacionJob?.cancel()
+        verificacionJob = null
+        loginEnProceso = false
+        FirebaseAuth.getInstance().signOut()
+        actualizarEstado {
+            it.copy(
+                estadoPantalla = LoginScreenState.LOGIN,
+                cargando = false,
+                loginExitoso = false,
+                loginExitosoReciente = false,
+                mensajeRestringido = null,
                 incidente = null,
                 mensajeDialogo = null,
                 estadoSolicitud = null
@@ -167,7 +200,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.cargando) return
 
         actualizarEstado { it.copy(cargando = true, incidente = null) }
-        viewModelScope.launch {
+        loginJob = viewModelScope.launch {
             try {
                 // El acceso es SIEMPRE correo + contraseña. El nro. de documento
                 // solo aplica en Consultar Expediente, jamás en el login.
@@ -177,11 +210,25 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     auth.signInWithEmailAndPassword(emailToAuth, contrasenaInput).await()
                 } catch (e: FirebaseAuthInvalidUserException) {
-                    diagnosticarCredenciales()
+                    if (LoginErrorHandler.mapearError(e) == LoginIncidenteTipo.ACCESO_BLOQUEADO) {
+                        actualizarEstado {
+                            it.copy(
+                                cargando = false,
+                                incidente = LoginErrorHandler.crearIncidente(
+                                    LoginIncidenteTipo.ACCESO_BLOQUEADO,
+                                    errorOriginal = e
+                                )
+                            )
+                        }
+                    } else {
+                        diagnosticarCredenciales()
+                    }
                     return@launch
                 } catch (e: FirebaseAuthInvalidCredentialsException) {
                     diagnosticarCredenciales()
                     return@launch
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     actualizarEstado { it.copy(cargando = false) }
                     actualizarEstado {
@@ -256,6 +303,8 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return@launch
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "[LOGIN_OP] Error en inicio de sesión: ${e.message}", e)
                 
@@ -339,11 +388,96 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
             return if (doc.exists() && doc.getBoolean("activa") != false) doc else null
         }
 
-        val nombre = userDoc.getString("nombre") ?: emailSesion
-        val rol = userDoc.getString("rol") ?: userDoc.getString("rolNombre") ?: "Colaborador"
         val rolId = userDoc.getString("rolId")?.trim().orEmpty()
         val sedeAsignada = userDoc.getString("sucursalId")?.trim().orEmpty()
-        val esDueno = rol.equals("Dueño", ignoreCase = true) || rol.equals("Dueno", ignoreCase = true) || rolId.isBlank()
+
+        var nombre = userDoc.getString("nombre")?.trim().orEmpty().ifBlank { emailSesion }
+        var rol = userDoc.getString("rol") ?: userDoc.getString("rolNombre") ?: "Colaborador"
+
+        // Identidad EXACTA del dueño (una sola verdad): sello `esDueno` (registro/
+        // aprobación), `duenoUid` de la farmacia (aprobación) o, para farmacias
+        // legadas, el correo del cliente. Sin esta comprobación, un colaborador
+        // antiguo sin rolId podía ser confundido con el dueño y ver su ficha reescrita.
+        if (rolId.isBlank()) {
+            val duenoFarmacia = farmaciaDoc.getString("dueno")?.trim().orEmpty()
+            val rucFarmacia = farmaciaDoc.getString("ruc")?.trim().orEmpty()
+            val telefonoFarmacia = farmaciaDoc.getString("telefono")?.trim().orEmpty()
+            val nombrePerfil = userDoc.getString("nombre")?.trim().orEmpty()
+            val dniPerfil = userDoc.getString("dni")?.trim().orEmpty()
+
+            var esDuenoReal = userDoc.getBoolean("esDueno") == true
+            if (!esDuenoReal) {
+                val duenoUidDoc = farmaciaDoc.getString("duenoUid")?.trim().orEmpty()
+                esDuenoReal = duenoUidDoc.isNotBlank() && duenoUidDoc == uid
+            }
+            if (!esDuenoReal && emailSesion.isNotBlank() && clienteId.isNotBlank()) {
+                try {
+                    val emailCliente = AuthPaths.clientes(firestore).document(clienteId)
+                        .get().await().getString("email")?.trim().orEmpty()
+                    esDuenoReal = emailCliente.isNotBlank() && emailCliente.equals(emailSesion, ignoreCase = true)
+                } catch (e: Exception) {
+                    Log.w(TAG, "[LOGIN] No se pudo verificar la identidad del dueño: ${e.message}")
+                }
+            }
+
+            if (esDuenoReal && duenoFarmacia.isNotBlank()) {
+                nombre = duenoFarmacia
+                rol = "Dueño"
+
+                val cambios = mutableMapOf<String, Any>()
+                if (nombrePerfil != duenoFarmacia) cambios["nombre"] = duenoFarmacia
+                if (!"Dueño".equals(userDoc.getString("rol"), ignoreCase = true)) cambios["rol"] = "Dueño"
+                if (rucFarmacia.isNotBlank() && dniPerfil != rucFarmacia) cambios["dni"] = rucFarmacia
+                if (userDoc.getBoolean("esDueno") != true) cambios["esDueno"] = true
+                if (cambios.isNotEmpty()) {
+                    try {
+                        AuthPaths.usuariosFarmacia(firestore).document(uid).update(cambios).await()
+                        Log.i(TAG, "[LOGIN] Perfil de dueño sincronizado desde farmacias/$clienteId")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "[LOGIN] No se pudo sincronizar el perfil del dueño: ${e.message}")
+                    }
+                }
+
+                // El dueño debe existir también como usuario del tenant (la ficha que
+                // ve el directorio de personal), sellado como intocable. Si nació
+                // antes de esta regla, se crea aquí; si quedó desactualizado, se sincroniza.
+                try {
+                    val usuarioTenantRef = FarmadonPaths.usuarios(firestore, clienteId).document(uid)
+                    val tenantDoc = usuarioTenantRef.get().await()
+                    if (!tenantDoc.exists()) {
+                        usuarioTenantRef.set(mapOf(
+                            "clienteId" to clienteId,
+                            "farmaciaId" to clienteId,
+                            "nombre" to duenoFarmacia,
+                            "dni" to rucFarmacia,
+                            "telefono" to telefonoFarmacia,
+                            "email" to emailSesion,
+                            "rolId" to "",
+                            "rolNombre" to "Dueño",
+                            "sucursalId" to "todas",
+                            "sucursalNombre" to "Todas las Sedes",
+                            "acceso" to true,
+                            "estado" to "ACTIVO",
+                            "dadoDeBaja" to false,
+                            "esDueno" to true,
+                            "permisosModulos" to emptyMap<String, Boolean>(),
+                            "fechaCreacion" to FieldValue.serverTimestamp(),
+                            "actualizadoEn" to FieldValue.serverTimestamp()
+                        )).await()
+                    } else if (tenantDoc.getString("nombre")?.trim() != duenoFarmacia || tenantDoc.getBoolean("esDueno") != true) {
+                        usuarioTenantRef.update(mapOf(
+                            "nombre" to duenoFarmacia,
+                            "esDueno" to true,
+                            "actualizadoEn" to FieldValue.serverTimestamp()
+                        )).await()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "[LOGIN] No se pudo registrar al dueño como usuario del tenant: ${e.message}")
+                }
+            }
+        }
+
+        val esDueno = com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = rol)
         val esItinerante = sedeAsignada == "todas" || sedeAsignada.isBlank() || esDueno
 
         var sucursalIdFinal: String
@@ -472,7 +606,6 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                     sedeNombre = resultado.sucursalNombre
                 )
                 com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.email = resultado.email
-                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.dni = userDoc.getString("dni") ?: ""
 
                 try {
                     val clienteDoc = AuthPaths.clientes(firestore).document(resultado.clienteId).get().await()
@@ -480,6 +613,37 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                     val simbolo = clienteDoc.getString("simboloMoneda")?.trim()?.takeIf { it.isNotBlank() }
                     if (codigo != null) com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaCodigo = codigo
                     if (simbolo != null) com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo = simbolo
+                    // País de la farmacia (R16): el POS valida documentos contra su catálogo.
+                    val pais = clienteDoc.getString("pais")?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+                    if (pais != null) com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso = pais
+                    // Snapshot fiscal congelado al alta (ficha PUBLICADA): rige desglose y reportes.
+                    val impCod = clienteDoc.getString("impuestoCodigo")?.trim()?.takeIf { it.isNotBlank() }
+                    val impTasa = (clienteDoc.get("impuestoTasa") as? Number)?.toDouble()
+                    if (impCod != null && impTasa != null && impTasa >= 0) {
+                        com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.guardarPaisFiscal(
+                            iso = pais ?: com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso,
+                            version = clienteDoc.getLong("paisVersion") ?: 0L,
+                            impCodigo = impCod,
+                            impTasa = impTasa,
+                            impIncluido = clienteDoc.getBoolean("impuestoIncluido") ?: true
+                        )
+                    }
+                    // Ficha nacional PUBLICADA vigente: alimenta la puerta en memoria.
+                    // Fallo de red no toca el estado; ausencia confirmada sí.
+                    try {
+                        val isoPub = pais ?: com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso
+                        val pub = com.app.administradorfarmadon.organizacion.datos.PaisNacionalRepository().obtenerPais(isoPub)
+                        com.app.administradorfarmadon.compartido.logica.ConfigNacional.actualizar(pub, confirmadaAusencia = (pub == null))
+                        // Zona horaria nacional publicada (puerta ZonaComercial; vacío = Lima).
+                        val zonaPub = pub?.zonaHorariaId?.trim().orEmpty()
+                        if (zonaPub.isNotBlank()) {
+                            com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.zonaHorariaId = zonaPub
+                        }
+                    } catch (_: Exception) {
+                        com.app.administradorfarmadon.compartido.logica.ConfigNacional.actualizar(
+                            com.app.administradorfarmadon.compartido.logica.ConfigNacional.pais, confirmadaAusencia = false
+                        )
+                    }
                 } catch (e: Exception) {
                     Log.e(
                         TAG,
@@ -550,6 +714,8 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                         .await()
                     serverConsultadoExitosamente = true
                     doc = snap.documents.firstOrNull()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     android.util.Log.w("LoginVM", "Lectura de solicitud falló por conectividad", e)
                 }
@@ -674,6 +840,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                     PuertaResultado.ACCESO_REVOCADO -> {
                         // La puerta pintó la pantalla de ACCESO_RESTRINGIDO; aquí
                         // solo se limpia el cartel en vivo para no dejarlo encima.
+                        loginEnProceso = false
                         actualizarEstado { it.copy(estadoSolicitud = null) }
                     }
                     PuertaResultado.FALLA_COMUNICADA -> {

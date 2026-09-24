@@ -61,15 +61,17 @@ import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.lo
 fun ProductDetailScreen(
     productId: String,
     initialTabIndex: Int = 0,
+    modoEntradaInicial: Boolean = false,
     onClose: () -> Unit,
     onEdit: (MoldeProductos) -> Unit,
+    onTabChanged: (Int) -> Unit = {},
     onAdjustStock: (MoldeProductos, LoteProducto?) -> Unit = { _, _ -> },
     onFocusModeChanged: (Boolean) -> Unit = {},
     viewModel: ProductDetailViewModel = viewModel()
 ) {
     val uiState = viewModel.uiState
     val ajusteInventarioViewModel: AjusteInventarioViewModel = viewModel()
-    var modoEntrada by remember { mutableStateOf(false) }
+    var modoEntrada by remember(productId, modoEntradaInicial) { mutableStateOf(modoEntradaInicial) }
     var loteInicialEntrada by remember { mutableStateOf<LoteProducto?>(null) }
 
     fun salirDeEntrada() {
@@ -215,8 +217,15 @@ fun ProductDetailScreen(
                     initialTabIndex = initialTabIndex,
                     onClose = onClose,
                     onEdit = { onEdit(uiState.product) },
-                    onAdjustStock = { lote -> loteInicialEntrada = lote; modoEntrada = true },
-                    ubicacionesDisponibles = viewModel.ubicacionesDisponibles,
+                    onTabChanged = onTabChanged,
+                    onAdjustStock = { lote -> 
+                        if (lote == null || lote.cantidad > 0.001 || lote.cantidadBloqueada > 0.001) {
+                            loteInicialEntrada = lote
+                            modoEntrada = true
+                        } else {
+                            enterpriseMsg = "El lote ${lote.numero} está agotado. Puedes consultar sus movimientos en el Kardex." to false
+                        }
+                    },
                     onGuardarConfiguracion = { ubicacion, stockMinimo, activo, diasAlertaVencimiento, nuevoCodigo, ubicacionSecundaria, fefoAutomatico, onComplete ->
                         viewModel.guardarConfiguracionYLogistica(uiState.product.indice, ubicacion, stockMinimo, activo, diasAlertaVencimiento, nuevoCodigo, ubicacionSecundaria, fefoAutomatico) { result ->
                             onComplete(result)

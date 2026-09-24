@@ -1,9 +1,13 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.logica
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.inventario.compartido.datos.ProveedorRepository
+import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadParecidaException
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ClasificadorProductoIaRepository
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CrearProductoRepository
@@ -26,12 +30,45 @@ class CrearProductoGeneralViewModel(
     val uiState: StateFlow<CrearProductoUiState> = _uiState.asStateFlow()
 
     private var verificarCodigoJob: Job? = null
+    // Blindaje anti-doble-lupa: el estado tarda un instante en propagarse y dos
+    // toques rapidísimos leerían "no está pensando" los dos. El job manda.
+    private var analisisJob: Job? = null
+    // Nombre que se está analizando: si la persona cambia de idea a mitad del
+    // viaje, se cancela (no se espera a que vuelva para descartarlo).
+    // Si sigue escribiendo lo mismo, el viaje se aprovecha.
+    private var nombreEnAnalisis: String = ""
+    // Texto para el que ya se advirtió typo: guardarlo de nuevo es a propósito.
+    private var advertenciaCategoriaPara: String? = null
+    // Confirmación humana del aviso de parecido: salta el aviso una sola vez.
+    private var permitirParecidoPendiente = false
 
     init {
         SessionManager.init(application)
         val cid = SessionManager.clienteIdGarantizado
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
         _uiState.update { it.copy(clienteId = cid, usuarioActualUid = uid) }
+
+        viewModelScope.launch {
+            try {
+                ProveedorRepository().observarProveedores()
+                    .collect { provs ->
+                        _uiState.update { state -> state.copy(proveedoresDisponibles = provs) }
+                    }
+            } catch (e: Exception) {
+                Log.w("CrearProductoVM", "No se pudo cargar la lista de proveedores: ${e.message}")
+            }
+        }
+
+        viewModelScope.launch {
+            try {
+                com.app.administradorfarmadon.inventario.compartido.datos.CategoriaRepository().observarCategorias()
+                    .collect { cats ->
+                        _uiState.update { state -> state.copy(categoriasDeLaFarmacia = cats) }
+                    }
+            } catch (e: Exception) {
+                Log.w("CrearProductoVM", "No se pudo cargar el diccionario de categorías: ${e.message}")
+            }
+        }
     }
 
     /**
@@ -41,10 +78,23 @@ class CrearProductoGeneralViewModel(
         val valorSanitizado = nuevoNombre.take(120)
         val cid = _uiState.value.clienteId.ifBlank { SessionManager.clienteIdGarantizado }
 
+        // Cambio de idea a mitad del análisis: se cancela el viaje en curso
+        // (una sola cancelación; el finally apaga el spinner). Seguir escribiendo
+        // lo mismo no cancela nada: al volver se aplica a lo que siga vacío.
+        if (analisisJob?.isActive == true) {
+            val textoNuevo = valorSanitizado.trim().lowercase()
+            val textoBase = nombreEnAnalisis.trim().lowercase()
+            val cambioDeIdea = textoBase.isNotBlank() &&
+                (textoNuevo.isBlank() ||
+                    (!textoNuevo.startsWith(textoBase) && !textoBase.startsWith(textoNuevo)))
+            if (cambioDeIdea) analisisJob?.cancel()
+        }
+
+
         // DETECCIÓN INTELIGENTE: Si el usuario pistoleó un código de barras en el campo de Nombre
         val esCodigoNumerico = valorSanitizado.trim().length in 8..20 && valorSanitizado.trim().all { it.isDigit() }
 
-        if (esCodigoNumerico && !_uiState.value.formularioDesplegado) {
+        if (esCodigoNumerico) {
             viewModelScope.launch {
                 try {
                     val sucursalId = SessionManager.sucursalIdEfectiva
@@ -62,7 +112,6 @@ class CrearProductoGeneralViewModel(
                             it.copy(
                                 codigoBarras = valorSanitizado.trim(),
                                 nombre = "",
-                                formularioDesplegado = true,
                                 productoExistenteDuplicado = null
                             )
                         }
@@ -77,67 +126,119 @@ class CrearProductoGeneralViewModel(
             return
         }
 
-        _uiState.update {
-            val errores = it.errores.toMutableMap().apply { remove("nombre") }
-            it.copy(
+        _uiState.update { state ->
+            val errores = state.errores.toMutableMap().apply { remove("nombre") }
+            val nuevoEstado = if (state.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else state.estadoGuardado
+            // Retocar el nombre limpia sugerencias pendientes pero
+            // jamás destruye el principio activo ni reglas sanitarias.
+            state.copy(
                 nombre = valorSanitizado,
                 nombreSugeridoCorregido = "",
-                errores = errores
+                sugerenciaIaAplicada = false,
+                mensajeErrorIa = null,
+                camposRellenadosIa = emptySet(),
+                errores = errores,
+                estadoGuardado = nuevoEstado,
+                parecidoPorConfirmar = null,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else state.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseFallida
             )
         }
     }
 
     fun ejecutarAnalisisIa() {
         val s = _uiState.value
+        // Lupa bloqueada mientras piensa: ni el estado ni el dedo la reactivan.
+        // No hay doble disparo aunque toquen dos veces en el mismo instante.
+        if (s.clasificandoIa || analisisJob?.isActive == true) return
+
         val nombreLimpio = s.nombre.trim()
 
         if (nombreLimpio.length < 2) {
             _uiState.update {
-                it.copy(errores = it.errores + ("nombre" to "Ingresa el nombre del producto primero."))
+                it.copy(
+                    errores = it.errores + ("nombre" to "Ingresa el nombre del producto primero."),
+                    mensajeErrorIa = null
+                )
             }
             return
         }
 
-        // RESPUESTA INMEDIATA: Despliega la pantalla a 60/40 en 0 milisegundos con animación fluida
         _uiState.update {
             it.copy(
-                formularioDesplegado = true,
                 clasificandoIa = true,
-                mensajeErrorGuardado = null
+                mensajeErrorGuardado = null,
+                mensajeErrorIa = null,
+                nombreSugeridoCorregido = ""
             )
         }
 
-        viewModelScope.launch {
-            val sugerencia = ClasificadorProductoIaRepository.clasificarProducto(nombreLimpio)
-            val cantFinal = sugerencia.cantidadContenido.ifBlank {
-                val (c, _) = CatalogoEmpaques.separarContenidoYUnidad(sugerencia.medidaConcentracion)
-                c
-            }
-            val unidadFinal = sugerencia.unidadMedida.ifBlank {
-                val (_, u) = CatalogoEmpaques.separarContenidoYUnidad(sugerencia.medidaConcentracion)
-                u
-            }
-
-            _uiState.update { state ->
-                state.copy(
-                    clasificandoIa = false,
-                    sugerenciaIaAplicada = sugerencia.exitoIa,
-                    esModoManual = !sugerencia.exitoIa,
-                    nombreSugeridoCorregido = if (sugerencia.nombreCorregido.isNotBlank() && !sugerencia.nombreCorregido.equals(nombreLimpio, ignoreCase = true)) sugerencia.nombreCorregido else "",
-                    tipoProducto = sugerencia.tipoProducto,
-                    categoriaNombre = sugerencia.categoriaNombre,
-                    principioActivo = sugerencia.principioActivo,
-                    laboratorio = sugerencia.laboratorio,
-                    empaque = CatalogoEmpaques.normalizarEmpaque(sugerencia.empaque),
-                    cantidadContenido = cantFinal,
-                    unidadMedida = unidadFinal,
-                    variantesSugeridas = sugerencia.variantesSugeridas,
-                    varianteSeleccionada = "",
-                    requiereReceta = sugerencia.requiereReceta,
-                    esRefrigerado = sugerencia.esRefrigerado,
-                    permiteFraccionar = sugerencia.permiteFraccionar,
-                    clasificacionControl = sugerencia.clasificacionControl
-                )
+        analisisJob = viewModelScope.launch {
+            nombreEnAnalisis = nombreLimpio
+            try {
+                // Corte a los ~8 segundos, sin reintentos: si tarda, no toca nada y avisa.
+                val sugerencia = kotlinx.coroutines.withTimeout(8000L) {
+                    ClasificadorProductoIaRepository.clasificarProducto(nombreLimpio)
+                }
+                // Si la persona siguió escribiendo LO MISMO, se aplica igual
+                // (solo rellena vacíos). Si cambió de idea, se descarta en silencio,
+                // apagando el spinner para no dejarlo girando.
+                val nombreActual = _uiState.value.nombre.trim()
+                if (!nombreActual.lowercase().startsWith(nombreLimpio.lowercase())) {
+                    _uiState.update { state -> state.copy(clasificandoIa = false) }
+                    return@launch
+                }
+                if (!sugerencia.exitoIa) {
+                    val causa = sugerencia.motivoFallo.ifBlank { "respuesta vacía" }
+                    _uiState.update { state ->
+                        state.copy(
+                            clasificandoIa = false,
+                            mensajeErrorIa = "No se pudo completar el análisis: $causa. Puedes llenar los campos a mano."
+                        )
+                    }
+                    return@launch
+                }
+                _uiState.update { state ->
+                    ReglaAplicacionIa.aplicar(state, sugerencia, nombreActual)
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                if (!_uiState.value.nombre.trim().lowercase().startsWith(nombreLimpio.lowercase())) {
+                    _uiState.update { state -> state.copy(clasificandoIa = false) }
+                    return@launch
+                }
+                android.util.Log.w("CrearProductoVM", "Análisis IA cortado por tiempo: ${e.message}")
+                _uiState.update { state ->
+                    state.copy(
+                        clasificandoIa = false,
+                        mensajeErrorIa = "No se pudo completar el análisis: tardó demasiado. Puedes llenar los campos a mano."
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Cancelado porque la persona cambió de idea (o se salió):
+                // se apaga el spinner en silencio y se respeta la cancelación.
+                // Va antes del catch genérico para no disfrazarla de fallo.
+                _uiState.update { state -> state.copy(clasificandoIa = false) }
+                throw e
+            } catch (e: Exception) {
+                if (!_uiState.value.nombre.trim().lowercase().startsWith(nombreLimpio.lowercase())) {
+                    _uiState.update { state -> state.copy(clasificandoIa = false) }
+                    return@launch
+                }
+                android.util.Log.w("CrearProductoVM", "Análisis IA falló sin tocar el formulario: ${e.message}")
+                val causa = ClasificadorProductoIaRepository.causaHumana(e)
+                _uiState.update { state ->
+                    state.copy(
+                        clasificandoIa = false,
+                        mensajeErrorIa = "No se pudo completar el análisis: $causa. Puedes llenar los campos a mano."
+                    )
+                }
+            } finally {
+                // La lupa se habilita solo aquí: al tener resultado, sea éxito o no.
+                // También se suelta el nombre en análisis (cierra el ciclo).
+                analisisJob = null
+                nombreEnAnalisis = ""
             }
         }
     }
@@ -146,9 +247,13 @@ class CrearProductoGeneralViewModel(
         val corregido = _uiState.value.nombreSugeridoCorregido
         if (corregido.isNotBlank()) {
             _uiState.update {
+                // Cambia el nombre: ciclo nuevo. El brillo del análisis anterior
+                // se apaga porque correspondía al nombre viejo.
                 it.copy(
                     nombre = corregido,
-                    nombreSugeridoCorregido = ""
+                    nombreSugeridoCorregido = "",
+                    sugerenciaIaAplicada = false,
+                    camposRellenadosIa = emptySet()
                 )
             }
         }
@@ -163,32 +268,6 @@ class CrearProductoGeneralViewModel(
         _uiState.update { it.copy(mostrarCamaraScanner = false) }
     }
 
-    fun onDesplegarFormularioManual() {
-        _uiState.update {
-            it.copy(
-                formularioDesplegado = true,
-                esModoManual = true,
-                usuarioModificoManualmente = true,
-                sugerenciaIaAplicada = false,
-                clasificandoIa = false,
-                nombre = "",
-                categoriaNombre = "",
-                laboratorio = "",
-                principioActivo = "",
-                empaque = "",
-                cantidadContenido = "",
-                unidadMedida = "",
-                codigoBarras = "",
-                variantesSugeridas = emptyList(),
-                requiereReceta = false,
-                esRefrigerado = false,
-                permiteFraccionar = false,
-                nombreSugeridoCorregido = "",
-                tipoProducto = "MEDICAMENTO"
-            )
-        }
-    }
-
     fun onCantidadContenidoChanged(valor: String) {
         val soloDigitosYPunto = valor.replace(',', '.').filter { it.isDigit() || it == '.' }
         val partes = soloDigitosYPunto.split('.')
@@ -197,11 +276,22 @@ class CrearProductoGeneralViewModel(
         } else {
             soloDigitosYPunto
         }.take(15)
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val errores = state.errores.toMutableMap().apply { remove("cantidadContenido") }
+            val nuevoEstado = if (state.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else state.estadoGuardado
+            val resto = state.camposRellenadosIa - ReglaAplicacionIa.CAMPO_CANTIDAD
+            state.copy(
                 cantidadContenido = limpio,
-                varianteSeleccionada = "",
-                usuarioModificoManualmente = true
+                camposRellenadosIa = resto,
+                sugerenciaIaAplicada = if (resto.isEmpty()) false else state.sugerenciaIaAplicada,
+                usuarioModificoManualmente = true,
+                errores = errores,
+                estadoGuardado = nuevoEstado,
+                parecidoPorConfirmar = null,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else state.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseFallida
             )
         }
     }
@@ -211,21 +301,53 @@ class CrearProductoGeneralViewModel(
         val empCompatibles = CatalogoEmpaques.obtenerEmpaquesPorUnidad(unitValida)
         val empActual = _uiState.value.empaque
         val empSigueValido = empActual.isNotBlank() && empCompatibles.any { it.equals(empActual, ignoreCase = true) }
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val errores = state.errores.toMutableMap().apply { remove("unidadMedida") }
+            val nuevoEstado = if (state.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else state.estadoGuardado
+            // Si el envase se vació por incompatible, su brillo se va con él.
+            var resto = state.camposRellenadosIa - ReglaAplicacionIa.CAMPO_UNIDAD
+            if (!empSigueValido) resto = resto - ReglaAplicacionIa.CAMPO_EMPAQUE
+            state.copy(
                 unidadMedida = unitValida,
                 empaque = if (empSigueValido) empActual else "",
                 empaquesDisponibles = empCompatibles,
                 unidadesDisponibles = CatalogoEmpaques.UNIDADES_MEDIDA_VALIDAS,
-                varianteSeleccionada = "",
-                usuarioModificoManualmente = true
+                camposRellenadosIa = resto,
+                sugerenciaIaAplicada = if (resto.isEmpty()) false else state.sugerenciaIaAplicada,
+                usuarioModificoManualmente = true,
+                errores = errores,
+                estadoGuardado = nuevoEstado,
+                parecidoPorConfirmar = null,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else state.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseFallida
             )
         }
     }
 
     fun onCategoriaSelected(categoria: String) {
-        val catValida = CatalogoEmpaques.normalizarCategoria(categoria)
-        _uiState.update { it.copy(categoriaNombre = catValida, usuarioModificoManualmente = true) }
+        val catLimpia = CatalogoEmpaques.limpiarCategoria(categoria)
+        // Texto distinto = ciclo de advertencia nuevo; el aviso se limpia al tocar.
+        if (catLimpia != advertenciaCategoriaPara) advertenciaCategoriaPara = null
+        _uiState.update { state ->
+            val errores = state.errores.toMutableMap().apply { remove("categoria") }
+            val nuevoEstado = if (state.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else state.estadoGuardado
+            val resto = state.camposRellenadosIa - ReglaAplicacionIa.CAMPO_CATEGORIA
+            state.copy(
+                categoriaNombre = catLimpia,
+                camposRellenadosIa = resto,
+                sugerenciaIaAplicada = if (resto.isEmpty()) false else state.sugerenciaIaAplicada,
+                avisoCategoriaParecida = null,
+                usuarioModificoManualmente = true,
+                errores = errores,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else state.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseFallida
+            )
+        }
     }
 
     fun onEmpaqueSelected(empaque: String) {
@@ -233,40 +355,98 @@ class CrearProductoGeneralViewModel(
         val uniCompatibles = CatalogoEmpaques.obtenerUnidadesPorEmpaque(empValido)
         val uniActual = _uiState.value.unidadMedida
         val uniSigueValida = uniActual.isNotBlank() && uniCompatibles.any { it.equals(uniActual, ignoreCase = true) }
-        _uiState.update {
-            it.copy(
+        val esIndivisible = CatalogoEmpaques.esEmpaqueIndivisible(empValido)
+        _uiState.update { state ->
+            val errores = state.errores.toMutableMap().apply { remove("empaque") }
+            val nuevoEstado = if (state.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else state.estadoGuardado
+            // Si la unidad se vació por incompatible, su brillo se va con ella.
+            var resto = state.camposRellenadosIa - ReglaAplicacionIa.CAMPO_EMPAQUE
+            if (!uniSigueValida) resto = resto - ReglaAplicacionIa.CAMPO_UNIDAD
+            state.copy(
                 empaque = empValido,
                 unidadMedida = if (uniSigueValida) uniActual else "",
                 empaquesDisponibles = CatalogoEmpaques.EMPAQUES_VALIDOS,
                 unidadesDisponibles = uniCompatibles,
-                usuarioModificoManualmente = true
+                permiteFraccionar = if (esIndivisible) false else state.permiteFraccionar,
+                camposRellenadosIa = resto,
+                sugerenciaIaAplicada = if (resto.isEmpty()) false else state.sugerenciaIaAplicada,
+                usuarioModificoManualmente = true,
+                errores = errores,
+                estadoGuardado = nuevoEstado,
+                parecidoPorConfirmar = null,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else state.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else state.faseFallida
             )
         }
     }
 
-    fun onLaboratorioChanged(valor: String) {
-        _uiState.update { it.copy(laboratorio = valor.take(80), usuarioModificoManualmente = true) }
+    fun onProveedorSelected(provId: String, provNombre: String) {
+        _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else it.estadoGuardado
+            it.copy(
+                proveedorId = provId,
+                proveedorNombre = provNombre,
+                usuarioModificoManualmente = true,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun onPrincipioActivoChanged(valor: String) {
-        _uiState.update { it.copy(principioActivo = valor.take(100), usuarioModificoManualmente = true) }
+        _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else it.estadoGuardado
+            val resto = it.camposRellenadosIa - ReglaAplicacionIa.CAMPO_PRINCIPIO
+            it.copy(
+                principioActivo = valor.take(100),
+                camposRellenadosIa = resto,
+                sugerenciaIaAplicada = if (resto.isEmpty()) false else it.sugerenciaIaAplicada,
+                usuarioModificoManualmente = true,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun onCodigoBarrasChanged(valor: String) {
-        val limpio = valor.filter { it.isLetterOrDigit() || it == '-' }.take(40)
+        val limpio = CodigoBarraHelper.limpiar(valor).take(CodigoBarraHelper.LONGITUD_MAXIMA)
         val cid = _uiState.value.clienteId.ifBlank { SessionManager.clienteIdGarantizado }
 
+        val errorLongitud = if (limpio.isNotBlank() && limpio.length < CodigoBarraHelper.LONGITUD_MINIMA) {
+            "El código de barras debe tener al menos ${CodigoBarraHelper.LONGITUD_MINIMA} caracteres."
+        } else null
+
         _uiState.update {
-            val errores = it.errores.toMutableMap().apply { remove("codigoBarras") }
+            val errores = it.errores.toMutableMap().apply {
+                if (errorLongitud != null) {
+                    put("codigoBarras", errorLongitud)
+                } else {
+                    remove("codigoBarras")
+                }
+            }
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else it.estadoGuardado
             it.copy(
                 codigoBarras = limpio,
                 productoExistenteDuplicado = null,
-                errores = errores
+                errores = errores,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseFallida
             )
         }
 
         verificarCodigoJob?.cancel()
-        if (limpio.length >= 6) {
+        if (limpio.length >= CodigoBarraHelper.LONGITUD_MINIMA) {
             verificarCodigoJob = viewModelScope.launch {
                 try {
                     delay(300)
@@ -298,45 +478,82 @@ class CrearProductoGeneralViewModel(
         }
     }
 
-    fun onVarianteSeleccionada(variante: String) {
-        val (cant, unidad) = CatalogoEmpaques.separarContenidoYUnidad(variante)
-        val empaqueEnVariante = CatalogoEmpaques.EMPAQUES_VALIDOS.firstOrNull {
-            variante.contains(it, ignoreCase = true)
-        }
+    fun onRequiereRecetaChanged(requiere: Boolean) {
         _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else it.estadoGuardado
+            val resto = it.camposRellenadosIa - ReglaAplicacionIa.CAMPO_RECETA
             it.copy(
-                varianteSeleccionada = variante,
-                cantidadContenido = cant,
-                unidadMedida = if (unidad.isNotBlank()) unidad else it.unidadMedida,
-                empaque = empaqueEnVariante ?: it.empaque,
-                usuarioModificoManualmente = true
+                requiereReceta = requiere,
+                camposRellenadosIa = resto,
+                sugerenciaIaAplicada = if (resto.isEmpty()) false else it.sugerenciaIaAplicada,
+                usuarioModificoManualmente = true,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseFallida
             )
         }
     }
 
-    fun onRequiereRecetaChanged(requiere: Boolean) {
-        _uiState.update { it.copy(requiereReceta = requiere, usuarioModificoManualmente = true) }
-    }
-
     fun onPermiteFraccionarChanged(permite: Boolean) {
-        _uiState.update { it.copy(permiteFraccionar = permite, usuarioModificoManualmente = true) }
+        _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else it.estadoGuardado
+            it.copy(
+                permiteFraccionar = permite,
+                usuarioModificoManualmente = true,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun onEsRefrigeradoChanged(refrigerado: Boolean) {
-        _uiState.update { it.copy(esRefrigerado = refrigerado, usuarioModificoManualmente = true) }
+        _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoProducto.ERROR) EstadoGuardadoProducto.IDLE else it.estadoGuardado
+            val resto = it.camposRellenadosIa - ReglaAplicacionIa.CAMPO_REFRI
+            it.copy(
+                esRefrigerado = refrigerado,
+                camposRellenadosIa = resto,
+                sugerenciaIaAplicada = if (resto.isEmpty()) false else it.sugerenciaIaAplicada,
+                usuarioModificoManualmente = true,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoProducto.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoProducto.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun descartarProductoDuplicadoDetectado() {
-        _uiState.update { it.copy(productoExistenteDuplicado = null) }
+        _uiState.update { state ->
+            val erroresLimpio = state.errores.toMutableMap().apply {
+                remove("codigoBarras")
+                remove("nombre")
+            }
+            state.copy(
+                productoExistenteDuplicado = null,
+                codigoBarras = "",
+                errores = erroresLimpio
+            )
+        }
     }
 
     fun onRegistrarOtroProducto() {
         val cid = _uiState.value.clienteId.ifBlank { SessionManager.clienteIdGarantizado }
         val uid = _uiState.value.usuarioActualUid
+        val provs = _uiState.value.proveedoresDisponibles
+        val cats = _uiState.value.categoriasDeLaFarmacia
         _uiState.update {
             CrearProductoUiState(
                 clienteId = cid,
-                usuarioActualUid = uid
+                usuarioActualUid = uid,
+                proveedoresDisponibles = provs,
+                categoriasDeLaFarmacia = cats
             )
         }
     }
@@ -345,12 +562,28 @@ class CrearProductoGeneralViewModel(
         guardarProducto()
     }
 
+    /** La persona confirma que el parecido es un producto distinto: se crea. */
+    fun confirmarParecidoYCrear() {
+        if (_uiState.value.parecidoPorConfirmar == null) return
+        permitirParecidoPendiente = true
+        _uiState.update { it.copy(parecidoPorConfirmar = null) }
+        guardarProducto()
+    }
+
+    /** Revisar el nombre: se apaga el aviso sin guardar nada. */
+    fun descartarParecido() {
+        _uiState.update { it.copy(parecidoPorConfirmar = null) }
+    }
+
     /**
      * Guarda el producto. Si ocurre un error, muestra el estado de error en el panel derecho sin perder datos.
      */
     fun guardarProducto() {
         val s = _uiState.value
         if (s.estadoGuardado == EstadoGuardadoProducto.GUARDANDO) return
+        // El permiso para el aviso de parecido se consume en ESTE intento.
+        val permitirParecido = permitirParecidoPendiente
+        permitirParecidoPendiente = false
 
         val errores = mutableMapOf<String, String>()
         val nombreTrim = s.nombre.trim()
@@ -359,12 +592,31 @@ class CrearProductoGeneralViewModel(
         } else if (nombreTrim.length < 3) {
             errores["nombre"] = "El nombre debe tener al menos 3 caracteres"
         } else if (StructuralProductValidator.detectarBasuraEvidente(nombreTrim)) {
-            errores["nombre"] = "Nombre no válido —” verifica el nombre del producto"
+            errores["nombre"] = "Nombre no válido: verifica el nombre del producto"
         }
 
         // La categoría es OBLIGATORIA: nunca debe nacer un producto sin categoría.
         if (s.categoriaNombre.trim().isBlank()) {
             errores["categoria"] = "Elige la categoría del producto (es obligatoria)"
+        } else {
+            // Freno anti-typo SIN bloquear: si es nueva y está a 1-2 letras de
+            // una existente, el primer toque avisa y el segundo crea. El botón
+            // nunca se deshabilita: la persona manda.
+            val catTexto = s.categoriaNombre.trim()
+            val llaves = CatalogoEmpaques.llavesCandidatas(catTexto)
+            val esNueva = s.categoriasDeLaFarmacia.none { it.id in llaves }
+            if (esNueva) {
+                val cercana = ReglaCategoriaNueva.cercanaA(catTexto, s.categoriasDeLaFarmacia)
+                if (cercana != null && advertenciaCategoriaPara != catTexto) {
+                    advertenciaCategoriaPara = catTexto
+                    _uiState.update {
+                        it.copy(
+                            avisoCategoriaParecida = "Se parece a '${cercana.nombre}', que ya usas. Corrige el campo, o toca Guardar otra vez para crear '$catTexto'."
+                        )
+                    }
+                    return
+                }
+            }
         }
 
         if (s.productoExistenteDuplicado != null) {
@@ -410,11 +662,11 @@ class CrearProductoGeneralViewModel(
             }
 
         val empaqueFinal = CatalogoEmpaques.normalizarEmpaque(s.empaque)
-        val categoriaFinal = CatalogoEmpaques.normalizarCategoria(s.categoriaNombre)
+        val categoriaFinal = CatalogoEmpaques.limpiarCategoria(s.categoriaNombre)
         val medidaFinal = s.medidaConcentracion
-        val tipoFinal = if (s.tipoProducto.isBlank()) {
-            if (s.requiereReceta || s.esRefrigerado || s.principioActivo.isNotBlank()) "MEDICAMENTO" else "GENERAL"
-        } else s.tipoProducto
+        // Sin tipo en el formulario: es medicamento solo por sus campos.
+        // Se guarda el valor canónico para compatibilidad con la nube.
+        val tipoFinal = if (s.esMedicamento) "MEDICAMENTO" else "GENERAL"
 
         val cidFinal = s.clienteId.ifBlank { SessionManager.clienteIdGarantizado }
         val sucursalIdFinal = SessionManager.sucursalIdEfectiva
@@ -425,13 +677,15 @@ class CrearProductoGeneralViewModel(
             codigoBarras = s.codigoBarras.trim(),
             tipoProducto = tipoFinal,
             categoriaNombre = categoriaFinal,
-            laboratorio = s.laboratorio.trim(),
+            proveedorId = s.proveedorId.trim(),
+            proveedorNombre = s.proveedorNombre.trim(),
             empaque = empaqueFinal,
             contenido = s.cantidadContenido.trim(),
             contenidoUnidad = s.unidadMedida.trim(),
             medidaConcentracion = medidaFinal,
             requiereReceta = if (s.esMedicamento) s.requiereReceta else false,
             esRefrigerado = if (s.esMedicamento) s.esRefrigerado else false,
+            permiteFraccionar = if (CatalogoEmpaques.esEmpaqueIndivisible(empaqueFinal)) false else s.permiteFraccionar,
             clasificacionControl = if (s.esMedicamento) s.clasificacionControl else "VENTA_LIBRE"
         )
 
@@ -439,23 +693,61 @@ class CrearProductoGeneralViewModel(
             _uiState.update {
                 it.copy(
                     estadoGuardado = EstadoGuardadoProducto.GUARDANDO,
-                    mensajeErrorGuardado = null
+                    mensajeErrorGuardado = null,
+                    faseVerificacionActual = null,
+                    fasesCompletadas = emptyList(),
+                    faseFallida = null
                 )
             }
             try {
-                val nuevoId = repository.guardarProducto(producto, sucursalIdFinal)
+                val nuevoId = repository.guardarProducto(producto, sucursalIdFinal, permitirParecido) { fase ->
+                    _uiState.update { est ->
+                        // Solo avanza: un aviso repetido o fuera de orden jamás
+                        // pinta un paso como logrado ni retrocede el checklist.
+                        val ordinalActual = est.faseVerificacionActual?.ordinal ?: -1
+                        if (fase.ordinal <= ordinalActual || est.fasesCompletadas.contains(fase)) {
+                            est
+                        } else {
+                            est.copy(
+                                fasesCompletadas = est.fasesCompletadas + listOfNotNull(est.faseVerificacionActual),
+                                faseVerificacionActual = fase
+                            )
+                        }
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         estadoGuardado = EstadoGuardadoProducto.EXITO,
                         productoGuardadoId = nuevoId,
-                        productoGuardadoNombre = nombreSanitizado
+                        productoGuardadoNombre = nombreSanitizado,
+                        // El checklist se cierra completo: el último paso también ocurrió.
+                        fasesCompletadas = it.fasesCompletadas + listOfNotNull(it.faseVerificacionActual),
+                        faseVerificacionActual = null,
+                        faseFallida = null
                     )
                 }
+            } catch (e: IdentidadParecidaException) {
+                // Aviso, no error: el formulario sigue intacto y la persona decide.
+                _uiState.update {
+                    it.copy(
+                        estadoGuardado = EstadoGuardadoProducto.IDLE,
+                        mensajeErrorGuardado = null,
+                        faseVerificacionActual = null,
+                        fasesCompletadas = emptyList(),
+                        faseFallida = null,
+                        parecidoPorConfirmar = e.similar
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         estadoGuardado = EstadoGuardadoProducto.ERROR,
-                        mensajeErrorGuardado = e.message ?: "No se pudo conectar con el servidor. Revisa tu conexión."
+                        mensajeErrorGuardado = e.message ?: "No se pudo conectar con el servidor. Revisa tu conexión.",
+                        // El paso que estaba en curso es el que falló: se muestra en rojo.
+                        faseFallida = it.faseVerificacionActual,
+                        faseVerificacionActual = null
                     )
                 }
             }

@@ -24,7 +24,7 @@ class PlanFacturacionRepository(
 ) {
     companion object {
         private const val TAG = "PlanFacturacionRepo"
-        private val TIMEZONE_LIMA = TimeZone.getTimeZone("America/Lima")
+        private val TIMEZONE_LIMA = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
     }
 
 

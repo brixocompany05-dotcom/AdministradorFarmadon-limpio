@@ -4,23 +4,16 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
-import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.configuracion.usuarios.datos.UsuarioFarmacia
 import com.app.administradorfarmadon.configuracion.usuarios.datos.UsuariosRepository
-import com.app.administradorfarmadon.modulos.domain.CatalogoHerramienta
-import com.app.administradorfarmadon.modulos.domain.CatalogoHijo
-import com.app.administradorfarmadon.modulos.domain.ModulosResueltos
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 
 class UsuariosViewModel @JvmOverloads constructor(
     application: Application,
@@ -30,15 +23,12 @@ class UsuariosViewModel @JvmOverloads constructor(
     private val _uiState = MutableStateFlow(UsuariosUiState())
     val uiState: StateFlow<UsuariosUiState> = _uiState.asStateFlow()
 
-    private val auth = FirebaseAuth.getInstance()
     private val TAG = "UsuariosViewModel"
 
     private var usuarioPendiente: UsuarioFarmacia? = null
     private var accionPendienteVolver: (() -> Unit)? = null
-    private var observadoresJob: kotlinx.coroutines.Job? = null
-
-    // Escuchas del plan de herramientas: cada una con dueno y removidas al salir o reintentar.
-    private val registrosEscuchaHerramientas = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+    private var observadoresJob: Job? = null
+    private var jobHerramientas: Job? = null
 
     init {
         iniciarObservadores()
@@ -50,7 +40,7 @@ class UsuariosViewModel @JvmOverloads constructor(
             _uiState.update { it.copy(cargando = true) }
 
             val clienteId = repository.obtenerClienteIdActual()
-            val currentUid = auth.currentUser?.uid ?: ""
+            val currentUid = repository.obtenerUsuarioActualUid()
             _uiState.update { it.copy(clienteId = clienteId, usuarioActualUid = currentUid) }
 
             if (clienteId.isBlank()) {
@@ -75,10 +65,33 @@ class UsuariosViewModel @JvmOverloads constructor(
                 }
             }
 
-            // 2. Escuchar Herramientas del Plan Contratado (para selector por usuario) —” R8 vivo
-            launch { observarHerramientasDelPlan(clienteId) }
+            // 2. Escuchar Herramientas del Plan Contratado (para selector por usuario) — R8 vivo
+            observarHerramientasDelPlan(clienteId)
 
-            // 3. Escuchar Sucursales de la Farmacia
+            // 3. Escuchar Sucursales de la Farmacia + puerta multi-sede del plan.
+            // Sin plan multi no existe "todas" (imposibilidad, no error).
+            launch {
+                repository.observarPlanMultiSede(clienteId)
+                    .catch { emit(false) }
+                    .collect { permite ->
+                        _uiState.update { it.copy(planPermiteMultiSede = permite) }
+                        if (!permite) {
+                            val actual = _uiState.value
+                            if (actual.esModoCreacion && actual.formSucursalId == "todas") {
+                                val principal = actual.sucursales.firstOrNull { it.esPrincipal }
+                                    ?: actual.sucursales.firstOrNull()
+                                if (principal != null) {
+                                    _uiState.update {
+                                        it.copy(
+                                            formSucursalId = principal.id,
+                                            formSucursalNombre = principal.nombre
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
             launch {
                 repository.observarSucursales(clienteId)
                     .catch { e ->
@@ -98,7 +111,7 @@ class UsuariosViewModel @JvmOverloads constructor(
                         _uiState.update { it.copy(mensajeError = "No se pudieron cargar los colaboradores: ${e.message}", cargando = false) }
                     }
                     .collect { usuarios ->
-                    _uiState.update { currentState ->
+                        _uiState.update { currentState ->
                         val seleccionActual = currentState.usuarioSeleccionado
                         val seleccionActualizada = if (seleccionActual != null) {
                             usuarios.find { it.id == seleccionActual.id }
@@ -139,124 +152,37 @@ class UsuariosViewModel @JvmOverloads constructor(
         }
     }
 
-    private val dbHerramientas = FarmadonFirestore.db
-    private var catalogoHerramientas: List<CatalogoHerramienta> = emptyList()
-    private var featuresPlanHerramientas: Set<String> = emptySet()
-    private var overridesClienteHerramientas: Map<String, Boolean> = emptyMap()
-    private var planNombreCache: String = ""
-
-    private suspend fun observarHerramientasDelPlan(clienteId: String) {
-        // Reintento seguro: primero se apagan las escuchas anteriores (cero duplicados).
-        registrosEscuchaHerramientas.forEach { it.remove() }
-        registrosEscuchaHerramientas.clear()
+    private fun observarHerramientasDelPlan(clienteId: String) {
+        jobHerramientas?.cancel()
         if (clienteId.isBlank()) {
             _uiState.update { it.copy(herramientasPlan = emptyList(), cargandoHerramientas = false) }
             return
         }
-        // Listener catálogo global
-        try {
-            EcosistemaPaths.herramientasPlan(dbHerramientas).whereEqualTo("estado", "activo").get().await().let { snap ->
-                catalogoHerramientas = snap.documents.mapNotNull { doc ->
-                    val nombre = doc.getString("nombre") ?: return@mapNotNull null
-                    if (nombre.isBlank()) return@mapNotNull null
-                    @Suppress("UNCHECKED_CAST")
-                    val hijos = (doc.get("hijos") as? List<Map<String, Any?>>)?.mapNotNull { h ->
-                        CatalogoHijo(clave = h["clave"] as? String ?: "", nombre = h["nombre"] as? String ?: "", activo = (h["activo"] as? Boolean) ?: true)
-                    } ?: emptyList()
-                    CatalogoHerramienta(id = doc.id, modulo = doc.getString("modulo") ?: doc.id, nombre = nombre, categoria = doc.getString("categoria") ?: "OTROS", orden = doc.getDouble("orden")?.toInt() ?: 0, icono = doc.getString("icono") ?: "", estado = doc.getString("estado") ?: "activo", hijos = hijos)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "No se pudo leer el catalogo de herramientas: ${e.message}", e)
-            catalogoHerramientas = emptyList()
-            _uiState.update { it.copy(errorHerramientas = true, cargandoHerramientas = false) }
-        }
-
-        // Listener suscripción + farmacia en vivo (simplificado con snapshot listeners)
-        val susRef = FarmadonFirestore.db.collection("farmaciapp").document("app").collection("farmacias").document(clienteId).collection("suscripciones").limit(1)
-        val farmRef = FarmadonFirestore.db.collection("farmaciapp").document("app").collection("farmacias").document(clienteId)
-
-        // Lectura inicial + escucha viva con callbackFlow manual simplificado: usamos listeners y resolvemos
-        try {
-            val subSnap = susRef.get().await().documents.firstOrNull()
-            @Suppress("UNCHECKED_CAST")
-            featuresPlanHerramientas = (subSnap?.get("planHerramientasContratadas") as? List<String>)?.toSet() ?: emptySet()
-            planNombreCache = subSnap?.getString("planNombre") ?: ""
-            val farmSnap = farmRef.get().await()
-            @Suppress("UNCHECKED_CAST")
-            overridesClienteHerramientas = (farmSnap.get("featureOverrides") as? Map<String, Boolean>) ?: emptyMap()
-            if (planNombreCache.isBlank()) planNombreCache = farmSnap.getString("planNombre") ?: farmSnap.getString("plan") ?: "Plan Contratado"
-        } catch (e: Exception) {
-            Log.e(TAG, "No se pudo leer la suscripcion del plan: ${e.message}", e)
-            _uiState.update { it.copy(errorHerramientas = true, cargandoHerramientas = false) }
-        }
-
-        fun resolverYActualizar() {
-            // CONTRATO CONGELADO: sin features pactadas no se hereda todo el catálogo.
-            // Vacío honesto = permisos vacíos (el selector no inventa accesos).
-            val resueltos = if (catalogoHerramientas.isNotEmpty() && featuresPlanHerramientas.isNotEmpty()) {
-                ModulosResueltos.resolver(catalogoHerramientas, featuresPlanHerramientas, overridesClienteHerramientas)
-            } else if (catalogoHerramientas.isNotEmpty()) {
-                emptyList()
-            } else emptyList()
-            _uiState.update { it.copy(herramientasPlan = resueltos, planNombre = planNombreCache, cargandoHerramientas = false) }
-            // Base nueva: todo usuario nace con mapa explícito. Solo inicializar en creación.
-            val s = _uiState.value
-            if (s.esModoCreacion && s.formPermisosModulos.isEmpty() && resueltos.isNotEmpty()) {
-                val todosTrue = resueltos.associate { it.modulo to true }
-                _uiState.update { it.copy(formPermisosModulos = todosTrue) }
-            }
-        }
-        resolverYActualizar()
-
-        // Escuchas vivas para que selector se repinte si BRIXO cambia plan.
-        // Cada registro se guarda con dueno: se remueven al salir de la pantalla o al reintentar,
-        // para que la app no siga consumiendo datos de Firebase despues de cerrar (R8).
-        try {
-            registrosEscuchaHerramientas += EcosistemaPaths.herramientasPlan(dbHerramientas).whereEqualTo("estado", "activo").addSnapshotListener { snap, error ->
-                if (error != null) {
-                    Log.e(TAG, "Error escuchando catalogo de herramientas: ${error.message}", error)
+        jobHerramientas = viewModelScope.launch {
+            repository.observarHerramientasDelPlan(clienteId)
+                .catch { e ->
+                    Log.e(TAG, "Error escuchando herramientas del plan: ${e.message}", e)
                     _uiState.update { it.copy(errorHerramientas = true, cargandoHerramientas = false) }
-                    return@addSnapshotListener
                 }
-                catalogoHerramientas = snap?.documents?.mapNotNull { doc ->
-                    val nombre = doc.getString("nombre") ?: return@mapNotNull null
-                    if (nombre.isBlank()) return@mapNotNull null
-                    @Suppress("UNCHECKED_CAST")
-                    val hijos = (doc.get("hijos") as? List<Map<String, Any?>>)?.mapNotNull { h -> CatalogoHijo(h["clave"] as? String ?: "", h["nombre"] as? String ?: "", (h["activo"] as? Boolean) ?: true) } ?: emptyList()
-                    CatalogoHerramienta(doc.id, doc.getString("modulo") ?: doc.id, nombre, doc.getString("categoria") ?: "OTROS", doc.getDouble("orden")?.toInt() ?: 0, doc.getString("icono") ?: "", doc.getString("estado") ?: "activo", hijos)
-                } ?: emptyList()
-                _uiState.update { it.copy(errorHerramientas = false) }
-                resolverYActualizar()
-            }
-            registrosEscuchaHerramientas += susRef.addSnapshotListener { snap, error ->
-                if (error != null) {
-                    Log.e(TAG, "Error escuchando suscripcion del plan: ${error.message}", error)
-                    _uiState.update { it.copy(errorHerramientas = true, cargandoHerramientas = false) }
-                    return@addSnapshotListener
+                .collect { resueltas ->
+                    if (resueltas.error) {
+                        _uiState.update { it.copy(errorHerramientas = true, cargandoHerramientas = false) }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                herramientasPlan = resueltas.herramientas,
+                                planNombre = resueltas.planNombre,
+                                cargandoHerramientas = false,
+                                errorHerramientas = false
+                            )
+                        }
+                        val s = _uiState.value
+                        if (s.esModoCreacion && s.formPermisosModulos.isEmpty() && resueltas.herramientas.isNotEmpty()) {
+                            val todosTrue = resueltas.herramientas.associate { it.modulo to true }
+                            _uiState.update { it.copy(formPermisosModulos = todosTrue) }
+                        }
+                    }
                 }
-                val doc = snap?.documents?.firstOrNull()
-                @Suppress("UNCHECKED_CAST")
-                featuresPlanHerramientas = (doc?.get("planHerramientasContratadas") as? List<String>)?.toSet() ?: emptySet()
-                planNombreCache = doc?.getString("planNombre") ?: planNombreCache
-                _uiState.update { it.copy(errorHerramientas = false) }
-                resolverYActualizar()
-            }
-            registrosEscuchaHerramientas += farmRef.addSnapshotListener { snap, error ->
-                if (error != null) {
-                    Log.e(TAG, "Error escuchando overrides de la farmacia: ${error.message}", error)
-                    _uiState.update { it.copy(errorHerramientas = true, cargandoHerramientas = false) }
-                    return@addSnapshotListener
-                }
-                @Suppress("UNCHECKED_CAST")
-                overridesClienteHerramientas = (snap?.get("featureOverrides") as? Map<String, Boolean>) ?: emptyMap()
-                if (planNombreCache.isBlank()) planNombreCache = snap?.getString("planNombre") ?: snap?.getString("plan") ?: planNombreCache
-                _uiState.update { it.copy(errorHerramientas = false) }
-                resolverYActualizar()
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "No se pudieron abrir las escuchas del plan: ${e.message}", e)
-            _uiState.update { it.copy(errorHerramientas = true, cargandoHerramientas = false) }
         }
     }
 
@@ -265,18 +191,23 @@ class UsuariosViewModel @JvmOverloads constructor(
         val clienteId = _uiState.value.clienteId
         if (clienteId.isBlank()) return
         _uiState.update { it.copy(cargandoHerramientas = true, errorHerramientas = false) }
-        viewModelScope.launch { observarHerramientasDelPlan(clienteId) }
+        observarHerramientasDelPlan(clienteId)
     }
 
     override fun onCleared() {
-        registrosEscuchaHerramientas.forEach { it.remove() }
-        registrosEscuchaHerramientas.clear()
+        jobHerramientas?.cancel()
         observadoresJob?.cancel()
         super.onCleared()
     }
 
     fun solicitarSeleccionarUsuario(usuario: UsuarioFarmacia) {
         if (_uiState.value.guardando) return
+        if (usuario.esDueno) {
+            _uiState.update {
+                it.copy(mensajeError = "La cuenta del dueño es intocable: no se puede editar, suspender ni dar de baja.")
+            }
+            return
+        }
         if (_uiState.value.hayCambiosSinGuardar && _uiState.value.usuarioSeleccionado?.id != usuario.id) {
             usuarioPendiente = usuario
             _uiState.update { it.copy(mostrarDialogoDescartar = true) }
@@ -344,6 +275,12 @@ class UsuariosViewModel @JvmOverloads constructor(
     }
 
     fun seleccionarUsuario(usuario: UsuarioFarmacia) {
+        if (usuario.esDueno) {
+            _uiState.update {
+                it.copy(mensajeError = "La cuenta del dueño es intocable: no se puede editar, suspender ni dar de baja.")
+            }
+            return
+        }
         _uiState.update { currentState ->
             val updated = currentState.copy(
                 usuarioSeleccionado = usuario,
@@ -361,6 +298,9 @@ class UsuariosViewModel @JvmOverloads constructor(
         val s = _uiState.value
         val primerRol = s.roles.firstOrNull { it.nombre.equals("Cajero", ignoreCase = true) } ?: s.roles.firstOrNull()
         val primeraSede = s.sucursales.firstOrNull { it.esPrincipal } ?: s.sucursales.firstOrNull()
+        // R1: sin plan multi el itinerante no existe ni como default.
+        val sedeInicialId = if (s.planPermiteMultiSede) (primeraSede?.id ?: "todas") else (primeraSede?.id ?: "")
+        val sedeInicialNombre = if (s.planPermiteMultiSede) (primeraSede?.nombre ?: "Todas las Sedes") else (primeraSede?.nombre ?: "")
 
         // Inicializar permisos con todo lo del plan habilitado (herencia base)
         val permisosIniciales = _uiState.value.herramientasPlan.associate { it.modulo to true }
@@ -375,8 +315,8 @@ class UsuariosViewModel @JvmOverloads constructor(
                 formPassword = "",
                 formRolId = primerRol?.id ?: "",
                 formRolNombre = primerRol?.nombre ?: "Cajero",
-                formSucursalId = primeraSede?.id ?: "todas",
-                formSucursalNombre = primeraSede?.nombre ?: "Todas las Sedes",
+                formSucursalId = sedeInicialId,
+                formSucursalNombre = sedeInicialNombre,
                 formAcceso = true,
                 formErrores = emptyMap(),
                 mensajeExito = null,
@@ -395,7 +335,7 @@ class UsuariosViewModel @JvmOverloads constructor(
                 "dni" -> {
                     val dni = normalizarDni(value)
                     val duplicate = if (dni.isNotBlank() && currentState.usuarios.any { it.dni == dni && it.id != usuarioActualId }) {
-                        "Ya existe un colaborador registrado con este DNI"
+                        "Ya existe un usuario registrado con este DNI"
                     } else null
                     val errors = nextErrors.apply { if (duplicate != null) put("dni", duplicate) else remove("dni") }
                     currentState.copy(formDni = dni, formErrores = errors, mensajeError = null)
@@ -403,7 +343,7 @@ class UsuariosViewModel @JvmOverloads constructor(
                 "telefono" -> {
                     val telefono = normalizarTelefono(value)
                     val duplicate = if (telefono.isNotBlank() && currentState.usuarios.any { normalizarTelefono(it.telefono) == telefono && it.id != usuarioActualId }) {
-                        "Este teléfono ya está registrado con otro colaborador"
+                        "Este teléfono ya está registrado con otro usuario"
                     } else null
                     val errors = nextErrors.apply { if (duplicate != null) put("telefono", duplicate) else remove("telefono") }
                     currentState.copy(formTelefono = telefono, formErrores = errors, mensajeError = null)
@@ -411,7 +351,7 @@ class UsuariosViewModel @JvmOverloads constructor(
                 "email" -> {
                     val email = normalizarEmail(value)
                     val duplicate = if (email.isNotBlank() && currentState.usuarios.any { normalizarEmail(it.email) == email && it.id != usuarioActualId }) {
-                        "Ya existe un colaborador registrado con este correo"
+                        "Ya existe un usuario registrado con este correo"
                     } else null
                     val errors = nextErrors.apply { if (duplicate != null) put("email", duplicate) else remove("email") }
                     currentState.copy(formEmail = email, formErrores = errors, mensajeError = null)
@@ -428,6 +368,14 @@ class UsuariosViewModel @JvmOverloads constructor(
     }
 
     fun onSucursalSelected(sucursalId: String, sucursalNombre: String) {
+        // Defensa en profundidad: el panel ya oculta "todas" sin plan multi,
+        // pero ningún camino programático puede crear un itinerante sin plan.
+        if (sucursalId == "todas" && !_uiState.value.planPermiteMultiSede) {
+            _uiState.update {
+                it.copy(mensajeError = "Tu plan actual solo permite operar en una sede.")
+            }
+            return
+        }
         _uiState.update { it.copy(formSucursalId = sucursalId, formSucursalNombre = sucursalNombre) }
     }
 
@@ -497,14 +445,14 @@ class UsuariosViewModel @JvmOverloads constructor(
         } else if (dniTrim.length < 6) {
             errores["dni"] = "El documento debe tener al menos 6 dígitos"
         } else if (s.usuarios.any { it.dni.trim() == dniTrim && it.id != idAguardar }) {
-            errores["dni"] = "Ya existe un colaborador registrado con este DNI"
+            errores["dni"] = "Ya existe un usuario registrado con este DNI"
         }
 
         val telefonoTrim = normalizarTelefono(s.formTelefono)
         if (telefonoTrim.isBlank()) {
             errores["telefono"] = "El teléfono móvil es obligatorio"
         } else if (s.usuarios.any { it.telefono.trim().filter { c -> c.isDigit() || c == '+' } == telefonoTrim && it.id != idAguardar }) {
-            errores["telefono"] = "Este teléfono ya está registrado con otro colaborador"
+            errores["telefono"] = "Este teléfono ya está registrado con otro usuario"
         }
 
         if (emailTrim.isBlank()) {
@@ -512,7 +460,7 @@ class UsuariosViewModel @JvmOverloads constructor(
         } else if (!android.util.Patterns.EMAIL_ADDRESS.matcher(emailTrim).matches()) {
             errores["email"] = "Ingresa un correo válido (ej. usuario@gmail.com)"
         } else if (s.usuarios.any { it.email.trim().equals(emailTrim, ignoreCase = true) && it.id != idAguardar }) {
-            errores["email"] = "Ya existe un colaborador registrado con este correo"
+            errores["email"] = "Ya existe un usuario registrado con este correo"
         }
 
         // Validación de Contraseña de Acceso (Solo en creación)
@@ -528,9 +476,31 @@ class UsuariosViewModel @JvmOverloads constructor(
             errores["rol"] = "Selecciona un rol para el colaborador"
         }
 
+        // R1: la sede es obligatoria y "todas" exige plan multi. Sin camino
+        // alternativo: no se defaultea en silencio a Principal al guardar.
+        if (s.formSucursalId.isBlank()) {
+            errores["sucursal"] = "Asigna una sede al colaborador"
+        } else if (s.formSucursalId == "todas" && !s.planPermiteMultiSede) {
+            errores["sucursal"] = "Tu plan actual solo permite operar en una sede. Asigna una sede fija."
+        }
+
         if (errores.isNotEmpty()) {
             _uiState.update { it.copy(formErrores = errores) }
             return
+        }
+
+        // R1: nadie se otorga pases a sí mismo. El panel ya bloquea los controles,
+        // pero ningún camino programático puede elevar rol, sede ni herramientas propias.
+        if (!s.esModoCreacion) {
+            val yo = s.usuarioSeleccionado
+            if (yo != null && yo.id == s.usuarioActualUid &&
+                (s.formRolId != yo.rolId || s.formSucursalId != yo.sucursalId || s.formPermisosModulos != yo.permisosModulos)
+            ) {
+                _uiState.update {
+                    it.copy(mensajeError = "No puedes cambiar tu propio rol, sede ni herramientas. Pide a otro administrador o al dueño.")
+                }
+                return
+            }
         }
 
         viewModelScope.launch {
@@ -538,6 +508,7 @@ class UsuariosViewModel @JvmOverloads constructor(
             try {
                 // Filtrar permisos solo a módulos del plan (raíz: no guardar basura)
                 val permisosFiltrados = s.formPermisosModulos.filterKeys { k -> s.herramientasPlan.any { it.modulo == k } }
+                val eraCreacion = s.esModoCreacion
                 repository.guardarUsuario(
                     clienteId = s.clienteId,
                     usuarioId = if (s.esModoCreacion) null else s.usuarioSeleccionado?.id,
@@ -559,7 +530,7 @@ class UsuariosViewModel @JvmOverloads constructor(
                         guardando = false,
                         esModoCreacion = false,
                         usuarioSeleccionado = null,
-                        mensajeExito = if (s.esModoCreacion) "Colaborador registrado exitosamente." else "Datos del colaborador actualizados."
+                        mensajeExito = if (eraCreacion) "Colaborador registrado exitosamente." else "Datos del colaborador actualizados."
                     )
                 }
             } catch (e: Exception) {
@@ -609,6 +580,12 @@ class UsuariosViewModel @JvmOverloads constructor(
      */
     fun recontratarUsuario(usuario: UsuarioFarmacia) {
         if (_uiState.value.guardando) return
+        if (usuario.esDueno) {
+            _uiState.update {
+                it.copy(mensajeError = "La cuenta del dueño es intocable: no se puede editar, suspender ni dar de baja.")
+            }
+            return
+        }
         seleccionarUsuario(usuario)
         _uiState.update {
             it.copy(
@@ -795,17 +772,17 @@ class UsuariosViewModel @JvmOverloads constructor(
 
         val dni = normalizarDni(state.formDni)
         if (dni.isNotBlank() && state.usuarios.any { normalizarDni(it.dni) == dni && it.id != usuarioActualId }) {
-            errores["dni"] = "Ya existe un colaborador registrado con este DNI"
+            errores["dni"] = "Ya existe un usuario registrado con este DNI"
         }
 
         val telefono = normalizarTelefono(state.formTelefono)
         if (telefono.isNotBlank() && state.usuarios.any { normalizarTelefono(it.telefono) == telefono && it.id != usuarioActualId }) {
-            errores["telefono"] = "Este teléfono ya está registrado con otro colaborador"
+            errores["telefono"] = "Este teléfono ya está registrado con otro usuario"
         }
 
         val email = normalizarEmail(state.formEmail)
         if (email.isNotBlank() && state.usuarios.any { normalizarEmail(it.email) == email && it.id != usuarioActualId }) {
-            errores["email"] = "Ya existe un colaborador registrado con este correo"
+            errores["email"] = "Ya existe un usuario registrado con este correo"
         }
 
         return errores

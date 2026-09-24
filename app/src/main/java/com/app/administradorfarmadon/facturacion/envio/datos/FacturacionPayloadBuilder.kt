@@ -48,10 +48,16 @@ object FacturacionPayloadBuilder {
      * 4: Carnet de Extranjería
      * 7: Pasaporte
      * 0: Sin documento / Varios
+     *
+     * El código fiscal nace de la ficha nacional PUBLICADA (codigoSunat por
+     * documento); las ramas CE/Pasaporte/0 son catálogo SUNAT del módulo fiscal
+     * (ley peruana) y quedan aquí, no en la ficha genérica.
      */
-    fun mapearTipoDocClienteSunat(tipoDoc: String, numDoc: String): String {
+    fun mapearTipoDocClienteSunat(tipoDoc: String, numDoc: String, paisIso: String = ""): String {
         val t = tipoDoc.uppercase().trim()
         val n = numDoc.trim()
+        com.app.administradorfarmadon.compartido.logica.ConfigNacional
+            .codigoFiscalDoc(t, n, paisIso)?.let { return it }
         return when {
             t == "DNI" || (n.length == 8 && n.all { it.isDigit() }) -> "1"
             t == "RUC" || (n.length == 11 && n.all { it.isDigit() }) -> "6"
@@ -62,13 +68,16 @@ object FacturacionPayloadBuilder {
     }
 
     /**
-     * Desglose de IGV 18% para una línea de producto.
-     * En Perú el precio de venta en farmacia incluye IGV.
+     * Desglose de impuesto nacional para una línea de producto.
+     * La TASA y la REGLA (incluido o no) nacen de la ficha PUBLICADA congelada
+     * en la venta; jamás de un literal. Son dos cosas distintas:
+     * tasa = porcentaje vigente (PE: 18), regla = precio/(1+tasa) si el precio
+     * ya incluye el impuesto, o impuesto = total*tasa si no lo incluye.
      */
-    fun calcularDesgloseIgv(montoTotal: Double): DesgloseIgv {
+    fun calcularDesgloseIgv(montoTotal: Double, tasa: Double, incluido: Boolean): DesgloseIgv {
         val total = round2(montoTotal)
-        val baseGravada = round2(total / 1.18)
-        val igv = round2(total - baseGravada)
+        val baseGravada = if (incluido) round2(total / (1.0 + (tasa / 100.0))) else total
+        val igv = if (incluido) round2(total - baseGravada) else round2(total * (tasa / 100.0))
         return DesgloseIgv(
             total = total,
             baseGravada = baseGravada,
@@ -81,6 +90,17 @@ object FacturacionPayloadBuilder {
         val baseGravada: Double,
         val igv: Double
     )
+
+    /**
+     * Etiqueta humana del impuesto para cabeceras de reportes (ej: "IGV (18%)").
+     * Nace del snapshot vigente; legado explícito cuando no hay ficha.
+     */
+    fun etiquetaImpuesto(codigo: String, tasa: Double): String {
+        val cod = codigo.ifBlank { "IGV" }
+        val t = if (tasa >= 0) tasa else 18.0
+        val tTxt = if (t == t.toLong().toDouble()) t.toLong().toString() else t.toString()
+        return "$cod ($tTxt%)"
+    }
 
     /**
      * Construye el JSON exacto para el endpoint /personas/v1/sendBill según la especificación oficial APISUNAT.
@@ -121,8 +141,8 @@ object FacturacionPayloadBuilder {
         val fechaEmision = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(doc.fechaMs))
         val horaEmision = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(doc.fechaMs))
 
-        // Validación estricta del cliente
-        val tipoDocCliente = mapearTipoDocClienteSunat(doc.clienteTipoDoc, doc.clienteNumeroDoc)
+        // Validación estricta del cliente (códigos fiscales de la ficha publicada del país de la venta).
+        val tipoDocCliente = mapearTipoDocClienteSunat(doc.clienteTipoDoc, doc.clienteNumeroDoc, venta?.paisIso ?: "")
         val numDocCliente = doc.clienteNumeroDoc.trim()
 
         if (tipoCodigo == "01") {
@@ -142,17 +162,27 @@ object FacturacionPayloadBuilder {
         val numDocClienteFinal = if (tipoDocCliente == "0") "00000000" else numDocCliente
         val nombreCliente = doc.clienteNombre.trim().ifBlank { "CLIENTES VARIOS" }
 
+        // Tasa y regla desde el snapshot congelado en la venta histórica (grupo fiscal).
+        // La NC usa la tasa de la venta ORIGEN, jamás la ficha viva actual.
+        // Legado (ventas previas a la ficha, impuestoTasa<0): constantes Perú explícitas.
+        val tasaVigente = venta?.impuestoTasa?.takeIf { it >= 0 } ?: 18.0
+        val incluidoVigente = venta?.impuestoIncluido ?: true
+        val divisorVigente = 1.0 + (tasaVigente / 100.0)
+        val porcentajeEntero = tasaVigente.toInt()
+        // Moneda congelada en la venta; el papel usa ESTA, no la sesión actual.
+        val monedaDoc = venta?.monedaCodigo?.ifBlank { null } ?: "PEN"
+
         // Ítems reales (sin líneas artificiales ITEM-01 / CONSUMO EN FARMACIA)
         val detalles = if (tipoCodigo == "07") {
             if (devolucion == null || devolucion.items.isEmpty()) {
                 throw IllegalArgumentException("Nota de Crédito exige los ítems devueltos reales de la devolución (lista vacía).")
             }
-            devolucion.items.mapIndexed { index, itm ->
+            val listaNc = devolucion.items.mapIndexed { index, itm ->
                 val subtotalLinea = round2(if (itm.monto > 0.0) itm.monto else (itm.precioUnitario * itm.cantidad))
-                val desglose = calcularDesgloseIgv(subtotalLinea)
-                val valorUnitario = round2(itm.precioUnitario / 1.18)
+                val desglose = calcularDesgloseIgv(subtotalLinea, tasaVigente, incluidoVigente)
+                val valorUnitario = if (incluidoVigente) round2(itm.precioUnitario / divisorVigente) else round2(itm.precioUnitario)
 
-                mapOf(
+                mutableMapOf<String, Any>(
                     "codItem" to itm.productoId.ifBlank { "PROD-${index + 1}" },
                     "descripcion" to itm.nombreProducto.ifBlank { "PRODUCTO DEVUELTO" },
                     "unidad" to "NIU",
@@ -161,29 +191,31 @@ object FacturacionPayloadBuilder {
                     "mtoPrecioUnitario" to round2(itm.precioUnitario),
                     "mtoValorVenta" to desglose.baseGravada,
                     "mtoBaseIgv" to desglose.baseGravada,
-                    "porcentajeIgv" to 18,
+                    "porcentajeIgv" to porcentajeEntero,
                     "igv" to desglose.igv,
                     "tipAfeIgv" to "10", // Gravado - Operación Onerosa
                     "totalImpuestos" to desglose.igv
                 )
-            }
+            }.toMutableList()
+            ajustarUltimaLineaAlTotal(listaNc, doc.total, tasaVigente, incluidoVigente, divisorVigente)
+            listaNc
         } else {
             val itemsSource: List<ItemVenta> = venta?.items ?: emptyList()
             if (itemsSource.isEmpty()) {
                 throw IllegalArgumentException("El comprobante exige al menos un ítem real vendido (sin líneas agregadas artificiales).")
             }
-            // Prorrateo del descuento global para que Σ líneas == total (si no, SUNAT rechaza por descuadre).
+            // Prorrateo del descuento o redondeo global para que Σ líneas == total (si no, SUNAT rechaza por descuadre).
             val sumaBruta = itemsSource.sumOf { round2(it.precioUnitario * it.cantidad) }
             val factorDesc = if (sumaBruta > 0.0 && venta != null && venta.subtotal > 0.0) {
-                (venta.total / venta.subtotal).coerceIn(0.0, 1.0)
+                (venta.total / venta.subtotal).coerceAtLeast(0.0)
             } else 1.0
-            itemsSource.mapIndexed { index, itm ->
+            val listaDetalles = itemsSource.mapIndexed { index, itm ->
                 val precioNeto = round2(itm.precioUnitario * factorDesc)
                 val subtotalLinea = round2(precioNeto * itm.cantidad)
-                val desglose = calcularDesgloseIgv(subtotalLinea)
-                val valorUnitario = round2(precioNeto / 1.18)
+                val desglose = calcularDesgloseIgv(subtotalLinea, tasaVigente, incluidoVigente)
+                val valorUnitario = if (incluidoVigente) round2(precioNeto / divisorVigente) else round2(precioNeto)
 
-                mapOf(
+                mutableMapOf<String, Any>(
                     "codItem" to itm.productoId.ifBlank { "PROD-${index + 1}" },
                     "descripcion" to itm.nombreProducto.ifBlank { "PRODUCTO FARMACÉUTICO" },
                     "unidad" to "NIU",
@@ -192,16 +224,19 @@ object FacturacionPayloadBuilder {
                     "mtoPrecioUnitario" to precioNeto,
                     "mtoValorVenta" to desglose.baseGravada,
                     "mtoBaseIgv" to desglose.baseGravada,
-                    "porcentajeIgv" to 18,
+                    "porcentajeIgv" to porcentajeEntero,
                     "igv" to desglose.igv,
                     "tipAfeIgv" to "10", // Gravado - Operación Onerosa
                     "totalImpuestos" to desglose.igv
                 )
-            }
+            }.toMutableList()
+
+            ajustarUltimaLineaAlTotal(listaDetalles, doc.total, tasaVigente, incluidoVigente, divisorVigente)
+            listaDetalles
         }
 
         val totalCalculado = round2(doc.total)
-        val desgloseTotal = calcularDesgloseIgv(totalCalculado)
+        val desgloseTotal = calcularDesgloseIgv(totalCalculado, tasaVigente, incluidoVigente)
 
         val documentBody = mutableMapOf<String, Any?>(
             "documento" to tipoCodigo,
@@ -209,8 +244,8 @@ object FacturacionPayloadBuilder {
             "correlativo" to correlativo.toString(),
             "fechaEmision" to fechaEmision,
             "horaEmision" to horaEmision,
-            "moneda" to "PEN",
-            "formaPago" to mapOf("moneda" to "PEN", "tipo" to "Contado"),
+            "moneda" to monedaDoc,
+            "formaPago" to mapOf("moneda" to monedaDoc, "tipo" to "Contado"),
             "emisor" to mapOf(
                 "ruc" to ruc,
                 "razonSocial" to emisor.razonSocial.trim(),
@@ -251,6 +286,44 @@ object FacturacionPayloadBuilder {
             "document" to documentBody,
             "documentBody" to documentBody
         )
+    }
+
+    /**
+     * Cierra la última línea para que la suma exacta de líneas (base + IGV) calce con el total
+     * del documento, absorbiendo el ajuste global (descuento o redondeo) dentro de la tolerancia
+     * de céntimos. Venta y Nota de Crédito usan ESTA misma puerta.
+     */
+    private fun ajustarUltimaLineaAlTotal(
+        detalles: MutableList<MutableMap<String, Any>>,
+        totalDocumento: Double,
+        tasa: Double,
+        incluido: Boolean,
+        divisor: Double
+    ) {
+        if (detalles.isEmpty()) return
+        val totalLineas = round2(
+            detalles.sumOf {
+                ((it["mtoValorVenta"] as? Double) ?: 0.0) + ((it["igv"] as? Double) ?: 0.0)
+            }
+        )
+        val diff = round2(totalDocumento - totalLineas)
+        if (diff == 0.0 || kotlin.math.abs(diff) > 0.10) return
+
+        val lastMap = detalles.last()
+        val baseActual = (lastMap["mtoValorVenta"] as? Double) ?: return
+        val igvActual = (lastMap["igv"] as? Double) ?: return
+        val nuevaLineaTotal = round2(baseActual + igvActual + diff)
+        val nuevoDesglose = calcularDesgloseIgv(nuevaLineaTotal, tasa, incluido)
+        val cant = (lastMap["cantidad"] as? Int) ?: 1
+        val nuevoPrecioUnitario = round2(nuevaLineaTotal / cant.coerceAtLeast(1))
+        val nuevoValorUnitario = if (incluido) round2(nuevoPrecioUnitario / divisor) else nuevoPrecioUnitario
+
+        lastMap["mtoPrecioUnitario"] = nuevoPrecioUnitario
+        lastMap["mtoValorUnitario"] = nuevoValorUnitario
+        lastMap["mtoValorVenta"] = nuevoDesglose.baseGravada
+        lastMap["mtoBaseIgv"] = nuevoDesglose.baseGravada
+        lastMap["igv"] = nuevoDesglose.igv
+        lastMap["totalImpuestos"] = nuevoDesglose.igv
     }
 
     private fun round2(valor: Double): Double {

@@ -18,4 +18,8 @@ object EcosistemaPaths {
 
     fun auditoriaClientes(db: FirebaseFirestore) =
         db.collection("compartido").document("ecosistema").collection("auditoria_clientes")
+
+    /** Ficha nacional publicada por BrixoPanel. Farmadon SOLO lee; solo PUBLICADA rige. */
+    fun paises(db: FirebaseFirestore) =
+        db.collection("compartido").document("ecosistema").collection("paises")
 }

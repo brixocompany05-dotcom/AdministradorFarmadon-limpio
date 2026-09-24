@@ -59,6 +59,7 @@ import com.google.firebase.FirebaseNetworkException
 import androidx.camera.core.ExperimentalGetImage
 import com.app.administradorfarmadon.suscripcion.ReportarPagoManager
 import com.app.administradorfarmadon.suscripcion.ui.ReportarPagoDialog
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -103,6 +104,8 @@ class PantallaPrincipal : AppCompatActivity() {
 
     companion object {
         private const val TAG = "PantallaPrincipal"
+        private const val MAX_INTENTOS_SINCRONIZACION = 5
+        private const val ESPERA_SINCRONIZACION_MS = 1500L
     }
 
     private val themeViewModel: ThemeViewModel by viewModels()
@@ -123,6 +126,13 @@ class PantallaPrincipal : AppCompatActivity() {
                 val uiLoginState by loginViewModel.uiState.collectAsState()
 
                 var reintentoTrigger by remember { mutableIntStateOf(0) }
+                var intentosSincronizacion by remember { mutableIntStateOf(0) }
+                var mostrarSalidaSincronizacion by remember { mutableStateOf(false) }
+
+                fun reiniciarSincronizacion() {
+                    intentosSincronizacion = 0
+                    mostrarSalidaSincronizacion = false
+                }
 
                 // Sincronizar tema con la barra del sistema y el SidebarTheme
                 SidebarTheme.isDark = esTemaOscuro
@@ -174,7 +184,7 @@ class PantallaPrincipal : AppCompatActivity() {
                                             sedeNombre = resultado.sucursalNombre
                                         )
                                         SessionManager.email = resultado.email
-                                        SessionManager.dni = userDoc.getString("dni") ?: ""
+                                        reiniciarSincronizacion()
                                         estadoApp = EstadoApp.Autenticado
                                     }
                                     is com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel.ResultadoVerificacionPostLogin.AccesoRevocado -> {
@@ -186,20 +196,30 @@ class PantallaPrincipal : AppCompatActivity() {
                                             else
                                                 "Tu acceso fue suspendido por la administración de la farmacia. Contacta a la administración para reactivarlo."
                                         )
+                                        reiniciarSincronizacion()
                                         estadoApp = EstadoApp.NoAutenticado
                                     }
                                     is com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel.ResultadoVerificacionPostLogin.PerfilEnProceso -> {
                                         estadoApp = EstadoApp.Sincronizando
+                                        if (intentosSincronizacion < MAX_INTENTOS_SINCRONIZACION) {
+                                            intentosSincronizacion++
+                                            delay(ESPERA_SINCRONIZACION_MS)
+                                            reintentoTrigger++
+                                        } else {
+                                            mostrarSalidaSincronizacion = true
+                                        }
                                     }
                                     is com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel.ResultadoVerificacionPostLogin.FallaComunicada -> {
                                         auth.signOut()
                                         SessionManager.limpiarSesion(this@PantallaPrincipal)
+                                        reiniciarSincronizacion()
                                         estadoApp = EstadoApp.NoAutenticado
                                     }
                                 }
                             } else {
                                 auth.signOut()
                                 SessionManager.limpiarSesion(this@PantallaPrincipal)
+                                reiniciarSincronizacion()
                                 estadoApp = EstadoApp.NoAutenticado
                             }
                         } catch (e: Exception) {
@@ -207,9 +227,11 @@ class PantallaPrincipal : AppCompatActivity() {
                             val pendientePorRed = EstadoApp.desdeEstadoRed(
                                 NetworkHealthMonitor.status.value
                             ) == EstadoApp.SinConexion
+                            reiniciarSincronizacion()
                             estadoApp = if (pendientePorRed) EstadoApp.SinConexion else EstadoApp.NoAutenticado
                         }
                     } else {
+                        reiniciarSincronizacion()
                         estadoApp = EstadoApp.NoAutenticado
                     }
                 }
@@ -340,6 +362,31 @@ class PantallaPrincipal : AppCompatActivity() {
                                         style = TokensFarmadon.tipografia.cuerpo,
                                         color = TokensFarmadon.colores.textoPrincipal
                                     )
+                                    if (mostrarSalidaSincronizacion) {
+                                        Text(
+                                            text = "No pudimos terminar de cargar los datos de tu cuenta. " +
+                                                "Vuelve al inicio e ingresa de nuevo.",
+                                            style = TokensFarmadon.tipografia.cuerpo,
+                                            color = TokensFarmadon.colores.textoSecundario,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 48.dp)
+                                        )
+                                        Button(
+                                            onClick = {
+                                                FirebaseAuth.getInstance().signOut()
+                                                SessionManager.limpiarSesion(this@PantallaPrincipal)
+                                                loginViewModel.volverALogin()
+                                                reiniciarSincronizacion()
+                                                estadoApp = EstadoApp.NoAutenticado
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = FDColors.Primary,
+                                                contentColor = FDColors.PrimaryText
+                                            )
+                                        ) {
+                                            Text("VOLVER AL INICIO")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -448,10 +495,11 @@ class PantallaPrincipal : AppCompatActivity() {
  *
  * Aparece SOLO cuando el monitor de red confirma que el dispositivo no tiene
  * salida real a internet (DESCONECTADO = sin wifi/datos, SIN_SALIDA = hay señal
- * pero sin datos del operador). Dice la causa verdadera y NO ofrece botones:
- * cuando la conexión vuelve, la app sola relanza la verificación de sesión.
- * No es una pantalla de login disfrazada: aquí nadie "no es bienvenido",
- * simplemente todavía no se pudo preguntar (R9 — la verdad real, siempre).
+ * pero sin datos del operador). Dice la causa verdadera y ofrece un reintento
+ * manual real además de la reconexión automática: cuando la conexión vuelve,
+ * la app sola relanza la verificación de sesión. No es una pantalla de login
+ * disfrazada: aquí nadie "no es bienvenido", simplemente todavía no se pudo
+ * preguntar (R9 — la verdad real, siempre).
  */
 @Composable
 private fun PantallaSinConexionVerdad(
@@ -531,6 +579,14 @@ private fun PantallaSinConexionVerdad(
                             style = TokensFarmadon.tipografia.etiqueta,
                             color = TokensFarmadon.colores.textoTerciario
                         )
+                    }
+                    // Reintento manual REAL (salida válida): fuerza una medición
+                    // ahora mismo en vez de esperar el sondeo. El resultado lo
+                    // muestra el texto vivo de arriba; nada se declara a ciegas.
+                    OutlinedButton(
+                        onClick = { NetworkHealthMonitor.reevaluarInmediato() }
+                    ) {
+                        Text("REINTENTAR CONEXIÓN")
                     }
                 }
             }

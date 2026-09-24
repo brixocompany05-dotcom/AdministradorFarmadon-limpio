@@ -1,0 +1,38 @@
+package com.app.administradorfarmadon.compartido.logica
+
+/**
+ * Puerta "quién manda" (RAÍZ): UNA sola verdad para toda la app.
+ *
+ * Regla única, sin excepciones regadas por pantallas:
+ * - El DUEÑO ve todo y decide todo. Se reconoce por el sello `esDueno`
+ *   (lo escribe BRIXO al aprobar el alta) o por el nombre Dueño
+ *   (fichas antiguas). Nada más otorga poder de dueño.
+ * - Cada COLABORADOR opera solo lo que el dueño le marcó: sus switches
+ *   por herramienta de su plan (al crearle su usuario). El nombre del rol es
+ *   solo etiqueta: por sí solo no abre nada.
+ * - Los ENCARGADOS (administrador, supervisor) son la mano operativa que
+ *   el dueño nombra con la etiqueta: operan dinero/costos para que
+ *   la caja no se frene. El dueño los nombra y los quita cuando quiere.
+ *
+ * Fail-closed: identidad vacía o desconocida = sin poder. Ningún camino
+ * convierte "no sé quién eres" en un permiso.
+ */
+object PuertaDueno {
+
+    /** ¿Es el dueño de la farmacia? Única raíz de poder total. */
+    fun esDueno(esDueno: Boolean = false, rolNombre: String = ""): Boolean {
+        if (esDueno) return true
+        val r = rolNombre.trim().lowercase()
+        return r == "dueño" || r == "dueno"
+    }
+
+    /**
+     * ¿Puede operar dinero (anular, ver costos)?
+     * Dueño siempre; encargados porque el dueño los nombró con la etiqueta.
+     */
+    fun puedeOperarDinero(rolNombre: String = ""): Boolean {
+        if (esDueno(rolNombre = rolNombre)) return true
+        val r = rolNombre.trim().lowercase()
+        return r == "administrador" || r == "supervisor"
+    }
+}

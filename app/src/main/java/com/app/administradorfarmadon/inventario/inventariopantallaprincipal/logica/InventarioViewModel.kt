@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.inventario.compartido.logica.BusquedaTokensHelper
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos.InventarioFirestoreRepository
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.base_datos.AlertPersistenceManager
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.logica.InventarioAlertasLogic
@@ -97,6 +98,23 @@ class InventarioViewModel(
     private var conteoGlobalActivos: Int = 0
 
     // Filtrado base SIN búsqueda (búsqueda es 100% server, no depende de los 50 cargados)
+    private fun aplicarTab(lista: List<PharmProduct>, tab: String): List<PharmProduct> {
+        return when (tab) {
+            "TODOS" -> lista
+            "POR_REPONER" -> lista.filter { it.status == "Stock bajo" || it.status == "Agotado" || (it.minStock > 0 && (it.stockFisico <= it.minStock || it.stock <= it.minStock)) }
+            "POR_VENCER" -> lista.filter {
+                (it.stockFisico > 0.001 || it.stock > 0 || it.stockBloqueado > 0) && it.expiryDate != "—" && (
+                    it.status == "Por vencer" || it.status == "Vencido" ||
+                    (it.expiryTimestamp in 1L..com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs() + (it.diasAlertaVencimiento.toLong().coerceIn(15L, 365L) * 86_400_000L) && it.expiryDate.isNotBlank())
+                )
+            }
+            "PAUSADOS", "PAUSADO" -> lista.filter { !it.activo }
+            "ACTIVO" -> lista.filter { it.activo }
+            else -> lista
+        }
+    }
+
+    // Filtrado base SIN búsqueda (búsqueda es 100% server, no depende de los 50 cargados)
     // Debounce 300ms para filtros locales suaves, pero búsqueda tiene su propio debounce 300 server
     private val _filtradoBase = combine(
         _uiState.map { it.productsList }.distinctUntilChanged(),
@@ -104,15 +122,8 @@ class InventarioViewModel(
         _estadoTab,
         _uiState.map { it.selectedSortOption }.distinctUntilChanged()
     ) { products, filter, tab, sortOption ->
-        var base = InventarioFilterLogic.applyFilters(products, filter)
-        base = when (tab) {
-            "TODOS" -> base
-            "POR_REPONER" -> base.filter { it.status == "Stock bajo" || it.status == "Agotado" || it.stock <= it.minStock }
-            "POR_VENCER" -> base.filter { it.status == "Por vencer" || it.status == "Vencido" || (it.expiryTimestamp in 1L..com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs() + (90L * 24 * 60 * 60 * 1000) && it.expiryDate.isNotBlank()) }
-            "PAUSADOS", "PAUSADO" -> base.filter { !it.activo }
-            "ACTIVO" -> base.filter { it.activo }
-            else -> base
-        }
+        val conFiltros = InventarioFilterLogic.applyFilters(products, filter)
+        val base = aplicarTab(conFiltros, tab)
         when (sortOption) {
             SortOption.ALFABETICO_AZ -> base.sortedBy { it.name.lowercase() }
             SortOption.FECHA_ANTIGUOS -> base.sortedWith(
@@ -128,26 +139,46 @@ class InventarioViewModel(
     // Búsqueda Híbrida en Tiempo Real: combina filtrado local instantáneo (desde 1era letra: "c", "col", "cola") + servidor
     private val _filteredProducts = combine(
         _filtradoBase,
+        _filterState,
+        _estadoTab,
         _uiState.map { it.searchQuery }.distinctUntilChanged(),
         _uiState.map { it.busquedaEstado }.distinctUntilChanged(),
         _uiState.map { it.isEnBusqueda }.distinctUntilChanged(),
         _uiState.map { it.resultadosBusqueda }.distinctUntilChanged()
-    ) { base, searchQuery, busquedaEstado, enBusqueda, resultadosBusqueda ->
+    ) { args: Array<Any?> ->
+        @Suppress("UNCHECKED_CAST")
+        val base = args[0] as List<PharmProduct>
+        val filter = args[1] as InventarioFilterState
+        val tab = args[2] as String
+        val searchQuery = args[3] as String
+        val busquedaEstado = args[4] as InventarioBusquedaEstado
+        val enBusqueda = args[5] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val resultadosBusqueda = args[6] as List<PharmProduct>
+
         val queryLimpia = searchQuery.trim().lowercase()
         if (enBusqueda && queryLimpia.isNotBlank()) {
-            // 1. Filtrado instantáneo local en memoria (funciona desde la 1era letra "c", "col", "cola")
+            // 1. Filtrado instantáneo local en memoria (funciona desde la 1era letra "c", "col", "cola" con o sin tildes)
+            val querySinAcentos = BusquedaTokensHelper.quitarAcentos(queryLimpia)
             val locales = base.filter { prod ->
-                prod.name.lowercase().contains(queryLimpia) ||
+                val nomNorm = BusquedaTokensHelper.quitarAcentos(prod.name.lowercase())
+                val catNorm = BusquedaTokensHelper.quitarAcentos(prod.category.lowercase())
+                val presNorm = BusquedaTokensHelper.quitarAcentos(prod.presentation.lowercase())
+                val concNorm = BusquedaTokensHelper.quitarAcentos(prod.concentration.lowercase())
+                val contNorm = BusquedaTokensHelper.quitarAcentos(prod.content.lowercase())
+                nomNorm.contains(querySinAcentos) || prod.name.lowercase().contains(queryLimpia) ||
                 prod.code.lowercase().contains(queryLimpia) ||
-                prod.laboratory.lowercase().contains(queryLimpia) ||
-                prod.category.lowercase().contains(queryLimpia) ||
-                prod.presentation.lowercase().contains(queryLimpia) ||
-                prod.concentration.lowercase().contains(queryLimpia) ||
-                prod.content.lowercase().contains(queryLimpia)
+                catNorm.contains(querySinAcentos) ||
+                presNorm.contains(querySinAcentos) ||
+                concNorm.contains(querySinAcentos) ||
+                contNorm.contains(querySinAcentos)
             }
 
-            // 2. Resultados devueltos por la consulta al servidor Firestore
-            val servidor = if (busquedaEstado is InventarioBusquedaEstado.Exito) resultadosBusqueda else emptyList()
+            // 2. Resultados devueltos por la consulta al servidor Firestore, filtrados por la pestaña y filtros vigentes
+            val servidor = if (busquedaEstado is InventarioBusquedaEstado.Exito) {
+                val srvFiltrado = InventarioFilterLogic.applyFilters(resultadosBusqueda, filter)
+                aplicarTab(srvFiltrado, tab)
+            } else emptyList()
 
             // 3. Combinación por ID único para no repetir elementos
             val combinados = (locales + servidor).distinctBy { it.id }
@@ -168,43 +199,54 @@ class InventarioViewModel(
     val filteredProducts: StateFlow<List<PharmProduct>> = _filteredProducts
 
     /**
-     * Alertas con la verdad COMPLETA de la sede, no solo de las páginas cargadas:
-     * con 1.000+ productos, un "stock bajo" de la página 8 jamás saldría en el
-     * panel si solo miráramos productsList. Se recarga por contrato (entrar,
-     * volver a primer plano, abrir el panel). Mientras no llega la foto completa,
-     * se calcula con lo cargado (mejor que nada, jamás alerta inventada).
+     * Alertas con la verdad COMPLETA y FRESCA de la sede (R1/R8).
+     * Base: foto completa (cubre las 1.000+ fichas, no solo páginas visibles).
+     * Frescura: la lista viva acumulada pisa por id lo que cambió tras la foto
+     * (ej: una venta que agota stock mientras miras la pantalla).
+     * Solo lectura y cálculo por id: jamás duplica, pisa ni escribe datos.
      */
     private val _productosTodaLaSede = MutableStateFlow<List<PharmProduct>?>(null)
 
+    val estaCargandoAlertasGlobales: StateFlow<Boolean> = _productosTodaLaSede.map { it == null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
     val alertas: StateFlow<List<InventarioAlertasLogic.AlertaProducto>> =
         combine(_productosTodaLaSede, _uiState) { todaLaSede, ui ->
-            InventarioAlertasLogic.calcularAlertas(todaLaSede ?: ui.productsList)
+            val base = todaLaSede ?: emptyList()
+            val frescasPorId = ui.productsList.associateBy { it.id }
+            val universo: List<PharmProduct> = if (base.isEmpty()) {
+                ui.productsList
+            } else {
+                val merged = LinkedHashMap<String, PharmProduct>(base.size + frescasPorId.size)
+                base.forEach { merged[it.id] = frescasPorId[it.id] ?: it }
+                frescasPorId.forEach { (id, f) -> merged.putIfAbsent(id, f) }
+                merged.values.toList()
+            }
+            InventarioAlertasLogic.calcularAlertas(
+                universo,
+                SessionManager.monedaSimbolo.ifBlank { "S/" }
+            )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**
-     * Lee TODA la sede una vez para las alertas. Si la lectura falla se conserva
-     * la última foto buena y se registra el error (R9) — jamás se finge éxito.
+     * Lee TODA la sede una vez para las alertas y métricas en un solo viaje atómico.
      */
     fun cargarAlertasTodaLaSede() {
-        val farmaciaId = SessionManager.clienteIdGarantizado
-        val sucursalId = SessionManager.sucursalIdEfectiva
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                _productosTodaLaSede.value = repository.leerTodosLosProductos(farmaciaId, sucursalId)
-            } catch (e: Exception) {
-                Log.e("InventarioViewModel", "No se pudo leer toda la sede para alertas: ${e.message}", e)
-            }
-        }
+        refrescarMetricasYAlertas()
     }
 
     val unreadAlertsCount: StateFlow<Int> = combine(alertas, _readAlerts) { a, r ->
-        a.count { al -> val rec = r[AlertPersistenceManager.readKey(al.productId, al.tipo.name)]; rec == null || rec.lastMessage != al.mensaje }
+        a.count { al ->
+            val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name, al.subclave)
+            r[key] == null
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val unreadAlertIds: StateFlow<Set<String>> = combine(alertas, _readAlerts) { a, r ->
-        a.filter { al -> val rec = r[AlertPersistenceManager.readKey(al.productId, al.tipo.name)]; rec == null || rec.lastMessage != al.mensaje }
-            .map { AlertPersistenceManager.readKey(it.productId, it.tipo.name) }.toSet()
+        a.filter { al ->
+            val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name, al.subclave)
+            r[key] == null
+        }.map { AlertPersistenceManager.readKey(it.productId, it.tipo.name, it.subclave) }.toSet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val readInfoMap: StateFlow<Map<String, String>> = _readAlerts.map { m ->
@@ -216,6 +258,7 @@ class InventarioViewModel(
         viewModelScope.launch {
             cargarPaginaInicial()
             loadReadAlerts()
+            cargarAlertasTodaLaSede()
             observarBusquedaServerSide()
         }
         // Sincroniza pagedProducts y filteredProducts con la lista visible calculada en tiempo real
@@ -333,7 +376,6 @@ class InventarioViewModel(
                         val coincidenciasLocales = _uiState.value.productsList.filter { prod ->
                             prod.name.lowercase().contains(queryLimpia) ||
                             prod.code.lowercase().contains(queryLimpia) ||
-                            prod.laboratory.lowercase().contains(queryLimpia) ||
                             prod.category.lowercase().contains(queryLimpia) ||
                             prod.presentation.lowercase().contains(queryLimpia) ||
                             prod.concentration.lowercase().contains(queryLimpia) ||
@@ -413,6 +455,55 @@ class InventarioViewModel(
         ejecutarBusquedaServer(query)
     }
 
+    private fun actualizarMetricasDesdeProductos(productos: List<PharmProduct>) {
+        val total = productos.size
+        val activos = calculator.calculateActiveProductsCount(productos)
+        val valorTotal = calculator.calculateTotalValue(productos)
+        val stockBajo = calculator.calculateLowStockCount(productos)
+        val porVencer = calculator.calculateNearExpiryCount(productos)
+        conteoGlobalProductos = total
+        conteoGlobalActivos = activos
+        _uiState.update { current ->
+            current.copy(
+                totalProductsCount = total,
+                activeProductsCount = activos,
+                totalInventoryValue = valorTotal,
+                lowStockCount = stockBajo,
+                nearExpiryCount = porVencer,
+                metricasCompletas = true,
+                metricasError = null
+            )
+        }
+    }
+
+    /**
+     * Refresca las métricas globales y las alertas de toda la sede sin interrumpir la paginación viva.
+     * Llamado al volver a primer plano (ON_RESUME) tras crear o editar productos (R8/R14).
+     * UN SOLO VIAJE: descarga la colección una sola vez y alimenta alertas y métricas en memoria.
+     */
+    fun refrescarMetricasYAlertas() {
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
+        metricasJob?.cancel()
+        metricasJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val productos = repository.leerTodosLosProductos(farmaciaId, sucursalId)
+                _productosTodaLaSede.value = productos
+                actualizarMetricasDesdeProductos(productos)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.e("InventarioViewModel", "No se pudieron calcular las métricas completas del inventario: ${e.message}", e)
+                _uiState.update {
+                    it.copy(
+                        metricasCompletas = false,
+                        metricasError = e.localizedMessage ?: e.message ?: "No se pudieron calcular las métricas."
+                    )
+                }
+            }
+        }
+    }
+
     // ── Paginación silenciosa: primera página (limit 50) ──
     fun cargarPaginaInicial() {
         val farmaciaId = SessionManager.clienteIdGarantizado
@@ -447,35 +538,7 @@ class InventarioViewModel(
             )
         }
         jobPagina?.cancel()
-        metricasJob?.cancel()
-        // Alertas de TODA la sede: recarga por contrato al entrar/cambiar de sede
-        cargarAlertasTodaLaSede()
-        metricasJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val metricas = repository.obtenerMetricasCompletas(farmaciaId, sucursalId)
-                conteoGlobalProductos = metricas.totalProductos
-                conteoGlobalActivos = metricas.totalActivos
-                _uiState.update { current ->
-                    current.copy(
-                        totalProductsCount = metricas.totalProductos,
-                        activeProductsCount = metricas.totalActivos,
-                        totalInventoryValue = metricas.valorTotal,
-                        lowStockCount = metricas.stockBajoConteo,
-                        nearExpiryCount = metricas.porVencerConteo,
-                        metricasCompletas = true,
-                        metricasError = null
-                    )
-                }
-            } catch (e: Exception) {
-                Log.e("InventarioViewModel", "No se pudieron calcular las métricas completas del inventario: ${e.message}", e)
-                _uiState.update {
-                    it.copy(
-                        metricasCompletas = false,
-                        metricasError = e.message ?: "No se pudieron calcular las métricas."
-                    )
-                }
-            }
-        }
+        refrescarMetricasYAlertas()
         jobPagina = repository.observarInventarioPaginado(
             farmaciaId,
             sucursalId,
@@ -494,13 +557,19 @@ class InventarioViewModel(
             .catch { e ->
                 if (e is CancellationException) throw e
                 Log.e("InventarioViewModel", "Error cargando página inicial: ${e.message}", e)
+                val msg = when {
+                    e.message?.contains("offline", ignoreCase = true) == true -> "Sin conexión. Verifica tu internet."
+                    e.message?.contains("UNAVAILABLE", ignoreCase = true) == true -> "Servidor no disponible temporalmente. Verifica tu internet."
+                    e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true -> "No tienes permiso para acceder a este inventario."
+                    else -> e.localizedMessage ?: e.message ?: "Error al cargar inventario"
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isLoadingMore = false,
                         isNextPageLoading = false,
-                        estadoCarga = InventarioCargaEstado.Error("Sin conexión con inventario. Verifica internet."),
-                        errorMessage = "Sin conexión con inventario. Verifica internet."
+                        estadoCarga = InventarioCargaEstado.Error(msg),
+                        errorMessage = msg
                     )
                 }
             }.flowOn(Dispatchers.Default).launchIn(viewModelScope)
@@ -603,11 +672,16 @@ class InventarioViewModel(
             .catch { e ->
                 if (e is CancellationException) throw e
                 Log.e("InventarioViewModel", "Error cargando más: ${e.message}", e)
+                val msg = when {
+                    e.message?.contains("offline", ignoreCase = true) == true -> "Sin conexión para cargar más productos."
+                    e.message?.contains("UNAVAILABLE", ignoreCase = true) == true -> "Servidor no disponible al cargar más productos."
+                    else -> e.localizedMessage ?: e.message ?: "Error al cargar más productos"
+                }
                 _uiState.update {
                     it.copy(
                         isLoadingMore = false,
                         isNextPageLoading = false,
-                        estadoCarga = InventarioCargaEstado.Error("Error cargando más productos.")
+                        estadoCarga = InventarioCargaEstado.Error(msg)
                     )
                 }
             }.flowOn(Dispatchers.Default).launchIn(viewModelScope)
@@ -736,15 +810,12 @@ class InventarioViewModel(
             it.copy(
                 selectedCategories = emptySet(),
                 selectedUseCases = emptySet(),
-                selectedSortOption = SortOption.FECHA_CREACION,
-                sortColumn = SortOption.FECHA_CREACION.column,
-                sortDirection = SortOption.FECHA_CREACION.direction
+                selectedSortOption = SortOption.ALFABETICO_AZ,
+                sortColumn = SortOption.ALFABETICO_AZ.column,
+                sortDirection = SortOption.ALFABETICO_AZ.direction
             )
         }
     }
-
-    fun getLaboratorios(): List<String> =
-        InventarioFilterLogic.getLaboratorios(_uiState.value.productsList)
 
     fun getUbicaciones(): List<String> =
         InventarioFilterLogic.getUbicaciones(_uiState.value.productsList)
@@ -805,11 +876,11 @@ class InventarioViewModel(
         viewModelScope.launch {
             var ch = false
             cur.forEach { al ->
-                val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name)
+                val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name, al.subclave)
                 val r = read[key]
                 if (r == null || r.lastMessage != al.mensaje) {
                     try {
-                        AlertPersistenceManager.markAsRead(tenant, al.productId, al.tipo.name, al.mensaje)
+                        AlertPersistenceManager.markAsRead(tenant, al.productId, al.tipo.name, al.mensaje, al.subclave)
                         ch = true
                     } catch (e: Exception) {
                         Log.e("InventarioVM", "No se pudo marcar vista la alerta ${al.productId}: ${e.message}", e)
@@ -820,19 +891,23 @@ class InventarioViewModel(
         }
     }
 
-    fun markAsRead(productId: String, tipo: String) {
-        val al = alertas.value.find { it.productId == productId && it.tipo.name == tipo } ?: return
-        val key = AlertPersistenceManager.readKey(productId, tipo)
+    /**
+     * Marca UNA alerta exacta (producto + tipo + detalle + mensaje).
+     * Antes re-buscaba por producto+tipo y marcaba la primera: con dos
+     * presentaciones del mismo producto, la segunda jamás quedaba vista.
+     */
+    fun markAsRead(productId: String, tipo: String, mensaje: String, sub: String = "") {
+        val key = AlertPersistenceManager.readKey(productId, tipo, sub)
         val rec = _readAlerts.value[key]
         val tenant = SessionManager.clienteIdGarantizado
         if (tenant.isBlank()) {
             Log.w("InventarioVM", "Sin farmacia activa: alerta no marcada como vista.")
             return
         }
-        if (rec == null || rec.lastMessage != al.mensaje) {
+        if (rec == null || rec.lastMessage != mensaje) {
             viewModelScope.launch {
                 try {
-                    AlertPersistenceManager.markAsRead(tenant, productId, tipo, al.mensaje)
+                    AlertPersistenceManager.markAsRead(tenant, productId, tipo, mensaje, sub)
                 } catch (e: Exception) {
                     Log.e("InventarioVM", "No se pudo marcar vista la alerta $productId: ${e.message}", e)
                 }

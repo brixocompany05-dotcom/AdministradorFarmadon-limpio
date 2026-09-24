@@ -60,7 +60,7 @@ fun DetailPresentacionesTable(product: MoldeProductos) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val nombrePresentacion = if (pres.cantidad > 0 && product.inventarioPerfilUnidadContenido.isNotBlank()) {
-                    "${pres.nombre} í— ${ProductDetailMapper.formatoSinDecimalesInnecesarios(pres.cantidad.toDouble())} ${product.inventarioPerfilUnidadContenido}"
+                    "${pres.nombre} × ${ProductDetailMapper.formatoSinDecimalesInnecesarios(pres.cantidad.toDouble())} ${product.inventarioPerfilUnidadContenido}"
                 } else pres.nombre
                 
                 Column(modifier = Modifier.weight(1f)) {

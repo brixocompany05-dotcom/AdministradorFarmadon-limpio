@@ -4,11 +4,17 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.BusquedaTokensHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadParecidaException
+import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleFisico
+import com.app.administradorfarmadon.inventario.compartido.modelo.stockFisicoTotalUnidades
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FaseVerificacion
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -19,6 +25,12 @@ import kotlinx.coroutines.tasks.await
  * Garantiza aislamiento estricto por cliente, transacciones atómicas y compatibilidad 100% de esquema.
  * Blindaje anti-carrera vía índice atómico de códigos.
  */
+data class DatosProductoEdicion(
+    val producto: MoldeProductos,
+    val tieneHistorialFisico: Boolean,
+    val stockFisico: Double
+)
+
 class EditarProductoRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db,
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -27,7 +39,7 @@ class EditarProductoRepository(
         private const val TAG = "EditarProductoRepo"
     }
 
-    suspend fun cargarProducto(clienteId: String, productoId: String): Result<MoldeProductos> {
+    suspend fun cargarProducto(clienteId: String, productoId: String): Result<DatosProductoEdicion> {
         return try {
             if (clienteId.isBlank() || productoId.isBlank()) {
                 return Result.failure(IllegalArgumentException("Identificador de farmacia o producto no válido."))
@@ -43,7 +55,41 @@ class EditarProductoRepository(
 
             val producto = ProductoParser.parseToMolde(doc)
                 ?: return Result.failure(IllegalStateException("No se pudo leer el producto."))
-            Result.success(producto)
+
+            val stockDoc = (doc.get("stock") as? Number)?.toDouble() ?: (doc.get("totalStock") as? Number)?.toDouble() ?: 0.0
+            var tieneHistorialFisico = ActividadProductoHelper.tieneActividad(
+                tuvoActividad = doc.getBoolean(ActividadProductoHelper.CAMPO_TUVO_ACTIVIDAD),
+                stock = stockDoc,
+                lotes = doc.get("lotes") as? Map<*, *>
+            ) || producto.stockDisponibleFisico > 0.0 || producto.stockFisicoTotalUnidades > 0.0 ||
+                    producto.lotes.isNotEmpty()
+
+            // Si es un producto previo que no tenía la marca tuvoActividad en su documento y actualmente tiene stock 0
+            // y lotes vacíos (ej. lotes agotados antes de la marca), verificamos si existe historial en Kardex/movimientos
+            // para auto-sanar la ficha y proteger la identidad física.
+            if (!tieneHistorialFisico) {
+                try {
+                    val sucursalId = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId }.ifBlank { "principal" }
+                    val movimientos = FarmadonPaths.movimientos(db, clienteId, sucursalId)
+                        .whereEqualTo("productoId", productoId)
+                        .limit(1)
+                        .get()
+                        .await()
+                    if (!movimientos.isEmpty) {
+                        tieneHistorialFisico = true
+                        // Auto-sanación en segundo plano: sellar la marca en el documento del producto
+                        FarmadonPaths.inventario(db, clienteId, sucursalId)
+                            .document(productoId)
+                            .update(ActividadProductoHelper.marcaActividadMap())
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo consultar movimientos históricos para auto-sanación: ${e.message}")
+                }
+            }
+
+            val stockReal = maxOf(stockDoc, producto.stockDisponibleFisico, producto.stockFisicoTotalUnidades)
+
+            Result.success(DatosProductoEdicion(producto, tieneHistorialFisico, stockReal))
         } catch (e: Exception) {
             Log.e(TAG, "Error cargando producto: ${e.message}", e)
             Result.failure(e)
@@ -57,29 +103,6 @@ class EditarProductoRepository(
         return CodigoBarraHelper.buscarDuplicadoOutside(db, clienteId, codigoBarras, currentProductoId)
     }
 
-    /**
-     * Valida si ya existe exactamente la MISMA presentación (Mismo nombre + mismo envase + mismo contenido)
-     * en OTRO producto de la farmacia.
-     */
-    suspend fun verificarFichaIdenticaExistente(
-        clienteId: String,
-        productoId: String,
-        nombre: String,
-        empaque: String,
-        medidaConcentracion: String
-    ): Boolean {
-        if (clienteId.isBlank() || nombre.isBlank()) return false
-        
-        val snapshot = FarmadonPaths.inventario(db, clienteId, SessionManager.sucursalIdEfectiva)
-            .whereEqualTo("nombre", nombre.trim())
-            .whereEqualTo("empaque", empaque.trim())
-            .whereEqualTo("medidaConcentracion", medidaConcentracion.trim())
-            .get()
-            .await()
-            
-        return snapshot.documents.any { it.id != productoId }
-    }
-
     suspend fun guardarEdicionProducto(
         clienteId: String,
         productoId: String,
@@ -87,7 +110,8 @@ class EditarProductoRepository(
         principioActivo: String,
         tipoProducto: String,
         categoriaNombre: String,
-        laboratorio: String,
+        proveedorId: String = "",
+        proveedorNombre: String = "",
         empaque: String,
         contenido: String = "",
         contenidoUnidad: String = "",
@@ -95,7 +119,9 @@ class EditarProductoRepository(
         codigoBarras: String,
         requiereReceta: Boolean,
         esRefrigerado: Boolean,
-        permiteFraccionar: Boolean
+        permiteFraccionar: Boolean,
+        permitirParecido: Boolean = false,
+        onFase: (FaseVerificacion) -> Unit = {}
     ): Result<Unit> {
         return try {
             if (clienteId.isBlank() || productoId.isBlank()) {
@@ -107,7 +133,9 @@ class EditarProductoRepository(
                 return Result.failure(IllegalArgumentException("El nombre del producto no puede estar vacío."))
             }
 
-            val catFinal = categoriaNombre.trim()
+            onFase(FaseVerificacion.FICHA)
+
+            val catSolicitada = categoriaNombre.trim()
             val empFinal = empaque.trim()
             val uniTempE = contenidoUnidad.ifBlank {
                 val (_, u) = com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques.separarContenidoYUnidad(medidaConcentracion)
@@ -119,17 +147,17 @@ class EditarProductoRepository(
                     return Result.failure(IllegalArgumentException("Envase '$empFinal' no combina con unidad '$uniTempE'. Usa: ${fam2.empaquesCompatibles.take(3).joinToString(", ")} para $uniTempE."))
                 }
             }
-            if (permiteFraccionar && empFinal.isNotBlank() && uniTempE.isNotBlank() && empFinal.lowercase() in listOf("caja", "blíster", "blister", "sobre") && uniTempE.lowercase() in listOf("tab", "cáp", "cap", "sob")) {
-                return Result.failure(IllegalArgumentException("Caja/Blíster sellado no puede ser fraccionable. Cambia a Bolsa/Granel si necesitas vender por unidad."))
+            if (permiteFraccionar && empFinal.isNotBlank() && CatalogoEmpaques.esEmpaqueIndivisible(empFinal)) {
+                return Result.failure(IllegalArgumentException("'$empFinal' es un envase indivisible: no se puede vender fraccionado. Cambia a Caja, Blíster o Frasco si vendes en fracciones."))
             }
-            val labFinal = laboratorio.trim()
             val (cantFromConcentracion, unitFromConcentracion) = CatalogoEmpaques.separarContenidoYUnidad(medidaConcentracion)
             val cantVal = contenido.ifBlank { cantFromConcentracion }
             val unidadVal = contenidoUnidad.ifBlank { unitFromConcentracion }
             val slugVal = nombre.trim().lowercase().replace("\\s+".toRegex(), "-")
-            val etiquetasList = listOf(catFinal, empFinal, tipoProducto).filter { it.isNotBlank() }
 
-            // CONTRATO DE EDICIÓN: nunca se guarda un producto sin categoría, envase, contenido o unidad.
+            // CONTRATO DE EDICIÓN: categoría, envase, contenido y unidad son obligatorios.
+            // Se valida ANTES de cualquier escritura (categoría y transacción final),
+            // igual que en Crear.
             if (categoriaNombre.trim().isBlank()) {
                 return Result.failure(IllegalArgumentException("Elige la categoría del producto (es obligatoria)."))
             }
@@ -143,17 +171,59 @@ class EditarProductoRepository(
                 return Result.failure(IllegalArgumentException("Elige la unidad de medida del producto."))
             }
 
-            // 1. Validar si ya existe exactamente la MISMA presentación en otro producto
-            val duplicadoIdentico = verificarFichaIdenticaExistente(
-                clienteId = clienteId,
-                productoId = productoId,
-                nombre = nombre,
-                empaque = empFinal,
-                medidaConcentracion = medidaConcentracion
-            )
-            if (duplicadoIdentico) {
-                return Result.failure(IllegalArgumentException("Ya existe otro producto en tu inventario con la presentación '$empFinal · $medidaConcentracion'."))
+            // GEMELOS JAMÁS (raíz): candidatos por red difusa determinística
+            // (cualquier typo de 1-2 letras) + presentación exacta para fichas
+            // viejas. Solo la clave exacta bloquea; los typos preguntan con la
+            // verdad a la vista; presentación distinta jamás se toca.
+            onFase(FaseVerificacion.SIN_DUPLICADOS)
+            val candidatosIdentidad = try {
+                IdentidadProductoHelper.buscarCandidatosIdentidad(
+                    db = db,
+                    clienteId = clienteId,
+                    sucursalId = SessionManager.sucursalIdEfectiva,
+                    nombre = nombre,
+                    empaque = empFinal,
+                    contenido = cantVal,
+                    unidad = unidadVal,
+                    medida = medidaConcentracion,
+                    excludeId = productoId
+                )
+            } catch (e: Exception) {
+                return Result.failure(
+                    IllegalArgumentException(e.message ?: "No se pudo verificar el inventario. Revisa tu conexión.")
+                )
             }
+            val coincidenciaIdentidad = IdentidadProductoHelper.mejorCoincidencia(
+                nombre = nombre, empaque = empFinal, contenido = cantVal,
+                unidad = unidadVal, medida = medidaConcentracion,
+                candidatos = candidatosIdentidad
+            )
+            if (coincidenciaIdentidad != null) {
+                if (IdentidadProductoHelper.esBloqueante(coincidenciaIdentidad.clase)) {
+                    return Result.failure(
+                        IllegalArgumentException(IdentidadProductoHelper.gemeloMensaje(coincidenciaIdentidad.similar))
+                    )
+                }
+                if (!permitirParecido) {
+                    return Result.failure(IdentidadParecidaException(coincidenciaIdentidad.similar))
+                }
+            }
+
+            // Diccionario propio: la categoría se resuelve a su canónica (una por llave).
+            // Se hace DESPUÉS de validar e identificar: una edición rechazada ya no
+            // deja una categoría huérfana (mismo orden que Crear).
+            onFase(FaseVerificacion.CATEGORIA)
+            val (catId, catFinal) = try {
+                db.runTransaction { tx ->
+                    com.app.administradorfarmadon.inventario.compartido.datos.CategoriaRepository
+                        .resolverOCrearEnTransaccion(tx, db, clienteId, catSolicitada)
+                }.await()
+            } catch (e: Exception) {
+                return Result.failure(
+                    IllegalArgumentException(e.message ?: "No se pudo registrar la categoría. Revisa tu conexión.")
+                )
+            }
+            val etiquetasList = listOf(catFinal, empFinal, tipoProducto).filter { it.isNotBlank() }
 
             val docRef = FarmadonPaths.inventario(db, clienteId, SessionManager.sucursalIdEfectiva).document(productoId)
 
@@ -164,6 +234,10 @@ class EditarProductoRepository(
             val codFinal = CodigoBarraHelper.limpiar(codigoBarras).ifBlank {
                 if (codPrevio.isNotBlank()) codPrevio else CodigoBarraHelper.generarCodigoInternoUnico(db, clienteId)
             }
+            // Longitud apta para el lector: se rechaza antes de tocar Firestore (R15).
+            CodigoBarraHelper.problemaDeLongitud(codFinal)?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
 
             // Validación rápida fuera de transacción (UX) —” el blindaje real está dentro
             if (codFinal != codPrevio) {
@@ -173,8 +247,32 @@ class EditarProductoRepository(
                 }
             }
 
+            // Verificación previa de movimientos históricos para productos previos con stock 0
+            var tuvoActividadPrevia = ActividadProductoHelper.tieneActividad(
+                tuvoActividad = docPrevio.getBoolean(ActividadProductoHelper.CAMPO_TUVO_ACTIVIDAD),
+                stock = (docPrevio.get("stock") as? Number)?.toDouble() ?: (docPrevio.get("totalStock") as? Number)?.toDouble() ?: 0.0,
+                lotes = docPrevio.get("lotes") as? Map<*, *>
+            )
+            if (!tuvoActividadPrevia) {
+                try {
+                    val sucursalId = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId }.ifBlank { "principal" }
+                    val movs = FarmadonPaths.movimientos(db, clienteId, sucursalId)
+                        .whereEqualTo("productoId", productoId)
+                        .limit(1)
+                        .get()
+                        .await()
+                    if (!movs.isEmpty) {
+                        tuvoActividadPrevia = true
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo consultar movimientos históricos previos: ${e.message}")
+                }
+            }
+
             val actorUid = auth.currentUser?.uid.orEmpty()
             val actorEmail = auth.currentUser?.email.orEmpty()
+
+            onFase(FaseVerificacion.GUARDANDO)
 
             db.runTransaction { tx ->
                 val snapshot = tx.get(docRef)
@@ -189,15 +287,38 @@ class EditarProductoRepository(
                 val nombreAnterior = snapshot.getString("nombre") ?: ""
                 val empaqueAnterior = snapshot.getString("empaque") ?: ""
                 val medidaAnterior = snapshot.getString("medidaConcentracion") ?: snapshot.getString("concentracion") ?: ""
-                val claveFichaAnterior = CodigoBarraHelper.claveFicha(nombreAnterior, empaqueAnterior, medidaAnterior)
-                val claveFichaNueva = CodigoBarraHelper.claveFicha(nombre.trim(), empFinal, medidaConcentracion.trim())
+                val contenidoAnterior = snapshot.getString("contenido") ?: ""
+                val unidadAnterior = snapshot.getString("contenidoUnidad") ?: snapshot.getString("unidadBase") ?: ""
+                val claveIdentidadAnterior = IdentidadProductoHelper.claveIdentidad(
+                    nombreAnterior, empaqueAnterior, contenidoAnterior, unidadAnterior, medidaAnterior
+                )
+                val claveIdentidadNueva = IdentidadProductoHelper.claveIdentidad(
+                    nombre, empFinal, cantVal, unidadVal, medidaConcentracion
+                )
 
-                // BLOQUEO DE MATERIA CON STOCK O HISTORIAL
-                val stockActual = (snapshot.get("stock") as? Number)?.toInt() ?: (snapshot.get("totalStock") as? Number)?.toInt() ?: 0
-                val movimientosCount = (snapshot.get("movimientosCount") as? Number)?.toInt() ?: 0
-                val ventasCount = (snapshot.get("ventasCount") as? Number)?.toInt() ?: 0
+                val esGeneral = tipoProducto.trim().equals("GENERAL", ignoreCase = true)
+                val principioActivoFinal = if (esGeneral) "" else principioActivo.trim()
 
-                if (stockActual > 0 || movimientosCount > 0 || ventasCount > 0) {
+                // BLOQUEO DE IDENTIDAD FÍSICA Y COMERCIAL CON STOCK O HISTORIAL
+                val stockActual = (snapshot.get("stock") as? Number)?.toDouble() ?: (snapshot.get("totalStock") as? Number)?.toDouble() ?: 0.0
+                val lotesRaw = snapshot.get("lotes") as? Map<*, *>
+                val tuvoActividadDoc = snapshot.getBoolean(ActividadProductoHelper.CAMPO_TUVO_ACTIVIDAD)
+                val tieneActividad = tuvoActividadPrevia || ActividadProductoHelper.tieneActividad(tuvoActividadDoc, stockActual, lotesRaw)
+
+                val principioActivoAnterior = snapshot.getString("principioActivo").orEmpty()
+                if (tieneActividad && ActividadProductoHelper.cambiaIdentidadFisica(
+                        claveIdentidadVieja = claveIdentidadAnterior,
+                        claveIdentidadNueva = claveIdentidadNueva,
+                        principioActivoViejo = principioActivoAnterior,
+                        principioActivoNuevo = principioActivoFinal
+                    )
+                ) {
+                    throw IllegalArgumentException(
+                        "Este producto ya tiene movimientos, existencias o ventas: su identidad (nombre, principio, envase, contenido y unidad) no se puede cambiar porque la historia se interpreta con ella. Si es un producto distinto, crea una ficha nueva."
+                    )
+                }
+
+                if (tieneActividad || stockActual > 0.001) {
                     val (_, unitAnterior) = CatalogoEmpaques.separarContenidoYUnidad(medidaAnterior)
                     val famAnterior = CatalogoEmpaques.detectarFamiliaFisica(empaqueAnterior, unitAnterior)
                     val famNueva = CatalogoEmpaques.detectarFamiliaFisica(empFinal, unidadVal)
@@ -231,27 +352,28 @@ class EditarProductoRepository(
                     }
                 }
 
-                // BLINDAJE ATÓMICO: si cambia la ficha o el código, verifica que los nuevos no tengan dueño dentro del candado
-                if (claveFichaNueva != claveFichaAnterior) {
-                    CodigoBarraHelper.verificarFichaUnicidadEnTransaccion(tx, db, clienteId, claveFichaNueva)
+                // BLINDAJE ATÓMICO: si cambia la identidad, verifica que la nueva no tenga dueño dentro del candado
+                if (claveIdentidadNueva != claveIdentidadAnterior) {
+                    IdentidadProductoHelper.verificarIdentidadUnicidadEnTransaccion(
+                        tx, db, clienteId, SessionManager.sucursalIdEfectiva, claveIdentidadNueva, productoId
+                    )
                 }
                 if (codNuevoLimpio.isNotBlank() && codNuevoLimpio != codAnterior) {
                     CodigoBarraHelper.verificarUnicidadEnTransaccion(tx, db, clienteId, codNuevoLimpio, productoId)
                 }
 
-                val esGeneral = tipoProducto.trim().equals("GENERAL", ignoreCase = true)
-                val principioActivoFinal = if (esGeneral) "" else principioActivo.trim()
                 val requiereRecetaFinal = if (esGeneral) false else requiereReceta
                 val esRefrigeradoFinal = if (esGeneral) false else esRefrigerado
                 val clasificacionControlFinal = if (esGeneral) "VENTA_LIBRE" else if (requiereRecetaFinal) "CONTROLADO" else "VENTA_LIBRE"
                 val temperaturaAlmacenamientoFinal = if (esRefrigeradoFinal) "REFRIGERACION" else "AMBIENTE"
 
-                // Etiqueta buscadora coherente (misma que al nacer)
+                // Etiqueta buscadora coherente (misma que al nacer: nombre, principio activo, contenido, unidad, código)
                 val nombreBuscadoEdit = nombre.trim().lowercase()
                 val contenidoBuscadoEdit = cantVal.trim().lowercase()
                 val unidadBuscadaEdit = unidadVal.trim().lowercase()
                 val busquedaIndiceEdit = listOf(
                     nombreBuscadoEdit,
+                    principioActivoFinal.lowercase(),
                     "$contenidoBuscadoEdit$unidadBuscadaEdit",
                     "$contenidoBuscadoEdit $unidadBuscadaEdit",
                     codNuevoLimpio.lowercase()
@@ -263,14 +385,15 @@ class EditarProductoRepository(
                     "slug" to slugVal,
                     "principioActivo" to principioActivoFinal,
                     "tipoProducto" to if (esGeneral) "GENERAL" else "MEDICAMENTO",
+                    "categoriaId" to catId,
                     "categoriaNombre" to catFinal,
                     "categoriaPrincipal" to catFinal,
                     "categoriasLista" to listOf(catFinal),
                     "etiquetas" to etiquetasList,
-                    "laboratorio" to labFinal,
-                    // R12: jamás inventar un proveedor. Si no hay proveedor real, se guarda
-                    // vacío; el vínculo nace solo cuando la mercadería llega de un proveedor.
-                    "proveedorBaseNombre" to (snapshot.getString("proveedorBaseNombre") ?: ""),
+                    "proveedorId" to proveedorId.trim(),
+                    "proveedorNombre" to proveedorNombre.trim(),
+                    "proveedor" to proveedorNombre.trim(),
+                    "proveedorBaseNombre" to proveedorNombre.trim(),
                     "empaque" to empFinal,
                     "contenido" to cantVal,
                     "contenidoUnidad" to unidadVal,
@@ -291,7 +414,11 @@ class EditarProductoRepository(
                     "sugerenciasPerfil" to CatalogoEmpaques.obtenerUnidadesCompatibles(empFinal, unidadVal),
                     "busquedaIndice" to busquedaIndiceEdit,
                     "busquedaTokens" to busquedaTokensEdit,
+                    "identidadClave" to claveIdentidadNueva,
+                    "identidadFuzzy" to IdentidadProductoHelper.clavesFuzzy(nombre),
+                    "identidadVersion" to 1,
                     "actualizadoEn" to FieldValue.serverTimestamp(),
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
                     "actualizadoPor" to actorUid
                 )
 
@@ -299,6 +426,11 @@ class EditarProductoRepository(
                 if (codAnterior.isNotBlank() && codAnterior != codNuevoLimpio && !codigosSecundariosActuales.contains(codAnterior)) {
                     codigosSecundariosActuales.add(codAnterior)
                     updates["codigosSecundarios"] = codigosSecundariosActuales
+                }
+
+                // Sellar marca de actividad histórica en el documento si ya tuvo actividad
+                if (tieneActividad) {
+                    ActividadProductoHelper.aplicarMarcaActividad(updates)
                 }
 
                 // Si ya se habían impreso etiquetas físicas de este producto, marcar pendiente de reimpresión
@@ -324,7 +456,7 @@ class EditarProductoRepository(
                             "presentacionId" to productoId,
                             "nombre" to nombre.trim(),
                             "empaque" to empFinal,
-                            "cantidad" to (cantVal.toIntOrNull() ?: 1).coerceAtLeast(1),
+                            "cantidad" to (cantVal.replace(',', '.').toDoubleOrNull()?.toInt() ?: cantVal.toIntOrNull() ?: 1).coerceAtLeast(1),
                             "unidadMedida" to unidadVal.ifBlank { empFinal },
                             "codigoBarras" to codNuevoLimpio,
                             "precioventa" to 0.0
@@ -337,7 +469,7 @@ class EditarProductoRepository(
                         if (mutable["presentacionId"] == principalId) {
                             mutable["nombre"] = nombre.trim()
                             mutable["empaque"] = empFinal
-                            mutable["cantidad"] = (cantVal.toIntOrNull() ?: 1).coerceAtLeast(1)
+                            mutable["cantidad"] = (cantVal.replace(',', '.').toDoubleOrNull()?.toInt() ?: cantVal.toIntOrNull() ?: 1).coerceAtLeast(1)
                             mutable["unidadMedida"] = unidadVal.ifBlank { empFinal }
                             // Regla de identidad física: el código viejo de la presentación
                             // base queda como alias (sus etiquetas impresas siguen cobrando
@@ -370,6 +502,30 @@ class EditarProductoRepository(
                     CodigoBarraHelper.verificarUnicidadEnTransaccion(tx, db, clienteId, codigo, productoId)
                 }
 
+                // Ninguna presentación puede quedar con el MISMO código final que otra
+                // (el que se imprime): la pistola cobraría siempre la primera. Se verifica
+                // con la regla única, sobre el estado final que va a quedar guardado.
+                val codigoBaseEditado = CodigoBarraHelper.limpiar(codNuevoLimpio)
+                val conflictoCodigos = com.app.administradorfarmadon.configuracion.preferencias_sistema
+                    .impresion.logica.CodigoEtiquetaRegla.conflictoDeUnicidad(
+                        baseCodigo = codigoBaseEditado,
+                        presentaciones = presentacionesFinal.map { datos ->
+                            com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto(
+                                presentacionId = (datos["presentacionId"] as? String).orEmpty(),
+                                nombre = (datos["nombre"] as? String).orEmpty(),
+                                empaque = (datos["empaque"] as? String).orEmpty(),
+                                cantidad = (datos["cantidad"] as? Number)?.toInt() ?: 0,
+                                unidadMedida = (datos["unidadMedida"] as? String).orEmpty(),
+                                precioventa = (datos["precioventa"] as? Number)?.toDouble() ?: 0.0,
+                                codigoBarras = (datos["codigoBarras"] as? String).orEmpty()
+                            )
+                        },
+                        exigirCodigo = false
+                    )
+                if (conflictoCodigos != null) {
+                    throw IllegalArgumentException(conflictoCodigos)
+                }
+
                 tx.update(docRef, updates)
 
                 // Regla de identidad física: ningún índice de código se borra mientras
@@ -379,13 +535,13 @@ class EditarProductoRepository(
                     CodigoBarraHelper.crearIndiceEnTransaccion(tx, db, clienteId, codigo, productoId, nombre.trim())
                 }
 
-                // Mantener índice atómico de fichas sincronizado
-                if (claveFichaNueva != claveFichaAnterior) {
-                    if (claveFichaAnterior.isNotBlank()) {
-                        CodigoBarraHelper.borrarIndiceFichaEnTransaccion(tx, db, clienteId, claveFichaAnterior)
-                    }
-                    CodigoBarraHelper.crearIndiceFichaEnTransaccion(tx, db, clienteId, claveFichaNueva, productoId)
-                }
+                // Mantener índice atómico de identidad sincronizado (gemelos jamás).
+                // Libera la clave vieja si cambió y registra la nueva (crea aunque
+                // el producto sea viejo y no tuviera índice).
+                IdentidadProductoHelper.actualizarIndiceIdentidadEnTransaccion(
+                    tx, db, clienteId, SessionManager.sucursalIdEfectiva,
+                    claveIdentidadAnterior, claveIdentidadNueva, productoId, nombre.trim()
+                )
 
                 // Mantener índice atómico de códigos sincronizado.
                 // Regla de identidad física: el índice del código anterior NUNCA se borra
@@ -416,6 +572,11 @@ class EditarProductoRepository(
             }.await()
 
             Result.success(Unit)
+        } catch (e: IdentidadParecidaException) {
+            // Aviso, no error: la persona confirma si es un producto distinto.
+            Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error guardando edición de producto: ${e.message}", e)
             Result.failure(e)

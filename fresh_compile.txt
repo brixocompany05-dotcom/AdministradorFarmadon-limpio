@@ -1,0 +1,96 @@
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::load has been called by net.rubygrapefruit.platform.internal.NativeLibraryLoader in an unnamed module (file:/C:/Users/braya/.gradle/wrapper/dists/gradle-9.7.0-bin/d4tj7w02tcgubx9zk9hbippn6/gradle-9.7.0/lib/native-platform-0.22-milestone-29.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+Starting a Gradle Daemon, 4 stopped Daemons could not be reused, use --status for details
+Configuration on demand is an incubating feature.
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:dataBindingMergeDependencyArtifactsDebug
+> Task :app:generateDebugResources FROM-CACHE
+> Task :app:processDebugGoogleServices FROM-CACHE
+> Task :app:mergeDebugResources FROM-CACHE
+> Task :app:packageDebugResources FROM-CACHE
+> Task :app:processDebugNavigationResources FROM-CACHE
+> Task :app:parseDebugLocalResources FROM-CACHE
+> Task :app:dataBindingGenBaseClassesDebug FROM-CACHE
+> Task :app:generateDebugBuildConfig FROM-CACHE
+> Task :app:generateDebugRFile FROM-CACHE
+> Task :app:compileDebugKotlin
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/analitica_reportes/logica/AnaliticaCalculadora.kt:773:52 Function invocation 'esIngresoContable()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/analitica_reportes/logica/AnaliticaCalculadora.kt:779:51 Function invocation 'esEgresoContable()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/ui/SubmoduloCierreCaja.kt:1060:46 Function invocation 'esAjusteCierre()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/ui/SubmoduloCierreCaja.kt:1061:47 Function invocation 'esAjusteCierre()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/ui/SubmoduloCierreCaja.kt:1541:86 Unresolved reference 'CatalogoMotivosCaja'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/ui/SubmoduloCierreCaja.kt:1737:86 Unresolved reference 'CatalogoMotivosCaja'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:271:43 Function invocation 'esEgresoContable()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:274:43 Function invocation 'esIngresoContable()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:341:53 Function invocation 'esAjusteCierre()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:379:49 Function invocation 'esAjusteCierre()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:515:53 Function invocation 'esAjusteCierre()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:547:49 Function invocation 'esAjusteCierre()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:59:28 Unresolved reference 'DevolucionVenta'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:74:41 Unresolved reference 'DevolucionVenta'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:74:60 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:209:21 Unresolved reference 'DevolucionVenta'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:286:45 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:286:45 Argument type mismatch: actual type is 'List<uninferred T (of fun <T> emptyList)>', but 'List<??? (Unresolved qualified name: DevolucionVenta)>' was expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1020:57 Unresolved reference 'id'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1021:61 Unresolved reference 'numeroCompleto'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1089:38 Unresolved reference 'DevolucionVenta'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1092:109 Unresolved reference 'numeroCompleto'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1093:65 Unresolved reference 'numeroVenta'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1095:62 Unresolved reference 'ventaId'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1098:79 Unresolved reference 'numeroVenta'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1106:43 Inapplicable candidate(s): constructor(devolucion: ??? (Unresolved qualified name: DevolucionVenta), itemsNuevos: List<ItemCambioNuevo> = ..., cliente: ClienteDeVenta = ..., idemVentaNueva: String = ..., confirmoReceta: Boolean = ..., errorVenta: String = ...): CambioPendienteUi
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1108:43 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1110:50 Unresolved reference 'ventaNuevaId'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1110:63 Cannot infer type for type parameter 'C'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1110:63 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:115:49 Unresolved reference 'numeroCompleto'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:120:47 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:120:47 Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun <T> Collection<T>.isNotEmpty(): Boolean
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:133:55 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:133:55 Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun <T> Iterable<T>.take(n: Int): List<T>
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:133:63 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:133:73 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:140:43 Unresolved reference 'numeroCompleto'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:140:116 Unresolved reference 'montoReembolso'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:654:36 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:654:36 Cannot infer type for type parameter 'R'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:654:36 Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun <T, R> T.let(block: (T) -> R): R
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:654:42 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1166:36 Function invocation 'cantidadMerma()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1168:43 Function invocation 'cantidadMerma()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1253:36 Function invocation 'cantidadMerma()' expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1255:43 Function invocation 'cantidadMerma()' expected.
+
+> Task :app:compileDebugKotlin FAILED
+
+[Incubating] Problems report is available at: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.7.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 47s
+11 actionable tasks: 2 executed, 9 from cache

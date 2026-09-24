@@ -1,10 +1,15 @@
-﻿package com.app.administradorfarmadon.inventario.editarproductosinventario.logica
+package com.app.administradorfarmadon.inventario.editarproductosinventario.logica
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.inventario.compartido.datos.ProveedorRepository
+import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadParecidaException
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.ReglaCategoriaNueva
 import com.app.administradorfarmadon.inventario.editarproductosinventario.datos.EditarProductoRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -28,9 +33,33 @@ class EditarProductoViewModel(
 
     private var verificarCodigoJob: Job? = null
     private var cargarProductoJob: Job? = null
+    // Texto para el que ya se advirtió typo: guardarlo de nuevo es a propósito.
+    private var advertenciaCategoriaPara: String? = null
+    // Confirmación humana del aviso de parecido: salta el aviso una sola vez.
+    private var permitirParecidoPendiente = false
 
     init {
         SessionManager.init(application)
+        viewModelScope.launch {
+            try {
+                ProveedorRepository().observarProveedores()
+                    .collect { provs ->
+                        _uiState.update { state -> state.copy(proveedoresDisponibles = provs) }
+                    }
+            } catch (e: Exception) {
+                Log.w("EditarProductoVM", "No se pudo cargar la lista de proveedores: ${e.message}")
+            }
+        }
+        viewModelScope.launch {
+            try {
+                com.app.administradorfarmadon.inventario.compartido.datos.CategoriaRepository().observarCategorias()
+                    .collect { cats ->
+                        _uiState.update { state -> state.copy(categoriasDeLaFarmacia = cats) }
+                    }
+            } catch (e: Exception) {
+                Log.w("EditarProductoVM", "No se pudo cargar el diccionario de categorías: ${e.message}")
+            }
+        }
     }
 
     fun init(productoId: String) {
@@ -67,12 +96,11 @@ class EditarProductoViewModel(
         cargarProductoJob?.cancel()
         cargarProductoJob = viewModelScope.launch {
             repository.cargarProducto(clienteId, productoId)
-                .onSuccess { p ->
+                .onSuccess { (p, tieneHistorial, stockFisico) ->
                     // Blindaje contra contaminación de contexto: Si el usuario cambió a otro producto mientras cargaba, descartar
                     if (_uiState.value.productoId != productoId) return@launch
                     val esRefrig = p.temperaturaAlmacenamiento.contains("REFRIG", ignoreCase = true)
                     val catNombre = p.categoriaPrincipal.ifBlank { p.categoriaNombre }
-                    val tipoProd = if (p.requiereReceta || esRefrig || p.principioActivo.isNotBlank()) "MEDICAMENTO" else "GENERAL"
                     
                     val (cantFromContenido, unitFromContenido) = CatalogoEmpaques.separarContenidoYUnidad(p.contenido)
                     val cant = if (cantFromContenido.isNotBlank()) cantFromContenido else {
@@ -87,15 +115,33 @@ class EditarProductoViewModel(
                     val empCompatibles = CatalogoEmpaques.EMPAQUES_VALIDOS
                     val uniCompatibles = CatalogoEmpaques.obtenerUnidadesPorEmpaque(empFinal)
 
+                    val snapshot = ProductoFichaSnapshot(
+                        nombre = p.nombre.trim(),
+                        principioActivo = p.principioActivo.trim(),
+                        categoriaNombre = catNombre.trim(),
+                        proveedorId = p.proveedorBaseId.trim(),
+                        proveedorNombre = p.proveedorBaseNombre.trim(),
+                        empaque = empFinal.trim(),
+                        cantidadContenido = cant.trim(),
+                        unidadMedida = unidad.trim(),
+                        codigoBarras = p.codigo.trim(),
+                        requiereReceta = p.requiereReceta,
+                        esRefrigerado = esRefrig,
+                        permiteFraccionar = p.permiteFraccionar
+                    )
+
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             originalProduct = p,
+                            baselineSnapshot = snapshot,
+                            tieneHistorialFisico = tieneHistorial,
+                            stockDocFisico = stockFisico,
                             nombre = p.nombre,
-                            tipoProducto = tipoProd,
                             principioActivo = p.principioActivo,
                             categoriaNombre = catNombre,
-                            laboratorio = p.laboratorio,
+                            proveedorId = p.proveedorBaseId,
+                            proveedorNombre = p.proveedorBaseNombre,
                             empaque = empFinal,
                             cantidadContenido = cant,
                             unidadMedida = unidad,
@@ -105,6 +151,7 @@ class EditarProductoViewModel(
                             requiereReceta = p.requiereReceta,
                             esRefrigerado = esRefrig,
                             permiteFraccionar = p.permiteFraccionar,
+                            avisoCategoriaParecida = null,
                             estadoGuardado = EstadoGuardadoEdicion.IDLE,
                             mensajeErrorGuardado = null
                         )
@@ -123,55 +170,105 @@ class EditarProductoViewModel(
     }
 
     fun onNombreChanged(nuevo: String) {
+        if (_uiState.value.hasStockOrHistory) return
+        val esCodigoNumerico = nuevo.trim().length in 8..20 && nuevo.trim().all { it.isDigit() }
+        if (esCodigoNumerico) {
+            onCodigoBarrasChanged(nuevo.trim())
+            return
+        }
         _uiState.update {
             val errors = it.fieldErrors.toMutableMap().apply { remove("nombre") }
-            it.copy(nombre = nuevo.take(120), fieldErrors = errors)
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
+            it.copy(
+                nombre = nuevo.take(120),
+                fieldErrors = errors,
+                estadoGuardado = nuevoEstado,
+                parecidoPorConfirmar = null,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
+            )
         }
     }
 
     fun onPrincipioActivoChanged(nuevo: String) {
-        _uiState.update { it.copy(principioActivo = nuevo.take(100)) }
-    }
-
-    fun onTipoProductoChanged(nuevo: String) {
-        val tipoLimpio = if (nuevo.equals("GENERAL", ignoreCase = true)) "GENERAL" else "MEDICAMENTO"
+        if (_uiState.value.hasStockOrHistory) return
         _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
             it.copy(
-                tipoProducto = tipoLimpio,
-                principioActivo = if (tipoLimpio == "GENERAL") "" else it.principioActivo,
-                requiereReceta = if (tipoLimpio == "GENERAL") false else it.requiereReceta,
-                esRefrigerado = if (tipoLimpio == "GENERAL") false else it.esRefrigerado
+                principioActivo = nuevo.take(100),
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
             )
         }
     }
 
     fun onCategoriaChanged(nueva: String) {
-        val catNormalizada = CatalogoEmpaques.normalizarCategoria(nueva)
+        val catLimpia = CatalogoEmpaques.limpiarCategoria(nueva)
+        // Texto distinto = ciclo de advertencia nuevo; el aviso se limpia al tocar.
+        if (catLimpia != advertenciaCategoriaPara) advertenciaCategoriaPara = null
         _uiState.update {
-            it.copy(categoriaNombre = catNormalizada)
+            val errors = it.fieldErrors.toMutableMap().apply { remove("categoria") }
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
+            it.copy(
+                categoriaNombre = catLimpia,
+                avisoCategoriaParecida = null,
+                fieldErrors = errors,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
+            )
         }
     }
 
-    fun onLaboratorioChanged(nuevo: String) {
-        _uiState.update { it.copy(laboratorio = nuevo.take(80)) }
+    fun onProveedorChanged(proveedorId: String, proveedorNombre: String) {
+        _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
+            it.copy(
+                proveedorId = proveedorId,
+                proveedorNombre = proveedorNombre,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun onEmpaqueChanged(nuevo: String) {
+        if (_uiState.value.hasStockOrHistory) return // BLOQUEADO: Envase protegido por existencias físicas
         val empNormalizado = CatalogoEmpaques.normalizarEmpaque(nuevo)
         val uniCompatibles = CatalogoEmpaques.obtenerUnidadesPorEmpaque(empNormalizado)
         val uniActual = _uiState.value.unidadMedida
         val uniSigueValida = uniActual.isNotBlank() && uniCompatibles.any { it.equals(uniActual, ignoreCase = true) }
+        val esIndivisible = CatalogoEmpaques.esEmpaqueIndivisible(empNormalizado)
         _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
             it.copy(
                 empaque = empNormalizado,
                 unidadMedida = if (uniSigueValida) uniActual else "",
                 empaquesDisponibles = CatalogoEmpaques.EMPAQUES_VALIDOS,
-                unidadesDisponibles = uniCompatibles
+                unidadesDisponibles = uniCompatibles,
+                permiteFraccionar = if (esIndivisible) false else it.permiteFraccionar,
+                estadoGuardado = nuevoEstado,
+                parecidoPorConfirmar = null,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
             )
         }
     }
 
     fun onCantidadContenidoChanged(nuevo: String) {
+        if (_uiState.value.hasStockOrHistory) return // BLOQUEADO: Contenido protegido por existencias físicas
         val soloDigitosYPunto = nuevo.replace(',', '.').filter { it.isDigit() || it == '.' }
         val partes = soloDigitosYPunto.split('.')
         val limpio = if (partes.size > 2) {
@@ -179,31 +276,64 @@ class EditarProductoViewModel(
         } else {
             soloDigitosYPunto
         }.take(15)
-        _uiState.update { it.copy(cantidadContenido = limpio) }
+        _uiState.update {
+            val errors = it.fieldErrors.toMutableMap().apply { remove("cantidadContenido") }
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
+            it.copy(
+                cantidadContenido = limpio,
+                fieldErrors = errors,
+                estadoGuardado = nuevoEstado,
+                parecidoPorConfirmar = null,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun onUnidadMedidaChanged(nueva: String) {
+        if (_uiState.value.hasStockOrHistory) return // BLOQUEADO: Unidad protegida por existencias físicas
         val unitNormalizada = CatalogoEmpaques.normalizarUnidad(nueva)
         val empCompatibles = CatalogoEmpaques.obtenerEmpaquesPorUnidad(unitNormalizada)
         val empActual = _uiState.value.empaque
         val empSigueValido = empActual.isNotBlank() && empCompatibles.any { it.equals(empActual, ignoreCase = true) }
         _uiState.update {
+            val errors = it.fieldErrors.toMutableMap().apply { remove("unidadMedida") }
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
             it.copy(
                 unidadMedida = unitNormalizada,
                 empaque = if (empSigueValido) empActual else "",
                 empaquesDisponibles = empCompatibles,
-                unidadesDisponibles = CatalogoEmpaques.UNIDADES_MEDIDA_VALIDAS
+                unidadesDisponibles = CatalogoEmpaques.UNIDADES_MEDIDA_VALIDAS,
+                fieldErrors = errors,
+                estadoGuardado = nuevoEstado,
+                parecidoPorConfirmar = null,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
             )
         }
     }
 
     fun onCodigoBarrasChanged(nuevo: String) {
-        val limpio = nuevo.filter { it.isLetterOrDigit() || it == '-' }.take(40)
+        val limpio = CodigoBarraHelper.limpiar(nuevo).take(CodigoBarraHelper.LONGITUD_MAXIMA)
         val s = _uiState.value
         val cid = s.clienteId.ifBlank { SessionManager.clienteIdGarantizado }
 
+        val errorLongitud = if (limpio.isNotBlank() && limpio.length < CodigoBarraHelper.LONGITUD_MINIMA) {
+            "El código de barras debe tener al menos ${CodigoBarraHelper.LONGITUD_MINIMA} caracteres."
+        } else null
+
         _uiState.update {
-            val errors = it.fieldErrors.toMutableMap().apply { remove("codigoBarras") }
+            val errors = it.fieldErrors.toMutableMap().apply {
+                if (errorLongitud != null) {
+                    put("codigoBarras", errorLongitud)
+                } else {
+                    remove("codigoBarras")
+                }
+            }
             it.copy(
                 codigoBarras = limpio,
                 productoExistenteDuplicado = null,
@@ -212,7 +342,7 @@ class EditarProductoViewModel(
         }
 
         verificarCodigoJob?.cancel()
-        if (limpio.length >= 6) {
+        if (limpio.length >= CodigoBarraHelper.LONGITUD_MINIMA) {
             verificarCodigoJob = viewModelScope.launch {
                 try {
                     delay(300)
@@ -253,25 +383,71 @@ class EditarProductoViewModel(
     }
 
     fun onRequiereRecetaChanged(nuevo: Boolean) {
-        _uiState.update { it.copy(requiereReceta = nuevo) }
+        _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
+            it.copy(
+                requiereReceta = nuevo,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun onPermiteFraccionarChanged(nuevo: Boolean) {
-        _uiState.update { it.copy(permiteFraccionar = nuevo) }
+        _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
+            it.copy(
+                permiteFraccionar = nuevo,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun onEsRefrigeradoChanged(nuevo: Boolean) {
-        _uiState.update { it.copy(esRefrigerado = nuevo) }
+        _uiState.update {
+            val nuevoEstado = if (it.estadoGuardado == EstadoGuardadoEdicion.ERROR) EstadoGuardadoEdicion.IDLE else it.estadoGuardado
+            it.copy(
+                esRefrigerado = nuevo,
+                estadoGuardado = nuevoEstado,
+                mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.mensajeErrorGuardado,
+                faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseVerificacionActual,
+                fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else it.fasesCompletadas,
+                faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else it.faseFallida
+            )
+        }
     }
 
     fun reintentarGuardado() {
         guardarCambios()
     }
 
+    /** La persona confirma que el parecido es un producto distinto: se guarda. */
+    fun confirmarParecidoYGuardar() {
+        if (_uiState.value.parecidoPorConfirmar == null) return
+        permitirParecidoPendiente = true
+        _uiState.update { it.copy(parecidoPorConfirmar = null) }
+        guardarCambios()
+    }
+
+    /** Revisar el nombre: se apaga el aviso sin guardar nada. */
+    fun descartarParecido() {
+        _uiState.update { it.copy(parecidoPorConfirmar = null) }
+    }
+
     fun guardarCambios() {
         val s = _uiState.value
         if (s.estadoGuardado == EstadoGuardadoEdicion.GUARDANDO) return
         if (s.isLoading) return
+        // El permiso para el aviso de parecido se consume en ESTE intento.
+        val permitirParecido = permitirParecidoPendiente
+        permitirParecidoPendiente = false
         if (s.nombre.trim().isBlank()) {
             _uiState.update {
                 it.copy(
@@ -285,9 +461,9 @@ class EditarProductoViewModel(
         if (com.app.administradorfarmadon.inventario.crearproductogeneral.logica.StructuralProductValidator.detectarBasuraEvidente(s.nombre.trim())) {
             _uiState.update {
                 it.copy(
-                    fieldErrors = it.fieldErrors + ("nombre" to "Nombre no válido —” verifica el nombre del producto."),
+                    fieldErrors = it.fieldErrors + ("nombre" to "Nombre no válido: verifica el nombre del producto."),
                     estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                    mensajeErrorGuardado = "Nombre no válido —” verifica el nombre del producto."
+                    mensajeErrorGuardado = "Nombre no válido: verifica el nombre del producto."
                 )
             }
             return
@@ -303,6 +479,23 @@ class EditarProductoViewModel(
                 )
             }
             return
+        } else {
+            // Freno anti-typo SIN bloquear: primer toque avisa, segundo guarda.
+            val catTexto = s.categoriaNombre.trim()
+            val llaves = CatalogoEmpaques.llavesCandidatas(catTexto)
+            val esNueva = s.categoriasDeLaFarmacia.none { it.id in llaves }
+            if (esNueva) {
+                val cercana = ReglaCategoriaNueva.cercanaA(catTexto, s.categoriasDeLaFarmacia)
+                if (cercana != null && advertenciaCategoriaPara != catTexto) {
+                    advertenciaCategoriaPara = catTexto
+                    _uiState.update {
+                        it.copy(
+                            avisoCategoriaParecida = "Se parece a '${cercana.nombre}', que ya usas. Corrige el campo, o toca Guardar otra vez para crear '$catTexto'."
+                        )
+                    }
+                    return
+                }
+            }
         }
 
         if (s.productoExistenteDuplicado != null) {
@@ -338,6 +531,18 @@ class EditarProductoViewModel(
             }
             return
         }
+
+        if (s.contenidoMenorQuePresentacion) {
+            _uiState.update {
+                it.copy(
+                    fieldErrors = it.fieldErrors + ("cantidadContenido" to "El contenido no puede ser menor a ${s.maxPresentacionSecundaria} unidades (presentación en Precios)."),
+                    estadoGuardado = EstadoGuardadoEdicion.ERROR,
+                    mensajeErrorGuardado = "El contenido no puede ser menor a ${s.maxPresentacionSecundaria} unidades (presentación en Precios)."
+                )
+            }
+            return
+        }
+
         val famE = com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques.detectarFamiliaFisica(empTrimE, uniTrimE)
         val empOkE = famE.empaquesCompatibles.any { it.equals(empTrimE, ignoreCase = true) }
         val uniOkE = famE.unidadesCompatibles.any { it.equals(uniTrimE, ignoreCase = true) }
@@ -366,11 +571,17 @@ class EditarProductoViewModel(
         _uiState.update {
             it.copy(
                 estadoGuardado = EstadoGuardadoEdicion.GUARDANDO,
-                mensajeErrorGuardado = null
+                mensajeErrorGuardado = null,
+                faseVerificacionActual = null,
+                fasesCompletadas = emptyList(),
+                faseFallida = null
             )
         }
 
-        val tipoFinal = if (s.requiereReceta || s.esRefrigerado || s.principioActivo.isNotBlank()) "MEDICAMENTO" else s.tipoProducto
+        // Sin tipo en el formulario: es medicamento solo por sus campos.
+        // Se guarda el valor canónico para compatibilidad con la nube.
+        val tipoFinal = if (s.requiereReceta || s.esRefrigerado || s.principioActivo.isNotBlank()) "MEDICAMENTO" else "GENERAL"
+        val fraccionarFinal = if (CatalogoEmpaques.esEmpaqueIndivisible(empTrimE)) false else s.permiteFraccionar
 
         viewModelScope.launch {
             repository.guardarEdicionProducto(
@@ -380,23 +591,98 @@ class EditarProductoViewModel(
                 principioActivo = s.principioActivo.trim(),
                 tipoProducto = tipoFinal,
                 categoriaNombre = s.categoriaNombre.trim(),
-                laboratorio = s.laboratorio.trim(),
-                empaque = s.empaque.trim(),
-                contenido = s.cantidadContenido.trim(),
-                contenidoUnidad = s.unidadMedida.trim(),
+                proveedorId = s.proveedorId.trim(),
+                proveedorNombre = s.proveedorNombre.trim(),
+                empaque = empTrimE,
+                contenido = cantTrimE,
+                contenidoUnidad = uniTrimE,
                 medidaConcentracion = s.medidaConcentracion.trim(),
                 codigoBarras = s.codigoBarras.trim(),
                 requiereReceta = s.requiereReceta,
                 esRefrigerado = s.esRefrigerado,
-                permiteFraccionar = s.permiteFraccionar
+                permiteFraccionar = fraccionarFinal,
+                permitirParecido = permitirParecido,
+                onFase = { fase ->
+                    _uiState.update { est ->
+                        // Solo avanza: un aviso repetido o fuera de orden jamás
+                        // pinta un paso como logrado ni retrocede el checklist.
+                        val ordinalActual = est.faseVerificacionActual?.ordinal ?: -1
+                        if (fase.ordinal <= ordinalActual || est.fasesCompletadas.contains(fase)) {
+                            est
+                        } else {
+                            est.copy(
+                                fasesCompletadas = est.fasesCompletadas + listOfNotNull(est.faseVerificacionActual),
+                                faseVerificacionActual = fase
+                            )
+                        }
+                    }
+                }
             ).onSuccess {
-                _uiState.update { it.copy(estadoGuardado = EstadoGuardadoEdicion.EXITO) }
-            }.onFailure { e ->
-                _uiState.update {
-                    it.copy(
-                        estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                        mensajeErrorGuardado = e.message ?: "Ocurrió un error al guardar los cambios en la ficha."
+                _uiState.update { current ->
+                    current.originalProduct?.apply {
+                        nombre = s.nombre.trim()
+                        tipoProducto = tipoFinal
+                        principioActivo = s.principioActivo.trim()
+                        categoriaNombre = s.categoriaNombre.trim()
+                        categoriaPrincipal = s.categoriaNombre.trim()
+                        proveedorBaseId = s.proveedorId.trim()
+                        proveedorBaseNombre = s.proveedorNombre.trim()
+                        empaque = empTrimE
+                        contenido = cantTrimE
+                        contenidoUnidad = uniTrimE
+                        codigo = s.codigoBarras.trim()
+                        requiereReceta = s.requiereReceta
+                        temperaturaAlmacenamiento = if (s.esRefrigerado) "REFRIGERACION" else "AMBIENTE"
+                        permiteFraccionar = fraccionarFinal
+                    }
+                    val newSnapshot = ProductoFichaSnapshot(
+                        nombre = s.nombre.trim(),
+                        principioActivo = s.principioActivo.trim(),
+                        categoriaNombre = s.categoriaNombre.trim(),
+                        proveedorId = s.proveedorId.trim(),
+                        proveedorNombre = s.proveedorNombre.trim(),
+                        empaque = empTrimE,
+                        cantidadContenido = cantTrimE,
+                        unidadMedida = uniTrimE,
+                        codigoBarras = s.codigoBarras.trim(),
+                        requiereReceta = s.requiereReceta,
+                        esRefrigerado = s.esRefrigerado,
+                        permiteFraccionar = fraccionarFinal
                     )
+                    current.copy(
+                        baselineSnapshot = newSnapshot,
+                        permiteFraccionar = fraccionarFinal,
+                        avisoCategoriaParecida = null,
+                        estadoGuardado = EstadoGuardadoEdicion.EXITO,
+                        // El checklist se cierra completo: el último paso también ocurrió.
+                        fasesCompletadas = current.fasesCompletadas + listOfNotNull(current.faseVerificacionActual),
+                        faseVerificacionActual = null,
+                        faseFallida = null
+                    )
+                }
+            }.onFailure { e ->
+                if (e is IdentidadParecidaException) {
+                    // Aviso, no error: el formulario sigue intacto y la persona decide.
+                    _uiState.update {
+                        it.copy(
+                            estadoGuardado = EstadoGuardadoEdicion.IDLE,
+                            mensajeErrorGuardado = null,
+                            faseVerificacionActual = null,
+                            fasesCompletadas = emptyList(),
+                            faseFallida = null,
+                            parecidoPorConfirmar = e.similar
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            estadoGuardado = EstadoGuardadoEdicion.ERROR,
+                            mensajeErrorGuardado = e.message ?: "Ocurrió un error al guardar los cambios en la ficha.",
+                            // El paso que estaba en curso es el que falló: se muestra en rojo.
+                            faseFallida = it.faseVerificacionActual,
+                            faseVerificacionActual = null
+                        )
+                    }
                 }
             }
         }

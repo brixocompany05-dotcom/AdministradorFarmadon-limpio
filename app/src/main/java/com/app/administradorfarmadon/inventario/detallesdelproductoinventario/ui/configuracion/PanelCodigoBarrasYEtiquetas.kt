@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.QrCode
@@ -32,8 +31,10 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
-import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
-import com.app.administradorfarmadon.inventario.compartido.modelo.EtiquetaPendienteItem
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.datos.ImpresionPrefs
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.CodigoEtiquetaRegla
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.ImpresionEtiquetas
+import com.app.administradorfarmadon.ventas.compartido.logica.VerdadPapel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -62,7 +63,6 @@ fun PanelCodigoBarrasYEtiquetas(
     var errorDuplicado by remember { mutableStateOf<String?>(null) }
     var isGenerandoCodigo by remember { mutableStateOf(false) }
 
-    var formatoGondola by remember { mutableStateOf(true) }
     var cantidadCopias by remember { mutableIntStateOf(1) }
 
     // Presentaciones con precio real > 0
@@ -297,60 +297,28 @@ fun PanelCodigoBarrasYEtiquetas(
             }
         }
 
-        // ── 3. TAMAÑO Y COPIAS EN UNA SOLA LÍNEA ──
+        // ── 3. COPIAS (la etiqueta siempre sale en estándar 50x30) ──
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Text("Copias:", style = FDType.Caption, color = FDColors.TextSecondary)
+            IconButton(
+                onClick = { if (cantidadCopias > 1) cantidadCopias-- },
+                modifier = Modifier.size(28.dp)
             ) {
-                listOf(true to "Estándar (50x30mm)").forEach { (isGondola, label) ->
-                    val isSelected = formatoGondola == isGondola
-                    Surface(
-                        color = if (isSelected) FDColors.Primary.copy(alpha = 0.15f) else FDColors.Surface,
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, if (isSelected) FDColors.Primary else FDColors.Border),
-                        modifier = Modifier
-                            .clickable { formatoGondola = isGondola }
-                            .bounceClick()
-                    ) {
-                        Text(
-                            text = label,
-                            style = FDType.Caption.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) FDColors.Primary else FDColors.TextSecondary
-                            ),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
+                Icon(Icons.Default.Remove, null, tint = FDColors.TextPrimary, modifier = Modifier.size(14.dp))
             }
-
-            // Contador de copias compacto
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            Text(
+                text = "$cantidadCopias",
+                style = FDType.Heading3.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
+            )
+            IconButton(
+                onClick = { if (cantidadCopias < 50) cantidadCopias++ },
+                modifier = Modifier.size(28.dp)
             ) {
-                IconButton(
-                    onClick = { if (cantidadCopias > 1) cantidadCopias-- },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(Icons.Default.Remove, null, tint = FDColors.TextPrimary, modifier = Modifier.size(14.dp))
-                }
-                Text(
-                    text = "$cantidadCopias cop.",
-                    style = FDType.Heading3.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
-                )
-                IconButton(
-                    onClick = { if (cantidadCopias < 50) cantidadCopias++ },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(Icons.Default.Add, null, tint = FDColors.TextPrimary, modifier = Modifier.size(14.dp))
-                }
+                Icon(Icons.Default.Add, null, tint = FDColors.TextPrimary, modifier = Modifier.size(14.dp))
             }
         }
 
@@ -373,21 +341,17 @@ fun PanelCodigoBarrasYEtiquetas(
                     producto.nombre.ifBlank { "Producto" }
                 }
 
-                val maxCant = producto.presentaciones.maxByOrNull { it.cantidad }?.cantidad ?: 1
-                val esFraccion = presentacionSeleccionada != null && (presentacionSeleccionada!!.cantidad < maxCant || producto.presentaciones.size > 1)
-                val codLimpio = codigoActual.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase()
-                val codigoParaEtiqueta = if (codLimpio.isBlank()) ""
-                else if (presentacionSeleccionada != null && presentacionSeleccionada!!.codigoBarras.isNotBlank()) presentacionSeleccionada!!.codigoBarras.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase()
-                else if (esFraccion && presentacionSeleccionada != null && presentacionSeleccionada!!.cantidad > 1) "$codLimpio-B${presentacionSeleccionada!!.cantidad}"
-                else if (esFraccion && presentacionSeleccionada != null && presentacionSeleccionada!!.cantidad == 1 && producto.presentaciones.any { it.cantidad > 1 }) "$codLimpio-U1"
-                else codLimpio
+                // Mismo código que saldrá impreso (una sola regla, cero sorpresas).
+                val codigoParaEtiqueta = if (presentacionSeleccionada == null) ""
+                else com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.CodigoEtiquetaRegla.codigoFinal(
+                    codigoActual, producto.presentaciones, presentacionSeleccionada!!
+                )
 
-                if (formatoGondola) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = tituloEtiqueta,
@@ -450,71 +414,106 @@ fun PanelCodigoBarrasYEtiquetas(
                             modifier = Modifier.align(Alignment.CenterHorizontally)
                         )
                     }
-                } else {
-                    // Mini Etiqueta
-                    Text(
-                        text = tituloEtiqueta,
-                        style = FDType.Body.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary),
-                        maxLines = 1
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (codigoParaEtiqueta.isNotBlank()) {
-                            BarcodeCanvas(
-                                codigo = codigoParaEtiqueta,
-                                modifier = Modifier
-                                    .fillMaxWidth(0.75f)
-                                    .fillMaxHeight(),
-                                barColor = FDColors.TextPrimary
-                            )
-                        }
-                    }
-
-                    if (codigoParaEtiqueta.isNotBlank()) {
-                        Text(
-                            text = codigoParaEtiqueta,
-                            style = FDType.Caption.copy(fontSize = 9.sp, color = FDColors.TextPrimary),
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        )
-                    }
-                }
             }
         }
 
-        // ── 5. BOTONES DE ACCIÓN (HABILITADOS SOLO SI HAY CÓDIGO Y PRECIO REAL) ──
-        val puedeImprimir = codigoActual.isNotBlank() && errorDuplicado == null && presentacionSeleccionada != null && presentacionSeleccionada!!.precioventa > 0
-        val puedeImprimirTodas = codigoActual.isNotBlank() && errorDuplicado == null && presentacionesValidas.size > 1
+        // ─ 5. IMPRESIÓN DIRECTA (solo Bluetooth de la caja, nada de PDF) ──
+        // Regla única de unicidad (R15): si dos presentaciones saldrían con el mismo
+        // código —o alguna no tiene código— NO se ofrece imprimir: se dice la verdad
+        // antes de gastar papel y se explica cómo arreglarlo. El botón nace bloqueado.
+        val conflictoCodigos = remember(producto.codigo, producto.presentaciones) {
+            CodigoEtiquetaRegla.conflictoDeUnicidad(producto, exigirCodigo = true)
+        }
+        val puedeImprimir = conflictoCodigos == null && codigoActual.isNotBlank() && errorDuplicado == null && presentacionSeleccionada != null && presentacionSeleccionada!!.precioventa > 0
+        val puedeImprimirTodas = conflictoCodigos == null && codigoActual.isNotBlank() && errorDuplicado == null && presentacionesValidas.size > 1
+        // Si no hay impresora, los botones nacen bloqueados con su motivo:
+        // jamás se ofrece un camino que se sabe imposible.
+        val hayImpresora = ImpresionPrefs.tieneImpresora
+
+        var imprimiendoEtiqueta by remember { mutableStateOf(false) }
+        var avisoEtiqueta by remember { mutableStateOf<String?>(null) }
+        var avisoEtiquetaError by remember { mutableStateOf(false) }
+
+        fun avisarEtiqueta(texto: String, error: Boolean = false) {
+            avisoEtiqueta = texto
+            avisoEtiquetaError = error
+        }
+
+        if (!hayImpresora) {
+            Surface(
+                color = FDColors.Primary.copy(alpha = 0.06f),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Para imprimir, configura tu impresora en Configuración > Preferencias de la Terminal.",
+                    modifier = Modifier.padding(10.dp),
+                    style = FDType.Caption,
+                    color = FDColors.TextPrimary
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (conflictoCodigos != null) {
+            Surface(
+                color = FDColors.Warning.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "No se puede imprimir todavía",
+                        style = FDType.Caption.copy(fontWeight = FontWeight.Bold),
+                        color = FDColors.TextPrimary
+                    )
+                    Text(
+                        conflictoCodigos,
+                        style = FDType.Caption,
+                        color = FDColors.TextSecondary,
+                        lineHeight = FDType.Caption.lineHeight
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
 
         if (presentacionesValidas.size > 1) {
             OutlinedButton(
                 onClick = {
-                    val items = presentacionesValidas.map { pres ->
-                        EtiquetaPendienteItem(
-                            presentacionId = pres.presentacionId,
-                            nombre = pres.nombre.ifBlank { "Presentación" },
-                            precio = pres.precioventa,
-                            cantidad = pres.cantidad
-                        )
+                    if (!puedeImprimirTodas || imprimiendoEtiqueta || !hayImpresora) return@OutlinedButton
+                    imprimiendoEtiqueta = true
+                    avisarEtiqueta("")
+                    coroutineScope.launch {
+                        try {
+                            val pedidos = presentacionesValidas.map { pres ->
+                                ImpresionEtiquetas.Pedido(
+                                    "${producto.nombre} (${pres.nombre})",
+                                    com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.CodigoEtiquetaRegla.codigoFinal(producto, pres),
+                                    pres.precioventa,
+                                    producto.concentracion
+                                )
+                            }
+                            when (val r = ImpresionEtiquetas.imprimir(context, pedidos)) {
+                                is ImpresionEtiquetas.Resultado.Ok -> {
+                                    onMarcarEtiquetaImpresa()
+                                    // Verdad del papel: la impresora aceptó los datos; el papel
+                                    // lo confirma la persona. Nunca "impresas" (R3/VerdadPapel).
+                                    avisarEtiqueta(VerdadPapel.textoEnviadoCorto())
+                                }
+                                is ImpresionEtiquetas.Resultado.Fallo ->
+                                    avisarEtiqueta(r.mensaje, true)
+                                is ImpresionEtiquetas.Resultado.Sistema ->
+                                    avisarEtiqueta("Configura tu impresora en Configuración > Preferencias de la Terminal.", true)
+                            }
+                        } finally {
+                            imprimiendoEtiqueta = false
+                        }
                     }
-                    val pdfFile = LabelPdfExporter.generarPdfEtiquetasLote(
-                        context = context,
-                        producto = producto,
-                        items = items,
-                        formatoGondola = formatoGondola
-                    )
-                    LabelPdfExporter.imprimirPdfDirecto(
-                        context = context,
-                        pdfFile = pdfFile,
-                        nombreTrabajo = "Etiquetas_${producto.nombre.take(15)}",
-                        onImpresionConfirmada = { onMarcarEtiquetaImpresa() }
-                    )
                 },
-                enabled = puedeImprimirTodas,
+                enabled = puedeImprimirTodas && !imprimiendoEtiqueta && hayImpresora,
                 shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, if (puedeImprimirTodas) FDColors.Primary else FDColors.Border),
                 modifier = Modifier
@@ -523,85 +522,89 @@ fun PanelCodigoBarrasYEtiquetas(
                     .bounceClick()
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Print, null, tint = if (puedeImprimirTodas) FDColors.Primary else FDColors.TextTertiary, modifier = Modifier.size(16.dp))
-                    Text("Imprimir todas las presentaciones (${presentacionesValidas.size})", style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp, color = if (puedeImprimirTodas) FDColors.Primary else FDColors.TextTertiary))
+                    if (imprimiendoEtiqueta) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = FDColors.Primary)
+                    } else {
+                        Icon(Icons.Default.Print, null, tint = if (puedeImprimirTodas && hayImpresora) FDColors.Primary else FDColors.TextTertiary, modifier = Modifier.size(16.dp))
+                    }
+                    Text("Imprimir todas las presentaciones (${presentacionesValidas.size})", style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp, color = if (puedeImprimirTodas && hayImpresora) FDColors.Primary else FDColors.TextTertiary))
                 }
             }
             Spacer(Modifier.height(8.dp))
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Button(
+            onClick = {
+                if (!puedeImprimir || imprimiendoEtiqueta || !hayImpresora) return@Button
+                imprimiendoEtiqueta = true
+                avisarEtiqueta("")
+                coroutineScope.launch {
+                    try {
+                        val sel = presentacionSeleccionada ?: return@launch
+                        val pedidos = List(cantidadCopias.coerceIn(1, 50)) {
+                            ImpresionEtiquetas.Pedido(
+                                "${producto.nombre} (${sel.nombre})",
+                                CodigoEtiquetaRegla.codigoFinal(producto, sel),
+                                sel.precioventa,
+                                producto.concentracion
+                            )
+                        }
+                        when (val r = ImpresionEtiquetas.imprimir(context, pedidos)) {
+                            is ImpresionEtiquetas.Resultado.Ok -> {
+                                onMarcarEtiquetaImpresa()
+                                avisarEtiqueta(VerdadPapel.textoEnviadoCorto())
+                            }
+                            is ImpresionEtiquetas.Resultado.Fallo ->
+                                avisarEtiqueta(r.mensaje, true)
+                            is ImpresionEtiquetas.Resultado.Sistema ->
+                                avisarEtiqueta("Configura tu impresora en Configuración > Preferencias de la Terminal.", true)
+                        }
+                    } finally {
+                        imprimiendoEtiqueta = false
+                    }
+                }
+            },
+            enabled = puedeImprimir && !imprimiendoEtiqueta && hayImpresora,
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = FDColors.Primary,
+                contentColor = FDColors.PrimaryText,
+                disabledContainerColor = FDColors.SurfaceElevated,
+                disabledContentColor = FDColors.TextTertiary
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .bounceClick()
         ) {
-            Button(
-                onClick = {
-                    if (puedeImprimir) {
-                        val pdfFile = LabelPdfExporter.generarPdfEtiquetas(
-                            context = context,
-                            producto = producto,
-                            copias = cantidadCopias,
-                            formatoGondola = formatoGondola,
-                            nombrePresentacion = presentacionSeleccionada!!.nombre,
-                            precioVenta = presentacionSeleccionada!!.precioventa
-                        )
-                        LabelPdfExporter.imprimirPdfDirecto(
-                            context = context,
-                            pdfFile = pdfFile,
-                            nombreTrabajo = "Etiqueta_${producto.nombre.take(15)}",
-                            onImpresionConfirmada = { onMarcarEtiquetaImpresa() }
-                        )
-                    }
-                },
-                enabled = puedeImprimir,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = FDColors.Primary,
-                    contentColor = FDColors.PrimaryText,
-                    disabledContainerColor = FDColors.SurfaceElevated,
-                    disabledContentColor = FDColors.TextTertiary
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .bounceClick()
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (imprimiendoEtiqueta) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
                     Icon(Icons.Default.Print, null, modifier = Modifier.size(16.dp))
-                    Text("Imprimir ($cantidadCopias)", style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = Color.Unspecified))
                 }
+                Text("Imprimir ($cantidadCopias)", style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = Color.Unspecified))
             }
+        }
 
-            OutlinedButton(
-                onClick = {
-                    if (puedeImprimir) {
-                        val pdfFile = LabelPdfExporter.generarPdfEtiquetas(
-                            context = context,
-                            producto = producto,
-                            copias = cantidadCopias,
-                            formatoGondola = formatoGondola,
-                            nombrePresentacion = presentacionSeleccionada!!.nombre,
-                            precioVenta = presentacionSeleccionada!!.precioventa
-                        )
-                        LabelPdfExporter.compartirPdf(
-                            context = context,
-                            pdfFile = pdfFile,
-                            titulo = "Etiqueta ${producto.nombre}"
-                        )
-                    }
-                },
-                enabled = puedeImprimir,
+        // Aviso visible donde ocurre: éxito real o causa real con su salida.
+        if (!avisoEtiqueta.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = if (avisoEtiquetaError) FDColors.Error.copy(alpha = 0.08f) else FDColors.Success.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, if (puedeImprimir) FDColors.Primary else FDColors.Border),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .bounceClick()
+                border = BorderStroke(
+                    1.dp,
+                    (if (avisoEtiquetaError) FDColors.Error else FDColors.Success).copy(alpha = 0.3f)
+                ),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Share, null, tint = if (puedeImprimir) FDColors.Primary else FDColors.TextTertiary, modifier = Modifier.size(16.dp))
-                    Text("Compartir PDF", style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = if (puedeImprimir) FDColors.Primary else FDColors.TextTertiary))
-                }
+                Text(
+                    avisoEtiqueta!!,
+                    modifier = Modifier.padding(10.dp),
+                    style = FDType.Caption,
+                    color = FDColors.TextPrimary
+                )
             }
         }
     }

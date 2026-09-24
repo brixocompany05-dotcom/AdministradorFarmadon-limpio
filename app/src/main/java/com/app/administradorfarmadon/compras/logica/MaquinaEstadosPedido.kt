@@ -9,11 +9,13 @@ enum class EstadoPedidoCompra(val id: String, val etiqueta: String) {
     ENTREGA_PARCIAL("ENTREGA_PARCIAL", "Entrega Parcial"),
     RECIBIDO("RECIBIDO", "Recibido Conforme"),
     COMPLETADA_AJUSTE("COMPLETADA_AJUSTE", "Cerrado con Ajuste"),
-    CANCELADO("CANCELADO", "Cancelado");
+    CANCELADO("CANCELADO", "Cancelado"),
+    DESCONOCIDO("DESCONOCIDO", "ESTADO NO RECONOCIDO — REVISAR");
 
     companion object {
         fun desdeString(valor: String): EstadoPedidoCompra {
-            return entries.firstOrNull { it.id.equals(valor.trim(), ignoreCase = true) } ?: ENVIADO
+            val limpio = valor.trim()
+            return entries.firstOrNull { it.id.equals(limpio, ignoreCase = true) } ?: DESCONOCIDO
         }
     }
 }
@@ -40,8 +42,12 @@ enum class EstadoPedidoCompra(val id: String, val etiqueta: String) {
  * 1. Los estados terminales (RECIBIDO, COMPLETADA_AJUSTE, CANCELADO) son inmutables.
  * 2. Ninguna orden terminal puede volver a recibir, cancelar ni transicionar.
  * 3. Las acciones de UI se derivan exclusivamente del estado real vigente.
+ * 4. Estado DESCONOCIDO es de solo lectura y revisión; no admite recibir, sumar ni cancelar.
  */
 object MaquinaEstadosPedido {
+
+    fun desdeString(valor: String?): EstadoPedidoCompra =
+        if (valor == null) EstadoPedidoCompra.DESCONOCIDO else EstadoPedidoCompra.desdeString(valor)
 
     /**
      * Valida si una transición de estado de [actual] hacia [nuevo] es legal.
@@ -49,6 +55,10 @@ object MaquinaEstadosPedido {
     fun puedeTransicionar(actual: String, nuevo: String): Boolean {
         val origen = EstadoPedidoCompra.desdeString(actual)
         val destino = EstadoPedidoCompra.desdeString(nuevo)
+
+        if (origen == EstadoPedidoCompra.DESCONOCIDO || destino == EstadoPedidoCompra.DESCONOCIDO) {
+            return false
+        }
 
         if (origen == destino) {
             // Entrega parcial puede recibir otra entrega parcial consecutiva
@@ -67,6 +77,9 @@ object MaquinaEstadosPedido {
                 EstadoPedidoCompra.CANCELADO
             )
             EstadoPedidoCompra.ENTREGA_PARCIAL -> destino in listOf(
+                // Volver a ENVIADO es legal: si se devuelve TODO lo recibido, el pedido
+                // queda otra vez en camino esperando la mercadería completa.
+                EstadoPedidoCompra.ENVIADO,
                 EstadoPedidoCompra.ENTREGA_PARCIAL,
                 EstadoPedidoCompra.RECIBIDO,
                 EstadoPedidoCompra.COMPLETADA_AJUSTE
@@ -75,12 +88,14 @@ object MaquinaEstadosPedido {
             EstadoPedidoCompra.RECIBIDO -> false
             EstadoPedidoCompra.COMPLETADA_AJUSTE -> false
             EstadoPedidoCompra.CANCELADO -> false
+            EstadoPedidoCompra.DESCONOCIDO -> false
         }
     }
 
     /**
      * Determina si la orden puede recibir mercadería física.
      * Solo órdenes en camino (ENVIADO o ENTREGA_PARCIAL) pueden recibir.
+     * Estado desconocido no permite recibir mercadería.
      */
     fun puedeRecibir(estado: String): Boolean {
         val st = EstadoPedidoCompra.desdeString(estado)
@@ -90,6 +105,7 @@ object MaquinaEstadosPedido {
     /**
      * Determina si la orden puede ser cancelada.
      * Solo órdenes enviadas que no han recibido ningún paquete físico pueden cancelarse.
+     * Estado desconocido no puede cancelarse.
      */
     fun puedeCancelar(estado: String, recepcionesCount: Int = 0): Boolean {
         val st = EstadoPedidoCompra.desdeString(estado)
@@ -97,7 +113,7 @@ object MaquinaEstadosPedido {
     }
 
     /**
-     * Determina si la orden puede cerrarse con ajuste por quiebre de stock en droguería.
+     * Determina si la orden puede cerrarse con ajuste por quiebre de stock en proveedor.
      * Solo aplica si ya hubo al menos una entrega parcial y quedan faltantes que nunca llegarán.
      */
     fun puedeCerrarConAjuste(estado: String, recepcionesCount: Int = 1): Boolean {
@@ -107,7 +123,7 @@ object MaquinaEstadosPedido {
 
     /**
      * Filtro oficial para la pestaña "Pedido a Proveedor / En camino".
-     * Solo órdenes activas que esperan entregas.
+     * Solo órdenes activas que esperan entregas. Estados desconocidos no se disfrazan de en camino.
      */
     fun perteneceAEnCamino(estado: String): Boolean {
         val st = EstadoPedidoCompra.desdeString(estado)
@@ -117,8 +133,7 @@ object MaquinaEstadosPedido {
     /**
      * Filtro oficial para la pestaña "Historial de Pedidos".
      * Incluye órdenes concluidas (recibidas, con ajuste, canceladas) Y parciales,
-     * que aparecen como "pendientes por completar". La parcial sigue viva en
-     * "En camino" para recibir; aquí deja rastro auditable de lo ya llegado.
+     * así como órdenes con estado desconocido para auditoría y revisión.
      */
     fun perteneceAHistorial(estado: String): Boolean {
         val st = EstadoPedidoCompra.desdeString(estado)
@@ -126,7 +141,8 @@ object MaquinaEstadosPedido {
             EstadoPedidoCompra.ENTREGA_PARCIAL,
             EstadoPedidoCompra.RECIBIDO,
             EstadoPedidoCompra.COMPLETADA_AJUSTE,
-            EstadoPedidoCompra.CANCELADO
+            EstadoPedidoCompra.CANCELADO,
+            EstadoPedidoCompra.DESCONOCIDO
         )
     }
 }

@@ -109,6 +109,12 @@ fun LoginScreen(
         focusManager.clearFocus()
         keyboardController?.hide()
     }
+    BackHandler(enabled = uiState.incidente == null && uiState.estadoSolicitud == null && uiState.estadoPantalla == LoginScreenState.ACCESO_RESTRINGIDO) {
+        viewModel.volverALogin()
+    }
+    BackHandler(enabled = uiState.incidente == null && uiState.estadoSolicitud == null && uiState.mensajeDialogo == null && uiState.cargando) {
+        viewModel.cancelarCarga()
+    }
 
     val nestedScrollConnection = remember(isImeVisible, ignoreDragByFocus, isProgrammaticScroll.value) {
         object : NestedScrollConnection {
@@ -298,7 +304,10 @@ fun LoginScreen(
             // OVERLAYS Y ESTADOS DE SOLICITUD / INCIDENTES
             // ═══════════════════════════════════════════════════════
             if (uiState.cargando && uiState.incidente == null && uiState.estadoSolicitud == null) {
-                LoadingOverlay(s)
+                LoadingOverlay(
+                    s = s,
+                    onCancelar = { viewModel.cancelarCarga() }
+                )
             }
 
             uiState.estadoSolicitud?.let { sol ->

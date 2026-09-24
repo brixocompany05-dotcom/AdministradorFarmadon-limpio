@@ -157,6 +157,25 @@ data class ProductoInmovilizadoKpi(
     val esCostoPromedio: Boolean = false
 )
 
+data class LoteVencimientoKpi(
+    val productoNombre: String,
+    val loteCodigo: String = "",
+    val vencimientoStr: String = "",
+    val diasHastaVencer: Int = 0,
+    val stockLote: Double = 0.0,
+    val costoUnitarioCompra: Double = 0.0,
+    val valorLoteTotal: Double = 0.0,
+    val empaque: String = "Caja",
+    val unidadMedidaPlural: String = "Unidades",
+    val velocidadVentaDiaria: Double = 0.0,
+    val unidadesEstimadasAVender: Double = 0.0,
+    val unidadesEnRiesgo: Double = 0.0,
+    val dineroEnRiesgo: Double = 0.0
+) {
+    val estaVencido: Boolean get() = diasHastaVencer < 0
+    val tieneRiesgoPerdida: Boolean get() = estaVencido || dineroEnRiesgo > 0.01
+}
+
 /** Módulo 4: Inventario Contable y Rotación de Capital */
 data class InventarioAnalytics(
     val valorInventarioTotal: Double = 0.0,
@@ -169,6 +188,12 @@ data class InventarioAnalytics(
     val productosSinCostoDefinido: Int = 0, // Alerta auditoría R3/R12: productos con stock físico pero costo 0
     val detalleQuiebres: List<ProductoQuiebreKpi> = emptyList(),
     val detalleInmovilizados: List<ProductoInmovilizadoKpi> = emptyList(),
+    val dineroPerdidoVencidos: Double = 0.0,
+    val dineroEnRiesgoVencimiento30d: Double = 0.0,
+    val dineroEnRiesgoVencimiento31a90d: Double = 0.0,
+    val detalleVencidosYa: List<LoteVencimientoKpi> = emptyList(),
+    val detalleVencimientos30d: List<LoteVencimientoKpi> = emptyList(),
+    val detalleVencimientos90d: List<LoteVencimientoKpi> = emptyList(),
     // Compatibilidad legada
     val totalUnidadesDisponibles: Double = 0.0,
     val productosEnQuiebre: List<String> = emptyList(),

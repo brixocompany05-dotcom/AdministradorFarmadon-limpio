@@ -14,22 +14,14 @@ import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.da
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.datos.LotesOperacionesRepository
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.datos.PreciosEtiquetasRepository
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
-import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.PerfTracker
+import com.app.administradorfarmadon.inventario.compartido.logica.PerfTracker
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-sealed class ProductDetailState {
-    object Loading : ProductDetailState()
-    data class Success(
-        val product: MoldeProductos,
-        val movements: List<MovimientoInventario> = emptyList(),
-        val isPrivileged: Boolean = true,
-        val isDeleted: Boolean = false
-    ) : ProductDetailState()
-    data class Error(val message: String) : ProductDetailState()
-}
+
 
 class ProductDetailViewModel(
     application: Application
@@ -57,9 +49,10 @@ class ProductDetailViewModel(
     var kardexError by mutableStateOf<String?>(null)
         private set
 
+    private var currentLoadedProductId: String = ""
+
     fun loadProduct(productId: String) {
-        val userRole = SessionManager.rol.lowercase()
-        val isPrivileged = userRole in listOf("administrador", "supervisor")
+        val isPrivileged = com.app.administradorfarmadon.compartido.logica.PuertaDueno.puedeOperarDinero(SessionManager.rol)
         val clienteId = SessionManager.clienteIdGarantizado
 
         if (clienteId.isBlank()) {
@@ -67,8 +60,12 @@ class ProductDetailViewModel(
             return
         }
 
+        if (currentLoadedProductId != productId) {
+            currentLoadedProductId = productId
+            movimientosLimit = 50
+        }
+
         productJob?.cancel()
-        movementsJob?.cancel()
         kardexError = null
 
         // 1. Si el estado anterior es de otro producto (incluido borrado), limpiarlo de inmediato —” evita parpadeo de "ELIMINADO" en producto ajeno
@@ -128,22 +125,32 @@ class ProductDetailViewModel(
                     }
                 }
             } catch (e: Exception) {
-                uiState = ProductDetailState.Error("Sin conexión con inventario. Verifica internet y toca Reintentar.")
+                if (e is CancellationException) throw e
+                val detalle = e.localizedMessage ?: e.message ?: "Fallo de conexión"
+                uiState = ProductDetailState.Error("Fallo al conectar con inventario: $detalle. Toca Reintentar.")
             }
         }
 
+        escucharMovimientos(clienteId, productId)
+    }
+
+    private fun escucharMovimientos(clienteId: String, productId: String) {
+        movementsJob?.cancel()
         movementsJob = viewModelScope.launch {
             try {
                 lecturaRepo.observarMovimientosProducto(clienteId, productId, movimientosLimit).collect { fetchedMovements ->
                     currentMovements = fetchedMovements
+                    kardexError = null
                     val current = uiState
                     if (current is ProductDetailState.Success) {
                         uiState = current.copy(movements = fetchedMovements)
                     }
                 }
             } catch (e: Exception) {
-                // Si la sincronización de movimientos tiene intermitencia, se mantiene el producto visible y se registra
-                android.util.Log.w("ProductDetailVM", "Historial de movimientos no disponible para $productId: ${e.message}")
+                if (e is CancellationException) throw e
+                val detalle = e.localizedMessage ?: e.message ?: "Error de lectura"
+                android.util.Log.w("ProductDetailVM", "Historial de movimientos no disponible para $productId: $detalle")
+                kardexError = "No se pudieron cargar los movimientos de Kardex: $detalle"
             }
         }
     }
@@ -503,10 +510,14 @@ class ProductDetailViewModel(
     }
 
     fun cargarMasMovimientos() {
-        if (uiState is ProductDetailState.Success) {
-            val pid = (uiState as ProductDetailState.Success).product.indice
-            movimientosLimit += 50
-            loadProduct(pid)
+        val current = uiState
+        if (current is ProductDetailState.Success) {
+            val pid = current.product.indice
+            val clienteId = SessionManager.clienteIdGarantizado
+            if (clienteId.isNotBlank()) {
+                movimientosLimit += 50
+                escucharMovimientos(clienteId, pid)
+            }
         }
     }
 

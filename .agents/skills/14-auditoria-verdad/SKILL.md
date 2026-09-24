@@ -29,7 +29,7 @@ Buscar valores por defecto que inventan información, datos congelados, relojes 
 errores convertidos en vacío o éxito, identificadores tomados de un contexto equivocado y
 estados que no representan lo que ocurrió.
 
-### 3. Puntería y conservación
+### 3. Destino y conservación
 
 Verificar que cada lectura y escritura llegue al lugar correcto, conserve la pertenencia
 del negocio y no pise información ajena. Revisar campo por campo qué se modifica, qué se
@@ -43,9 +43,9 @@ todos sus caminos, no solo en el botón principal.
 
 ### 5. Tiempo y verdad vigente
 
-Preguntar qué pasa si el dato cambia mientras alguien mira, si cambia de sede o cuenta, si
-la respuesta llega tarde o si otra persona modifica lo mismo. La pantalla no puede pintar
-la respuesta de un contexto anterior como si perteneciera al nuevo.
+Preguntar qué pasa si el dato cambia mientras alguien mira, si cambia de sucursal o cuenta, si la
+respuesta llega tarde o si otra persona modifica lo mismo. La pantalla no puede pintar la
+respuesta de un contexto anterior como si perteneciera al nuevo.
 
 ### 6. Caminos no felices
 
@@ -73,13 +73,11 @@ protege mejor el resultado, proponerla.
 
 ## Evidencia y salida
 
-El resultado debe separar hechos comprobados, riesgos, decisiones y deuda consciente. Para
-cualquier hallazgo indicar: dónde ocurre, qué persona lo experimenta, qué daño produce,
-cómo se previene y cómo se comprueba. No declarar “todo bien” si falta revisar un camino.
+El resultado debe separar hechos comprobados, decisiones, riesgos y pendientes registrados. Para cualquier hallazgo indicar: dónde ocurre, qué persona lo experimenta, qué daño produce, cómo se previene y cómo se comprueba. No declarar “todo bien” si falta revisar un camino.
 
 La pregunta de cierre es:
 
 > Si esto funcionara durante un día completo, con cambios, interrupciones y personas
 > distintas, ¿seguiría siendo lógico, útil, vigente y fácil de usar?
 
-Si la respuesta no es claramente sí, la auditoría aún no terminó.
+Si la respuesta no es claramente afirmativa, la auditoría aún no terminó.

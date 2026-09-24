@@ -42,9 +42,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
-import com.app.administradorfarmadon.compras.datos.PedidoCompra
-import com.app.administradorfarmadon.compras.logica.ItemPedidoCompra
-import com.app.administradorfarmadon.compras.logica.PedidoProveedor
+import com.app.administradorfarmadon.compras.modelo.ItemPedidoCompra
+import com.app.administradorfarmadon.compras.modelo.PedidoCompra
+import com.app.administradorfarmadon.compras.modelo.PedidoProveedor
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
@@ -61,9 +61,9 @@ fun TarjetaPedidoEnviado(
     pedido: PedidoCompra,
     simboloMoneda: String,
     onRecibirMercaderia: () -> Unit,
-    onCerrarConAjuste: () -> Unit,
-    onDescartarProducto: (String) -> Unit = {},
-    onCancelar: () -> Unit,
+    onCerrarConAjuste: (onResultado: ((Boolean, String) -> Unit)?) -> Unit,
+    onDescartarProducto: (productoId: String, onResultado: ((Boolean, String) -> Unit)?) -> Unit = { _, _ -> },
+    onCancelar: (onResultado: ((Boolean, String) -> Unit)?) -> Unit,
     onAbrirDetalle: (() -> Unit)? = null
 ) {
     val s = recordarMedidaAdaptativa()
@@ -224,15 +224,24 @@ fun TarjetaPedidoEnviado(
         confirmarCancelacion = confirmarCancelacion,
         productoParaDescartar = productoParaDescartar,
         s = s,
-        onConfirmarAjuste = { confirmarAjuste = false; onCerrarConAjuste() },
         onCancelarAjuste = { confirmarAjuste = false },
-        onConfirmarCancelacion = { confirmarCancelacion = false; onCancelar() },
         onCancelarCancelacion = { confirmarCancelacion = false },
-        onConfirmarDescartar = { idProd ->
-            productoParaDescartar = null
-            onDescartarProducto(idProd)
+        onCancelarDescartar = { productoParaDescartar = null },
+        onConfirmarAjusteAction = { onExito, onError ->
+            onCerrarConAjuste { ok, msg ->
+                if (ok) onExito() else onError(msg)
+            }
         },
-        onCancelarDescartar = { productoParaDescartar = null }
+        onConfirmarCancelacionAction = { onExito, onError ->
+            onCancelar { ok, msg ->
+                if (ok) onExito() else onError(msg)
+            }
+        },
+        onConfirmarDescartarAction = { idProd, onExito, onError ->
+            onDescartarProducto(idProd) { ok, msg ->
+                if (ok) onExito() else onError(msg)
+            }
+        }
     )
 }
 

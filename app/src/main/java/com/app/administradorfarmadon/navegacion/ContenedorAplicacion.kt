@@ -28,6 +28,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.camera.core.ExperimentalGetImage
 import com.app.administradorfarmadon.analitica_reportes.ui.AnaliticaReportesScreen
 import kotlin.OptIn
@@ -123,6 +124,16 @@ fun ContenedorAplicacion(
 
     val currentAuthUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
 
+    // ÚNICA puerta real de cerrar sesión (acción real + resultado verdadero):
+    // primero deja constancia en el servidor con la sesión aún viva y luego
+    // revoca todo (Auth + sesión local + vuelta al login). Las 3 salidas
+    // (normal, configuración, vencida) pasan por aquí; prohibido firmar y
+    // limpiar por separado o solo cambiar de pantalla.
+    val logoutReal = {
+        sidebarViewModel.registrarCierreSesionUsuario()
+        onLogout()
+    }
+
     // Sincronización de sesión en tiempo real (R8/HL12): la sede y rol efectivos
     // del usuario en turno se reflejan en SessionManager sin reiniciar, para que
     // la operación (caja/ventas) use el dato nuevo del servidor de inmediato.
@@ -164,7 +175,8 @@ fun ContenedorAplicacion(
             pausadoDesdeTexto = pausadoDesdeTexto,
             pausadoHastaTexto = pausadoHastaTexto,
             diasRestantesPausa = diasRestantesPausa,
-            onVolver = { navController.popBackStack() }
+            onCerrarSesion = logoutReal,
+            onVerificarEstado = { sidebarViewModel.recargarSesion() }
         )
         return
     }
@@ -239,10 +251,7 @@ fun ContenedorAplicacion(
                     .background(SidebarTheme.Border)
             )
 
-            val handleLogout = {
-                sidebarViewModel.registrarCierreSesionUsuario()
-                onLogout()
-            }
+            val handleLogout = logoutReal
 
             Column(
                 modifier = Modifier
@@ -260,7 +269,8 @@ fun ContenedorAplicacion(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .safeDrawingPadding(),
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                        .consumeWindowInsets(WindowInsets.systemBars),
                     onInventoryDetailStateChanged = { isInventoryDetailOpen = it },
                     onFocusModeChanged = { isFocusModeActive = it }
                 )
@@ -399,23 +409,50 @@ private fun AppNavHost(
         popExitTransition = { fadeOut(animationSpec = androidx.compose.animation.core.tween(150)) }
     ) {
         // --- INVENTARIO ---
-        val pantallaInventario: @Composable () -> Unit = {
+        val pantallaInventario: @Composable (String?, Boolean, () -> Unit) -> Unit = { productoIdInicial, abrirEnModoEntrada, onConsumir ->
             InventarioScreen(
                 onNavigateToCrearProducto = { navController.navigate("nuevo_producto") },
                 onNavigateToEditarProducto = { productId ->
                     navController.navigate("editar_producto/$productId")
                 },
                 onDetailStateChanged = onInventoryDetailStateChanged,
-                onFocusModeChanged = onFocusModeChanged
+                onFocusModeChanged = onFocusModeChanged,
+                productoIdInicial = productoIdInicial,
+                abrirEnModoEntrada = abrirEnModoEntrada,
+                onConsumirNavegacionDirecta = onConsumir
             )
         }
-        composable("inventario") { pantallaInventario() }
+        composable("inventario") { backStackEntry ->
+            val productoIdInicial by backStackEntry.savedStateHandle
+                .getStateFlow<String?>("productoIdParaAbrir", null)
+                .collectAsStateWithLifecycle()
+            val abrirEnModoEntrada by backStackEntry.savedStateHandle
+                .getStateFlow<Boolean>("modoEntradaParaAbrir", false)
+                .collectAsStateWithLifecycle()
+
+            pantallaInventario(
+                productoIdInicial,
+                abrirEnModoEntrada,
+                {
+                    backStackEntry.savedStateHandle.remove<String>("productoIdParaAbrir")
+                    backStackEntry.savedStateHandle.remove<Boolean>("modoEntradaParaAbrir")
+                }
+            )
+        }
 
         composable("nuevo_producto") {
             val vm: CrearProductoGeneralViewModel = viewModel()
             CrearProductoGeneralScreen(
                 viewModel = vm,
-                onProductoCreado = { _ ->
+                onProductoCreado = { nuevoId ->
+                    if (nuevoId.isNotBlank()) {
+                        navController.previousBackStackEntry?.savedStateHandle?.set("productoIdParaAbrir", nuevoId)
+                    }
+                    navController.popBackStack("inventario", inclusive = false)
+                },
+                onCargarStockInicial = { productoId ->
+                    navController.previousBackStackEntry?.savedStateHandle?.set("productoIdParaAbrir", productoId)
+                    navController.previousBackStackEntry?.savedStateHandle?.set("modoEntradaParaAbrir", true)
                     navController.popBackStack("inventario", inclusive = false)
                 },
                 onAtras = { navController.popBackStack() },
@@ -540,7 +577,7 @@ private fun AppNavHost(
         composable("inventario_proveedores") { pantallaCompras("PROVEEDORES") }
         composable("compras_distribuidores") { pantallaCompras("PROVEEDORES") }
         composable("compras_facturas") { pantallaCompras("CUENTAS") }
-        composable("inventario_vencimientos") { pantallaInventario() }
+        composable("inventario_vencimientos") { pantallaInventario(null, false) {} }
         composable("inventario_transferencias") { PantallaEnConstruccion("Transferencias entre Sucursales") { navController.popBackStack() } }
 
         // --- CLIENTES ---
@@ -564,24 +601,23 @@ private fun AppNavHost(
         composable("soporte") { pantallaSoporte() }
         composable("soporte_inapp") { pantallaSoporte() }
 
-        // --- ANALÍTICA & REPORTES ---
-        val pantallaAnaliticaReportes: @Composable (pestanaInicial: String) -> Unit = { pestana ->
+        // --- ANALÍTICA DE FARMACIA ---
+        val pantallaAnalitica: @Composable () -> Unit = {
             AnaliticaReportesScreen(
-                pestanaInicial = pestana,
                 onVolver = { navController.popBackStack() }
             )
         }
-        composable("analitica_reportes") { pantallaAnaliticaReportes("ANALITICA") }
-        composable("analitica") { pantallaAnaliticaReportes("ANALITICA") }
-        composable("reportes") { pantallaAnaliticaReportes("ANALITICA") }
-        composable("bi") { pantallaAnaliticaReportes("ANALITICA") }
-        composable("reportes_dashboard") { pantallaAnaliticaReportes("ANALITICA") }
-        composable("reportes_caja") { pantallaAnaliticaReportes("REPORTES") }
-        composable("reportes_inventario") { pantallaAnaliticaReportes("REPORTES") }
-        composable("reportes_fiscal") { pantallaAnaliticaReportes("REPORTES") }
-        composable("reportes_ventas") { pantallaAnaliticaReportes("REPORTES") }
-        composable("reportes_compras") { pantallaAnaliticaReportes("REPORTES") }
-        composable("reportes_clientes") { pantallaAnaliticaReportes("REPORTES") }
+        composable("analitica_reportes") { pantallaAnalitica() }
+        composable("analitica") { pantallaAnalitica() }
+        composable("reportes") { pantallaAnalitica() }
+        composable("bi") { pantallaAnalitica() }
+        composable("reportes_dashboard") { pantallaAnalitica() }
+        composable("reportes_caja") { pantallaAnalitica() }
+        composable("reportes_inventario") { pantallaAnalitica() }
+        composable("reportes_fiscal") { pantallaAnalitica() }
+        composable("reportes_ventas") { pantallaAnalitica() }
+        composable("reportes_compras") { pantallaAnalitica() }
+        composable("reportes_clientes") { pantallaAnalitica() }
 
         // --- FACTURACIÓN ELECTRÓNICA ---
         val pantallaFacturacion: @Composable (Int) -> Unit = { pestana ->
@@ -604,11 +640,10 @@ private fun AppNavHost(
                 onNavigateToUsuarios = { navController.navigate("config_usuarios") },
                 onNavigateToMetodosPago = { navController.navigate("config_metodos_pago") },
                 onNavigateToPosConfig = { navController.navigate("config_pos") },
-                onNavigateToFacturacion = { navController.navigate("facturacion_electronica") },
-                onLogout = {
-                    FirebaseAuth.getInstance().signOut()
-                    onLogout()
-                }
+                // Sin signOut previo: onLogout ya es la puerta real (registra el
+                // cierre con la sesión viva y luego revoca todo). Firmar antes
+                // mataba el uid y el cierre nunca quedaba registrado.
+                onLogout = onLogout
             )
         }
         composable("config_farmacia") { pantallaConfiguracion() }
@@ -692,8 +727,8 @@ private fun AppNavHost(
             )
         }
         composable("portal_proveedores") { pantallaCompras("PROVEEDORES") }
-        composable("kardex_valorizacion") { pantallaAnaliticaReportes("REPORTES") }
-        composable("finanzas") { pantallaAnaliticaReportes("ANALITICA") }
+        composable("kardex_valorizacion") { pantallaAnalitica() }
+        composable("finanzas") { pantallaAnalitica() }
         composable("estado_servicio") { pantallaSoporte() }
         composable("marca_blanca") { pantallaConfiguracion() }
 
@@ -770,7 +805,8 @@ private fun PantallaSuscripcionVencida(
     pausadoDesdeTexto: String,
     pausadoHastaTexto: String,
     diasRestantesPausa: Long,
-    onVolver: () -> Unit
+    onCerrarSesion: () -> Unit,
+    onVerificarEstado: () -> Unit
 ) {
     val (titulo, subtitulo, mensaje, icono) = when (estadoBloqueo) {
         "PAUSADO" -> {
@@ -905,10 +941,7 @@ private fun PantallaSuscripcionVencida(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
-                    onClick = {
-                        com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
-                        onVolver()
-                    },
+                    onClick = onCerrarSesion,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TokensFarmadon.colores.textoPrincipal)
                 ) {
                     Text("Cerrar Sesión")
@@ -928,7 +961,7 @@ private fun PantallaSuscripcionVencida(
                 }
 
                 Button(
-                    onClick = onVolver,
+                    onClick = onVerificarEstado,
                     colors = ButtonDefaults.buttonColors(containerColor = SidebarTheme.Accent)
                 ) {
                     Icon(

@@ -1,59 +1,41 @@
-COMUNICACIÓN HUMANA: HALLAZGO + PROPUESTA
-Regla obligatoria
+---
+name: 09-cerebro-comunicacion
+description: Explica hallazgos en lenguaje sencillo al personal de farmacia o con ruta, línea y evidencia al dueño técnico. Úsala al cerrar, reportar o proponer un cambio.
+---
 
-Cada vez que se detecte algo (un bug, un riesgo, una decisión técnica, un resultado de revisión), la respuesta se organiza SIEMPRE en dos bloques, en ese orden:
+# Comunicación humana y técnica
 
-text
-🔎 QUÉ ENCONTRÉ
-(en lenguaje de negocio, lo que pasa y por qué importa)
+## Elegir el modo correcto
 
-✅ QUÉ PROPONGO
-(en lenguaje de negocio, qué se haría y qué cambiaría para la persona)
+### Para personal de farmacia
 
-Nada de código, nombres de clases, funciones, variables ni jerga técnica en estos dos bloques. Si hace falta mostrar código, va DESPUÉS, aparte, y solo si se pide o es imprescindible.
+Explicar en lenguaje sencillo:
 
-Prohibido
-Explicar el hallazgo con nombres de archivos, funciones, clases o stacktraces como primera línea.
-Usar palabras como "null", "excepción", "caché", "listener", "race condition", "estado" sin traducirlas a lo que la persona vive ("se cae la app", "muestra datos viejos", "dos personas pueden pisarse el cambio al mismo tiempo").
-Dejar el hallazgo sin una propuesta concreta al lado. Un hallazgo sin propuesta es una queja, no un reporte útil.
-Prometer que algo "ya está resuelto" cuando solo fue intentado o no se verificó.
-Cómo redactar "QUÉ ENCONTRÉ"
+1. qué ocurre o qué se encontró;
+2. qué vio la persona y por qué importa;
+3. qué se propone;
+4. qué pasará después y cómo se comprobará.
 
-Responder, en un párrafo corto o 2-3 líneas:
+Un cambio de pantalla puede incluir un boceto sencillo con: pantalla, acción, lo que se ve y lo que realmente ocurrió. El boceto se usa cuando ayuda a explicar el cambio; no es obligatorio para una auditoría de reglas o código.
 
-Qué ve o vive la persona (el síntoma real, no la causa técnica).
-Qué se esperaba que pasara en cambio.
-Qué consecuencia tiene para el negocio (dinero, tiempo, confianza, error visible al cliente).
-Cómo redactar "QUÉ PROPONGO"
+### Para el dueño técnico
 
-Responder, en un párrafo corto o lista breve:
+Un informe técnico puede incluir:
 
-Qué se va a cambiar, en términos de comportamiento visible ("cuando pase X, el sistema hará Y").
-Cómo se confirma que quedó bien.
-Qué pasa si algo falla en el camino (para que no sea sorpresa).
-Ejemplo de tono correcto
-text
-🔎 QUÉ ENCONTRÉ
-Cuando dos personas editan el mismo lote casi al mismo tiempo, la segunda
-edición borra sin avisar lo que guardó la primera. La persona no se entera
-de que perdió su cambio.
+- hecho comprobado;
+- archivo y línea;
+- impacto;
+- decisión propuesta;
+- comprobación pendiente.
 
-✅ QUÉ PROPONGO
-Antes de guardar, el sistema va a avisar si alguien más modificó ese lote
-mientras tanto, y va a dejar elegir qué versión conservar. Así nadie pierde
-un cambio sin darse cuenta.
-Boceto de flujo (cuando se explica un cambio o una pantalla nueva)
-text
-intención de la persona
-        ↓
-acción visible
-        ↓
-respuesta honesta del sistema
-        ↓
-consecuencia y siguiente paso
+No se fuerza un boceto decorativo ni se evita la evidencia técnica.
 
-El boceto muestra experiencia, no nombres de clases, variables o servicios. Si mezcla dos problemas, se divide en dos bocetos.
+## Reglas comunes
 
-Regla de claridad final
-
-Una persona no debería tener que memorizar el estado del sistema ni adivinar el siguiente paso. Todo hallazgo va acompañado de su propuesta, y ambos se entienden sin saber programar.
+- No se promete que algo está resuelto sin evidencia.
+- No se explica un hallazgo sin decir qué se propone.
+- No se usan palabras técnicas cuando una explicación simple sea más clara.
+- Los términos reales del negocio se conservan cuando la persona debe entenderlos.
+- No se muestran fragmentos de código, nombres internos o trazas si no fueron solicitados o no son necesarios.
+- Un problema se explica por separado de su propuesta.
+- Si algo no se pudo comprobar, se declara como pendiente.

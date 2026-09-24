@@ -242,7 +242,7 @@ object FechaVencimientoHelper {
     }
 
     fun timestampDeVencimiento(vencimiento: String): Long {
-        if (vencimiento.isBlank() || vencimiento == "—”") return 0L
+        if (vencimiento.isBlank() || vencimiento == "—" || vencimiento == "—”") return 0L
         return try {
             val v = vencimiento.trim()
             val yearMonth = when {

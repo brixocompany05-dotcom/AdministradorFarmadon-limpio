@@ -23,11 +23,20 @@ object AlertPersistenceManager {
         val timestamp: Long = 0L
     )
 
-    fun readKey(productId: String, tipo: String): String = "${productId}_${tipo}"
+    /**
+     * Clave única del "visto": producto + tipo + detalle (ej: presentación).
+     * Sin el detalle, marcar una presentación apagaba las demás del mismo
+     * producto (pisada). Los "/" se limpian porque Firestore los prohíbe en ids.
+     */
+    fun readKey(productId: String, tipo: String, sub: String = ""): String {
+        val base = "${productId}_${tipo}"
+        val limpio = sub.replace("/", "_").trim().take(80)
+        return if (limpio.isBlank()) base else "${base}_${limpio}"
+    }
 
-    suspend fun markAsRead(clienteId: String, productId: String, tipo: String, message: String) {
+    suspend fun markAsRead(clienteId: String, productId: String, tipo: String, message: String, sub: String = "") {
         if (clienteId.isBlank() || productId.isBlank()) return
-        val key = readKey(productId, tipo)
+        val key = readKey(productId, tipo, sub)
         val doc = FarmadonPaths.alertasInventario(db, clienteId, SessionManager.sucursalIdEfectiva).document(key)
         val data = mapOf(
             "productId" to productId,

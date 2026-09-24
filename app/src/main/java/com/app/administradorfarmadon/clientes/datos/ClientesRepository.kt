@@ -105,16 +105,14 @@ class ClientesRepository(
             return Result.failure(IllegalArgumentException("El nombre o razón social es obligatorio y no puede ser 'Consumidor Final'."))
         }
 
-        if (tipo == "DNI") {
-            if (!Regex("^\\d{8}$").matches(num)) {
-                return Result.failure(IllegalArgumentException("El DNI debe contener exactamente 8 dígitos numéricos."))
-            }
-        } else if (tipo == "RUC") {
-            if (!Regex("^\\d{11}$").matches(num)) {
-                return Result.failure(IllegalArgumentException("El RUC debe contener exactamente 11 dígitos numéricos."))
-            }
-        } else {
-            return Result.failure(IllegalArgumentException("Tipo de documento inválido: debe ser DNI o RUC."))
+        // Documento nacional publicado (ficha PUBLICADA o legado explícito):
+        // el tipo debe existir en el país y el número cumplir su longitud.
+        val paisCli = try {
+            com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso
+        } catch (_: Exception) { "" }
+        if (!com.app.administradorfarmadon.compartido.logica.ConfigNacional.validaDocumento(tipo, num, paisCli)) {
+            val esperado = com.app.administradorfarmadon.compartido.logica.ConfigNacional.descripcionDocs(paisCli)
+            return Result.failure(IllegalArgumentException("El documento no cumple el formato de tu país ($esperado)."))
         }
 
         val docId = num

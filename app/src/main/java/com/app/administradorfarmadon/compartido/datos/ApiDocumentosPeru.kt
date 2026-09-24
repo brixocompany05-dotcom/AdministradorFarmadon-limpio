@@ -249,6 +249,7 @@ object ApiDocumentosPeru {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Intento directo falló, evaluando resultado: ${e.message}")
+            return ResultadoConsultaDoc.Error("No pudimos consultar el padrón (${e.message ?: "sin conexión"}).")
         }
 
         return ResultadoConsultaDoc.NoEncontrado

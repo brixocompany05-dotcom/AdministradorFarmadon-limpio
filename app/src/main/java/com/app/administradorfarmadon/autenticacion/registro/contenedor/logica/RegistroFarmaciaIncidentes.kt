@@ -19,9 +19,10 @@ internal fun mapearIncidente(
         RegistroIncidenteTipo.CORREO_EXISTENTE -> RegistroIncidenteUi(
             tipo = tipo,
             titulo = "Correo registrado",
-            mensaje = "Este correo ya está registrado en Farmadon. Por favor, contacta a soporte si crees que es un error o necesitas ayuda para entrar.",
+            mensaje = "Este correo ya tiene una cuenta en Farmadon. Inicia sesión con tu contraseña o usa \"¿Olvidaste tu contraseña?\". Si no reconoces esta cuenta, contacta a soporte.",
             icono = Icons.Default.Email,
-            accionPrincipal = RegistroIncidenteAccion.ContactarSoporte
+            accionPrincipal = RegistroIncidenteAccion.IrALogin,
+            accionSecundaria = RegistroIncidenteAccion.ContactarSoporte
         )
         RegistroIncidenteTipo.FALLO_INTEGRIDAD -> RegistroIncidenteUi(
             tipo = tipo,

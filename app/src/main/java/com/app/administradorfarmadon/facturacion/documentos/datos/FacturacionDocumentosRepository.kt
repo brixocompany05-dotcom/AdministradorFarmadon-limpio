@@ -97,7 +97,9 @@ class FacturacionDocumentosRepository(
             }
 
             val montoRedondeado = kotlin.math.round(montoFacturado * 100.0) / 100.0
-            val baseGravada = kotlin.math.round((montoRedondeado / 1.18) * 100.0) / 100.0
+            // Desglose con la tasa vigente de la farmacia (ficha PUBLICADA o legado explícito).
+            val tasaDoc = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+            val baseGravada = kotlin.math.round((montoRedondeado / (1.0 + tasaDoc / 100.0)) * 100.0) / 100.0
             val igv = kotlin.math.round((montoRedondeado - baseGravada) * 100.0) / 100.0
 
             MetricasFiscales(

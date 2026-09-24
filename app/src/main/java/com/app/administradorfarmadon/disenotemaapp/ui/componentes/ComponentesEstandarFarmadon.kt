@@ -120,10 +120,10 @@ fun FDCampoTexto(
                 focusedPlaceholderColor = colores.inputPlaceholder,
                 unfocusedPlaceholderColor = colores.inputPlaceholder
             ),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(48.dp)
         )
 
         // Texto de Error o de Ayuda
@@ -172,7 +172,7 @@ fun FDBotonPrimario(
             disabledContainerColor = colorFondo.copy(alpha = 0.4f),
             disabledContentColor = colorTexto.copy(alpha = 0.6f)
         ),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = modifier.height(48.dp)
     ) {
         if (cargando) {
@@ -199,7 +199,7 @@ fun FDBotonPrimario(
 }
 
 /**
- * Botón Secundario / Cancelar con altura estándar (48.dp) y borde sobrio.
+ * Botón Secundario / Cancelar con altura estándar (48.dp) y fondo SystemGray estilo iOS.
  */
 @Composable
 fun FDBotonSecundario(
@@ -213,15 +213,18 @@ fun FDBotonSecundario(
     OutlinedButton(
         onClick = onClick,
         enabled = habilitado,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, colores.cardBorde),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, colores.botonSecundarioBorde),
         colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = colores.textoSecundario
+            containerColor = colores.botonSecundarioFondo,
+            contentColor = colores.botonSecundarioTexto,
+            disabledContainerColor = colores.botonSecundarioFondo.copy(alpha = 0.4f),
+            disabledContentColor = colores.botonSecundarioTexto.copy(alpha = 0.5f)
         ),
         modifier = modifier.height(48.dp)
     ) {
         if (icono != null) {
-            Icon(icono, null, modifier = Modifier.size(18.dp), tint = colores.textoSecundario)
+            Icon(icono, null, modifier = Modifier.size(18.dp), tint = colores.botonSecundarioTexto)
             Spacer(Modifier.width(8.dp))
         }
         Text(
@@ -231,8 +234,95 @@ fun FDBotonSecundario(
                 fontSize = 11.sp,
                 letterSpacing = 0.5.sp
             ),
-            color = colores.textoSecundario
+            color = colores.botonSecundarioTexto
         )
+    }
+}
+
+/**
+ * Botón Terciario / Ghost Enterprise (iOS Style: sin fondo, solo texto o ícono tenue).
+ */
+@Composable
+fun FDBotonTerciario(
+    texto: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icono: ImageVector? = null,
+    habilitado: Boolean = true
+) {
+    val colores = TokensFarmadon.colores
+    TextButton(
+        onClick = onClick,
+        enabled = habilitado,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = colores.botonGhostTexto,
+            disabledContentColor = colores.botonGhostTexto.copy(alpha = 0.4f)
+        ),
+        modifier = modifier.height(44.dp)
+    ) {
+        if (icono != null) {
+            Icon(icono, null, modifier = Modifier.size(18.dp), tint = colores.botonGhostTexto)
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(
+            text = texto,
+            style = TokensFarmadon.tipografia.etiqueta.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                letterSpacing = 0.4.sp
+            ),
+            color = colores.botonGhostTexto
+        )
+    }
+}
+
+/**
+ * Botón Destructivo Enterprise (iOS Style: carmesí para eliminar / cancelar pedido).
+ */
+@Composable
+fun FDBotonDestructivo(
+    texto: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icono: ImageVector? = null,
+    habilitado: Boolean = true,
+    cargando: Boolean = false
+) {
+    val colores = TokensFarmadon.colores
+    Button(
+        onClick = onClick,
+        enabled = habilitado && !cargando,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colores.estadoPeligro.copy(alpha = 0.15f),
+            contentColor = colores.estadoPeligro,
+            disabledContainerColor = colores.estadoPeligro.copy(alpha = 0.05f),
+            disabledContentColor = colores.estadoPeligro.copy(alpha = 0.4f)
+        ),
+        border = BorderStroke(1.dp, colores.estadoPeligro.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.height(48.dp)
+    ) {
+        if (cargando) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = colores.estadoPeligro,
+                strokeWidth = 2.2.dp
+            )
+        } else {
+            if (icono != null) {
+                Icon(icono, null, modifier = Modifier.size(18.dp), tint = colores.estadoPeligro)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = texto,
+                style = TokensFarmadon.tipografia.etiqueta.copy(
+                    fontWeight = FontWeight.Black,
+                    fontSize = 11.sp,
+                    letterSpacing = 0.5.sp
+                )
+            )
+        }
     }
 }
 
@@ -271,7 +361,7 @@ fun FDDialogoContenedor(
                     .widthIn(min = 560.dp, max = anchoMaximo)
                     .fillMaxWidth(0.92f)
                     .heightIn(max = 680.dp),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = colores.fondoModal,
                 border = BorderStroke(1.dp, colores.cardBorde)
             ) {
@@ -294,7 +384,7 @@ fun FDDialogoContenedor(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(colores.botonPrimarioFondo.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {

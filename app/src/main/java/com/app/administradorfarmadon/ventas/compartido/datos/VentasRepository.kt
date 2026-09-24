@@ -5,6 +5,8 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.compartido.logica.ZonaComercial
+import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
@@ -12,6 +14,8 @@ import com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHel
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
+import com.app.administradorfarmadon.ventas.compartido.logica.CondicionDevolucion
+import com.app.administradorfarmadon.ventas.compartido.logica.IdsVentas
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
@@ -26,6 +30,8 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.PagoVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import com.app.administradorfarmadon.ventas.compartido.modelo.VentaSuspendida
 import com.app.administradorfarmadon.configuracion.pos.datos.PosConfigRepository
+import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
+import com.app.administradorfarmadon.ventas.devoluciones.logica.ReglaPlazoDevolucion
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -55,14 +61,15 @@ import java.util.UUID
  * 9. Cero índices compuestos: consultas por igualdad de 1 solo campo, orden en memoria.
  * 10. Errores veraces con e.message.
  */
-class VentasRepository(
-    private val db: FirebaseFirestore = FarmadonFirestore.db
+open class VentasRepository(
+    protected val dbParam: FirebaseFirestore? = null
 ) {
-    private val posConfigRepo = PosConfigRepository(db)
+    private val db: FirebaseFirestore get() = dbParam ?: FarmadonFirestore.db
+    private val posConfigRepo by lazy { PosConfigRepository(db) }
 
     companion object {
         private const val TAG = "VentasRepository"
-        val TIMEZONE_LIMA: TimeZone = TimeZone.getTimeZone("America/Lima")
+        val TIMEZONE_LIMA: TimeZone get() = ZonaComercial.horaria()
         fun formatoDiaClave(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TIMEZONE_LIMA }
 
         private fun redondear2(valor: Double): Double =
@@ -91,14 +98,17 @@ class VentasRepository(
         descuento: Double = 0.0,
         confirmoReceta: Boolean = false,
         idempotenciaId: String = "",
-        autorizadoPorId: String = "",
-        autorizadoPorNombre: String = "",
-        autorizadoPorRol: String = "",
         recetaVerificadaPor: String = "",
-        recetaVerificadaEnMs: Long = 0L
+        recetaVerificadaEnMs: Long = 0L,
+        origenCambioId: String = "",
+        origenCambioNumero: String = "",
+        cajaSesionId: String = ""
     ): Result<Venta> {
         val (farmaciaId, sucursalId) = ids()
             ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+
+        // Símbolo vigente de ESTA farmacia para mensajes humanos (nada quemado).
+        val sim = SessionManager.monedaSimbolo.ifBlank { "S/" }
 
         // Validaciones previas a la transacción
         if (items.isEmpty()) {
@@ -109,14 +119,14 @@ class VentasRepository(
         }
         if (items.any { it.precioUnitario <= 0.0 }) {
             val itemCero = items.first { it.precioUnitario <= 0.0 }
-            return Result.failure(IllegalArgumentException("El producto '${itemCero.nombreProducto}' (${itemCero.presentacionNombre}) tiene precio S/ 0.00 y no puede ser vendido."))
+            return Result.failure(IllegalArgumentException("El producto '${itemCero.nombreProducto}' (${itemCero.presentacionNombre}) tiene precio $sim 0.00 y no puede ser vendido."))
         }
         val subtotalCalculado = redondear2(items.sumOf { it.precioUnitario * it.cantidad })
         if (descuento < 0.0 || (subtotalCalculado > 0.0 && descuento >= subtotalCalculado)) {
             return Result.failure(IllegalArgumentException("El descuento no puede ser negativo ni igual o mayor al subtotal."))
         }
         val descuentoRedondeado = redondear2(descuento)
-        val totalCalculado = redondear2((subtotalCalculado - descuentoRedondeado).coerceAtLeast(0.0))
+        val totalBase = redondear2((subtotalCalculado - descuentoRedondeado).coerceAtLeast(0.0))
 
         // Validaciones de reglas de negocio POS de la sede (R1/R3)
         val posConfig = posConfigRepo.obtener(sucursalId)
@@ -125,6 +135,14 @@ class VentasRepository(
                 IllegalStateException("APERTURA PENDIENTE: La sede no tiene reglas de POS guardadas en Firestore. Debe configurarse y guardarse en Configuración > Ventas/POS antes de operar.")
             )
         }
+
+        val tieneEfectivo = pagos.any { it.tipoId == "EFECTIVO" }
+        val resRedondeo = com.app.administradorfarmadon.ventas.compartido.logica.RedondeoPos.calcular(
+            totalBase,
+            posConfig.caja.redondearEfectivo && tieneEfectivo
+        )
+        val totalCalculado = resRedondeo.totalRedondeado
+        val redondeoCalculado = resRedondeo.ajuste
         if (descuentoRedondeado > 0.0) {
             val pctDescuento = if (subtotalCalculado > 0.0) (descuentoRedondeado / subtotalCalculado) * 100.0 else 0.0
             if (posConfig.excedeLimitesDescuento(pctDescuento, descuentoRedondeado)) {
@@ -133,7 +151,7 @@ class VentasRepository(
                 val pctStr = String.format(Locale.US, "%.1f", pctDescuento)
                 return Result.failure(
                     IllegalArgumentException(
-                        "El descuento (S/ $descStr / $pctStr%) supera el límite comercial permitido de la sede (${posConfig.descuento.maxPct}% / S/ $maxMontoStr)."
+                        "El descuento ($sim $descStr / $pctStr%) supera el límite comercial permitido de la sede (${posConfig.descuento.maxPct}% / $sim $maxMontoStr)."
                     )
                 )
             }
@@ -158,7 +176,7 @@ class VentasRepository(
             val noEfectivoStr = String.format(Locale.US, "%.2f", pagosNoEfectivo)
             return Result.failure(
                 IllegalArgumentException(
-                    "El pago sin efectivo (S/ $noEfectivoStr) supera el total de la venta (S/ $totalStr). " +
+                    "El pago sin efectivo ($sim $noEfectivoStr) supera el total de la venta ($sim $totalStr). " +
                         "El exceso no puede devolverse por ese canal: cobra lo exacto o combina con efectivo."
                 )
             )
@@ -168,7 +186,7 @@ class VentasRepository(
         if (sumaPagos < totalCalculado - 0.01) {
             val totalStr = String.format(Locale.US, "%.2f", totalCalculado)
             val pagoStr = String.format(Locale.US, "%.2f", sumaPagos)
-            return Result.failure(IllegalArgumentException("El monto recibido (S/ $pagoStr) no cubre el total de la venta (S/ $totalStr)."))
+            return Result.failure(IllegalArgumentException("El monto recibido ($sim $pagoStr) no cubre el total de la venta ($sim $totalStr)."))
         }
 
         val montoRecibido = sumaPagos
@@ -179,13 +197,39 @@ class VentasRepository(
             val vueltoStr = String.format(Locale.US, "%.2f", vuelto)
             return Result.failure(
                 IllegalArgumentException(
-                    "El vuelto (S/ $vueltoStr) supera el límite máximo de vuelto en efectivo permitido por la sede (máx S/ $maxVueltoStr)."
+                    "El vuelto ($sim $vueltoStr) supera el límite máximo de vuelto en efectivo permitido por la sede (máx $sim $maxVueltoStr)."
                 )
             )
         }
 
-        val rawIdem = idempotenciaId.trim().ifBlank { UUID.randomUUID().toString() }
-        val ventaId = if (rawIdem.startsWith("v_")) rawIdem else "v_$rawIdem"
+        // Boleta simple sin documento: legal debajo del monto que define la tienda
+        // (Perú: piso SUNAT; fuera, SOLO lo configurado en la sede — puerta PosDocumentoConfig).
+        // Desde ahí, el documento es obligatorio.
+        val paisVenta = try {
+            SessionManager.paisIso.trim().uppercase()
+        } catch (_: Exception) { "" }
+        if (cliente.esConsumidorFinal && posConfig.documento.exigeDocumento(totalCalculado, paisVenta)) {
+            val umbralStr = String.format(
+                Locale.US, "%.2f",
+                posConfig.documento.umbralDocumento(paisVenta)
+            )
+            val nombreDoc = com.app.administradorfarmadon.organizacion.datos.CatalogoPaises.nombreDoc(paisVenta)
+            return Result.failure(
+                IllegalArgumentException(
+                    "Las ventas desde $sim $umbralStr exigen $nombreDoc del cliente. Agrégalo para cobrar."
+                )
+            )
+        }
+        if (com.app.administradorfarmadon.configuracion.pos.modelo.PosDocumentoConfig.esPeru(paisVenta) &&
+            cliente.tipoDocumento.trim().uppercase() == "RUC" &&
+            !com.app.administradorfarmadon.configuracion.pos.modelo.PosDocumentoConfig.esRucValido(cliente.numeroDocumento)
+        ) {
+            return Result.failure(
+                IllegalArgumentException("El RUC ${cliente.numeroDocumento} no pasa la verificación (dígito inválido).")
+            )
+        }
+
+        val ventaId = IdsVentas.normalizarIdVenta(idempotenciaId)
 
         return try {
             val ahoraMs = HoraServidor.ahoraMs()
@@ -225,6 +269,7 @@ class VentasRepository(
                     tx.get(FarmadonPaths.inventario(db, farmaciaId, sucursalId).document(prodId))
                 }
 
+
                 // ── 2. VALIDAR CAJA ABIERTA, CONTRATO DE PAGO Y FACTURACIÓN VERIFICADA (FASE F2) ──
                 @Suppress("UNCHECKED_CAST")
                 val instanciasMap = (metodosSnap.get("instancias") as? Map<String, Any?>) ?: emptyMap()
@@ -248,6 +293,14 @@ class VentasRepository(
                 if (!emisorVerificado) {
                     throw IllegalStateException("FACTURACIÓN ELECTRÓNICA PENDIENTE: El administrador debe completar y verificar el emisor en Configuración → Facturación Electrónica antes de cobrar.")
                 }
+                // Verdad nacional vigente: la farmacia nacida de ficha (paisVersion>0) solo
+                // opera con ficha PUBLICADA. Ausencia confirmada → no opera (nada silencioso).
+                // Legado pre-ficha (versión 0) y sin-red (DESCONOCIDO) siguen su camino explícito.
+                if (SessionManager.paisVersion > 0 &&
+                    com.app.administradorfarmadon.compartido.logica.ConfigNacional.estado ==
+                    com.app.administradorfarmadon.compartido.logica.ConfigNacional.EstadoFicha.NO_PUBLICADA) {
+                    throw IllegalStateException("CONFIGURACIÓN NACIONAL NO DISPONIBLE: ${SessionManager.paisIso} no tiene ficha publicada vigente. Pide a BRIXO que la publique antes de vender.")
+                }
 
                 val estadoCajaObj = CajaRepository.parseEstadoCaja(punteroSnap.data)
                 com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja.exigirTurnoOperativo(
@@ -262,7 +315,10 @@ class VentasRepository(
                 }
 
                 // ── 3. CORRELATIVO Y COMPROBANTE (Series por sucursal - FASE F0) ──
-                val tipoComprobante = if (cliente.tipoDocumento == "RUC" && cliente.numeroDocumento.length == 11) "FACTURA" else "BOLETA"
+                // Regla nacional publicada: documento de EMPRESA → FACTURA; resto → BOLETA.
+                val tipoComprobante = com.app.administradorfarmadon.compartido.logica.ConfigNacional.tipoComprobanteVenta(
+                    cliente.tipoDocumento, cliente.numeroDocumento, SessionManager.paisIso
+                )
                 val serieBoleta = sucursalSnap.getString("serieBoleta")?.trim().orEmpty()
                 val serieFactura = sucursalSnap.getString("serieFactura")?.trim().orEmpty()
                 val serieNCBoleta = sucursalSnap.getString("serieNotaCreditoBoleta")?.trim().orEmpty()
@@ -305,7 +361,12 @@ class VentasRepository(
                     // Mapa de trabajo mutable para los lotes de este producto
                     @Suppress("UNCHECKED_CAST")
                     val lotesDeTrabajo = (prodSnap.get("lotes") as? Map<*, *>)?.mapNotNull { (k, v) ->
-                        if (v is Map<*, *>) k.toString() to (v as Map<String, Any>).toMutableMap() else null
+                        if (v is Map<*, *>) {
+                            val c = (v["cantidad"] as? Number)?.toDouble() ?: 0.0
+                            val cb = (v["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
+                            if (c < 0.001 && cb < 0.001) null
+                            else k.toString() to (v as Map<String, Any>).toMutableMap()
+                        } else null
                     }?.toMap(mutableMapOf()) ?: mutableMapOf<String, MutableMap<String, Any>>()
 
                     val lotesConsumidosTotalesProducto = mutableListOf<LoteConsumido>()
@@ -391,25 +452,34 @@ class VentasRepository(
 
                             val (loteKey, loteData) = entradaLote
                             val cantActual = (loteData["cantidad"] as? Number)?.toDouble() ?: 0.0
-                            val nuevaCant = (cantActual - d.cantidadADescontar).coerceAtLeast(0.0)
-                            loteData["cantidad"] = nuevaCant
-
-                            val ventasRegActual = (loteData["ventasRegistradas"] as? Number)?.toDouble() ?: 0.0
-                            loteData["ventasRegistradas"] = ventasRegActual + d.cantidadADescontar
-
-                            lotesDeTrabajo[loteKey] = loteData
-
+                            val cantBloqLote = (loteData["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
+                            // Costo y vencimiento se capturan ANTES de mutar: si el lote se agota y se
+                            // borra, CostoRealLote ya no podría derivar costo desde costoCompra/total.
+                            val vencLoteVenta = loteData["vencimiento"] as? String ?: ""
                             val costoCalculado = CostoRealLote.costoUnitario(loteData)
                             val costoUnitarioLote = redondear2(
                                 if (costoCalculado > 0.0) costoCalculado else if (molde.precioCompra > 0.0) molde.precioCompra else 0.0
                             )
                             if (costoUnitarioLote <= 0.0 || loteData["noValorizado"] == true) {
-                                throw IllegalStateException("El lote '${d.loteNumero}' de '${molde.nombre}' no tiene costo registrado (S/ 0.00). Muestras o productos sin compra no se pueden vender por POS.")
+                                throw IllegalStateException("El lote '${d.loteNumero}' de '${molde.nombre}' no tiene costo registrado (${SessionManager.monedaSimbolo.ifBlank { "S/" }} 0.00). Muestras o productos sin compra no se pueden vender por POS.")
                             }
+                            val nuevaCant = (cantActual - d.cantidadADescontar).coerceAtLeast(0.0)
+
+                            val ventasRegActual = (loteData["ventasRegistradas"] as? Number)?.toDouble() ?: 0.0
+                            // Regla lote agotado: la caja vacía se bota, no se deja en 0 (cero falsedad).
+                            // La historia queda en venta.items.lotesConsumidos + kardex SALIDA_VENTA.
+                            if (nuevaCant < 0.001 && cantBloqLote < 0.001) {
+                                lotesDeTrabajo.remove(loteKey)
+                            } else {
+                                loteData["cantidad"] = nuevaCant
+                                loteData["ventasRegistradas"] = ventasRegActual + d.cantidadADescontar
+                                lotesDeTrabajo[loteKey] = loteData
+                            }
+
                             val lc = LoteConsumido(
                                 loteId = d.loteId,
                                 loteNumero = d.loteNumero,
-                                vencimiento = loteData["vencimiento"] as? String ?: "",
+                                vencimiento = vencLoteVenta,
                                 cantidadFisica = d.cantidadADescontar,
                                 costoUnitarioReal = costoUnitarioLote
                             )
@@ -440,6 +510,7 @@ class VentasRepository(
                         "vencimientoMasCercano" to vencMasCercano,
                         "actualizadoEl" to FieldValue.serverTimestamp()
                     )
+                    ActividadProductoHelper.aplicarMarcaActividad(updatesProd)
 
                     // Regla 8: Si lote prioritario quedó en < 0.001, limpiar prioridad
                     val prioId = molde.lotePrioritarioId.trim()
@@ -463,36 +534,71 @@ class VentasRepository(
                     tx.update(FarmadonPaths.inventario(db, farmaciaId, sucursalId).document(prodId), updates)
                 }
 
-                // 5.2 Escribir Kardex por cada producto vendido (con motivo y notas consistentes)
+                // 5.2 Escribir Kardex por cada producto y presentación vendida
                 for ((prodId, lotesCons) in kardexPorProducto) {
-                    val kardexRef = FarmadonPaths.movimientos(db, farmaciaId, sucursalId).document("venta_${ventaId}_${prodId}")
-                    val totalDescontado = lotesCons.sumOf { it.cantidadFisica }
-                    val lotesResumen = lotesCons.joinToString(", ") { "${it.loteNumero} (${it.cantidadFisica})" }
-                    val primerNombre = itemsFinalesDeVenta.firstOrNull { it.productoId == prodId }?.nombreProducto ?: ""
-                    val primerEmpaque = itemsFinalesDeVenta.firstOrNull { it.productoId == prodId }?.empaque ?: ""
+                    val itemsProd = itemsFinalesDeVenta.filter { it.productoId == prodId }
+                    val itemsAgrupadosPorPres = itemsProd.groupBy { it.presentacionId }
+                    val hayMultiplesPresentaciones = itemsAgrupadosPorPres.size > 1
 
-                    val kardexData = mapOf(
-                        "id" to kardexRef.id,
-                        "tipo" to "SALIDA_VENTA",
-                        "productoId" to prodId,
-                        "productoNombre" to primerNombre,
-                        "empaque" to primerEmpaque,
-                        "cantidadTotal" to -totalDescontado,
-                        "cantidad" to -totalDescontado,
-                        "loteNumero" to lotesResumen,
-                        "referenciaNumero" to numeroCompleto,
-                        "referenciaId" to ventaId,
-                        "cajaSesionId" to sesionId,
-                        "usuarioId" to SessionManager.idCajera,
-                        "usuarioNombre" to SessionManager.nombreUsuario,
-                        "usuarioEmail" to SessionManager.email,
-                        "origen" to "VENTA_POS",
-                        "motivo" to "Venta $numeroCompleto",
-                        "notas" to "Venta $numeroCompleto",
-                        "fecha" to FieldValue.serverTimestamp(),
-                        "fechaMs" to ahoraMs
-                    )
-                    tx.set(kardexRef, kardexData)
+                    for ((presId, groupItems) in itemsAgrupadosPorPres) {
+                        val sufijo = if (hayMultiplesPresentaciones) "_${presId.ifBlank { groupItems.first().empaque }}" else ""
+                        val kardexRef = FarmadonPaths.movimientos(db, farmaciaId, sucursalId).document("venta_${ventaId}_${prodId}$sufijo")
+                        val lotesConsGrupo = groupItems.flatMap { it.lotesConsumidos }
+                        val totalDescontado = if (lotesConsGrupo.isNotEmpty()) lotesConsGrupo.sumOf { it.cantidadFisica } else lotesCons.sumOf { it.cantidadFisica }
+                        val lotesResumen = if (lotesConsGrupo.isNotEmpty()) {
+                            lotesConsGrupo.groupBy { it.loteNumero }.map { (num, list) -> "$num (${list.sumOf { it.cantidadFisica }})" }.joinToString(", ")
+                        } else {
+                            lotesCons.joinToString(", ") { "${it.loteNumero} (${it.cantidadFisica})" }
+                        }
+                        val cantComercial = groupItems.sumOf { it.cantidad }
+                        val primerItem = groupItems.firstOrNull()
+                        val primerNombre = primerItem?.nombreProducto ?: ""
+                        val empaqueComercial = primerItem?.let { item ->
+                            val pNom = item.presentacionNombre.trim()
+                            val prodNom = item.nombreProducto.trim()
+                            if (pNom.isNotBlank() && !pNom.equals(prodNom, ignoreCase = true)) {
+                                pNom
+                            } else {
+                                item.empaque.ifBlank { "Unidad" }
+                            }
+                        } ?: ""
+                        val cantidadRegistrar = if (cantComercial > 0) cantComercial.toDouble() else totalDescontado
+                        val lotesListaGrupo = if (lotesConsGrupo.isNotEmpty()) {
+                            lotesConsGrupo.map { it.loteNumero.trim().uppercase() }.filter { it.isNotBlank() }.distinct()
+                        } else {
+                            lotesCons.map { it.loteNumero.trim().uppercase() }.filter { it.isNotBlank() }.distinct()
+                        }
+
+                        val kardexData = mapOf(
+                            "id" to kardexRef.id,
+                            "tipo" to "SALIDA_VENTA",
+                            "productoId" to prodId,
+                            "productoNombre" to primerNombre,
+                            "presentacionId" to presId,
+                            "presentacionNombre" to empaqueComercial,
+                            "empaque" to empaqueComercial,
+                            "empaqueComercial" to empaqueComercial,
+                            "cantidadTotal" to -totalDescontado,
+                            "cantidadComercial" to -cantComercial.toDouble(),
+                            "cantidad" to -cantidadRegistrar,
+                            "loteNumero" to lotesResumen,
+                            "lotesLista" to lotesListaGrupo,
+                            "costoTotal" to groupItems.sumOf { it.costoTotalReal },
+                            "precioVenta" to groupItems.sumOf { it.subtotal },
+                            "referenciaNumero" to numeroCompleto,
+                            "referenciaId" to ventaId,
+                            "cajaSesionId" to sesionId,
+                            "usuarioId" to SessionManager.idCajera,
+                            "usuarioNombre" to SessionManager.nombreUsuario,
+                            "usuarioEmail" to SessionManager.email,
+                            "origen" to "VENTA_POS",
+                            "motivo" to "Venta $numeroCompleto",
+                            "notas" to "Venta $numeroCompleto · $cantComercial $empaqueComercial",
+                            "fecha" to FieldValue.serverTimestamp(),
+                            "fechaMs" to ahoraMs
+                        )
+                        tx.set(kardexRef, kardexData)
+                    }
                 }
 
                 // 5.3 Incrementar correlativo de comprobante
@@ -527,6 +633,7 @@ class VentasRepository(
                             "recetaVerificada" to item.recetaVerificada,
                             "cantidadDevuelta" to 0,
                             "costoTotalReal" to redondear2(item.costoTotalReal),
+                            "unidadesPorPresentacion" to (if (item.unidadesPorPresentacion > 0.0) item.unidadesPorPresentacion else 1.0),
                             "lotesConsumidos" to item.lotesConsumidos.map { lc ->
                                 mapOf(
                                     "loteId" to lc.loteId,
@@ -542,6 +649,7 @@ class VentasRepository(
                     "costoTotalReal" to redondear2(itemsFinalesDeVenta.sumOf { it.costoTotalReal }),
                     "subtotal" to subtotalCalculado,
                     "descuento" to descuentoRedondeado,
+                    "redondeo" to redondeoCalculado,
                     "total" to totalCalculado,
                     "pagos" to pagos.map { p ->
                         mapOf(
@@ -563,12 +671,22 @@ class VentasRepository(
                     "diaClave" to diaClave,
                     "estadoFiscal" to "PENDIENTE",
                     "moduloOrigen" to "POS",
-                    "autorizadoPorId" to autorizadoPorId.trim(),
-                    "autorizadoPorNombre" to autorizadoPorNombre.trim(),
-                    "autorizadoPorRol" to autorizadoPorRol.trim(),
+                    "origenCambioId" to origenCambioId.trim(),
+                    "origenCambioNumero" to origenCambioNumero.trim(),
                     "recetaVerificada" to (confirmoReceta && itemsFinalesDeVenta.any { it.requiereReceta }),
                     "recetaVerificadaPor" to recetaVerificadaPor.trim(),
                     "recetaVerificadaEnMs" to recetaVerificadaEnMs,
+                    "sincronizadoServidorEnMs" to 0L,
+                    // Moneda congelada al cobrar (multi-cliente): el papel usa esto.
+                    "monedaSimbolo" to SessionManager.monedaSimbolo.ifBlank { "S/" },
+                    "monedaCodigo" to SessionManager.monedaCodigo.ifBlank { "PEN" },
+                    // Grupo fiscal congelado al cobrar: la venta histórica conserva
+                    // país + versión + impuesto vigentes (ficha PUBLICADA o legado 0).
+                    "paisIso" to SessionManager.paisIso,
+                    "paisVersion" to SessionManager.paisVersion,
+                    "impuestoCodigo" to SessionManager.impuestoCodigo,
+                    "impuestoTasa" to SessionManager.impuestoTasa,
+                    "impuestoIncluido" to SessionManager.impuestoIncluido,
                     "creadoEl" to FieldValue.serverTimestamp()
                 )
                 tx.set(ventaRef, ventaData)
@@ -645,12 +763,14 @@ class VentasRepository(
                             "cajaId" to estadoCajaObj.cajaIdentificador,
                             "usuarioId" to SessionManager.idCajera,
                             "usuarioNombre" to SessionManager.nombreUsuario,
+                            "numeroOperacion" to p.numeroOperacion.trim(),
                             "fechaMs" to ahoraMs,
                             "fecha" to FieldValue.serverTimestamp()
                         )
                         tx.set(movRef, movData)
                     }
                 }
+
 
                 ventaResult = Venta(
                     id = ventaId,
@@ -663,6 +783,7 @@ class VentasRepository(
                     totalItems = itemsFinalesDeVenta.sumOf { it.cantidad },
                     subtotal = subtotalCalculado,
                     descuento = descuentoRedondeado,
+                    redondeo = redondeoCalculado,
                     total = totalCalculado,
                     pagos = pagos,
                     montoRecibido = montoRecibido,
@@ -676,12 +797,18 @@ class VentasRepository(
                     diaClave = diaClave,
                     estadoFiscal = "PENDIENTE",
                     moduloOrigen = "POS",
-                    autorizadoPorId = autorizadoPorId.trim(),
-                    autorizadoPorNombre = autorizadoPorNombre.trim(),
-                    autorizadoPorRol = autorizadoPorRol.trim(),
+                    origenCambioId = origenCambioId.trim(),
+                    origenCambioNumero = origenCambioNumero.trim(),
                     recetaVerificada = confirmoReceta && itemsFinalesDeVenta.any { it.requiereReceta },
                     recetaVerificadaPor = recetaVerificadaPor.trim(),
-                    recetaVerificadaEnMs = recetaVerificadaEnMs
+                    recetaVerificadaEnMs = recetaVerificadaEnMs,
+                    monedaSimbolo = SessionManager.monedaSimbolo.ifBlank { "S/" },
+                    monedaCodigo = SessionManager.monedaCodigo.ifBlank { "PEN" },
+                    paisIso = SessionManager.paisIso,
+                    paisVersion = SessionManager.paisVersion,
+                    impuestoCodigo = SessionManager.impuestoCodigo,
+                    impuestoTasa = SessionManager.impuestoTasa,
+                    impuestoIncluido = SessionManager.impuestoIncluido
                 )
             }.await()
 
@@ -725,7 +852,9 @@ class VentasRepository(
         itemsADevolver: List<ItemDevolucionParam>,
         motivo: String,
         metodoReembolso: String = "EFECTIVO",
-        idempotenciaId: String = ""
+        idempotenciaId: String = "",
+        ventaNuevaId: String = "",
+        ventaNuevaNumero: String = ""
     ): Result<DevolucionVenta> {
         val (farmaciaId, sucursalId) = ids()
             ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
@@ -733,8 +862,14 @@ class VentasRepository(
         if (ventaId.isBlank()) return Result.failure(IllegalArgumentException("ID de venta no válido."))
         if (itemsADevolver.isEmpty()) return Result.failure(IllegalArgumentException("Selecciona al menos un producto a devolver."))
         if (itemsADevolver.any { it.cantidad <= 0 }) return Result.failure(IllegalArgumentException("La cantidad a devolver debe ser mayor a 0."))
+        if (itemsADevolver.any { !CondicionDevolucion.esValida(it.condicion) }) {
+            return Result.failure(IllegalArgumentException("Cada producto debe marcar su condición física: apto, abierto, dañado o vencido."))
+        }
         if (motivo.trim().length < 5) return Result.failure(IllegalArgumentException("El motivo de devolución debe tener al menos 5 caracteres."))
         if (metodoReembolso.isBlank()) return Result.failure(IllegalArgumentException("Elige el método de reembolso."))
+        if (metodoReembolso.trim().uppercase() == "TARJETA_POS") {
+            return Result.failure(IllegalArgumentException("No se puede emitir un reembolso directo a Tarjeta (POS). Las devoluciones con tarjeta deben procesarse a través del operador bancario o reembolsarse en efectivo o billetera digital."))
+        }
 
         val rawIdem = idempotenciaId.trim().ifBlank { UUID.randomUUID().toString() }
         val devId = if (rawIdem.startsWith("dev_")) rawIdem else "dev_$rawIdem"
@@ -783,24 +918,35 @@ class VentasRepository(
                 val metodosDocRef = FarmadonPaths.sucursal(db, farmaciaId, sucursalId).collection("catalogos").document("metodosPago")
                 val metodosSnap = tx.get(metodosDocRef)
 
+                val posConfigDocRef = FarmadonPaths.sucursal(db, farmaciaId, sucursalId).collection("catalogos").document("posConfig")
+                val posConfigSnap = tx.get(posConfigDocRef)
+
                 val productSnaps = distinctProductIds.associateWith { prodId ->
                     tx.get(FarmadonPaths.inventario(db, farmaciaId, sucursalId).document(prodId))
                 }
 
-                // ── 2. VALIDAR ÍTEMS DEVOLVIBLES Y MÉTODO DE REEMBOLSO ──
+                // ── 2. VALIDAR ÍTEMS DEVOLVIBLES, MÉTODO DE REEMBOLSO Y PLAZO (ÚLTIMA BARRERA) ──
                 @Suppress("UNCHECKED_CAST")
                 val instanciasMap = (metodosSnap.get("instancias") as? Map<String, Any?>) ?: emptyMap()
                 val instanciasActivas = instanciasMap.values.filterIsInstance<Map<String, Any?>>().filter {
                     it["activa"] == true
                 }
                 if (instanciasActivas.isNotEmpty()) {
-                    val metodoValido = instanciasActivas.any { inst ->
+                    val instanciaMatch = instanciasActivas.firstOrNull { inst ->
                         val instId = inst["id"] as? String ?: ""
                         val instTipo = inst["tipoId"] as? String ?: ""
                         instId == metodoReembolso || instTipo == metodoReembolso
                     }
-                    if (!metodoValido) {
+                    if (instanciaMatch == null) {
                         throw IllegalArgumentException("El método de reembolso '$metodoReembolso' no está activo para esta sede.")
+                    }
+                    val tipoEfectivo = (instanciaMatch["tipoId"] as? String ?: "").uppercase()
+                    if (tipoEfectivo == "TARJETA_POS" || metodoReembolso.trim().uppercase() == "TARJETA_POS") {
+                        throw IllegalArgumentException("No se puede emitir un reembolso directo a Tarjeta (POS). Las devoluciones con tarjeta deben procesarse a través del operador bancario o reembolsarse en efectivo o billetera digital.")
+                    }
+                } else {
+                    if (metodoReembolso.trim().uppercase() == "TARJETA_POS") {
+                        throw IllegalArgumentException("No se puede emitir un reembolso directo a Tarjeta (POS). Las devoluciones con tarjeta deben procesarse a través del operador bancario o reembolsarse en efectivo o billetera digital.")
                     }
                 }
 
@@ -809,6 +955,17 @@ class VentasRepository(
 
                 if (venta.estado == Venta.ESTADO_ANULADA) {
                     throw IllegalStateException("No se pueden registrar devoluciones sobre una venta anulada.")
+                }
+
+                // Validación de plazo en servidor (R1/R3/R17: última barrera)
+                val posConfig = if (posConfigSnap.exists()) {
+                    PosConfigRepository.mapearDocumentoAPosConfig(posConfigSnap.data, farmaciaId, sucursalId, existe = true)
+                } else {
+                    PosConfig(farmaciaId = farmaciaId, sucursalId = sucursalId, existeEnServidor = false)
+                }
+                val evalPlazo = ReglaPlazoDevolucion.evaluar(venta, posConfig.devolucion.plazoDias, ahoraMs)
+                if (!evalPlazo.dentroDePlazo) {
+                    throw IllegalArgumentException(evalPlazo.mensajeBloqueo ?: "La venta se encuentra fuera del plazo permitido para devoluciones.")
                 }
 
                 val factorDescuento = if (venta.subtotal > 0.0) (venta.total / venta.subtotal) else 1.0
@@ -854,12 +1011,14 @@ class VentasRepository(
                         ItemDevolucion(
                             productoId = itemVenta.productoId,
                             nombreProducto = itemVenta.nombreProducto,
+                            presentacionId = itemVenta.presentacionId,
                             presentacionNombre = itemVenta.presentacionNombre,
                             cantidad = itemDevParam.cantidad,
                             precioUnitario = redondear2(itemVenta.precioUnitario),
                             monto = montoItem,
                             costoUnitarioReal = costoUnitarioItem,
-                            montoCosto = montoCostoItem
+                            montoCosto = montoCostoItem,
+                            condicion = itemDevParam.condicion
                         )
                     )
 
@@ -867,6 +1026,21 @@ class VentasRepository(
                     updatedVentaItems[index] = itemVenta.copy(
                         cantidadDevuelta = itemVenta.cantidadDevuelta + itemDevParam.cantidad
                     )
+                }
+
+                // Si la devolución es completa (todos los ítems de la venta quedan totalmente devueltos),
+                // el reembolso total debe cuadrar exactamente con venta.total (absorbiendo diferencias de redondeo).
+                val esDevolucionTotal = updatedVentaItems.all { it.cantidadDevolvible == 0 }
+                if (esDevolucionTotal && itemsDevolucionDataList.isNotEmpty()) {
+                    val diferencia = redondear2(venta.total - montoReembolsoTotal)
+                    if (diferencia != 0.0 && kotlin.math.abs(diferencia) <= 0.10) {
+                        val ultimoIndex = itemsDevolucionDataList.lastIndex
+                        val ultimoItem = itemsDevolucionDataList[ultimoIndex]
+                        itemsDevolucionDataList[ultimoIndex] = ultimoItem.copy(
+                            monto = redondear2(ultimoItem.monto + diferencia)
+                        )
+                        montoReembolsoTotal = venta.total
+                    }
                 }
 
                 // Correlativo atómico de Nota de Crédito (Series por sucursal - FASE F0)
@@ -890,14 +1064,63 @@ class VentasRepository(
                 val nuevoCorrelativoNC = ultimoCorrelativoNC + 1L
                 val numeroNC = String.format(Locale.US, "%s-%06d", serieNC, nuevoCorrelativoNC)
 
-                // ── 3. RESTITUCIÓN DE STOCK A LOS LOTES ORIGINALES ──
+                // ── 3. RESTITUCIÓN SELECTIVA POR CONDICIÓN FÍSICA ──
+                // Solo lo APTO vuelve al lote vendible. Lo abierto/dañado/vencido
+                // NO toca el mapa de lotes (ni suma ni recrea): deja rastro de
+                // merma con NC + condición. El dinero es idéntico en ambos casos.
+                // Si el documento del producto ya no existe, el reembolso SIGUE:
+                // solo se salta el stock y queda avisado (verdad visible).
                 val itemsDevueltosPorProducto = itemsADevolver.groupBy { it.productoId }
+                val mermasPorProducto = mutableMapOf<String, MutableList<Map<String, Any>>>()
+                val productosSinRestitucion = mutableListOf<String>()
+
+                fun registrarMerma(
+                    prodId: String,
+                    loteNumero: String,
+                    vencimiento: String,
+                    cantidadFisica: Double,
+                    costoUnitarioReal: Double,
+                    condicion: String
+                ) {
+                    if (cantidadFisica <= 0.0) return
+                    mermasPorProducto.getOrPut(prodId) { mutableListOf() }.add(
+                        mapOf(
+                            "loteNumero" to loteNumero,
+                            "vencimiento" to vencimiento,
+                            "cantidadFisica" to cantidadFisica,
+                            "costoUnitarioReal" to costoUnitarioReal,
+                            "condicion" to condicion
+                        )
+                    )
+                }
 
                 for ((prodId, paramsProducto) in itemsDevueltosPorProducto) {
                     val prodSnap = productSnaps[prodId]
-                        ?: throw IllegalStateException("No se pudo leer el producto $prodId en inventario.")
-                    if (!prodSnap.exists()) {
-                        throw IllegalStateException("El producto con ID '$prodId' no existe en inventario.")
+                    val nombreProd = venta.items.firstOrNull { it.productoId == prodId }?.nombreProducto.orEmpty()
+                    if (prodSnap == null || !prodSnap.exists()) {
+                        // Sin documento no hay lote que tocar, pero el dinero se
+                        // devuelve igual. Lo no apto deja igual su rastro de merma.
+                        if (nombreProd.isNotBlank() && !productosSinRestitucion.contains(nombreProd)) {
+                            productosSinRestitucion.add(nombreProd)
+                        }
+                        for (param in paramsProducto) {
+                            val itemVentaOriginal = venta.items.firstOrNull {
+                                it.productoId == param.productoId && it.presentacionId == param.presentacionId
+                            } ?: continue
+                            val proporcion = if (itemVentaOriginal.cantidad > 0) {
+                                param.cantidad.toDouble() / itemVentaOriginal.cantidad.toDouble()
+                            } else 1.0
+                            if (!CondicionDevolucion.esAptaParaReventa(param.condicion)) {
+                                for (lc in itemVentaOriginal.lotesConsumidos) {
+                                    val costoU = lc.costoUnitarioReal
+                                    registrarMerma(
+                                        prodId, lc.loteNumero, lc.vencimiento,
+                                        lc.cantidadFisica * proporcion, costoU, param.condicion
+                                    )
+                                }
+                            }
+                        }
+                        continue
                     }
 
                     @Suppress("UNCHECKED_CAST")
@@ -914,11 +1137,19 @@ class VentasRepository(
                         val proporcion = if (itemVentaOriginal.cantidad > 0) {
                             param.cantidad.toDouble() / itemVentaOriginal.cantidad.toDouble()
                         } else 1.0
+                        val esApta = CondicionDevolucion.esAptaParaReventa(param.condicion)
 
                         for (lc in itemVentaOriginal.lotesConsumidos) {
                             val cantARestituir = lc.cantidadFisica * proporcion
                             if (cantARestituir <= 0.0) continue
                             totalFisicoDevueltoProd += cantARestituir
+                            if (!esApta) {
+                                registrarMerma(
+                                    prodId, lc.loteNumero, lc.vencimiento,
+                                    cantARestituir, lc.costoUnitarioReal, param.condicion
+                                )
+                                continue
+                            }
 
                             val entrada = buscarEntradaLote(lotesDeTrabajo, lc.loteId, lc.loteNumero)
                             if (entrada != null) {
@@ -931,7 +1162,8 @@ class VentasRepository(
 
                                 lotesDeTrabajo[loteKey] = loteData
                             } else {
-                                // Recreación mínima del lote original
+                                // Recreación mínima del lote original HEREDANDO SU COSTO:
+                                // sin costo el lote renace invendible y rompe la próxima venta.
                                 val nuevaKey = lc.loteId.ifBlank { FechaVencimientoHelper.llaveLote(lc.loteNumero) }
                                 lotesDeTrabajo[nuevaKey] = mutableMapOf(
                                     "numero" to lc.loteNumero,
@@ -939,6 +1171,8 @@ class VentasRepository(
                                     "vencimiento" to lc.vencimiento,
                                     "cantidad" to cantARestituir,
                                     "ventasRegistradas" to 0.0,
+                                    "costoCompraUnitario" to lc.costoUnitarioReal,
+                                    "costoUltimoIngreso" to redondear2(lc.costoUnitarioReal * cantARestituir),
                                     "fecha" to formatoDiaClave().format(Date(ahoraMs)),
                                     "fechaMs" to ahoraMs
                                 )
@@ -949,13 +1183,15 @@ class VentasRepository(
                     kardexPorProducto[prodId] = totalFisicoDevueltoProd
 
                     val (nuevoStockDisp, nuevoStockTotal, vencMasCercano) = FechaVencimientoHelper.resumenStockYFefo(lotesDeTrabajo)
-                    productosUpdates[prodId] = mapOf(
+                    val updatesProd = mutableMapOf<String, Any>(
                         "lotes" to lotesDeTrabajo,
                         "stock" to nuevoStockDisp,
                         "stockTotal" to nuevoStockTotal,
                         "vencimientoMasCercano" to vencMasCercano,
                         "actualizadoEl" to FieldValue.serverTimestamp()
                     )
+                    ActividadProductoHelper.aplicarMarcaActividad(updatesProd)
+                    productosUpdates[prodId] = updatesProd
                 }
 
                 // ── 4. TODAS LAS ESCRITURAS (Regla 1) ──
@@ -967,28 +1203,106 @@ class VentasRepository(
 
                 // 4.2 Escribir Kardex de entrada por devolución (con motivo y notas consistentes)
                 for ((prodId, cantFisica) in kardexPorProducto) {
-                    val kardexRef = FarmadonPaths.movimientos(db, farmaciaId, sucursalId).document("dev_${devId}_${prodId}")
-                    val nomProd = itemsDevolucionDataList.firstOrNull { it.productoId == prodId }?.nombreProducto ?: ""
-                    val kardexData = mapOf(
-                        "id" to kardexRef.id,
-                        "tipo" to "ENTRADA_DEVOLUCION",
-                        "productoId" to prodId,
-                        "productoNombre" to nomProd,
-                        "cantidadTotal" to cantFisica,
-                        "cantidad" to cantFisica,
-                        "referenciaNumero" to venta.numeroCompleto,
-                        "referenciaId" to devId,
-                        "cajaSesionId" to sesionId,
-                        "usuarioId" to SessionManager.idCajera,
-                        "usuarioNombre" to SessionManager.nombreUsuario,
-                        "usuarioEmail" to SessionManager.email,
-                        "origen" to "DEVOLUCION_POS",
-                        "motivo" to "Devolución $motivo (${venta.numeroCompleto})",
-                        "notas" to motivo.trim(),
-                        "fecha" to FieldValue.serverTimestamp(),
-                        "fechaMs" to ahoraMs
+                    val itemsProd = itemsDevolucionDataList.filter { it.productoId == prodId }
+                    val itemsAgrupadosPorPres = itemsProd.groupBy { it.presentacionNombre }
+                    val hayMultiplesPresentaciones = itemsAgrupadosPorPres.size > 1
+
+                    for ((presNombre, groupItems) in itemsAgrupadosPorPres) {
+                        val primerItem = groupItems.firstOrNull()
+                        val nomProd = primerItem?.nombreProducto ?: ""
+                        val cantComercial = groupItems.sumOf { it.cantidad }
+                        val empaqueComercial = if (presNombre.isNotBlank() && !presNombre.equals(nomProd, ignoreCase = true)) {
+                            presNombre
+                        } else {
+                            venta.items.firstOrNull { it.productoId == prodId }?.empaque?.ifBlank { "Unidad" } ?: "Unidad"
+                        }
+                        val cantComercialTotalProd = itemsProd.sumOf { it.cantidad }.coerceAtLeast(1)
+                        val totalFisicaGrupo = redondear2(cantFisica * (cantComercial.toDouble() / cantComercialTotalProd))
+                        val cantidadRegistrar = if (cantComercial > 0) cantComercial.toDouble() else totalFisicaGrupo
+                        val sufijo = if (hayMultiplesPresentaciones) "_${empaqueComercial.replace(Regex("[^a-zA-Z0-9_-]"), "_")}" else ""
+                        val kardexRef = FarmadonPaths.movimientos(db, farmaciaId, sucursalId).document("dev_${devId}_${prodId}$sufijo")
+
+                        val kardexData = mapOf(
+                            "id" to kardexRef.id,
+                            "tipo" to "ENTRADA_DEVOLUCION",
+                            "productoId" to prodId,
+                            "productoNombre" to nomProd,
+                            "presentacionNombre" to empaqueComercial,
+                            "empaque" to empaqueComercial,
+                            "empaqueComercial" to empaqueComercial,
+                            "cantidadTotal" to totalFisicaGrupo,
+                            "cantidadComercial" to cantComercial.toDouble(),
+                            "cantidad" to cantidadRegistrar,
+                            "referenciaNumero" to "$numeroNC (${venta.numeroCompleto})",
+                            "referenciaId" to devId,
+                            "ventaId" to ventaId,
+                            "ventaNumero" to venta.numeroCompleto,
+                            "cajaSesionId" to sesionId,
+                            "usuarioId" to SessionManager.idCajera,
+                            "usuarioNombre" to SessionManager.nombreUsuario,
+                            "usuarioEmail" to SessionManager.email,
+                            "origen" to "DEVOLUCION_POS",
+                            "motivo" to "Devolución $motivo (${venta.numeroCompleto})",
+                            "notas" to "NC $numeroNC de ${venta.numeroCompleto}: $cantComercial $empaqueComercial · $motivo",
+                            "fecha" to FieldValue.serverTimestamp(),
+                            "fechaMs" to ahoraMs
+                        )
+                        tx.set(kardexRef, kardexData)
+                    }
+                }
+
+                // 4.2b Kardex de merma por devolución NO apta: no mueve stock vendible
+                // (ya se excluyó arriba), deja rastro valorizado con NC + condición.
+                // Aparece en la pestaña Mermas (tipo contiene MERMA).
+                val etiquetasCondicion = CondicionDevolucion.etiquetas()
+                for ((prodId, entradas) in mermasPorProducto) {
+                    val totalMermaFisica = redondear2(entradas.sumOf { (it["cantidadFisica"] as? Double) ?: 0.0 })
+                    if (totalMermaFisica <= 0.0) continue
+                    val costoMerma = redondear2(entradas.sumOf {
+                        ((it["cantidadFisica"] as? Double) ?: 0.0) * ((it["costoUnitarioReal"] as? Double) ?: 0.0)
+                    })
+                    val itemsProdMerma = itemsDevolucionDataList.filter { it.productoId == prodId && !CondicionDevolucion.esAptaParaReventa(it.condicion) }
+                    val cantComercialMerma = itemsProdMerma.sumOf { it.cantidad }
+                    val primerItemMerma = itemsProdMerma.firstOrNull() ?: itemsDevolucionDataList.firstOrNull { it.productoId == prodId }
+                    val nomProd = primerItemMerma?.nombreProducto ?: ""
+                    val empaqueMerma = primerItemMerma?.presentacionNombre?.ifBlank {
+                        venta.items.firstOrNull { it.productoId == prodId }?.empaque ?: ""
+                    } ?: ""
+                    val cantRegistrarMerma = if (cantComercialMerma > 0) cantComercialMerma.toDouble() else totalMermaFisica
+
+                    val conds = entradas.mapNotNull { etiquetasCondicion[it["condicion"] as? String] }.distinct()
+                    val lotesRef = entradas.mapNotNull { it["loteNumero"] as? String }.filter { it.isNotBlank() }.distinct()
+                    val kardexMermaRef = FarmadonPaths.movimientos(db, farmaciaId, sucursalId).document("merma_${devId}_${prodId}")
+                    tx.set(
+                        kardexMermaRef,
+                        mapOf(
+                            "id" to kardexMermaRef.id,
+                            "tipo" to "SALIDA_AJUSTE_MERMA",
+                            "productoId" to prodId,
+                            "productoNombre" to nomProd,
+                            "empaque" to empaqueMerma,
+                            "empaqueComercial" to empaqueMerma,
+                            "cantidadTotal" to -totalMermaFisica,
+                            "cantidadComercial" to -cantRegistrarMerma,
+                            "cantidad" to -cantRegistrarMerma,
+                            "costoTotal" to costoMerma,
+                            "loteNumero" to lotesRef.joinToString(", "),
+                            "referenciaNumero" to "$numeroNC (${venta.numeroCompleto})",
+                            "referenciaId" to devId,
+                            "cajaSesionId" to sesionId,
+                            "usuarioId" to SessionManager.idCajera,
+                            "usuarioNombre" to SessionManager.nombreUsuario,
+                            "usuarioEmail" to SessionManager.email,
+                            "origen" to "DEVOLUCION_POS",
+                            "motivo" to "Merma por devolución $numeroNC (${conds.joinToString(", ")})",
+                            "notas" to "NC $numeroNC de ${venta.numeroCompleto}: ${conds.joinToString(", ")} · $cantRegistrarMerma $empaqueMerma descartado",
+                            "fecha" to FieldValue.serverTimestamp(),
+                            "fechaMs" to ahoraMs
+                        )
                     )
-                    tx.set(kardexRef, kardexData)
+                    if (!productosUpdates.containsKey(prodId)) {
+                        tx.update(FarmadonPaths.inventario(db, farmaciaId, sucursalId).document(prodId), ActividadProductoHelper.marcaActividadMap())
+                    }
                 }
 
                 // 4.3 Incrementar correlativo de Nota de Crédito según tipo
@@ -1010,12 +1324,14 @@ class VentasRepository(
                         mapOf(
                             "productoId" to it.productoId,
                             "nombreProducto" to it.nombreProducto,
+                            "presentacionId" to it.presentacionId,
                             "presentacionNombre" to it.presentacionNombre,
                             "cantidad" to it.cantidad,
                             "precioUnitario" to it.precioUnitario,
                             "monto" to it.monto,
                             "costoUnitarioReal" to redondear2(it.costoUnitarioReal),
-                            "montoCosto" to redondear2(it.montoCosto)
+                            "montoCosto" to redondear2(it.montoCosto),
+                            "condicion" to it.condicion
                         )
                     },
                     "montoReembolso" to montoReembolsoTotal,
@@ -1024,6 +1340,9 @@ class VentasRepository(
                     "ventaCajaSesionId" to venta.cajaSesionId,
                     "ventaCajeroId" to venta.cajeroId,
                     "ventaCajeroNombre" to venta.cajeroNombre,
+                    "ventaNuevaId" to ventaNuevaId.trim(),
+                    "ventaNuevaNumero" to ventaNuevaNumero.trim(),
+                    "productosSinRestitucion" to productosSinRestitucion,
                     "motivo" to motivo.trim(),
                     "usuarioId" to SessionManager.idCajera,
                     "usuarioNombre" to SessionManager.nombreUsuario,
@@ -1065,31 +1384,11 @@ class VentasRepository(
                     Venta.ESTADO_DEVOLUCION_PARCIAL
                 }
 
-                val updatedItemsData = updatedVentaItems.map { item ->
-                    mapOf(
-                        "productoId" to item.productoId,
-                        "nombreProducto" to item.nombreProducto,
-                        "empaque" to item.empaque,
-                        "presentacionId" to item.presentacionId,
-                        "presentacionNombre" to item.presentacionNombre,
-                        "cantidad" to item.cantidad,
-                        "precioUnitario" to redondear2(item.precioUnitario),
-                        "subtotal" to redondear2(item.subtotal),
-                        "requiereReceta" to item.requiereReceta,
-                        "recetaVerificada" to item.recetaVerificada,
-                        "cantidadDevuelta" to item.cantidadDevuelta,
-                        "costoTotalReal" to redondear2(item.costoTotalReal),
-                        "lotesConsumidos" to item.lotesConsumidos.map { lc ->
-                            mapOf(
-                                "loteId" to lc.loteId,
-                                "loteNumero" to lc.loteNumero,
-                                "vencimiento" to lc.vencimiento,
-                                "cantidadFisica" to lc.cantidadFisica,
-                                "costoUnitarioReal" to redondear2(lc.costoUnitarioReal)
-                            )
-                        }
-                    )
-                }
+                val rawItems = ventaSnap.data?.get("items") as? List<*>
+                val updatedItemsData = com.app.administradorfarmadon.ventas.compartido.logica.FusionItemsVenta.actualizarCantidadDevuelta(
+                    rawItems,
+                    updatedVentaItems
+                )
                 tx.update(
                     ventaRef,
                     mapOf(
@@ -1123,8 +1422,9 @@ class VentasRepository(
                     if (montoReembolsoTotal > efectivoEnCaja + 0.009) {
                         val dispStr = String.format(Locale.US, "%.2f", efectivoEnCaja)
                         val reqStr = String.format(Locale.US, "%.2f", montoReembolsoTotal)
+                        val simDev = SessionManager.monedaSimbolo.ifBlank { "S/" }
                         throw IllegalStateException(
-                            "Efectivo insuficiente en caja. El cajón cuenta con S/ $dispStr y el reembolso requiere S/ $reqStr. " +
+                            "Efectivo insuficiente en caja. El cajón cuenta con $simDev $dispStr y el reembolso requiere $simDev $reqStr. " +
                             "Realiza un ingreso de dinero en caja o elige otro método de reembolso."
                         )
                     }
@@ -1195,6 +1495,9 @@ class VentasRepository(
                     ventaCajaSesionId = venta.cajaSesionId,
                     ventaCajeroId = venta.cajeroId,
                     ventaCajeroNombre = venta.cajeroNombre,
+                    ventaNuevaId = ventaNuevaId.trim(),
+                    ventaNuevaNumero = ventaNuevaNumero.trim(),
+                    productosSinRestitucion = productosSinRestitucion.toList(),
                     motivo = motivo.trim(),
                     usuarioId = SessionManager.idCajera,
                     usuarioNombre = SessionManager.nombreUsuario,
@@ -1215,6 +1518,66 @@ class VentasRepository(
         }
     }
 
+    /**
+     * Cambios cuya NC existe pero su boleta nueva aún no (app muerta entre
+     * patas): para ofrecer "completar venta" al volver. Lista corta (0-1).
+     */
+    suspend fun consultarCambiosPendientes(): Result<List<DevolucionVenta>> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        return try {
+            val snap = FarmadonPaths.devoluciones(db, farmaciaId, sucursalId)
+                .whereGreaterThan("ventaNuevaId", "").get().await()
+            val pendientes = mutableListOf<DevolucionVenta>()
+            for (doc in snap.documents) {
+                val dev = parseDevolucion(doc.id, doc.data) ?: continue
+                if (dev.ventaNuevaId.isBlank()) continue
+                val ventaSnap = FarmadonPaths.ventas(db, farmaciaId, sucursalId)
+                    .document(dev.ventaNuevaId).get().await()
+                if (!ventaSnap.exists()) pendientes.add(dev)
+            }
+            Result.success(pendientes)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error consultando cambios pendientes: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Limpia el vínculo de cambio cuando se descarta como reembolso simple:
+     * la NC queda como devolución normal y deja de ofrecerse como pendiente.
+     */
+    suspend fun desvincularCambio(devolucionId: String): Result<Unit> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (devolucionId.isBlank()) return Result.failure(IllegalArgumentException("ID no válido."))
+        return try {
+            db.runTransaction { tx ->
+                val devRef = FarmadonPaths.devoluciones(db, farmaciaId, sucursalId).document(devolucionId)
+                val devSnap = tx.get(devRef)
+                if (!devSnap.exists()) {
+                    throw IllegalStateException("La devolución no existe en el servidor.")
+                }
+                val ventaNuevaId = devSnap.getString("ventaNuevaId").orEmpty()
+                val ventaNuevaNumero = devSnap.getString("ventaNuevaNumero").orEmpty()
+                if (ventaNuevaId.isNotBlank()) {
+                    val ventaRef = FarmadonPaths.ventas(db, farmaciaId, sucursalId).document(ventaNuevaId)
+                    val ventaSnap = tx.get(ventaRef)
+                    if (ventaSnap.exists()) {
+                        val numVenta = ventaNuevaNumero.ifBlank { ventaNuevaId }
+                        throw IllegalStateException("El cambio ya fue completado: la venta $numVenta existe.")
+                    }
+                }
+                tx.update(devRef, mapOf("ventaNuevaId" to "", "ventaNuevaNumero" to ""))
+                Unit
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error desvinculando cambio $devolucionId: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
     // ───────────────────────────── FUNCIÓN 2.1: ANULAR VENTA COMPLETA ─────────────────────────────
 
     /**
@@ -1227,18 +1590,16 @@ class VentasRepository(
      */
     suspend fun anularVenta(
         ventaId: String,
-        motivo: String,
-        idempotenciaId: String = "",
-        autorizadoPorId: String = "",
-        autorizadoPorNombre: String = "",
-        autorizadoPorRol: String = ""
+        motivo: String
     ): Result<Venta> {
         val (farmaciaId, sucursalId) = ids()
             ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
 
         val motivoLimpio = motivo.trim()
         if (ventaId.isBlank()) return Result.failure(IllegalArgumentException("ID de venta no válido."))
-        if (motivoLimpio.length < 5) return Result.failure(IllegalArgumentException("Debe ingresar un motivo de anulación de al menos 5 caracteres."))
+        if (!com.app.administradorfarmadon.ventas.compartido.logica.CatalogoMotivosCaja.esMotivoAnulacionValido(motivoLimpio)) {
+            return Result.failure(IllegalArgumentException("Elige el motivo de la anulación en la lista."))
+        }
 
         // Regla de vigencia por sede
         val posConfig = posConfigRepo.obtener(sucursalId)
@@ -1335,9 +1696,11 @@ class VentasRepository(
                 for (item in venta.items) {
                     val prodId = item.productoId
                     val prodSnap = productSnaps[prodId]
-                        ?: throw IllegalStateException("No se pudo leer el producto $prodId en inventario.")
-                    if (!prodSnap.exists()) {
-                        throw IllegalStateException("El producto '${item.nombreProducto}' no existe en inventario.")
+                    if (prodSnap == null || !prodSnap.exists()) {
+                        // El dinero y el fisco se resuelven igual; solo se salta
+                        // el stock de ese producto (verdad visible, no bloqueo).
+                        Log.w(TAG, "Anulación sin restitución: '${item.nombreProducto}' ya no existe en inventario.")
+                        continue
                     }
 
                     @Suppress("UNCHECKED_CAST")
@@ -1370,6 +1733,8 @@ class VentasRepository(
                                 "vencimiento" to lc.vencimiento,
                                 "cantidad" to cantARestituir,
                                 "ventasRegistradas" to 0.0,
+                                "costoCompraUnitario" to lc.costoUnitarioReal,
+                                "costoUltimoIngreso" to redondear2(lc.costoUnitarioReal * cantARestituir),
                                 "fecha" to formatoDiaClave().format(Date(ahoraMs)),
                                 "fechaMs" to ahoraMs
                             )
@@ -1379,13 +1744,15 @@ class VentasRepository(
                     kardexPorProducto[prodId] = (kardexPorProducto[prodId] ?: 0.0) + totalFisicoItem
 
                     val (nuevoStockDisp, nuevoStockTotal, vencMasCercano) = FechaVencimientoHelper.resumenStockYFefo(lotesDeTrabajo)
-                    productosUpdates[prodId] = mapOf(
+                    val updatesProd = mutableMapOf<String, Any>(
                         "lotes" to lotesDeTrabajo,
                         "stock" to nuevoStockDisp,
                         "stockTotal" to nuevoStockTotal,
                         "vencimientoMasCercano" to vencMasCercano,
                         "actualizadoEl" to FieldValue.serverTimestamp()
                     )
+                    ActividadProductoHelper.aplicarMarcaActividad(updatesProd)
+                    productosUpdates[prodId] = updatesProd
                 }
 
                 // ── 4. TODAS LAS ESCRITURAS (Regla 1) ──
@@ -1397,28 +1764,54 @@ class VentasRepository(
 
                 // 4.2 Kardex de entrada por anulación de venta
                 for ((prodId, cantFisica) in kardexPorProducto) {
-                    val kardexRef = FarmadonPaths.movimientos(db, farmaciaId, sucursalId).document("anulacion_${ventaId}_${prodId}")
-                    val nomProd = venta.items.firstOrNull { it.productoId == prodId }?.nombreProducto ?: ""
-                    val kardexData = mapOf(
-                        "id" to kardexRef.id,
-                        "tipo" to "ANULACION_VENTA",
-                        "productoId" to prodId,
-                        "productoNombre" to nomProd,
-                        "cantidadTotal" to cantFisica,
-                        "cantidad" to cantFisica,
-                        "referenciaNumero" to venta.numeroCompleto,
-                        "referenciaId" to ventaId,
-                        "cajaSesionId" to sesionId,
-                        "usuarioId" to SessionManager.idCajera,
-                        "usuarioNombre" to SessionManager.nombreUsuario,
-                        "usuarioEmail" to SessionManager.email,
-                        "origen" to "ANULACION_POS",
-                        "motivo" to "Anulación $motivoLimpio (${venta.numeroCompleto})",
-                        "notas" to motivoLimpio,
-                        "fecha" to FieldValue.serverTimestamp(),
-                        "fechaMs" to ahoraMs
-                    )
-                    tx.set(kardexRef, kardexData)
+                    val itemsProd = venta.items.filter { it.productoId == prodId }
+                    val itemsAgrupadosPorPres = itemsProd.groupBy { it.presentacionId }
+                    val hayMultiplesPresentaciones = itemsAgrupadosPorPres.size > 1
+
+                    for ((presId, groupItems) in itemsAgrupadosPorPres) {
+                        val primerItem = groupItems.firstOrNull()
+                        val nomProd = primerItem?.nombreProducto ?: ""
+                        val cantComercial = groupItems.sumOf { it.cantidad }
+                        val empaqueComercial = primerItem?.let { item ->
+                            val pNom = item.presentacionNombre.trim()
+                            val prodNom = item.nombreProducto.trim()
+                            if (pNom.isNotBlank() && !pNom.equals(prodNom, ignoreCase = true)) {
+                                pNom
+                            } else {
+                                item.empaque.ifBlank { "Unidad" }
+                            }
+                        } ?: ""
+                        val totalFisicaGrupo = groupItems.sumOf { it.lotesConsumidos.sumOf { lc -> lc.cantidadFisica } }.takeIf { it > 0.0 } ?: (cantFisica / itemsAgrupadosPorPres.size)
+                        val cantidadRegistrar = if (cantComercial > 0) cantComercial.toDouble() else totalFisicaGrupo
+                        val sufijo = if (hayMultiplesPresentaciones) "_${presId.ifBlank { empaqueComercial }}" else ""
+                        val kardexRef = FarmadonPaths.movimientos(db, farmaciaId, sucursalId).document("anulacion_${ventaId}_${prodId}$sufijo")
+
+                        val kardexData = mapOf(
+                            "id" to kardexRef.id,
+                            "tipo" to "ANULACION_VENTA",
+                            "productoId" to prodId,
+                            "productoNombre" to nomProd,
+                            "presentacionId" to presId,
+                            "presentacionNombre" to empaqueComercial,
+                            "empaque" to empaqueComercial,
+                            "empaqueComercial" to empaqueComercial,
+                            "cantidadTotal" to totalFisicaGrupo,
+                            "cantidadComercial" to cantComercial.toDouble(),
+                            "cantidad" to cantidadRegistrar,
+                            "referenciaNumero" to venta.numeroCompleto,
+                            "referenciaId" to ventaId,
+                            "cajaSesionId" to sesionId,
+                            "usuarioId" to SessionManager.idCajera,
+                            "usuarioNombre" to SessionManager.nombreUsuario,
+                            "usuarioEmail" to SessionManager.email,
+                            "origen" to "ANULACION_POS",
+                            "motivo" to "Anulación $motivoLimpio (${venta.numeroCompleto})",
+                            "notas" to "Anulación $motivoLimpio · $cantComercial $empaqueComercial",
+                            "fecha" to FieldValue.serverTimestamp(),
+                            "fechaMs" to ahoraMs
+                        )
+                        tx.set(kardexRef, kardexData)
+                    }
                 }
 
                 // 4.3 Si era Factura, incrementar correlativo de Nota de Crédito
@@ -1427,22 +1820,18 @@ class VentasRepository(
                 }
 
                 // 4.4 Actualizar el documento de Venta a ANULADA (operativo y fiscal anulados; la baja/NC vive en su propio doc fiscal)
-                tx.update(
-                    ventaRef,
-                    mapOf(
-                        "estado" to Venta.ESTADO_ANULADA,
-                        "estadoFiscal" to FacturacionDocumento.ESTADO_ANULADO,
-                        "anuladaPorId" to SessionManager.idCajera,
-                        "anuladaPorNombre" to SessionManager.nombreUsuario,
-                        "anulacionMotivo" to motivoLimpio,
-                        "anuladaEnMs" to ahoraMs,
-                        "numeroNotaCredito" to numeroNC,
-                        "autorizadoPorId" to autorizadoPorId.trim(),
-                        "autorizadoPorNombre" to autorizadoPorNombre.trim(),
-                        "autorizadoPorRol" to autorizadoPorRol.trim(),
-                        "anuladoEl" to FieldValue.serverTimestamp()
-                    )
+                val actualizacionVenta = mutableMapOf<String, Any>(
+                    "estado" to Venta.ESTADO_ANULADA,
+                    "estadoFiscal" to FacturacionDocumento.ESTADO_ANULADO,
+                    "anuladaPorId" to SessionManager.idCajera,
+                    "anuladaPorNombre" to SessionManager.nombreUsuario,
+                    "anuladaPorRol" to SessionManager.rol,
+                    "anulacionMotivo" to motivoLimpio,
+                    "anuladaEnMs" to ahoraMs,
+                    "numeroNotaCredito" to numeroNC,
+                    "anuladoEl" to FieldValue.serverTimestamp()
                 )
+                tx.update(ventaRef, actualizacionVenta)
 
                 // 4.5 Actualizar puntero de caja (ventasPorMetodo y cantidadVentas)
                 @Suppress("UNCHECKED_CAST")
@@ -1459,6 +1848,19 @@ class VentasRepository(
                     } else redondear2(p.monto)
                     val actual = ventasPorMetodo[p.tipoId] ?: 0.0
                     ventasPorMetodo[p.tipoId] = redondear2(actual - montoNetoMetodo)
+                }
+
+                // Chequeo de gaveta: no dejar el efectivo esperado en negativo (mismo que CajaRepository retiros)
+                val fondoInicial = (punteroSnap.get("fondoInicial") as? Number)?.toDouble() ?: 0.0
+                val ingresos = (punteroSnap.get("ingresos") as? Number)?.toDouble() ?: 0.0
+                val retiros = (punteroSnap.get("retiros") as? Number)?.toDouble() ?: 0.0
+                val ventasEfectivoFinal = ventasPorMetodo["EFECTIVO"] ?: 0.0
+                val saldoFinalEfectivo = redondear2(fondoInicial + ventasEfectivoFinal + ingresos - retiros)
+                if (saldoFinalEfectivo < 0.0) {
+                    val sim = venta.simbolo.ifBlank { SessionManager.monedaSimbolo.ifBlank { "S/" } }
+                    throw IllegalStateException(
+                        "Esta anulación dejaría la caja con saldo negativo en efectivo ($sim ${String.format(Locale.US, "%.2f", saldoFinalEfectivo)}). Operación denegada."
+                    )
                 }
 
                 val cantVentasActual = (punteroSnap.get("cantidadVentas") as? Number)?.toInt() ?: 0
@@ -1532,6 +1934,7 @@ class VentasRepository(
                     estadoFiscal = FacturacionDocumento.ESTADO_ANULADO,
                     anuladaPorId = SessionManager.idCajera,
                     anuladaPorNombre = SessionManager.nombreUsuario,
+                    anuladaPorRol = SessionManager.rol,
                     anulacionMotivo = motivoLimpio,
                     anuladaEnMs = ahoraMs,
                     numeroNotaCredito = numeroNC
@@ -1550,22 +1953,22 @@ class VentasRepository(
     // ───────────────────────────── FUNCIONES 3-6: CONSULTAS Y SUSPENDIDAS ─────────────────────────────
 
     /**
-     * Observa en vivo las ventas del día actual (R8/R9).
+     * Observa en vivo las ventas de un día específico (R8/R9).
      * Consulta simple de 1 solo campo (diaClave) y orden/filtro en memoria (Regla 9).
      * Si se proporciona cajeroId, aísla exclusivamente las ventas de ese cajero.
      */
-    fun observarVentasDelDia(cajeroId: String = ""): Flow<List<Venta>> = callbackFlow {
+    fun observarVentasPorDia(diaClave: String, cajeroId: String = ""): Flow<List<Venta>> = callbackFlow {
         val (farmaciaId, sucursalId) = ids() ?: run {
             close(IllegalStateException("No hay sesión de farmacia activa."))
             return@callbackFlow
         }
-        val hoy = formatoDiaClave().format(Date(HoraServidor.ahoraMs()))
+        val dia = diaClave.trim().ifBlank { formatoDiaClave().format(Date(HoraServidor.ahoraMs())) }
         val ref = FarmadonPaths.ventas(db, farmaciaId, sucursalId)
-            .whereEqualTo("diaClave", hoy)
+            .whereEqualTo("diaClave", dia)
 
         val listener = ref.addSnapshotListener { snap, err ->
             if (err != null) {
-                Log.e(TAG, "Error escuchando ventas del día: ${err.message}", err)
+                Log.e(TAG, "Error escuchando ventas por día ($dia): ${err.message}", err)
                 close(err)
                 return@addSnapshotListener
             }
@@ -1577,6 +1980,16 @@ class VentasRepository(
             trySend(lista)
         }
         awaitClose { listener.remove() }
+    }
+
+    /**
+     * Observa en vivo las ventas del día actual (R8/R9).
+     * Consulta simple de 1 solo campo (diaClave) y orden/filtro en memoria (Regla 9).
+     * Si se proporciona cajeroId, aísla exclusivamente las ventas de ese cajero.
+     */
+    fun observarVentasDelDia(cajeroId: String = ""): Flow<List<Venta>> {
+        val hoy = formatoDiaClave().format(Date(HoraServidor.ahoraMs()))
+        return observarVentasPorDia(hoy, cajeroId)
     }
 
     /**
@@ -1643,9 +2056,11 @@ class VentasRepository(
     }
 
     /**
-     * Busca ventas por número completo (ej: "B001-000042") o por correlativo si son solo dígitos.
+     * Busca ventas por número fiscal exacto (ej: "B001-00000042"), flexible (ej: "B001-42", "b001-000042")
+     * o por correlativo si son solo dígitos (ej: "42", "000042").
+     * Toda venta confirmada vive en el servidor.
      */
-    suspend fun buscarVentaPorNumero(texto: String): Result<List<Venta>> {
+    open suspend fun buscarVentaPorNumero(texto: String): Result<List<Venta>> {
         val (farmaciaId, sucursalId) = ids()
             ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
         val queryLimpia = texto.trim().uppercase()
@@ -1661,8 +2076,24 @@ class VentasRepository(
                 parseVenta(doc.id, doc.data)?.let { resultados[it.id] = it }
             }
 
-            // 2. Si son solo dígitos, buscar también por correlativo
-            val correlativoLong = queryLimpia.toLongOrNull()
+            // 2. Búsqueda flexible formato SERIE-CORRELATIVO (ej: B001-121, b001-000121, B001-000042)
+            val matchSerieCorr = Regex("^([A-Z0-9]+)-0*(\\d+)$").matchEntire(queryLimpia)
+            if (matchSerieCorr != null) {
+                val serieBuscada = matchSerieCorr.groupValues[1]
+                val corrLong = matchSerieCorr.groupValues[2].toLongOrNull()
+                if (corrLong != null) {
+                    val porCorrelativo = col.whereEqualTo("correlativo", corrLong).get().await()
+                    for (doc in porCorrelativo.documents) {
+                        val serieDoc = doc.getString("serie")?.trim()?.uppercase() ?: ""
+                        if (serieDoc == serieBuscada) {
+                            parseVenta(doc.id, doc.data)?.let { resultados[it.id] = it }
+                        }
+                    }
+                }
+            }
+
+            // 3. Si son solo dígitos (con o sin ceros a la izquierda: 121, 000121, #121)
+            val correlativoLong = queryLimpia.removePrefix("#").trim().toLongOrNull()
             if (correlativoLong != null) {
                 val porCorrelativo = col.whereEqualTo("correlativo", correlativoLong).get().await()
                 for (doc in porCorrelativo.documents) {
@@ -1674,6 +2105,27 @@ class VentasRepository(
             Result.success(lista)
         } catch (e: Exception) {
             Log.e(TAG, "Error buscando venta: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Busca ventas registradas para un cliente por su número de documento (DNI o RUC).
+     */
+    open suspend fun buscarVentasPorDocumentoCliente(numeroDocumento: String): Result<List<Venta>> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        val docLimpio = numeroDocumento.trim()
+        if (docLimpio.isBlank()) return Result.success(emptyList())
+
+        return try {
+            val col = FarmadonPaths.ventas(db, farmaciaId, sucursalId)
+            val snap = col.whereEqualTo("cliente.numeroDocumento", docLimpio).get().await()
+            val ventas = snap.documents.mapNotNull { parseVenta(it.id, it.data) }
+                .sortedByDescending { it.fechaHoraMs }
+            Result.success(ventas)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error buscando ventas por documento del cliente '$docLimpio': ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -1767,6 +2219,7 @@ class VentasRepository(
             val docPrefix = if (cajeroId.isNotBlank()) "pausa_${cajeroId}_" else "pausa_"
 
             val suspendidasRef = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId)
+            val punteroRef = FarmadonPaths.estadoCaja(db, farmaciaId, sucursalId, SessionManager.idCajera)
 
             // Detección de números en uso EXCLUSIVAMENTE para ESTE cajero (aislamiento total R1)
             val snapSuspendidas = if (cajeroId.isNotBlank()) {
@@ -1799,8 +2252,18 @@ class VentasRepository(
             val descuentoRedondeado = redondear2(descuento.coerceAtLeast(0.0))
             val total = redondear2((subtotal - descuentoRedondeado).coerceAtLeast(0.0))
 
-            // Transacción atómica en Firestore: garantiza casillero único por cajero
+            // Transacción atómica en Firestore: garantiza casillero único por cajero.
+            // Puerta única: el turno se revalida DENTRO con snapshot fresco (si otro
+            // cerró entre el get previo y el commit, la pausa no nace).
             val (docIdFinal, notaFinal) = db.runTransaction { tx ->
+                val punteroFresco = tx.get(punteroRef)
+                val cajaFresca = CajaRepository.parseEstadoCaja(punteroFresco.data)
+                com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja.exigirTurnoOperativo(
+                    estadoCaja = cajaFresca,
+                    accion = "suspender ventas",
+                    cajeroIdEsperado = SessionManager.idCajera,
+                    ahoraMs = ahoraMs
+                )
                 var num = candidato
                 var targetRef = suspendidasRef.document("$docPrefix$num")
                 var targetSnap = tx.get(targetRef)
@@ -1950,8 +2413,43 @@ class VentasRepository(
     }
 
     /**
+     * DESCARTE DE PAUSAS DE TURNO VENCIDO (decisión del dueño 2026-09-07):
+     * lo pausado pertenece al turno viejo y no debe manchar el turno nuevo.
+     * Solo descarta las del cajero titular en sesión (R1); las de otro cajero
+     * jamás se tocan. Retorna cuántas se descartaron. Con rastro en log.
+     */
+    suspend fun descartarPausasDelCajero(motivo: String): Result<Int> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        val cajeroActual = SessionManager.idCajera.trim()
+        if (cajeroActual.isBlank()) return Result.failure(IllegalStateException("No hay cajero en sesión."))
+        return try {
+            val snap = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId)
+                .whereEqualTo("creadoPorId", cajeroActual).get().await()
+            if (snap.isEmpty) return Result.success(0)
+            val idsDocs = snap.documents.map { it.id }
+            db.runTransaction { tx ->
+                for (id in idsDocs) {
+                    val ref = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId).document(id)
+                    val doc = tx.get(ref)
+                    if (!doc.exists()) continue
+                    val titular = doc.getString("creadoPorId").orEmpty().trim()
+                    if (titular.isNotBlank() && titular != cajeroActual) continue
+                    tx.delete(ref)
+                }
+            }.await()
+            Log.w(TAG, "Pausas descartadas por cierre de turno vencido ($motivo): ${idsDocs.size}")
+            Result.success(idsDocs.size)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error descartando pausas de turno vencido: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Obtiene los datos del emisor para la impresión del ticket.
-     * Lee directamente el documento de la farmacia con fallback a SessionManager.
+     * La venta ya quedó confirmada en el servidor: si la lectura falla,
+     * se imprime con los datos de la sesión sin bloquear el papel.
      */
     suspend fun obtenerEmisor(): Result<EmisorComprobante> {
         val (farmaciaId, _) = ids()
@@ -1960,8 +2458,8 @@ class VentasRepository(
             val farmaciaDoc = FarmadonPaths.farmacia(db, farmaciaId).get().await()
             val nombre = farmaciaDoc.getString("nombreFarmacia")
                 ?: farmaciaDoc.getString("nombreComercial")
-                ?: SessionManager.nombreUsuario.ifBlank { "Farmacia" }
-            val ruc = farmaciaDoc.getString("ruc") ?: SessionManager.dni
+                ?: SessionManager.farmaciaNombre.ifBlank { "Farmacia" }
+            val ruc = farmaciaDoc.getString("ruc") ?: SessionManager.farmaciaRuc
             val direccion = farmaciaDoc.getString("direccion") ?: ""
             val sucursal = SessionManager.sucursalNombre.ifBlank { "Sede Principal" }
             Result.success(
@@ -1973,7 +2471,36 @@ class VentasRepository(
                 )
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Error obteniendo datos del emisor: ${e.message}", e)
+            Log.w(TAG, "Sin emisor en la nube, se imprime con datos de sesión: ${e.message}")
+            Result.success(emisorDesdeSesion())
+        }
+    }
+
+    /** Datos mínimos del ticket desde la memoria de la sesión. */
+    private fun emisorDesdeSesion(): EmisorComprobante = EmisorComprobante(
+        nombreFarmacia = SessionManager.farmaciaNombre.ifBlank { "Farmacia" },
+        ruc = SessionManager.farmaciaRuc,
+        direccion = "",
+        sucursalNombre = SessionManager.sucursalNombre.ifBlank { "Sede Principal" }
+    )
+
+    /**
+     * Obtiene la última devolución registrada para una venta (para reimpresión de constancia).
+     */
+    suspend fun obtenerDevolucionPorVenta(ventaId: String): Result<DevolucionVenta?> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (ventaId.isBlank()) return Result.success(null)
+        return try {
+            val snap = FarmadonPaths.devoluciones(db, farmaciaId, sucursalId)
+                .whereEqualTo("ventaId", ventaId)
+                .get()
+                .await()
+            val devolucion = snap.documents.mapNotNull { parseDevolucion(it.id, it.data) }
+                .maxByOrNull { it.fechaMs }
+            Result.success(devolucion)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error obteniendo devolución de venta $ventaId: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -2011,213 +2538,11 @@ class VentasRepository(
         return null
     }
 
-    fun parseVenta(id: String, data: Map<String, Any>?): Venta? {
-        if (data == null) return null
-        return try {
-            val cMap = data["cliente"] as? Map<*, *>
-            val clienteIdTop = data["clienteId"] as? String ?: ""
-            val cIdSub = cMap?.get("clienteId") as? String ?: ""
-            val cNum = cMap?.get("numeroDocumento") as? String ?: ""
-            val cliente = ClienteDeVenta(
-                tipoDocumento = cMap?.get("tipoDocumento") as? String ?: "NINGUNO",
-                numeroDocumento = cNum,
-                nombre = cMap?.get("nombre") as? String ?: "Consumidor Final",
-                clienteId = cIdSub.ifBlank { clienteIdTop }.ifBlank { cNum }
-            )
+    private fun Long.ifLb(otro: Long): Long = if (this > 0L) this else otro
 
-            val itemsRaw = data["items"] as? List<*>
-            val items = itemsRaw?.mapNotNull { itemMap ->
-                if (itemMap !is Map<*, *>) return@mapNotNull null
-                val lotesConsRaw = itemMap["lotesConsumidos"] as? List<*>
-                val lotesCons = lotesConsRaw?.mapNotNull { lcMap ->
-                    if (lcMap !is Map<*, *>) return@mapNotNull null
-                    LoteConsumido(
-                        loteId = lcMap["loteId"] as? String ?: "",
-                        loteNumero = lcMap["loteNumero"] as? String ?: "",
-                        vencimiento = lcMap["vencimiento"] as? String ?: "",
-                        cantidadFisica = (lcMap["cantidadFisica"] as? Number)?.toDouble() ?: 0.0,
-                        costoUnitarioReal = (lcMap["costoUnitarioReal"] as? Number)?.toDouble() ?: 0.0
-                    )
-                } ?: emptyList()
+    fun parseVenta(id: String, data: Map<String, Any>?): Venta? = VentasParser.parseVenta(id, data)
 
-                ItemVenta(
-                    productoId = itemMap["productoId"] as? String ?: "",
-                    nombreProducto = itemMap["nombreProducto"] as? String ?: "",
-                    empaque = itemMap["empaque"] as? String ?: "",
-                    presentacionId = itemMap["presentacionId"] as? String ?: "",
-                    presentacionNombre = itemMap["presentacionNombre"] as? String ?: "",
-                    cantidad = (itemMap["cantidad"] as? Number)?.toInt() ?: 0,
-                    precioUnitario = (itemMap["precioUnitario"] as? Number)?.toDouble() ?: 0.0,
-                    subtotal = (itemMap["subtotal"] as? Number)?.toDouble() ?: 0.0,
-                    requiereReceta = itemMap["requiereReceta"] as? Boolean ?: false,
-                    recetaVerificada = itemMap["recetaVerificada"] as? Boolean ?: false,
-                    lotesConsumidos = lotesCons,
-                    cantidadDevuelta = (itemMap["cantidadDevuelta"] as? Number)?.toInt() ?: 0,
-                    costoTotalReal = (itemMap["costoTotalReal"] as? Number)?.toDouble() ?: 0.0
-                )
-            } ?: emptyList()
+    fun parseDevolucion(id: String, data: Map<String, Any>?): DevolucionVenta? = VentasParser.parseDevolucion(id, data)
 
-            val pagosRaw = data["pagos"] as? List<*>
-            val pagos = pagosRaw?.mapNotNull { pMap ->
-                if (pMap !is Map<*, *>) return@mapNotNull null
-                PagoVenta(
-                    tipoId = pMap["tipoId"] as? String ?: "",
-                    instanciaId = pMap["instanciaId"] as? String ?: "",
-                    nombreMetodo = pMap["nombreMetodo"] as? String ?: "",
-                    monto = (pMap["monto"] as? Number)?.toDouble() ?: 0.0,
-                    numeroOperacion = pMap["numeroOperacion"] as? String ?: ""
-                )
-            } ?: emptyList()
-
-            Venta(
-                id = id,
-                numeroCompleto = data["numeroCompleto"] as? String ?: "",
-                tipoComprobante = data["tipoComprobante"] as? String ?: "BOLETA",
-                serie = data["serie"] as? String ?: "B001",
-                correlativo = (data["correlativo"] as? Number)?.toLong() ?: 0L,
-                cliente = cliente,
-                items = items,
-                totalItems = (data["totalItems"] as? Number)?.toInt() ?: items.sumOf { it.cantidad },
-                subtotal = (data["subtotal"] as? Number)?.toDouble() ?: 0.0,
-                descuento = (data["descuento"] as? Number)?.toDouble() ?: 0.0,
-                total = (data["total"] as? Number)?.toDouble() ?: 0.0,
-                pagos = pagos,
-                montoRecibido = (data["montoRecibido"] as? Number)?.toDouble() ?: 0.0,
-                vuelto = (data["vuelto"] as? Number)?.toDouble() ?: 0.0,
-                estado = data["estado"] as? String ?: Venta.ESTADO_COMPLETADA,
-                cajaSesionId = data["cajaSesionId"] as? String ?: "",
-                cajaId = data["cajaId"] as? String ?: "",
-                cajeroId = data["cajeroId"] as? String ?: "",
-                cajeroNombre = data["cajeroNombre"] as? String ?: "",
-                fechaHoraMs = (data["fechaHoraMs"] as? Number)?.toLong() ?: 0L,
-                diaClave = data["diaClave"] as? String ?: "",
-                estadoFiscal = data["estadoFiscal"] as? String ?: "PENDIENTE",
-                moduloOrigen = data["moduloOrigen"] as? String ?: "POS",
-                anuladaPorId = data["anuladaPorId"] as? String ?: "",
-                anuladaPorNombre = data["anuladaPorNombre"] as? String ?: "",
-                anulacionMotivo = data["anulacionMotivo"] as? String ?: "",
-                anuladaEnMs = (data["anuladaEnMs"] as? Number)?.toLong() ?: 0L,
-                numeroNotaCredito = data["numeroNotaCredito"] as? String ?: "",
-                costoTotalReal = (data["costoTotalReal"] as? Number)?.toDouble() ?: 0.0,
-                devolucionMotivo = data["devolucionMotivo"] as? String ?: "",
-                devolucionPorId = data["devolucionPorId"] as? String ?: "",
-                devolucionPorNombre = data["devolucionPorNombre"] as? String ?: "",
-                devolucionEnMs = (data["devolucionEnMs"] as? Number)?.toLong() ?: 0L,
-                devolucionNumeroNotaCredito = data["devolucionNumeroNotaCredito"] as? String ?: "",
-                devolucionMetodoReembolso = data["devolucionMetodoReembolso"] as? String ?: "",
-                autorizadoPorId = data["autorizadoPorId"] as? String ?: "",
-                autorizadoPorNombre = data["autorizadoPorNombre"] as? String ?: "",
-                autorizadoPorRol = data["autorizadoPorRol"] as? String ?: "",
-                recetaVerificada = data["recetaVerificada"] as? Boolean ?: false,
-                recetaVerificadaPor = data["recetaVerificadaPor"] as? String ?: "",
-                recetaVerificadaEnMs = (data["recetaVerificadaEnMs"] as? Number)?.toLong() ?: 0L
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parseando Venta $id: ${e.message}", e)
-            null
-        }
-    }
-
-    fun parseDevolucion(id: String, data: Map<String, Any>?): DevolucionVenta? {
-        if (data == null) return null
-        return try {
-            val itemsRaw = data["items"] as? List<*>
-            val items = itemsRaw?.mapNotNull { itemMap ->
-                if (itemMap !is Map<*, *>) return@mapNotNull null
-                ItemDevolucion(
-                    productoId = itemMap["productoId"] as? String ?: "",
-                    nombreProducto = itemMap["nombreProducto"] as? String ?: "",
-                    presentacionNombre = itemMap["presentacionNombre"] as? String ?: "",
-                    cantidad = (itemMap["cantidad"] as? Number)?.toInt() ?: 0,
-                    precioUnitario = (itemMap["precioUnitario"] as? Number)?.toDouble() ?: 0.0,
-                    monto = (itemMap["monto"] as? Number)?.toDouble() ?: 0.0,
-                    costoUnitarioReal = (itemMap["costoUnitarioReal"] as? Number)?.toDouble() ?: 0.0,
-                    montoCosto = (itemMap["montoCosto"] as? Number)?.toDouble() ?: 0.0
-                )
-            } ?: emptyList()
-
-            DevolucionVenta(
-                id = id,
-                ventaId = data["ventaId"] as? String ?: "",
-                numeroVenta = data["numeroVenta"] as? String ?: "",
-                tipoDocumento = data["tipoDocumento"] as? String ?: "NOTA_CREDITO",
-                serie = data["serie"] as? String ?: "NC01",
-                correlativo = (data["correlativo"] as? Number)?.toLong() ?: 0L,
-                numeroCompleto = data["numeroCompleto"] as? String ?: "",
-                estadoFiscal = data["estadoFiscal"] as? String ?: "PENDIENTE",
-                items = items,
-                montoReembolso = (data["montoReembolso"] as? Number)?.toDouble() ?: 0.0,
-                metodoReembolso = data["metodoReembolso"] as? String ?: "EFECTIVO",
-                ventaCajaSesionId = data["ventaCajaSesionId"] as? String ?: "",
-                ventaCajeroId = data["ventaCajeroId"] as? String ?: "",
-                ventaCajeroNombre = data["ventaCajeroNombre"] as? String ?: "",
-                motivo = data["motivo"] as? String ?: "",
-                usuarioId = data["usuarioId"] as? String ?: "",
-                usuarioNombre = data["usuarioNombre"] as? String ?: "",
-                cajaSesionId = data["cajaSesionId"] as? String ?: "",
-                cajaId = data["cajaId"] as? String ?: "",
-                fechaMs = (data["fechaMs"] as? Number)?.toLong() ?: 0L,
-                diaClave = data["diaClave"] as? String ?: "",
-                costoTotalDevuelto = (data["costoTotalDevuelto"] as? Number)?.toDouble() ?: 0.0,
-                autorizadoPorId = data["autorizadoPorId"] as? String ?: "",
-                autorizadoPorNombre = data["autorizadoPorNombre"] as? String ?: "",
-                autorizadoPorRol = data["autorizadoPorRol"] as? String ?: ""
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parseando DevolucionVenta $id: ${e.message}", e)
-            null
-        }
-    }
-
-    fun parseVentaSuspendida(id: String, data: Map<String, Any>?): VentaSuspendida? {
-        if (data == null) return null
-        return try {
-            val cMap = data["cliente"] as? Map<*, *>
-            val cliente = ClienteDeVenta(
-                tipoDocumento = cMap?.get("tipoDocumento") as? String ?: "NINGUNO",
-                numeroDocumento = cMap?.get("numeroDocumento") as? String ?: "",
-                nombre = cMap?.get("nombre") as? String ?: "Consumidor Final",
-                clienteId = cMap?.get("clienteId") as? String ?: ""
-            )
-
-            val itemsRaw = data["items"] as? List<*>
-            val items = itemsRaw?.mapNotNull { itemMap ->
-                if (itemMap !is Map<*, *>) return@mapNotNull null
-                ItemVenta(
-                    productoId = itemMap["productoId"] as? String ?: "",
-                    nombreProducto = itemMap["nombreProducto"] as? String ?: "",
-                    empaque = itemMap["empaque"] as? String ?: "",
-                    presentacionId = itemMap["presentacionId"] as? String ?: "",
-                    presentacionNombre = itemMap["presentacionNombre"] as? String ?: "",
-                    cantidad = (itemMap["cantidad"] as? Number)?.toInt() ?: 0,
-                    precioUnitario = (itemMap["precioUnitario"] as? Number)?.toDouble() ?: 0.0,
-                    subtotal = (itemMap["subtotal"] as? Number)?.toDouble() ?: 0.0,
-                    requiereReceta = itemMap["requiereReceta"] as? Boolean ?: false,
-                    recetaVerificada = itemMap["recetaVerificada"] as? Boolean ?: false,
-                    lotesConsumidos = emptyList(),
-                    cantidadDevuelta = 0
-                )
-            } ?: emptyList()
-
-            val subtotal = (data["subtotal"] as? Number)?.toDouble() ?: items.sumOf { it.precioUnitario * it.cantidad }
-            val descuento = (data["descuento"] as? Number)?.toDouble() ?: 0.0
-            val total = (data["total"] as? Number)?.toDouble() ?: (subtotal - descuento)
-
-            VentaSuspendida(
-                id = id,
-                items = items,
-                cliente = cliente,
-                subtotal = subtotal,
-                descuento = descuento,
-                total = total,
-                nota = data["nota"] as? String ?: "",
-                creadoPorId = data["creadoPorId"] as? String ?: "",
-                creadoPorNombre = data["creadoPorNombre"] as? String ?: "",
-                fechaMs = (data["fechaMs"] as? Number)?.toLong() ?: 0L
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error parseando VentaSuspendida $id: ${e.message}", e)
-            null
-        }
-    }
+    fun parseVentaSuspendida(id: String, data: Map<String, Any>?): VentaSuspendida? = VentasParser.parseVentaSuspendida(id, data)
 }

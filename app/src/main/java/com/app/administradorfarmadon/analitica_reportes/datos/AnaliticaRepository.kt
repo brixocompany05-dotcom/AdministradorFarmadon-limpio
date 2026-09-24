@@ -23,7 +23,10 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
@@ -31,12 +34,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 
 /**
- * Repositorio exclusivo de lectura para el módulo Analítica (R1/R4/R8).
+ * Repositorio exclusivo de lectura para el mÃ³dulo AnalÃ­tica (R1/R4/R8).
  *
  * R1: Consulta estrictamente dentro de farmaciaId (tenant) y sucursalId.
- * R8: Verdad vigente vía listeners (callbackFlow) para datos vivos (hoy, caja activa)
- *     y consultas puntuales (.get()) en rangos históricos.
- * R10/R11: Cero serverTimestamp en arrays, Firebase gestiona reconexión.
+ * R8: Verdad vigente vÃ­a listeners (callbackFlow) para datos vivos (hoy, caja activa)
+ *     y consultas puntuales (.get()) en rangos histÃ³ricos.
+ * R10/R11: Cero serverTimestamp en arrays, Firebase gestiona reconexiÃ³n.
  */
 class AnaliticaRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db,
@@ -49,7 +52,7 @@ class AnaliticaRepository(
     }
 
     /**
-     * Escucha en vivo de las ventas del día de hoy para la sede seleccionada (R8).
+     * Escucha en vivo de las ventas del dÃ­a de hoy para la sede seleccionada (R8).
      * Usa query de 1 solo campo ("diaClave").
      */
     fun observarVentasHoy(farmaciaId: String, sucursalId: String, diaHoy: String): Flow<List<Venta>> = callbackFlow {
@@ -84,7 +87,7 @@ class AnaliticaRepository(
 
     /**
      * Helper para paginar consultas de Firestore en lotes de 500 hasta agotar resultados (R8/R13).
-     * Previene recortes silenciosos de datos cuando una colección tiene miles de registros.
+     * Previene recortes silenciosos de datos cuando una colecciÃ³n tiene miles de registros.
      */
     private suspend fun agotarConsultaPaginada(
         queryBase: Query,
@@ -115,8 +118,9 @@ class AnaliticaRepository(
     }
 
     /**
-     * Consulta histórica de ventas para un período (R8/R13).
-     * Itera sobre la lista de días con paginación exhaustiva y consolida en memoria.
+     * Consulta histÃ³rica de ventas para un perÃ­odo (R8/R13).
+     * Los dÃ­as se leen EN PARALELO (misma verdad, tiempo del mÃ¡s lento, no la suma).
+     * Falla rÃ¡pido como antes: si un dÃ­a falla, todo falla (cero verdades a medias).
      */
     suspend fun obtenerVentasPeriodo(
         farmaciaId: String,
@@ -125,22 +129,22 @@ class AnaliticaRepository(
     ): List<Venta> {
         if (farmaciaId.isBlank() || sucursalId.isBlank() || dias.isEmpty()) return emptyList()
 
-        val todasVentas = mutableListOf<Venta>()
         val coleccion = FarmadonPaths.ventas(db, farmaciaId, sucursalId)
-
-        for (dia in dias) {
-            try {
-                val docs = agotarConsultaPaginada(coleccion.whereEqualTo("diaClave", dia))
-                val delDia = docs.mapNotNull { doc ->
-                    ventasRepo.parseVenta(doc.id, doc.data)
+        return coroutineScope {
+            dias.map { dia ->
+                async {
+                    try {
+                        val docs = agotarConsultaPaginada(coleccion.whereEqualTo("diaClave", dia))
+                        docs.mapNotNull { doc ->
+                            ventasRepo.parseVenta(doc.id, doc.data)
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error consultando ventas del dÃ­a $dia: ${e.message}", e)
+                        throw e
+                    }
                 }
-                todasVentas.addAll(delDia)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error consultando ventas del día $dia: ${e.message}", e)
-                throw e
-            }
+            }.awaitAll().flatten()
         }
-        return todasVentas
     }
 
     /**
@@ -177,7 +181,7 @@ class AnaliticaRepository(
     }
 
     /**
-     * Consulta histórica de devoluciones en un período (R8).
+     * Consulta histÃ³rica de devoluciones en un perÃ­odo (R8).
      */
     suspend fun obtenerDevolucionesPeriodo(
         farmaciaId: String,
@@ -190,55 +194,57 @@ class AnaliticaRepository(
 
         val coleccion = FarmadonPaths.devoluciones(db, farmaciaId, sucursalId)
 
-        val todasDevs = mutableMapOf<String, DevolucionVenta>()
-
-        // 1. Lectura por diaClave si hay días definidos (nuevas devoluciones F1)
-        if (dias.isNotEmpty()) {
-            for (dia in dias) {
-                try {
-                    val docs = agotarConsultaPaginada(coleccion.whereEqualTo("diaClave", dia))
-                    for (doc in docs) {
-                        ventasRepo.parseDevolucion(doc.id, doc.data)?.let {
-                            todasDevs[it.id] = it
+        // DÃ­a Ã— dÃ­a + rango fechaMs EN PARALELO (misma uniÃ³n por id, mismo fallo rÃ¡pido).
+        return coroutineScope {
+            val porDia = if (dias.isNotEmpty()) {
+                dias.map { dia ->
+                    async {
+                        try {
+                            val docs = agotarConsultaPaginada(coleccion.whereEqualTo("diaClave", dia))
+                            docs.mapNotNull { doc ->
+                                ventasRepo.parseDevolucion(doc.id, doc.data)
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error en lectura diaClave de devoluciones ($dia): ${e.message}", e)
+                            throw e
                         }
                     }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error en lectura diaClave de devoluciones ($dia): ${e.message}", e)
-                    throw e
                 }
-            }
-        }
+            } else emptyList()
 
-        // 2. Consulta complementaria por rango fechaMs para no perder devoluciones históricas (sin diaClave)
-        if (inicioMs > 0 && finMs >= inicioMs) {
-            try {
-                val qFecha = coleccion
-                    .whereGreaterThanOrEqualTo("fechaMs", inicioMs)
-                    .whereLessThanOrEqualTo("fechaMs", finMs)
-                    .orderBy("fechaMs")
-                val docs = agotarConsultaPaginada(qFecha)
-                for (doc in docs) {
-                    ventasRepo.parseDevolucion(doc.id, doc.data)?.let {
-                        todasDevs[it.id] = it
+            val porRango = if (inicioMs > 0 && finMs >= inicioMs) {
+                // Complementaria por rango fechaMs: no pierde histÃ³ricas sin diaClave.
+                listOf(
+                    async {
+                        try {
+                            val qFecha = coleccion
+                                .whereGreaterThanOrEqualTo("fechaMs", inicioMs)
+                                .whereLessThanOrEqualTo("fechaMs", finMs)
+                                .orderBy("fechaMs")
+                            val docs = agotarConsultaPaginada(qFecha)
+                            docs.mapNotNull { doc ->
+                                ventasRepo.parseDevolucion(doc.id, doc.data)
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error en lectura por rango fechaMs de devoluciones: ${e.message}", e)
+                            throw e
+                        }
                     }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error en lectura por rango fechaMs de devoluciones: ${e.message}", e)
-                throw e
-            }
-        }
+                )
+            } else emptyList()
 
-        return todasDevs.values.toList()
+            (porDia + porRango).awaitAll().flatten().associateBy { it.id }.values.toList()
+        }
     }
 
     /**
      * Escucha en vivo de TODOS los punteros de turno vigentes de la sede (R1/R8/R13).
      *
-     * Puntería corregida: el POS escribe el puntero del turno por cajero (`actual_<cajeroId>`,
-     * o `actual` si el cajero no tiene ID). Leer el documento genérico `actual` dejaba a
-     * Analítica ciega ante los turnos abiertos reales. Se escucha el rango de documentos
+     * PunterÃ­a corregida: el POS escribe el puntero del turno por cajero (`actual_<cajeroId>`,
+     * o `actual` si el cajero no tiene ID). Leer el documento genÃ©rico `actual` dejaba a
+     * AnalÃ­tica ciega ante los turnos abiertos reales. Se escucha el rango de documentos
      * [actual .. actual\uFFFF] dentro de caja_sesiones (misma sede, R1) y se devuelven solo
-     * los punteros ABIERTOS; el ViewModel los combina en un único estado de la sede.
+     * los punteros ABIERTOS; el ViewModel los combina en un Ãºnico estado de la sede.
      */
     fun observarEstadoCaja(farmaciaId: String, sucursalId: String): Flow<List<EstadoCaja>> = callbackFlow {
         if (farmaciaId.isBlank() || sucursalId.isBlank()) {
@@ -271,9 +277,9 @@ class AnaliticaRepository(
     }
 
     /**
-     * Consulta puntual de los punteros de turno vigentes de la sede, combinados en un único
-     * EstadoCaja agregado (R1/R13). Lanza la excepción real para que el ViewModel la declare
-     * como fuente fallida (R3/R9: nunca devolver "caja cerrada" fingiendo que fue leído).
+     * Consulta puntual de los punteros de turno vigentes de la sede, combinados en un Ãºnico
+     * EstadoCaja agregado (R1/R13). Lanza la excepciÃ³n real para que el ViewModel la declare
+     * como fuente fallida (R3/R9: nunca devolver "caja cerrada" fingiendo que fue leÃ­do).
      */
     suspend fun obtenerEstadoCajaPuntual(farmaciaId: String, sucursalId: String): EstadoCaja {
         if (farmaciaId.isBlank() || sucursalId.isBlank()) return EstadoCaja()
@@ -295,7 +301,7 @@ class AnaliticaRepository(
     }
 
     /**
-     * Escucha en vivo de los movimientos de la sesión de caja actual.
+     * Escucha en vivo de los movimientos de la sesiÃ³n de caja actual.
      * Query de 1 solo campo: "cajaSesionId".
      */
     fun observarCajaMovimientos(
@@ -330,7 +336,7 @@ class AnaliticaRepository(
     }
 
     /**
-     * Consulta histórica de movimientos de una sesión de caja.
+     * Consulta histÃ³rica de movimientos de una sesiÃ³n de caja.
      */
     suspend fun obtenerCajaMovimientos(
         farmaciaId: String,
@@ -351,14 +357,14 @@ class AnaliticaRepository(
     }
 
     /**
-     * Escucha en vivo el historial de turnos de caja para arqueos y auditoría financiera.
+     * Escucha en vivo el historial de turnos de caja para arqueos y auditorÃ­a financiera.
      */
     fun observarHistorialSesionesCaja(limite: Int = 50): Flow<List<CajaSesion>> {
         return cajaRepo.observarHistorialSesiones(limite)
     }
 
     /**
-     * Obtiene el historial de turnos de caja para reportes y auditoría contable.
+     * Obtiene el historial de turnos de caja para reportes y auditorÃ­a contable.
      * Consulta acotada en servidor por fecha descendente (R8/R13).
      */
     suspend fun obtenerHistorialSesionesCaja(farmaciaId: String, sucursalId: String, limite: Int = 50): List<CajaSesion> {
@@ -370,8 +376,8 @@ class AnaliticaRepository(
                 .get().await()
             snap.documents.mapNotNull { doc ->
                 // Excluir TODOS los punteros (doc 'actual' legacy y 'actual_<cajeroId>'):
-                // el turno abierto entra una sola vez por su documento de sesión real;
-                // el estado vivo del puntero se lee por la vía exclusiva de observarEstadoCaja (R13: cero doble conteo).
+                // el turno abierto entra una sola vez por su documento de sesiÃ³n real;
+                // el estado vivo del puntero se lee por la vÃ­a exclusiva de observarEstadoCaja (R13: cero doble conteo).
                 if (doc.id.startsWith("actual")) null else cajaRepo.parseSesion(doc.id, doc.data)
             }.take(limite)
         } catch (e: Exception) {
@@ -381,8 +387,8 @@ class AnaliticaRepository(
     }
 
     /**
-     * Obtiene todas las sesiones de caja del período indicado para conciliación y estado financiero.
-     * Utiliza paginación por lotes en Firestore para soportar miles de turnos sin trabas ni pérdida de datos (R8/R13).
+     * Obtiene todas las sesiones de caja del perÃ­odo indicado para conciliaciÃ³n y estado financiero.
+     * Utiliza paginaciÃ³n por lotes en Firestore para soportar miles de turnos sin trabas ni pÃ©rdida de datos (R8/R13).
      */
     suspend fun obtenerSesionesCajaPeriodo(
         farmaciaId: String,
@@ -394,7 +400,7 @@ class AnaliticaRepository(
         return try {
             val coleccion = FarmadonPaths.cajaSesiones(db, farmaciaId, sucursalId)
             val docs = if (inicioMs > 0L) {
-                // Margen de 24 horas para capturar turnos nocturnos abiertos el día anterior que cerraron en el período
+                // Margen de 24 horas para capturar turnos nocturnos abiertos el dÃ­a anterior que cerraron en el perÃ­odo
                 val margenApertura = maxOf(0L, inicioMs - 86_400_000L)
                 val q = coleccion
                     .whereGreaterThanOrEqualTo("aperturaMs", margenApertura)
@@ -405,21 +411,21 @@ class AnaliticaRepository(
             }
             docs.mapNotNull { doc ->
                 // Excluir TODOS los punteros ('actual' y 'actual_<cajeroId>'): si entraran, el turno
-                // abierto se contaría DOS veces (documento de sesión + puntero) en el historial y en
-                // el puntero de conciliación. El estado vivo se lee solo por observarEstadoCaja (R13).
+                // abierto se contarÃ­a DOS veces (documento de sesiÃ³n + puntero) en el historial y en
+                // el puntero de conciliaciÃ³n. El estado vivo se lee solo por observarEstadoCaja (R13).
                 if (doc.id.startsWith("actual")) null else cajaRepo.parseSesion(doc.id, doc.data)
             }.filter { s ->
                 val tiempoCorte = if (s.cierreMs > 0L) s.cierreMs else s.aperturaMs
                 tiempoCorte in inicioMs..finMs
             }.sortedByDescending { it.aperturaMs }
         } catch (e: Exception) {
-            Log.e(TAG, "Error obteniendo sesiones de caja del período: ${e.message}", e)
+            Log.e(TAG, "Error obteniendo sesiones de caja del perÃ­odo: ${e.message}", e)
             emptyList()
         }
     }
 
     /**
-     * Obtiene los movimientos de caja (ingresos, retiros) dentro del período indicado.
+     * Obtiene los movimientos de caja (ingresos, retiros) dentro del perÃ­odo indicado.
      * Paginado en servidor por fecha (R8/R13).
      */
     suspend fun obtenerMovimientosCajaPeriodo(
@@ -445,7 +451,7 @@ class AnaliticaRepository(
                 m.fechaMs in inicioMs..finMs
             }.sortedByDescending { it.fechaMs }
         } catch (e: Exception) {
-            Log.e(TAG, "Error obteniendo movimientos de caja del período: ${e.message}", e)
+            Log.e(TAG, "Error obteniendo movimientos de caja del perÃ­odo: ${e.message}", e)
             emptyList()
         }
     }
@@ -499,26 +505,7 @@ class AnaliticaRepository(
     }
 
     /**
-     * Fan-out seguro para leer documentos fiscales de múltiples sedes de la MISMA farmacia (R1).
-     * Filtra en memoria por sucursal y rango, igual que la versión monosede.
-     */
-    suspend fun obtenerFacturacionDocumentosMultisede(
-        farmaciaId: String,
-        sedesIds: List<String>,
-        inicioMs: Long,
-        finMs: Long
-    ): List<FacturacionDocumento> {
-        if (farmaciaId.isBlank() || sedesIds.isEmpty()) return emptyList()
-        val acc = mutableMapOf<String, FacturacionDocumento>()
-        for (sId in sedesIds) {
-            val docs = obtenerFacturacionDocumentos(farmaciaId, sId, inicioMs, finMs)
-            for (d in docs) acc[d.id] = d
-        }
-        return acc.values.toList()
-    }
-
-    /**
-     * Busca ventas por número visible (ej: B001-000042) para drill-down.
+     * Busca ventas por nÃºmero visible (ej: B001-000042) para drill-down.
      */
     suspend fun buscarVentaPorNumero(texto: String): Result<List<Venta>> {
         return ventasRepo.buscarVentaPorNumero(texto)
@@ -539,7 +526,7 @@ class AnaliticaRepository(
     }
 
     /**
-     * Lee una devolución puntual vinculada para drill-down.
+     * Lee una devoluciÃ³n puntual vinculada para drill-down.
      */
     suspend fun obtenerDevolucionVinculada(farmaciaId: String, sucursalId: String, devolucionId: String): DevolucionVenta? {
         if (farmaciaId.isBlank() || sucursalId.isBlank() || devolucionId.isBlank()) return null
@@ -553,7 +540,7 @@ class AnaliticaRepository(
     }
 
     /**
-     * Obtiene el catálogo de inventario de la sede para métricas de quiebres e inmovilizados (R1).
+     * Obtiene el catÃ¡logo de inventario de la sede para mÃ©tricas de quiebres e inmovilizados (R1).
      */
     suspend fun obtenerInventarioSede(farmaciaId: String, sucursalId: String): List<MoldeProductos> {
         if (farmaciaId.isBlank() || sucursalId.isBlank()) return emptyList()
@@ -561,13 +548,13 @@ class AnaliticaRepository(
             val docs = agotarConsultaPaginada(FarmadonPaths.inventario(db, farmaciaId, sucursalId))
             docs.mapNotNull { com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser.parseToMolde(it) }
         } catch (e: Exception) {
-            Log.e(TAG, "Error consultando inventario para analítica: ${e.message}", e)
+            Log.e(TAG, "Error consultando inventario para analÃ­tica: ${e.message}", e)
             throw e
         }
     }
 
     /**
-     * Obtiene las facturas de compra de la sede (R1) filtradas por el período solicitado.
+     * Obtiene las facturas de compra de la sede (R1) filtradas por el perÃ­odo solicitado.
      */
     private fun filtrarYMapearFactura(
         doc: com.google.firebase.firestore.DocumentSnapshot,
@@ -587,8 +574,8 @@ class AnaliticaRepository(
         }
 
         // Filtrar estrictamente por fecha del período seleccionado (Fecha comercial de emisión o recepción)
-        val fEmision = doc.getString("fechaEmision") ?: doc.getString("fecha") ?: ""
-        val fReg = doc.getString("fechaRegistro") ?: doc.getString("fechaRecepcion") ?: ""
+        val fEmision = (doc.get("fechaEmision") as? String) ?: (doc.get("fecha") as? String) ?: ""
+        val fReg = (doc.get("fechaRegistro") as? String) ?: (doc.get("fechaRecepcion") as? String) ?: ""
         val d1 = try { if (fEmision.isNotBlank()) (if (fEmision.contains("-")) sdf2.parse(fEmision) else sdf1.parse(fEmision))?.time else null } catch (_: Exception) { null }
         val d2 = try { if (fReg.isNotBlank()) (if (fReg.contains("-")) sdf2.parse(fReg) else sdf1.parse(fReg))?.time else null } catch (_: Exception) { null }
         val tsCreado = doc.getTimestamp("creadoEl")?.toDate()?.time
@@ -612,21 +599,21 @@ class AnaliticaRepository(
         if (farmaciaId.isBlank() || sucursalId.isBlank()) return emptyList()
         return try {
             val docs = agotarConsultaPaginada(FarmadonPaths.comprasFacturas(db, farmaciaId, sucursalId))
-            val sdf1 = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Lima") }
-            val sdf2 = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Lima") }
+            val sdf1 = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).apply { timeZone = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria() }
+            val sdf2 = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria() }
 
             docs.mapNotNull { doc ->
                 filtrarYMapearFactura(doc, inicioMs, finMs, sdf1, sdf2)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error consultando compras para analítica: ${e.message}", e)
+            Log.e(TAG, "Error consultando compras para analÃ­tica: ${e.message}", e)
             throw e
         }
     }
 
     /**
-     * Escucha viva en tiempo real de compras del período seleccionado (R8 Verdad Vigente).
-     * Toda inserción, edición, abono o anulación en Firestore se emite de inmediato.
+     * Escucha viva en tiempo real de compras del perÃ­odo seleccionado (R8 Verdad Vigente).
+     * Toda inserciÃ³n, ediciÃ³n, abono o anulaciÃ³n en Firestore se emite de inmediato.
      */
     fun observarComprasPeriodo(
         farmaciaId: String,
@@ -639,8 +626,8 @@ class AnaliticaRepository(
             close()
             return@callbackFlow
         }
-        val sdf1 = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Lima") }
-        val sdf2 = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Lima") }
+        val sdf1 = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).apply { timeZone = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria() }
+        val sdf2 = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria() }
 
         val ref = FarmadonPaths.comprasFacturas(db, farmaciaId, sucursalId)
         val listener = ref.addSnapshotListener { snapshot, error ->
@@ -662,23 +649,6 @@ class AnaliticaRepository(
     }
 
     /**
-     * Fan-out reactivo en tiempo real para compras de múltiples sedes de la MISMA farmacia (R1/R8).
-     */
-    fun observarComprasMultisede(
-        farmaciaId: String,
-        sedesIds: List<String>,
-        inicioMs: Long = 0L,
-        finMs: Long = 0L
-    ): Flow<List<FacturaCompra>> {
-        if (farmaciaId.isBlank() || sedesIds.isEmpty()) return flowOf(emptyList())
-        if (sedesIds.size == 1) return observarComprasPeriodo(farmaciaId, sedesIds.first(), inicioMs, finMs)
-        val flows = sedesIds.map { sId -> observarComprasPeriodo(farmaciaId, sId, inicioMs, finMs) }
-        return combine(flows) { arrays ->
-            arrays.flatMap { it }.distinctBy { it.id }
-        }
-    }
-
-    /**
      * Obtiene el listado de todas las sucursales de la farmacia (R1).
      */
     suspend fun obtenerSucursales(farmaciaId: String): List<SucursalInfo> {
@@ -694,79 +664,16 @@ class AnaliticaRepository(
                 )
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error obteniendo sucursales para analítica: ${e.message}", e)
+            Log.e(TAG, "Error obteniendo sucursales para analÃ­tica: ${e.message}", e)
             throw e
         }
     }
 
-    /**
-     * Fan-out seguro para leer ventas de múltiples sedes de la MISMA farmacia (R1).
-     */
-    suspend fun obtenerVentasMultisede(
-        farmaciaId: String,
-        sedesIds: List<String>,
-        dias: List<String>
-    ): Map<String, List<Venta>> {
-        if (farmaciaId.isBlank() || sedesIds.isEmpty()) return emptyMap()
-        val res = mutableMapOf<String, List<Venta>>()
-        for (sId in sedesIds) {
-            res[sId] = obtenerVentasPeriodo(farmaciaId, sId, dias)
-        }
-        return res
-    }
+
+
 
     /**
-     * Fan-out seguro para leer devoluciones de múltiples sedes de la MISMA farmacia (R1).
-     */
-    suspend fun obtenerDevolucionesMultisede(
-        farmaciaId: String,
-        sedesIds: List<String>,
-        dias: List<String>,
-        inicioMs: Long,
-        finMs: Long
-    ): Map<String, List<DevolucionVenta>> {
-        if (farmaciaId.isBlank() || sedesIds.isEmpty()) return emptyMap()
-        val res = mutableMapOf<String, List<DevolucionVenta>>()
-        for (sId in sedesIds) {
-            res[sId] = obtenerDevolucionesPeriodo(farmaciaId, sId, dias, inicioMs, finMs)
-        }
-        return res
-    }
-
-    /**
-     * Fan-out seguro para leer inventario de múltiples sedes de la MISMA farmacia (R1).
-     */
-    suspend fun obtenerInventarioMultisede(
-        farmaciaId: String,
-        sedesIds: List<String>
-    ): Map<String, List<MoldeProductos>> {
-        if (farmaciaId.isBlank() || sedesIds.isEmpty()) return emptyMap()
-        val res = mutableMapOf<String, List<MoldeProductos>>()
-        for (sId in sedesIds) {
-            res[sId] = obtenerInventarioSede(farmaciaId, sId)
-        }
-        return res
-    }
-
-    /**
-     * Fan-out seguro para leer compras de múltiples sedes de la MISMA farmacia (R1).
-     */
-    suspend fun obtenerComprasMultisede(
-        farmaciaId: String,
-        sedesIds: List<String>,
-        inicioMs: Long = 0L,
-        finMs: Long = 0L
-    ): Map<String, List<FacturaCompra>> {
-        if (farmaciaId.isBlank() || sedesIds.isEmpty()) return emptyMap()
-        val res = mutableMapOf<String, List<FacturaCompra>>()
-        for (sId in sedesIds) {
-            res[sId] = obtenerComprasPeriodo(farmaciaId, sId, inicioMs, finMs)
-        }
-        return res
-    }
-
-    /**
-     * Obtiene el contrato activo de métodos de pago configurados para la sede (R1).
+     * Obtiene el contrato activo de mÃ©todos de pago configurados para la sede (R1).
      * Documento: catalogos/metodosPago -> instancias: { id: { farmaciaId, sucursalId, tipoId, activa, datos } }
      */
     suspend fun obtenerMetodosPagoConfigurados(
@@ -801,18 +708,4 @@ class AnaliticaRepository(
         }
     }
 
-    /**
-     * Fan-out para unir los contratos de métodos de pago de todas las sedes (R1).
-     */
-    suspend fun obtenerMetodosPagoMultisede(
-        farmaciaId: String,
-        sedesIds: List<String>
-    ): List<InstanciaPago> {
-        if (farmaciaId.isBlank() || sedesIds.isEmpty()) return emptyList()
-        val todas = mutableListOf<InstanciaPago>()
-        for (sId in sedesIds) {
-            todas.addAll(obtenerMetodosPagoConfigurados(farmaciaId, sId))
-        }
-        return todas.distinctBy { "${it.sucursalId}_${it.tipoId}" }
-    }
 }

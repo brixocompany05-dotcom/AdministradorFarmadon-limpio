@@ -28,14 +28,6 @@ class AjusteInventarioViewModel(
     private var reintentoEntrada: (() -> Unit)? = null
     private var reintentoSalida: (() -> Unit)? = null
 
-    data class AjusteInventarioUiState(
-        val producto: MoldeProductos? = null,
-        val mostrandoDialogo: Boolean = false,
-        val procesando: Boolean = false,
-        val mensajeError: String? = null,
-        val exito: Boolean = false
-    )
-
     private val _state = MutableStateFlow(AjusteInventarioUiState())
     val state: StateFlow<AjusteInventarioUiState> = _state.asStateFlow()
 

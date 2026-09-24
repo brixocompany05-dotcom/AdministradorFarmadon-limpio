@@ -37,7 +37,6 @@ fun FilterSidePanel(
     onToggleEstadoStock: (String) -> Unit,
     onToggleClasificacion: (String) -> Unit,
     onToggleCategoria: (String) -> Unit,
-    onLaboratorioChanged: (String) -> Unit,
     onVencimientoChanged: (String) -> Unit,
     onPrecioMaxChanged: (Float) -> Unit,
     onUbicacionChanged: (String) -> Unit,
@@ -48,11 +47,10 @@ fun FilterSidePanel(
     onClearAll: () -> Unit,
     onApply: () -> Unit,
     s: MedidaAdaptativa,
-    laboratorios: List<String> = emptyList(),
     ubicaciones: List<String> = emptyList(),
     categorias: List<String> = emptyList(),
     precioMaxDisponible: Float = 0f,
-    selectedSortOption: com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption = com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption.FECHA_CREACION,
+    selectedSortOption: com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption = com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption.ALFABETICO_AZ,
     onSortSelected: (com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption) -> Unit = {}
 ) {
     val panelBg = FDColors.Background
@@ -114,16 +112,7 @@ fun FilterSidePanel(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // 1. POR LABORATORIO — para pedidos a proveedor (agrupa y llamas una vez)
-            FilterDropdownSection(
-                title = "LABORATORIO (para pedir)",
-                hint = "Todos los laboratorios",
-                options = laboratorios,
-                selected = filterState.laboratorio,
-                onSelected = onLaboratorioChanged
-            )
-
-            // 2. POR UBICACIÓN — para encontrar físico / conteo
+            // 1. POR UBICACIÓN — para encontrar físico / conteo
             FilterDropdownSection(
                 title = "UBICACIÓN EN TIENDA",
                 hint = "Todas las ubicaciones",
@@ -197,7 +186,7 @@ fun FilterSidePanel(
             // 5. ORDENAR — selector único (dropdown), no chips sueltos
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionTitle("ORDENAR")
-                Text("Recién agregados es el orden por defecto.", style = FDType.Caption.copy(fontSize = 11.sp, color = textSecondary))
+                Text("Alfabético (A-Z) es el orden por defecto.", style = FDType.Caption.copy(fontSize = 11.sp, color = textSecondary))
                 var ordenExpanded by remember { mutableStateOf(false) }
                 Box {
                     Surface(
@@ -231,10 +220,10 @@ fun FilterSidePanel(
             }
 
             // Mensaje honesto si no hay datos para filtrar
-            if (laboratorios.isEmpty() && ubicaciones.isEmpty()) {
+            if (ubicaciones.isEmpty()) {
                 Surface(color = FDColors.SurfaceElevated, shape = RoundedCornerShape(8.dp), border = BorderStroke(0.5.dp, borderColor)) {
                     Text(
-                        text = "Aún no hay laboratorios ni ubicaciones cargadas. Crea productos con laboratorio y ubicación y aquí aparecerán para filtrar.",
+                        text = "Aún no hay ubicaciones cargadas. Crea productos con ubicación y aquí aparecerán para filtrar.",
                         style = FDType.Caption.copy(fontSize = 11.sp, color = textSecondary),
                         modifier = Modifier.padding(12.dp)
                     )
@@ -248,7 +237,6 @@ fun FilterSidePanel(
         // Si hay un solo filtro, se quita tocando el chip/dropdown mismo (uno por uno). Limpiar limpia todo de verdad.
         val activeCount = remember(filterState) {
             var c = 0
-            if (filterState.laboratorio.isNotBlank()) c++
             if (filterState.ubicacion.isNotBlank()) c++
             if (filterState.clasificacion.isNotEmpty()) c += filterState.clasificacion.size
             if (filterState.vencimiento.isNotBlank()) c++
@@ -266,7 +254,7 @@ fun FilterSidePanel(
             ) {
                 OutlinedButton(
                     onClick = {
-                        // Limpia realmente todo (verificado: clearAllFilters resetea laboratorio, ubicacion, clasificacion, vencimiento, categorias)
+                        // Limpia realmente todo (verificado: clearAllFilters resetea ubicacion, clasificacion, vencimiento, categorias)
                         onClearAll()
                     },
                     shape = RoundedCornerShape(8.dp),

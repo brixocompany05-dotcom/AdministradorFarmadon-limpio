@@ -1,15 +1,9 @@
 package com.app.administradorfarmadon.compras.saldoafavor
 
-/**
- * Reglas puras del saldo a favor (plata que el proveedor nos debe).
- * Sin Firebase ni UI: pantalla y guardado usan la MISMA función para no descuadrarse.
- */
-data class SaldoAFavorLiquidacion(
-    val disponible: Double,
-    val aplicado: Double,
-    val totalFactura: Double,
-    val netoAPagar: Double
-)
+import com.app.administradorfarmadon.compras.modelo.SaldoAFavorLiquidacion
+
+// Compatibilidad de tipos delegada a com.app.administradorfarmadon.compras.modelo (R6)
+typealias SaldoAFavorLiquidacion = com.app.administradorfarmadon.compras.modelo.SaldoAFavorLiquidacion
 
 object SaldoAFavorCalculo {
 

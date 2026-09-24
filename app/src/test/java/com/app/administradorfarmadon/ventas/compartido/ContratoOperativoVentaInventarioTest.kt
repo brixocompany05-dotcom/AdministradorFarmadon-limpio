@@ -140,7 +140,7 @@ class ContratoOperativoVentaInventarioTest {
     @Test
     fun `ajuste no comercial requiere motivo de al menos 5 caracteres`() {
         val motivoCorto = "abc"
-        val motivoValido = "Muestra médica recibida de laboratorio"
+        val motivoValido = "Muestra médica recibida"
 
         val esNoComercial = true
         fun validarMotivo(m: String) = if (esNoComercial) m.trim().length >= 5 else true

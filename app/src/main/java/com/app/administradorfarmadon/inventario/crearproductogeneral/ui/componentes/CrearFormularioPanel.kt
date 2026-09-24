@@ -1,11 +1,11 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes
 
-import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +18,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -25,12 +28,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CrearProductoUiState
+import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.ReglaAplicacionIa
 
 /**
  * Panel Izquierdo (60%): Formulario Continuo Enterprise para Crear Producto.
@@ -44,12 +52,11 @@ fun CrearFormularioPanel(
     onAplicarNombreCorregido: () -> Unit,
     onAbrirCamaraScanner: () -> Unit,
     onCategoriaChange: (String) -> Unit,
-    onLaboratorioChange: (String) -> Unit,
+    onProveedorChange: (String, String) -> Unit = { _, _ -> },
     onPrincipioActivoChange: (String) -> Unit,
     onEmpaqueChange: (String) -> Unit,
     onCantidadContenidoChange: (String) -> Unit,
     onUnidadMedidaChange: (String) -> Unit,
-    onVarianteSeleccionada: (String) -> Unit,
     onCodigoBarrasChange: (String) -> Unit,
     onRequiereRecetaChange: (Boolean) -> Unit,
     onEsRefrigeradoChange: (Boolean) -> Unit,
@@ -58,6 +65,21 @@ fun CrearFormularioPanel(
 ) {
     val esMedicamento = state.esMedicamento
     val s = recordarMedidaAdaptativa()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    // Campos que rellenó la IA: se pintan con brillo degradado.
+    // Lo que la persona escribe a mano vuelve a normal, sin botones.
+    val brilloIa = state.camposRellenadosIa
+    fun brilla(campo: String) = brilloIa.contains(campo)
+
+    // Comodidad: al terminar el análisis (éxito o aviso) se baja el teclado
+    // para que la persona vea lo rellenado. No dispara nada, solo muestra.
+    LaunchedEffect(state.clasificandoIa) {
+        if (!state.clasificandoIa) {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+        }
+    }
 
     Surface(
         modifier = modifier
@@ -87,7 +109,7 @@ fun CrearFormularioPanel(
             ) {
                 FormSectionHeader(
                     title = "1. IDENTIFICACIÓN Y CLASIFICACIÓN",
-                    description = if (esMedicamento) "Información farmacológica y categoría oficial" else "Información general y marca del artículo"
+                    description = if (esMedicamento) "Información farmacológica y categoría" else "Información general y categoría del artículo"
                 )
 
                 // Campo Principal: Nombre del Producto
@@ -109,22 +131,6 @@ fun CrearFormularioPanel(
                         )
 
                         when {
-                            state.clasificandoIa -> {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(s.xs)
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = FDColors.Primary,
-                                        strokeWidth = 1.5.dp,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = "Analizando...",
-                                        style = FDType.Caption.copy(fontSize = 10.5.sp, color = FDColors.Primary, fontWeight = FontWeight.SemiBold)
-                                    )
-                                }
-                            }
                             state.usuarioModificoManualmente -> {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -142,7 +148,7 @@ fun CrearFormularioPanel(
                                     )
                                 }
                             }
-                            state.sugerenciaIaAplicada -> {
+                            state.sugerenciaIaAplicada && !state.clasificandoIa -> {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(s.xs)
@@ -169,9 +175,88 @@ fun CrearFormularioPanel(
                         leadingIcon = if (esMedicamento) Icons.Outlined.Medication else Icons.Outlined.ShoppingBag,
                         isError = state.errores.containsKey("nombre"),
                         errorMessage = state.errores["nombre"] ?: "",
-                        imeAction = ImeAction.Search,
-                        onImeAction = onEjecutarAnalisisIa
+                        imeAction = ImeAction.Done,
+                        onImeAction = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        },
+                        trailingContent = {
+                            if (state.clasificandoIa) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(FDColors.Primary.copy(alpha = 0.1f), RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = FDColors.Primary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                val activo = state.nombre.trim().length >= 2
+                                Surface(
+                                    color = if (activo) FDColors.Primary else FDColors.InputBackground,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (activo) FDColors.Primary else FDColors.InputBorder
+                                    ),
+                                    modifier = Modifier
+                                    .bounceClick()
+                                    .clickable {
+                                        if (activo) {
+                                            onEjecutarAnalisisIa()
+                                        }
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = "Buscar y autocompletar",
+                                            tint = if (activo) FDColors.PrimaryText else FDColors.TextTertiary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     )
+
+                    // Micro-guía humana explicativa (Limpia y sobria, sin emojis).
+                    // Mientras piensa dice BUSCANDO y la lupa está muerta:
+                    // se habilita sola al tener resultado, sea éxito o no.
+                    Text(
+                        text = if (state.clasificandoIa) "Buscando en la IA… espera el resultado."
+                        else "Toca la lupa para autocompletar categoría, principio activo, empaque y condiciones de venta. Lo rellenado por la IA brilla en morado: revísalo antes de guardar.",
+                        style = FDType.Caption.copy(
+                            fontSize = 11.sp,
+                            color = if (state.clasificandoIa) FDColors.Primary else FDColors.TextSecondary,
+                            fontWeight = if (state.clasificandoIa) FontWeight.Bold else FontWeight.Normal
+                        ),
+                        modifier = Modifier.padding(start = 2.dp, top = 2.dp)
+                    )
+
+                    // Aviso no bloqueante si la IA falló o tardó: no toca nada, la persona sigue a mano.
+                    if (state.mensajeErrorIa != null) {
+                        Surface(
+                            color = FDColors.Warning.copy(alpha = 0.10f),
+                            shape = RoundedCornerShape(s.radiusChip),
+                            border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = state.mensajeErrorIa ?: "",
+                                style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextPrimary),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
 
                     // Chip de Corrección Ortográfica Estricta (Solo si la IA corrigió el tipeo exacto)
                     if (state.nombreSugeridoCorregido.isNotBlank()) {
@@ -218,44 +303,39 @@ fun CrearFormularioPanel(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(s.lg)
-                ) {
-                    CrearDropdownSimetrico(
-                        label = "Categoría Principal *",
-                        value = state.categoriaNombre,
-                        onValueChange = onCategoriaChange,
-                        options = state.categoriasDisponibles,
-                        placeholder = "Seleccionar categoría...",
-                        leadingIcon = Icons.Outlined.Category,
-                        modifier = Modifier.weight(1f)
-                    )
+                CrearCampoCategoria(
+                    value = state.categoriaNombre,
+                    onValueChange = onCategoriaChange,
+                    diccionario = state.categoriasDeLaFarmacia,
+                    isError = state.errores.containsKey("categoria"),
+                    errorMessage = state.errores["categoria"] ?: "",
+                    aviso = state.avisoCategoriaParecida,
+                    resaltadoIa = brilla(ReglaAplicacionIa.CAMPO_CATEGORIA),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                    CrearTextFieldSimetrico(
-                        label = if (esMedicamento) "Laboratorio / Fabricante" else "Marca / Fabricante",
-                        value = state.laboratorio,
-                        onValueChange = onLaboratorioChange,
-                        placeholder = if (esMedicamento) "Ej. Genfar, Bagó, Pfizer" else "Ej. Coca-Cola, P&G, Nestlé",
-                        leadingIcon = Icons.Outlined.Business,
-                        modifier = Modifier.weight(1f)
-                    )
+                val opcionesProveedores = remember(state.proveedoresDisponibles) {
+                    listOf("Ninguna (sin proveedor)") + state.proveedoresDisponibles.map { it.nombre }
                 }
-
-                // PRINCIPIO ACTIVO (Condicional: solo productos médicos)
-                AnimatedVisibility(
-                    visible = esMedicamento,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    CrearTextFieldSimetrico(
-                        label = "Principio Activo (Fórmula Genérica / DCI)",
-                        value = state.principioActivo,
-                        onValueChange = onPrincipioActivoChange,
-                        placeholder = "Ej. Amoxicilina Trihidrato, Paracetamol, Ibuprofeno",
-                        leadingIcon = Icons.Outlined.Science
-                    )
-                }
+                CrearDropdownSimetrico(
+                    label = "Proveedor habitual (Opcional)",
+                    value = state.proveedorNombre.ifBlank { "Ninguna (sin proveedor)" },
+                    onValueChange = { seleccion ->
+                        if (seleccion == "Ninguna (sin proveedor)") {
+                            onProveedorChange("", "")
+                        } else {
+                            val prov = state.proveedoresDisponibles.firstOrNull { it.nombre.equals(seleccion, ignoreCase = true) }
+                            if (prov != null) {
+                                onProveedorChange(prov.id, prov.nombre)
+                            } else {
+                                onProveedorChange("", seleccion)
+                            }
+                        }
+                    },
+                    options = opcionesProveedores,
+                    placeholder = "Seleccionar proveedor habitual...",
+                    leadingIcon = Icons.Outlined.LocalShipping
+                )
             }
 
             // ── 2. SECCIÓN: PRESENTACIÓN FÍSICA Y CÓDIGO ──
@@ -282,6 +362,9 @@ fun CrearFormularioPanel(
                         options = state.empaquesDisponibles,
                         placeholder = "Envase...",
                         leadingIcon = Icons.Outlined.Inventory2,
+                        isError = state.errores.containsKey("empaque"),
+                        errorMessage = state.errores["empaque"] ?: "",
+                        resaltadoIa = brilla(ReglaAplicacionIa.CAMPO_EMPAQUE),
                         modifier = Modifier.weight(1.1f)
                     )
 
@@ -290,8 +373,11 @@ fun CrearFormularioPanel(
                         value = state.cantidadContenido,
                         onValueChange = onCantidadContenidoChange,
                         placeholder = "500, 1.5, 400...",
-                        keyboardType = KeyboardType.Number,
+                        keyboardType = KeyboardType.Decimal,
                         leadingIcon = Icons.Outlined.Straighten,
+                        isError = state.errores.containsKey("cantidadContenido"),
+                        errorMessage = state.errores["cantidadContenido"] ?: "",
+                        resaltadoIa = brilla(ReglaAplicacionIa.CAMPO_CANTIDAD),
                         modifier = Modifier.weight(0.9f)
                     )
 
@@ -302,6 +388,9 @@ fun CrearFormularioPanel(
                         options = state.unidadesDisponibles,
                         placeholder = "Unidad...",
                         leadingIcon = Icons.Outlined.Speed,
+                        isError = state.errores.containsKey("unidadMedida"),
+                        errorMessage = state.errores["unidadMedida"] ?: "",
+                        resaltadoIa = brilla(ReglaAplicacionIa.CAMPO_UNIDAD),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -333,51 +422,6 @@ fun CrearFormularioPanel(
                     }
                 }
 
-                // Botones de Variantes Comerciales del Mercado (1 Toque)
-                if (state.variantesSugeridas.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(s.xs)) {
-                        Text(
-                            text = "PRESENTACIONES COMERCIALES SUGERIDAS (1 TOQUE):",
-                            style = FDType.Caption.copy(fontSize = 10.sp, color = FDColors.TextTertiary, fontWeight = FontWeight.SemiBold)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(s.xs)
-                        ) {
-                            state.variantesSugeridas.forEach { variante ->
-                                val (varCant, varUnidad) = CatalogoEmpaques.separarContenidoYUnidad(variante)
-                                val isSelected = state.varianteSeleccionada == variante || (
-                                    varCant.isNotBlank() &&
-                                    varCant == state.cantidadContenido &&
-                                    (varUnidad.isBlank() || varUnidad.equals(state.unidadMedida, ignoreCase = true))
-                                )
-
-                                Surface(
-                                    color = if (isSelected) FDColors.Primary.copy(alpha = 0.08f) else FDColors.Surface,
-                                    shape = RoundedCornerShape(s.radiusChip),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSelected) FDColors.Primary else FDColors.Border
-                                    ),
-                                    modifier = Modifier.clickable { onVarianteSeleccionada(variante) }
-                                ) {
-                                    Text(
-                                        text = variante,
-                                        style = FDType.Caption.copy(
-                                            fontSize = 10.5.sp,
-                                            color = if (isSelected) FDColors.TextPrimary else FDColors.TextSecondary,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                        ),
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Campo de Código de Barras con botón de Cámara
                 CrearTextFieldSimetrico(
                     label = "Código de Barras (EAN-13 / Lector)",
@@ -385,7 +429,7 @@ fun CrearFormularioPanel(
                     onValueChange = onCodigoBarrasChange,
                     placeholder = "Pistolea o escanea con la cámara...",
                     leadingIcon = Icons.Outlined.QrCodeScanner,
-                    trailingIcon = Icons.Outlined.PhotoCamera,
+                    trailingIcon = Icons.Outlined.QrCodeScanner,
                     onTrailingIconClick = onAbrirCamaraScanner,
                     isError = state.errores.containsKey("codigoBarras"),
                     errorMessage = state.errores["codigoBarras"] ?: "",
@@ -411,7 +455,7 @@ fun CrearFormularioPanel(
                                     style = FDType.Caption.copy(fontWeight = FontWeight.Bold, color = FDColors.Warning, fontSize = 10.5.sp)
                                 )
                                 Text(
-                                    text = "Este código ya pertenece a \"$dupNombre\". Toca el botón para ingresar stock o ver el producto.",
+                                    text = "Este código ya pertenece a \"$dupNombre\". Si deseas reabastecerlo, ingresa stock en su ficha del inventario.",
                                     style = FDType.BodySmall.copy(color = FDColors.TextPrimary, fontSize = 12.sp)
                                 )
                             }
@@ -420,7 +464,7 @@ fun CrearFormularioPanel(
                 }
             }
 
-            // ── 3. CONDICIÓN DE FRACCIONAMIENTO (LÓGICA DE NEGOCIO) ──
+            // ── 3. VENTA Y CUIDADO ──
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -428,67 +472,167 @@ fun CrearFormularioPanel(
                     .padding(s.lg),
                 verticalArrangement = Arrangement.spacedBy(s.md)
             ) {
-                Text(
-                    text = "¿SE PUEDE VENDER FRACCIONADO?",
-                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = FDColors.TextSecondary)
+                FormSectionHeader(
+                    title = "3. VENTA Y CUIDADO",
+                    description = "Cómo se vende y, si es medicamento, sus cuidados"
                 )
-                Row(
+
+                val esIndivisible = CatalogoEmpaques.esEmpaqueIndivisible(state.empaque)
+                CrearSelectorSegmentado(
+                    label = if (esIndivisible) "Modalidad de Venta (Envase Indivisible)" else "Modalidad de Venta al Público",
+                    opcionA = "Sellado (Envase completo)",
+                    opcionB = if (esIndivisible) "No fraccionable (${state.empaque})" else "Fraccionable (Unidades sueltas)",
+                    seleccionadoEsB = if (esIndivisible) false else state.permiteFraccionar,
+                    onSeleccionChange = { deseaFraccionar ->
+                        if (!esIndivisible) {
+                            onPermiteFraccionarChange(deseaFraccionar)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                // Una sola carta que voltea según los campos: sin preguntas,
+                // sin No/Sí. Si es médico, aquí adentro está todo lo suyo.
+                TarjetaVolteableMedica(
+                    esMedicamento = esMedicamento,
+                    brillaIa = brilla(ReglaAplicacionIa.CAMPO_RECETA) ||
+                        brilla(ReglaAplicacionIa.CAMPO_REFRI) ||
+                        brilla(ReglaAplicacionIa.CAMPO_PRINCIPIO)
+                )
+
+                // Principio activo adentro de lo médico, no arriba.
+                CrearTextFieldSimetrico(
+                    label = "Principio Activo (Fórmula Genérica / DCI)",
+                    value = state.principioActivo,
+                    onValueChange = onPrincipioActivoChange,
+                    placeholder = "Ej. Amoxicilina Trihidrato, Paracetamol, Ibuprofeno",
+                    leadingIcon = Icons.Outlined.Science,
+                    resaltadoIa = brilla(ReglaAplicacionIa.CAMPO_PRINCIPIO)
+                )
+
+                // Normativa y conservación, siempre visibles: si el producto es
+                // medicamento lo dirán sus campos; esconderlos sería una trampa.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(s.md)
                 ) {
-                    CrearSwitchSimetrico(
-                        label = "Fraccionamiento",
-                        title = if (!state.permiteFraccionar) "Sellado" else "Fraccionado",
-                        subtitle = if (state.permiteFraccionar) "Venta en fracciones (ml, g, etc)" else "Venta solo por envase completo",
-                        checked = !state.permiteFraccionar,
-                        onCheckedChange = { checked -> onPermiteFraccionarChange(!checked) },
-                        modifier = Modifier.fillMaxWidth()
+                    CrearSelectorSegmentado(
+                        label = "Normativa Sanitaria",
+                        opcionA = "Venta Libre",
+                        opcionB = "Con Receta",
+                        seleccionadoEsB = state.requiereReceta,
+                        onSeleccionChange = onRequiereRecetaChange,
+                        resaltadoIa = brilla(ReglaAplicacionIa.CAMPO_RECETA),
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                if (!state.permiteFraccionar) {
-                    Text(
-                        text = "Sellado no permite fracciones después. Crea otro producto a granel si necesitas fraccionar.",
-                        style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextTertiary)
+
+                    CrearSelectorSegmentado(
+                        label = "Conservación",
+                        opcionA = "Temp. Ambiente",
+                        opcionB = "Refrigerado",
+                        seleccionadoEsB = state.esRefrigerado,
+                        onSeleccionChange = onEsRefrigeradoChange,
+                        resaltadoIa = brilla(ReglaAplicacionIa.CAMPO_REFRI),
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
+        }
+    }
+}
 
-            // ── 4. CONDICIONES SANITARIAS (RECETA & FRÍO) ──
-            if (esMedicamento) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(FDColors.SurfaceElevated, RoundedCornerShape(s.radiusInput))
-                    .padding(s.padCard),
-                    verticalArrangement = Arrangement.spacedBy(s.lg)
-                ) {
-                    FormSectionHeader(
-                        title = "3. CONDICIONES SANITARIAS",
-                        description = "Requisitos legales y de conservación del medicamento"
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(s.md)
-                    ) {
-                        CrearSwitchSimetrico(
-                            label = "Normativa Sanitaria",
-                            title = "Requiere Receta",
-                            subtitle = if (state.requiereReceta) "Venta con receta" else "Venta libre (OTC)",
-                            checked = state.requiereReceta,
-                            onCheckedChange = onRequiereRecetaChange,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        CrearSwitchSimetrico(
-                            label = "Conservación",
-                            title = "Cadena de Frío",
-                            subtitle = if (state.esRefrigerado) "Requiere nevera" else "Temp. ambiente",
-                            checked = state.esRefrigerado,
-                            onCheckedChange = onEsRefrigeradoChange,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+/**
+ * Una sola carta que voltea según los campos del producto.
+ * Sin preguntas, sin No/Sí: de un lado producto común, del otro médico.
+ * Reutilizada por Editar para no duplicar.
+ */
+@Composable
+fun TarjetaVolteableMedica(
+    esMedicamento: Boolean,
+    brillaIa: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val rotacion by animateFloatAsState(
+        targetValue = if (esMedicamento) 180f else 0f,
+        animationSpec = tween(durationMillis = 500),
+        label = "VolteoMedica"
+    )
+    val densidad = LocalDensity.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    rotationY = rotacion
+                    cameraDistance = 12f * densidad.density
                 }
+        ) {
+            if (rotacion <= 90f) {
+                CaraVolteable(
+                    esMedicamento = false,
+                    brillaIa = brillaIa && !esMedicamento
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationY = 180f }
+                ) {
+                    CaraVolteable(
+                        esMedicamento = true,
+                        brillaIa = brillaIa && esMedicamento
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaraVolteable(
+    esMedicamento: Boolean,
+    brillaIa: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (brillaIa) FDColors.IaDesde.copy(alpha = 0.08f) else FDColors.Surface,
+        border = if (brillaIa) BorderStroke(
+            2.dp,
+            Brush.horizontalGradient(listOf(FDColors.IaDesde, FDColors.IaHasta))
+        ) else BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = if (esMedicamento) Icons.Outlined.Medication else Icons.Outlined.ShoppingBag,
+                contentDescription = null,
+                tint = if (brillaIa) FDColors.IaDesde else FDColors.TextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (esMedicamento) "PRODUCTO MÉDICO" else "PRODUCTO COMÚN",
+                    style = FDType.Label.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (brillaIa) FDColors.IaDesde else FDColors.TextPrimary
+                    )
+                )
+                Text(
+                    text = if (brillaIa) "Puesto por la IA, revísalo" else "Se define por sus campos",
+                    style = FDType.Caption.copy(fontSize = 10.5.sp, color = FDColors.TextTertiary)
+                )
             }
         }
     }

@@ -1,10 +1,12 @@
 package com.app.administradorfarmadon.analitica_reportes.caja.ui
 
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import com.app.administradorfarmadon.analitica_reportes.logica.MetricasVentas
+import androidx.compose.ui.unit.dp
+import com.app.administradorfarmadon.analitica_reportes.caja.ui.componentes.PanelKpisCaja
+import com.app.administradorfarmadon.analitica_reportes.modelo.MetricasVentas
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
@@ -30,27 +32,9 @@ fun AnaliticaCajaSection(
 ) {
     // Si la caja actual está abierta y no está en la lista de sesiones, se integra para auditoría en vivo
     val sesionActiva = remember(estadoCaja, historialSesiones) {
-        if (estadoCaja.estado == CajaSesion.ESTADO_ABIERTA &&
-            historialSesiones.none { it.id == estadoCaja.sesionId }
-        ) {
-            listOf(
-                CajaSesion(
-                    id = estadoCaja.sesionId.ifBlank { "turno-en-curso" },
-                    estado = CajaSesion.ESTADO_ABIERTA,
-                    fondoInicial = estadoCaja.fondoInicial,
-                    aperturaMs = estadoCaja.aperturaMs,
-                    aperturaLegible = estadoCaja.fechaAperturaLegible(),
-                    abiertoPorNombre = estadoCaja.abiertoPorNombre,
-                    ventasPorMetodo = estadoCaja.ventasPorMetodo,
-                    totalVentas = estadoCaja.totalVentas,
-                    ingresos = estadoCaja.ingresos,
-                    retiros = estadoCaja.retiros,
-                    devolucionesEfectivo = estadoCaja.devolucionesEfectivo,
-                    cantidadVentas = estadoCaja.cantidadVentas,
-                    cantidadDevoluciones = estadoCaja.cantidadDevoluciones,
-                    efectivoEsperado = estadoCaja.efectivoEsperado
-                )
-            )
+        val viva = CajaSesion.sintetizarTurnoEnCurso(estadoCaja)
+        if (viva != null && historialSesiones.none { it.id == viva.id }) {
+            listOf(viva)
         } else emptyList()
     }
 
@@ -59,10 +43,26 @@ fun AnaliticaCajaSection(
         (sesionActiva + historialSesiones).distinctBy { it.id }
     }
 
-    TablaHistorialCajaSesiones(
-        sesiones = sesionesUnificadas,
-        movimientos = movimientos,
-        simboloMoneda = "S/",
-        modifier = Modifier.fillMaxSize()
-    )
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // ── 1. KPIS EJECUTIVOS DE CAJA Y ARQUEO ──
+        PanelKpisCaja(
+            metricas = metricas,
+            sesiones = sesionesUnificadas,
+            movimientos = movimientos,
+            periodo = periodo
+        )
+
+        // ── 2. TABLA HISTORIAL DE SESIONES Y MOVIMIENTOS ──
+        TablaHistorialCajaSesiones(
+            sesiones = sesionesUnificadas,
+            movimientos = movimientos,
+            simboloMoneda = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        )
+    }
 }

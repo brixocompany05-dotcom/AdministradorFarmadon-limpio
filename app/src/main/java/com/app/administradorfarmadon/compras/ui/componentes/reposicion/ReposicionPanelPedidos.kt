@@ -22,7 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.compras.datos.PedidoCompra
+import com.app.administradorfarmadon.compras.modelo.PedidoCompra
 import com.app.administradorfarmadon.compras.logica.MaquinaEstadosPedido
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
@@ -44,10 +44,13 @@ fun ReposicionPanelPedidos(
     simboloMoneda: String,
     s: MedidaAdaptativa,
     paddingTarjeta: Dp,
+    cargando: Boolean = false,
+    errorEscucha: String? = null,
+    onReintentar: () -> Unit = {},
     onRecibirMercaderia: (PedidoCompra) -> Unit,
-    onCerrarConAjuste: (PedidoCompra) -> Unit,
-    onDescartarProducto: (String, String) -> Unit,
-    onCancelarPedido: (String) -> Unit
+    onCerrarConAjuste: (PedidoCompra, ((Boolean, String) -> Unit)?) -> Unit,
+    onDescartarProducto: (String, String, ((Boolean, String) -> Unit)?) -> Unit,
+    onCancelarPedido: (String, ((Boolean, String) -> Unit)?) -> Unit
 ) {
     var pedidoAbiertoId by remember { mutableStateOf<String?>(null) }
 
@@ -86,8 +89,8 @@ fun ReposicionPanelPedidos(
 
     Surface(
         color = FDColors.Surface,
-        shape = RoundedCornerShape(s.radiusCard),
-        border = BorderStroke(s.borderWidth, FDColors.Border),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(0.8.dp, FDColors.Border),
         modifier = Modifier.fillMaxSize()
     ) {
         Column(
@@ -102,9 +105,9 @@ fun ReposicionPanelPedidos(
                     s = s,
                     onVolver = { pedidoAbiertoId = null },
                     onRecibirMercaderia = { onRecibirMercaderia(abierto) },
-                    onCerrarConAjuste = { onCerrarConAjuste(abierto) },
-                    onCancelar = { onCancelarPedido(abierto.id) },
-                    onDescartarProducto = { prodId -> onDescartarProducto(abierto.id, prodId) }
+                    onCerrarConAjuste = { onResultado -> onCerrarConAjuste(abierto, onResultado) },
+                    onCancelar = { onResultado -> onCancelarPedido(abierto.id, onResultado) },
+                    onDescartarProducto = { prodId, onResultado -> onDescartarProducto(abierto.id, prodId, onResultado) }
                 )
             } else {
                 if (pedidosPorRecibir.isEmpty()) {
@@ -114,27 +117,75 @@ fun ReposicionPanelPedidos(
                             .padding(s.padCard),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.LocalShipping,
-                                null,
-                                tint = FDColors.TextTertiary,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                text = "Sin pedidos en camino",
-                                style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
-                                color = FDColors.TextPrimary
-                            )
-                            Text(
-                                text = "Cuando envíes un pedido a un proveedor, aparecerá aquí para que puedas recibir su mercadería física.",
-                                style = FDType.BodySmall.copy(fontSize = 11.5.sp),
-                                color = FDColors.TextSecondary,
-                                textAlign = TextAlign.Center
-                            )
+                        when {
+                            cargando -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(28.dp),
+                                        color = FDColors.Primary,
+                                        strokeWidth = 2.5.dp
+                                    )
+                                    Text(
+                                        text = "Cargando pedidos en camino…",
+                                        style = FDType.BodySmall.copy(fontSize = 12.sp),
+                                        color = FDColors.TextSecondary
+                                    )
+                                }
+                            }
+                            errorEscucha != null -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(16.dp)
+                                ) {
+                                    Text(
+                                        text = "No se pudieron cargar los pedidos en camino",
+                                        style = FDType.Heading3.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                                        color = FDColors.TextPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Motivo: $errorEscucha",
+                                        style = FDType.BodySmall.copy(fontSize = 11.5.sp),
+                                        color = FDColors.Error,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Button(
+                                        onClick = onReintentar,
+                                        colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text("REINTENTAR", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = FDColors.PrimaryText)
+                                    }
+                                }
+                            }
+                            else -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.LocalShipping,
+                                        null,
+                                        tint = FDColors.TextTertiary,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = "Sin pedidos en camino",
+                                        style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                        color = FDColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Cuando envíes un pedido a un proveedor, aparecerá aquí para que puedas recibir su mercadería física.",
+                                        style = FDType.BodySmall.copy(fontSize = 11.5.sp),
+                                        color = FDColors.TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -154,11 +205,11 @@ fun ReposicionPanelPedidos(
                                     pedido = pedido,
                                     simboloMoneda = simboloMoneda,
                                     onRecibirMercaderia = { onRecibirMercaderia(pedido) },
-                                    onCerrarConAjuste = { onCerrarConAjuste(pedido) },
-                                    onDescartarProducto = { prodId ->
-                                        onDescartarProducto(pedido.id, prodId)
+                                    onCerrarConAjuste = { onResultado -> onCerrarConAjuste(pedido, onResultado) },
+                                    onDescartarProducto = { prodId, onResultado ->
+                                        onDescartarProducto(pedido.id, prodId, onResultado)
                                     },
-                                    onCancelar = { onCancelarPedido(pedido.id) },
+                                    onCancelar = { onResultado -> onCancelarPedido(pedido.id, onResultado) },
                                     onAbrirDetalle = { pedidoAbiertoId = pedido.id }
                                 )
                                 HorizontalDivider(

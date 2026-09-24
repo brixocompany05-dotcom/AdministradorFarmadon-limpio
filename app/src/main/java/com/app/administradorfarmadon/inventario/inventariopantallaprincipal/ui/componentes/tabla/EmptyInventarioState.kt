@@ -36,7 +36,7 @@ fun EmptyInventarioState(
 
     val subtitulo = when {
         tab == "POR_REPONER" -> "Ningún producto de tu farmacia se encuentra por debajo del stock mínimo."
-        tab == "POR_VENCER" -> "No tienes lotes ni medicamentos próximos a vencer en los siguientes 60 días."
+        tab == "POR_VENCER" -> "No tienes lotes ni medicamentos próximos a vencer según el plazo de alerta configurado."
         tab == "PAUSADOS" -> "Todos tus productos se encuentran activos y disponibles para venta."
         hasFilters -> "Intenta ajustar los términos de búsqueda o filtros\npara encontrar lo que buscas."
         else -> "No hay productos registrados en esta sección.\nUsa el botón superior para agregar uno nuevo."

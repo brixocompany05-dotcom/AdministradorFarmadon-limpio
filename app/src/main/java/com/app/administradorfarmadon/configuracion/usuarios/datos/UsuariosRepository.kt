@@ -6,6 +6,7 @@ import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -14,6 +15,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+
+import com.app.administradorfarmadon.modulos.domain.CatalogoHerramienta
+import com.app.administradorfarmadon.modulos.domain.CatalogoHijo
+import com.app.administradorfarmadon.modulos.domain.ModuloResuelto
+import com.app.administradorfarmadon.modulos.domain.ModulosResueltos
 
 private const val TAG = "UsuariosRepository"
 
@@ -70,44 +76,54 @@ class UsuariosRepository(
             }
 
             val items = snapshot?.documents?.mapNotNull { doc ->
-                try {
-                    val rolNombre = doc.getString("rolNombre") ?: doc.getString("rol") ?: "Colaborador"
-                    if (rolNombre.equals("Dueño", ignoreCase = true) || rolNombre.equals("Dueno", ignoreCase = true)) {
-                        return@mapNotNull null
-                    }
-                    val dadoDeBaja = doc.getBoolean("dadoDeBaja") ?: false
-                    if (dadoDeBaja && !incluirDadasDeBaja) {
-                        return@mapNotNull null
-                    }
-                    @Suppress("UNCHECKED_CAST")
-                    val permisosModulos = (doc.get("permisosModulos") as? Map<String, Boolean>) ?: emptyMap()
-                    UsuarioFarmacia(
-                        id = doc.id,
-                        clienteId = doc.getString("clienteId") ?: clienteId,
-                        nombre = doc.getString("nombre") ?: "",
-                        dni = doc.getString("dni") ?: "",
-                        telefono = doc.getString("telefono") ?: "",
-                        email = doc.getString("email") ?: "",
-                        rolId = doc.getString("rolId") ?: "",
-                        rolNombre = rolNombre,
-                        sucursalId = doc.getString("sucursalId") ?: "todas",
-                        sucursalNombre = doc.getString("sucursalNombre") ?: "Todas las Sedes",
-                        acceso = doc.getBoolean("acceso") ?: true,
-                        estado = doc.getString("estado") ?: if (doc.getBoolean("acceso") == false) "SUSPENDIDO" else "ACTIVO",
-                        dadoDeBaja = dadoDeBaja,
-                        fechaCreacion = doc.get("fechaCreacion"),
-                        actualizadoEn = doc.get("actualizadoEn"),
-                        permisosModulos = permisosModulos
-                    )
-                } catch (e: Exception) {
-                    null
-                }
+                mapearUsuario(clienteId, doc, incluirDadasDeBaja)
             } ?: emptyList()
 
             trySend(items)
         }
 
         awaitClose { listener.remove() }
+    }
+
+    private fun mapearUsuario(
+        clienteId: String,
+        doc: com.google.firebase.firestore.DocumentSnapshot,
+        incluirDadasDeBaja: Boolean
+    ): UsuarioFarmacia? {
+        return try {
+            val rolNombre = doc.getString("rolNombre") ?: doc.getString("rol") ?: "Colaborador"
+            val esDueno = com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(
+                esDueno = doc.getBoolean("esDueno") == true,
+                rolNombre = rolNombre
+            )
+            val dadoDeBaja = doc.getBoolean("dadoDeBaja") ?: false
+            if (dadoDeBaja && !incluirDadasDeBaja) {
+                return null
+            }
+            @Suppress("UNCHECKED_CAST")
+            val permisosModulos = (doc.get("permisosModulos") as? Map<String, Boolean>) ?: emptyMap()
+            UsuarioFarmacia(
+                id = doc.id,
+                clienteId = doc.getString("clienteId") ?: clienteId,
+                nombre = doc.getString("nombre") ?: "",
+                dni = doc.getString("dni") ?: "",
+                telefono = doc.getString("telefono") ?: "",
+                email = doc.getString("email") ?: "",
+                rolId = doc.getString("rolId") ?: "",
+                rolNombre = rolNombre,
+                sucursalId = doc.getString("sucursalId") ?: "todas",
+                sucursalNombre = doc.getString("sucursalNombre") ?: "Todas las Sedes",
+                acceso = doc.getBoolean("acceso") ?: true,
+                estado = doc.getString("estado") ?: if (doc.getBoolean("acceso") == false) "SUSPENDIDO" else "ACTIVO",
+                dadoDeBaja = dadoDeBaja,
+                esDueno = esDueno,
+                fechaCreacion = doc.get("fechaCreacion"),
+                actualizadoEn = doc.get("actualizadoEn"),
+                permisosModulos = permisosModulos
+            )
+        } catch (e: Exception) {
+            null
+        }
     }
 
     fun observarRoles(): Flow<List<RolFarmacia>> = callbackFlow {
@@ -187,6 +203,34 @@ class UsuariosRepository(
         awaitClose { listener.remove() }
     }
 
+    /**
+     * Puerta multi-sede del plan (R1): la misma fórmula que el sidebar
+     * (maxSucursales > 1). Si el plan es 1 sede, "Todas las Sedes" no existe
+     * como camino: ni se ofrece ni se guarda.
+     */
+    fun observarPlanMultiSede(clienteId: String): Flow<Boolean> = callbackFlow {
+        if (clienteId.isBlank()) {
+            trySend(false)
+            awaitClose {}
+            return@callbackFlow
+        }
+        val subRef = UsuariosPaths.farmacia(db, clienteId).collection("suscripciones").limit(1)
+        val listener = subRef.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                Log.e(TAG, "Error escuchando plan multi-sede: ${error.message}", error)
+                close(error)
+                return@addSnapshotListener
+            }
+            val doc = snapshot?.documents?.firstOrNull()
+            val maxVal = doc?.getLong("maxSucursalesAlContratar")
+                ?: doc?.getLong("maxSucursales")
+                ?: doc?.getLong("max_sucursales")
+                ?: 1L
+            trySend(maxVal > 1L)
+        }
+        awaitClose { listener.remove() }
+    }
+
     suspend fun guardarUsuario(
         clienteId: String,
         usuarioId: String?,
@@ -229,7 +273,7 @@ class UsuariosRepository(
             .get()
             .await()
         if (!existingTelefono.isEmpty && existingTelefono.documents.any { it.id != finalIdCheck }) {
-            throw IllegalArgumentException("Este teléfono ya está registrado con otro colaborador en el sistema.")
+            throw IllegalArgumentException("Este teléfono ya está registrado con otro usuario en el sistema.")
         }
 
         val esCreacion = usuarioId.isNullOrBlank()
@@ -278,13 +322,13 @@ class UsuariosRepository(
             val snapTelefono = tx.get(lockTelefonoRef)
              
             if (snapDni.exists() && snapDni.getString("uid") != finalId) {
-                throw IllegalArgumentException("El DNI $dniLimpio ya está registrado con otro colaborador.")
+                throw IllegalArgumentException("El DNI $dniLimpio ya está registrado con otro usuario.")
             }
             if (snapEmail.exists() && snapEmail.getString("uid") != finalId) {
-                throw IllegalArgumentException("El correo $emailFinal ya está registrado con otro colaborador.")
+                throw IllegalArgumentException("El correo $emailFinal ya está registrado con otro usuario.")
             }
             if (snapTelefono.exists() && snapTelefono.getString("uid") != finalId) {
-                throw IllegalArgumentException("Este teléfono ya está registrado con otro colaborador.")
+                throw IllegalArgumentException("Este teléfono ya está registrado con otro usuario.")
             }
 
             // Candado de sede viva: nadie nace ni se edita apuntando a una sede que no
@@ -300,6 +344,7 @@ class UsuariosRepository(
             val docGlobalRef = globalUsuariosRef.document(finalId)
 
             val snapshotSub = tx.get(docSubRef)
+            exigirNoEsDueno(snapshotSub)
             val datosPrevios = if (snapshotSub.exists()) snapshotSub.data else null
 
             // Liberar locks anteriores si cambiaron los valores
@@ -379,7 +424,11 @@ class UsuariosRepository(
             val auditLocalRef = UsuariosPaths.auditoriaLocal(db, clienteId).document(auditGlobalRef.id)
 
             val accionAudit = if (esCreacion) "CREACION_USUARIO" else "EDICION_USUARIO"
-            val motivoAudit = if (esCreacion) "Registro de colaborador $nombre ($rolNombre)" else "Modificación de datos de $nombre"
+            val motivoAudit = if (esCreacion) {
+                "Registro de colaborador $nombre ($rolNombre)"
+            } else {
+                "Modificación de datos de $nombre"
+            }
 
             val payloadAudit = mapOf(
                 "seccion" to "personal_usuarios",
@@ -456,6 +505,7 @@ class UsuariosRepository(
             val docGlobalRef = UsuariosPaths.usuariosGlobal(db).document(usuarioId)
 
             val snap = tx.get(docSubRef)
+            exigirNoEsDueno(snap)
             val nombre = snap.getString("nombre") ?: "Colaborador"
             val estadoStr = if (nuevoAcceso) "ACTIVO" else "SUSPENDIDO"
 
@@ -518,6 +568,9 @@ class UsuariosRepository(
             val docSubRef = UsuariosPaths.usuariosSubcoleccion(db, clienteId).document(usuarioId)
             val docGlobalRef = UsuariosPaths.usuariosGlobal(db).document(usuarioId)
 
+            val snap = tx.get(docSubRef)
+            exigirNoEsDueno(snap)
+
             val sello = mapOf(
                 "dadoDeBaja" to true,
                 "acceso" to false,
@@ -557,11 +610,144 @@ class UsuariosRepository(
         auth.sendPasswordResetEmail(emailLimpio).await()
     }
 
+    /**
+     * Cuenta titular de la farmacia: intocable por diseño. Se reconoce por el
+     * sello `esDueno` (lo crea la aprobación de BRIXO) o por el rol Dueño de
+     * fichas antiguas. Ningún camino de edición puede tocarla.
+     */
+    private fun exigirNoEsDueno(snapshot: DocumentSnapshot?) {
+        if (snapshot == null || !snapshot.exists()) return
+        val rol = snapshot.getString("rolNombre") ?: snapshot.getString("rol") ?: ""
+        if (com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(
+                esDueno = snapshot.getBoolean("esDueno") == true,
+                rolNombre = rol
+            )
+        ) {
+            throw IllegalArgumentException(
+                "La cuenta del dueño es intocable: no se puede editar, suspender ni dar de baja."
+            )
+        }
+    }
+
     private fun obtenerRolesFallback(): List<RolFarmacia> {
         return listOf(
             RolFarmacia(id = "cajero", nombre = "Cajero", descripcion = "Atención al cliente y facturación en caja", esSistema = true, orden = 1),
             RolFarmacia(id = "farmaceutico", nombre = "Farmacéutico", descripcion = "Dispensación de medicamentos y gestión técnica", esSistema = true, orden = 2),
-            RolFarmacia(id = "administrador", nombre = "Administrador", descripcion = "Control de inventario, compras y personal", esSistema = true, orden = 3)
+            RolFarmacia(id = "administrador", nombre = "Administrador", descripcion = "Control de inventario, compras y personal", esSistema = true, orden = 3),
+            RolFarmacia(id = "supervisor", nombre = "Supervisor", descripcion = "Jefe de turno: opera ventas completo y autoriza operaciones", esSistema = true, orden = 4)
         )
     }
+
+    fun obtenerUsuarioActualUid(): String = auth.currentUser?.uid ?: ""
+
+    /**
+     * Escucha en vivo el catálogo global de herramientas, la suscripción contratada
+     * y los featureOverrides de la farmacia para resolver la lista de módulos permitidos (R8/R6).
+     * Administra el ciclo de vida de los listeners de Firestore en la capa de datos.
+     */
+    fun observarHerramientasDelPlan(clienteId: String): Flow<HerramientasPlanResueltas> = callbackFlow {
+        if (clienteId.isBlank()) {
+            trySend(HerramientasPlanResueltas())
+            awaitClose {}
+            return@callbackFlow
+        }
+
+        var catalogoHerramientas: List<CatalogoHerramienta> = emptyList()
+        var featuresPlanHerramientas: Set<String> = emptySet()
+        var overridesClienteHerramientas: Map<String, Boolean> = emptyMap()
+        var planNombreCache: String = ""
+
+        fun resolverYEnviar() {
+            val resueltos = if (catalogoHerramientas.isNotEmpty() && featuresPlanHerramientas.isNotEmpty()) {
+                ModulosResueltos.resolver(catalogoHerramientas, featuresPlanHerramientas, overridesClienteHerramientas)
+            } else emptyList()
+            trySend(
+                HerramientasPlanResueltas(
+                    herramientas = resueltos,
+                    planNombre = planNombreCache,
+                    error = false
+                )
+            )
+        }
+
+        val listeners = mutableListOf<com.google.firebase.firestore.ListenerRegistration>()
+
+        try {
+            listeners += EcosistemaPaths.herramientasPlan(db).whereEqualTo("estado", "activo").addSnapshotListener { snap, error ->
+                if (error != null) {
+                    Log.e(TAG, "Error escuchando catalogo de herramientas: ${error.message}", error)
+                    trySend(HerramientasPlanResueltas(error = true))
+                    return@addSnapshotListener
+                }
+                catalogoHerramientas = snap?.documents?.mapNotNull { doc ->
+                    val nombre = doc.getString("nombre") ?: return@mapNotNull null
+                    if (nombre.isBlank()) return@mapNotNull null
+                    @Suppress("UNCHECKED_CAST")
+                    val hijos = (doc.get("hijos") as? List<Map<String, Any?>>)?.mapNotNull { h ->
+                        CatalogoHijo(
+                            clave = h["clave"] as? String ?: "",
+                            nombre = h["nombre"] as? String ?: "",
+                            activo = (h["activo"] as? Boolean) ?: true
+                        )
+                    } ?: emptyList()
+                    CatalogoHerramienta(
+                        id = doc.id,
+                        modulo = doc.getString("modulo") ?: doc.id,
+                        nombre = nombre,
+                        categoria = doc.getString("categoria") ?: "OTROS",
+                        orden = doc.getDouble("orden")?.toInt() ?: 0,
+                        icono = doc.getString("icono") ?: "",
+                        estado = doc.getString("estado") ?: "activo",
+                        hijos = hijos
+                    )
+                } ?: emptyList()
+                resolverYEnviar()
+            }
+
+            val susRef = db.collection("farmaciapp").document("app").collection("farmacias").document(clienteId).collection("suscripciones").limit(1)
+            listeners += susRef.addSnapshotListener { snap, error ->
+                if (error != null) {
+                    Log.e(TAG, "Error escuchando suscripcion del plan: ${error.message}", error)
+                    trySend(HerramientasPlanResueltas(error = true))
+                    return@addSnapshotListener
+                }
+                val doc = snap?.documents?.firstOrNull()
+                @Suppress("UNCHECKED_CAST")
+                featuresPlanHerramientas = (doc?.get("planHerramientasContratadas") as? List<String>)?.toSet() ?: emptySet()
+                planNombreCache = doc?.getString("planNombre") ?: planNombreCache
+                resolverYEnviar()
+            }
+
+            val farmRef = db.collection("farmaciapp").document("app").collection("farmacias").document(clienteId)
+            listeners += farmRef.addSnapshotListener { snap, error ->
+                if (error != null) {
+                    Log.e(TAG, "Error escuchando overrides de la farmacia: ${error.message}", error)
+                    trySend(HerramientasPlanResueltas(error = true))
+                    return@addSnapshotListener
+                }
+                @Suppress("UNCHECKED_CAST")
+                overridesClienteHerramientas = (snap?.get("featureOverrides") as? Map<String, Boolean>) ?: emptyMap()
+                if (planNombreCache.isBlank()) {
+                    planNombreCache = snap?.getString("planNombre") ?: snap?.getString("plan") ?: planNombreCache
+                }
+                resolverYEnviar()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "No se pudieron abrir las escuchas del plan: ${e.message}", e)
+            trySend(HerramientasPlanResueltas(error = true))
+        }
+
+        awaitClose {
+            listeners.forEach { it.remove() }
+        }
+    }
 }
+
+/**
+ * Resultado de la resolución reactiva de herramientas del plan para la farmacia.
+ */
+data class HerramientasPlanResueltas(
+    val herramientas: List<ModuloResuelto> = emptyList(),
+    val planNombre: String = "",
+    val error: Boolean = false
+)

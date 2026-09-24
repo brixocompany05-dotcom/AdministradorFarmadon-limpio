@@ -14,7 +14,6 @@ object InventarioFilterLogic {
             .filterByEstadoStock(filtros.estadoStock)
             .filterByClasificacion(filtros.clasificacion)
             .filterByCategorias(filtros.categorias)
-            .filterByLaboratorio(filtros.laboratorio)
             .filterByVencimiento(filtros.vencimiento)
             .filterByPrecio(filtros.precioMax)
             .filterByUbicacion(filtros.ubicacion)
@@ -30,10 +29,10 @@ object InventarioFilterLogic {
                 when (estado) {
                     "Disponible" -> producto.status == "Disponible"
                     "Stock bajo" -> producto.status == "Stock bajo"
-                    "Agotado" -> producto.stock <= 0
-                    "En cuarentena" -> producto.status == "En cuarentena"
-                    "Por vencer" -> producto.status == "Por vencer"
-                    "Vencido" -> producto.status == "Vencido" || (producto.expiryTimestamp in 1L until com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs() && producto.expiryDate.isNotBlank())
+                    "Agotado" -> (producto.stockFisico <= 0.001 && producto.stock <= 0)
+                    "En cuarentena" -> producto.status == "En cuarentena" || producto.stockBloqueado > 0
+                    "Por vencer" -> (producto.stockFisico > 0.001 || producto.stock > 0 || producto.stockBloqueado > 0) && producto.status == "Por vencer"
+                    "Vencido" -> (producto.stockFisico > 0.001 || producto.stock > 0 || producto.stockBloqueado > 0) && (producto.status == "Vencido" || (producto.expiryTimestamp in 1L until com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs() && producto.expiryDate.isNotBlank()))
                     else -> false
                 }
             }
@@ -71,20 +70,13 @@ object InventarioFilterLogic {
         }
     }
 
-    private fun List<PharmProduct>.filterByLaboratorio(
-        laboratorio: String
-    ): List<PharmProduct> {
-        if (laboratorio.isBlank()) return this
-        return filter { it.laboratory == laboratorio }
-    }
-
     private fun List<PharmProduct>.filterByVencimiento(
         vencimiento: String
     ): List<PharmProduct> {
         if (vencimiento.isBlank()) return this
         val hoy = com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs()
         return filter { p ->
-            when (vencimiento) {
+            (p.stockFisico > 0.001 || p.stock > 0 || p.stockBloqueado > 0) && p.expiryDate != "—" && when (vencimiento) {
                 "Próx. 30 días" -> p.expiryTimestamp in hoy..(hoy + 30L * 86_400_000)
                 "Próx. 90 días" -> p.expiryTimestamp in hoy..(hoy + 90L * 86_400_000)
                 "Próx. 6 meses" -> p.expiryTimestamp in hoy..(hoy + 180L * 86_400_000)
@@ -113,7 +105,10 @@ object InventarioFilterLogic {
     ): List<PharmProduct> {
         var lista = this
         if (filtros.soloConLotes) {
-            lista = lista.filter { it.stock > 0 }
+            lista = lista.filter { p ->
+                p.lotes.any { it.cantidad > 0.001 || it.cantidadBloqueada > 0.001 } ||
+                (p.lotes.isNotEmpty() && (p.stockFisico > 0.001 || p.stock > 0))
+            }
         }
         if (filtros.requiereReceta) {
             lista = lista.filter { it.controlReceta || it.clasificacionControl in listOf("RX", "RX_RETENCION", "RECETA_MEDICA", "CONTROLADO") }
@@ -122,18 +117,12 @@ object InventarioFilterLogic {
             lista = lista.filter { it.requiereRefrigeracion }
         }
         if (filtros.stockBajoMinimo) {
-            lista = lista.filter { it.stock <= it.minStock }
+            lista = lista.filter { it.minStock > 0 && (it.stockFisico <= it.minStock || it.stock <= it.minStock) }
         }
         return lista
     }
 
     // ── Helpers para poblar los dropdowns dinámicamente ──
-    fun getLaboratorios(productos: List<PharmProduct>): List<String> =
-        productos.map { it.laboratory }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sorted()
-
     fun getUbicaciones(productos: List<PharmProduct>): List<String> =
         productos.map { it.ubicacion }
             .filter { it.isNotBlank() }

@@ -53,6 +53,28 @@ object PerfilUnidades {
         "bomba" to 1.0
     )
 
+    enum class PerfilFisico { LIQUIDO, PESO, CONTEO, OTRO }
+
+    private val UNIDADES_LIQUIDO = setOf(
+        "ml", "cc", "l", "lt", "litro", "litros", "galon", "galón", "got", "gotas"
+    )
+    private val UNIDADES_PESO = setOf(
+        "g", "gr", "gramo", "gramos", "kg", "kilogramo", "kilogramos", "mg",
+        "miligramo", "miligramos", "mcg", "microgramo", "microgramos",
+        "lb", "libra", "libras", "oz", "onza", "onzas"
+    )
+
+    fun perfilDeUnidad(unidad: String): PerfilFisico {
+        val clave = unidad.trim().lowercase()
+            .replace("ó", "o").replace("á", "a").replace("é", "e").replace("í", "i").replace("ú", "u")
+        return when {
+            clave in UNIDADES_LIQUIDO -> PerfilFisico.LIQUIDO
+            clave in UNIDADES_PESO -> PerfilFisico.PESO
+            clave.isNotBlank() -> PerfilFisico.CONTEO
+            else -> PerfilFisico.OTRO
+        }
+    }
+
     /** Devuelve el factor de la unidad a su base del perfil (1.0 si no se reconoce). */
     fun factorAUnidadBase(unidad: String): Double {
         val clave = unidad.trim().lowercase()
@@ -62,11 +84,15 @@ object PerfilUnidades {
 
     /**
      * Normaliza [cantidad] en [unidadOrigen] a la unidad [unidadDestino] del mismo perfil.
-     * Si alguna unidad no se reconoce, devuelve la cantidad sin cambios (no inventa conversión).
+     * Si las unidades pertenecen a dimensiones físicas incompatibles (ej: unidades vs litros),
+     * devuelve la cantidad sin alteración para evitar distorsiones matemáticas absurdas.
      */
     fun normalizarA(cantidad: Double, unidadOrigen: String, unidadDestino: String): Double {
         if (unidadOrigen.isBlank() || unidadDestino.isBlank()) return cantidad
         if (unidadOrigen.equals(unidadDestino, ignoreCase = true)) return cantidad
+        val perfilOrigen = perfilDeUnidad(unidadOrigen)
+        val perfilDestino = perfilDeUnidad(unidadDestino)
+        if (perfilOrigen != perfilDestino || perfilOrigen == PerfilFisico.OTRO) return cantidad
         val baseOrigen = factorAUnidadBase(unidadOrigen)
         val baseDestino = factorAUnidadBase(unidadDestino)
         if (baseOrigen <= 0.0 || baseDestino <= 0.0) return cantidad

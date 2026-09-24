@@ -1,177 +1,98 @@
 ---
 name: estado-post-mutacion
-description: Protocolo de ingeniería para transiciones de UI post-mutación. Rige el ciclo de vida completo de cualquier acción que cambie datos (ventas, recepciones, anulaciones, pedidos, pagos, stock, cajas): bloqueo inmediato, confirmación real del servidor, purga de estado temporal, invalidación, avance de UI y blindaje del backstack.
+description: Gobierna el ciclo completo de una acción que cambia datos: bloqueo, confirmación, errores, conflicto, cancelación y estado posterior. Úsala en ventas, cobros, inventario, pagos o cualquier mutación.
 ---
 
-# ESTADO POST-MUTACIÓN · PROTOCOLO DE INGENIERÍA FARMADON
+# Estado posterior a la mutación
 
-> 🔒 **REGLA GLOBAL DE CONSISTENCIA DE BrixoPanel:**  
-> **"Toda mutación exitosa invalida inmediatamente cualquier representación anterior de la entidad modificada."**  
-> **"La interfaz nunca debe sobrevivir a una realidad que ya cambió."**  
-> **"Después de una operación exitosa, la UI debe avanzar; nunca fingir que nada ocurrió."**
+## Propósito
 
----
+Gobernar qué ocurre después de que una persona intenta guardar, cobrar, anular, recibir, devolver, editar o cambiar un dato.
 
-## 1. Definición de Mutación
+La regla central es simple: la pantalla solo puede mostrar un resultado verificado. Una operación no se marca como exitosa ni se limpia como confirmada hasta que el servidor la confirma. Una cancelación o un resultado desconocido siguen su propia clasificación y nunca se muestran como éxito.
 
-Una **mutación** es cualquier acción disparada por el usuario o por el sistema que modifica el estado persistente del negocio en la base de datos (Firestore / Backend):
+## Ciclo de una mutación visible
 
-| Módulo | Acciones de Mutación Típicas |
-| :--- | :--- |
-| **Ventas / POS** | Registrar venta, cobrar ticket, anular venta, emitir nota de crédito / devolución. |
-| **Compras / Reposición** | Crear orden a proveedor, enviar orden, cancelar orden, cerrar orden con ajuste, recibir mercadería física. |
-| **Caja / Turno** | Apertura de caja, arqueo / cierre de caja, registro de ingreso o egreso de caja chica. |
-| **Inventario / Stock** | Ajuste manual de stock, modificación de lote/vencimiento, edición de producto (precios, costos), dar de baja / merma, crear proveedor, vincular/desvincular producto. |
-| **Cuentas por Pagar/Cobrar** | Registrar abono de factura, registrar pago mixto, aplicar saldo a favor, prorrogar vencimiento, registrar nota de crédito comercial, anular factura. |
+1. La acción se bloquea inmediatamente para evitar repeticiones.
+2. Se ejecuta contra el estado actual.
+3. Se clasifica el resultado.
+4. Se conserva, invalida o cierra el contexto según esa clasificación.
+5. Se actualizan únicamente los datos afectados.
+6. Se muestra el estado nuevo.
 
----
+## Clasificación del resultado
 
-## 2. Las 6 Preguntas Obligatorias de Toda Mutación
+### Éxito confirmado
 
-Antes de escribir una sola línea de código o dar por buena una pantalla con mutaciones, el ingeniero debe responder afirmativamente:
+- Se muestra la confirmación real.
+- Se limpia el estado temporal.
+- Se cierra o retira el formulario o diálogo consumido.
+- Se invalidan las representaciones antiguas.
+- Se refrescan las fuentes vivas o recargables necesarias.
+- Atrás no vuelve a abrir una operación ya terminada.
 
-1. **¿Qué acción humana inició la mutación?** (Ej: el usuario presionó "Confirmar Recepción").
-2. **¿Qué estado cambió en el servidor (Firestore)?** (Ej: el pedido pasó de `ENVIADO` a `RECIBIDO`, subió stock de 2 productos y se creó la factura con deuda).
-3. **¿Qué representaciones locales de ese dato existen actualmente en memoria o pantalla?** (Ej: el diálogo modal de recepción, la tarjeta en "En camino", el panel de detalle abierto, los inputs de lotes).
-4. **¿Cómo y cuándo se destruye o invalida cada una de esas representaciones?** (Ej: `mostrarDialogoRecepcion = false`, `pedidoParaRecepcionar = null`, `clearTransientState()`, la lista filtra excluyendo terminales).
-5. **¿Qué ve el usuario inmediatamente después de confirmar?** (Ej: diálogo cerrado, banner de éxito veraz, la orden desaparece de "En camino" y aparece en "Historial").
-6. **¿Qué ocurre si el usuario presiona "Atrás"?** (Ej: el back stack ya no tiene el diálogo consumido; el usuario permanece en la lista principal sin reabrir la operación ejecutada).
+### Error reintentable
 
----
+- Se conserva el contexto y lo escrito cuando sea seguro.
+- Se muestra la causa real y el siguiente paso.
+- Se permite reintentar solo si la acción sigue siendo válida.
 
-## 3. El Flujo Obligatorio Post-Mutación
+### Conflicto o contexto obsoleto
 
-Toda mutación debe seguir de manera estricta y secuencial este camino:
+- Se cierra o invalida el formulario que apunta a un estado que ya cambió.
+- Se actualiza la pantalla con la verdad actual.
+- Se explica el cambio sin inventar su causa.
 
-```
-[ Usuario toca acción ]
-         ↓
-1. BLOQUEAR INMEDIATAMENTE
-   • procesando = true en UI
-   • Botón deshabilitado con spinner o indicador sutil
-   • Previene doble clic, duplicados y llamadas concurrentes
-         ↓
-2. ESPERAR CONFIRMACIÓN REAL DEL SERVIDOR
-   • Esperar el Result de Firestore (commit de transacción / batch)
-   • Prohibido asumir éxito antes de tiempo
-         ↓
-┌───────────────────────────────┴───────────────────────────────┐
-│                                                               │
-▼ CASO FALLA (Servidor ❌)                                      ▼ CASO ÉXITO (Servidor ✅)
-• Mantener al usuario exactamente donde está                    • Marcar contexto anterior como CONSUMIDO/OBSOLETO
-• NO cerrar pantalla ni modal                                   • Cerrar vista/modal/sheet/diálogo de la operación
-• Conservar lo que el usuario escribió                          • Limpiar estado temporal (clearTransientState)
-• Mostrar mensaje veraz con la causa auténtica                  • Invalidar cualquier dato cacheado afectado
-• Permitir corregir y reintentar                                • Refrescar las fuentes vivas (Source of Truth)
-                                                                • Conducir la UI al contexto lógico siguiente
-                                                                • Mostrar el nuevo estado real
-                                                                • Retirar contexto del back stack (Atrás no reabre)
-```
+### Error permanente de negocio
 
----
+- Se mantiene el contexto para que la persona entienda qué corregir.
+- Se muestra el motivo concreto.
+- Se bloquea la acción inválida en el lugar donde aparece.
 
-## 4. Regla de Oro
+### Cancelación del usuario
 
-> **Una operación consumida no puede seguir pareciendo disponible.**
+- Se reconoce como cancelación consciente, no como error ni como éxito.
+- Se libera el bloqueo de la acción.
+- Se conserva o se descarta lo escrito según lo que la persona espera al cancelar.
+- Se informa que la operación no se aplicó.
 
-- **Prohibido:** Quedarse mirando la misma pantalla vieja con los botones todavía activos tras una operación exitosa.
-- **Prohibido:** Que una venta anulada siga mostrando el botón "Anular" o "Editar".
-- **Prohibido:** Que un pedido recibido siga mostrando "Pendiente de recepción" o el botón "Recibir mercadería".
-- **Prohibido:** Que un formulario de pedido siga mostrando "Crear pedido" después de que la orden ya fue emitida.
-- **Prohibido:** Que un diálogo de cobro permanezca abierto tras registrar el pago.
+### Resultado desconocido o pendiente
 
----
+- Se marca como pendiente hasta que el servidor confirme o falle de forma concluyente.
+- No se muestra éxito ni se limpia el estado temporal.
+- Se ofrece el siguiente paso: reintentar con la misma identidad o consultar el estado real.
+- Un reintento tras un tiempo de espera agotado debe reconocer la misma operación, no crear otra.
 
-## 5. Separación Estricta: Estado Persistente vs. Estado Temporal
+## Reglas de actualización
 
-Para cumplir este principio, el código debe separar nítidamente dos clases de estado:
+- Una mutación exitosa invalida las representaciones anteriores de la entidad modificada.
+- No se recarga todo el módulo si solo cambió un detalle, contador, resumen o lista.
+- No se conserva un modelo temporal como si fuera la fuente de verdad.
+- Una escucha en vivo se cancela cuando su pantalla o contexto deja de necesitarla.
+- Una respuesta tardía de un contexto anterior no puede pintar la pantalla nueva.
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│ 1. ESTADO PERSISTENTE DEL NEGOCIO (Source of Truth)         │
-│ • Colecciones vivas en Firestore (addSnapshotListener).      │
-│ • La base de datos es la dueña de la verdad, no la pantalla.│
-│ • Se actualiza solo ante confirmaciones del servidor.       │
-└─────────────────────────────────────────────────────────────┘
-                              ≠
-┌─────────────────────────────────────────────────────────────┐
-│ 2. ESTADO TEMPORAL DE LA PANTALLA (Transient State)         │
-│ • Inputs de texto, borradores, selecciones del formulario.  │
-│ • Checkboxes, montos tipeados, lotes ingresados en memoria.  │
-│ • Vive ÚNICAMENTE mientras la operación se prepara.         │
-│ • DEBE DESTRUIRSE al completar la mutación con éxito.       │
-└─────────────────────────────────────────────────────────────┘
-```
+## Qué no hacer
 
-### Protocolo de Limpieza (`clearTransientState`)
+- No se anuncia éxito antes de la confirmación.
+- No se transforma un error en vacío, cero o estado simulado.
+- No se deja activo el botón de una operación ya consumida.
+- No se conserva un formulario que apunta a un recurso eliminado o incompatible.
+- No se reintenta a ciegas una escritura crítica.
+- No se limpian datos escritos cuando el error todavía permite corregirlos.
 
-Al confirmar éxito:
-1. Las variables temporales en el ViewModel deben resetearse a `null` o vacío (`pedidoParaRecepcionar = null`, `facturaParaAbonarId = null`, etc.).
-2. El Composable del diálogo o formulario debe ser desmontado de la composición.
-3. El ViewModel nunca conserva borradores de operaciones que ya fueron guardadas. Al abrir una nueva operación, el formulario nace limpio y fresco.
+## Mutaciones automáticas
 
----
+Una mutación que no tiene interfaz visible no necesita una pantalla ni un historial de navegación, pero sí necesita una fuente de verdad, un resultado verificable, manejo honesto de errores y prevención de duplicados.
 
-## 6. Blindaje Concurrente Multi-Usuario y Protocolo de Colisión SaaS
+## Antes de terminar
 
-En un entorno SaaS Enterprise, múltiples usuarios pueden operar concurrentemente sobre los mismos datos desde diferentes terminales o tablets.
-
-### Protocolo de Resolución de Colisiones:
-1. **Verificación Transaccional en Servidor:**
-   Toda mutación sensible (recibir pedido, cerrar con ajuste, anular factura, registrar abono) se ejecuta dentro de un `runTransaction` de Firestore. Antes de escribir, relee el estado vivo del documento y valida las transiciones legales mediante la **Máquina de Estados**.
-   Si la entidad ya fue cerrada, recibida o cancelada por otro usuario, la transacción se aborta con un `IllegalStateException` específico y humano.
-2. **Reconciliación Viva de Pantallas Abiertas:**
-   Las escuchas en tiempo real (`observarPedidosRecientes`, `observarFacturas`, etc.) notifican inmediatamente a todas las terminales. Si una terminal tiene abierto un modal o formulario de una entidad y el snapshot revela que otra terminal ya la mutó a un estado incompatible o la eliminó, el ViewModel debe:
-   - Desmontar y cerrar el modal inmediatamente.
-   - Purgar el estado temporal (`clearTransientState()`).
-   - Mostrar un mensaje informativo profesional alertando que la entidad fue actualizada en otra terminal.
-3. **Manejo de Fallas Concurrentes en UI:**
-   Si la transacción falla por colisión concurrente, el bloque `onFailure` del ViewModel detecta el conflicto, cierra el diálogo o formulario obsoleto y expone la verdad al usuario. Prohibido dejar una pantalla fantasma esperando que el usuario vuelva a presionar confirmar sobre una entidad que ya no existe.
-
----
-
-## 7. Derivación Dinámica de Acciones (Invalidación de Botones)
-
-La presencia o habilitación de acciones en la UI (botones como "Recibir Mercadería", "Cancelar Orden", "Cerrar con Ajuste", "Anular Factura") **jamás** se basa en variables booleanas locales desconectadas o en memoria casual.
-- Se derivan directamente de la **Máquina de Estados Formal** (`MaquinaEstadosPedido.puedeRecibir(estado)`, `puedeCancelar(...)`, `puedeCerrarConAjuste(...)`).
-- Si la orden está en estado terminal (`RECIBIDO`, `COMPLETADA_AJUSTE`, `CANCELADO`), todos los botones de mutación desaparecen y son reemplazados por insignias de estado informativas y legibles.
-
----
-
-## 8. Blindaje de Navegación y Back Stack
-
-El botón **Atrás** físico o por gestos de Android es una fuente frecuente de estados residuales.
-
-### Reglas de Back Stack:
-1. **Retiro inmediato del historial:** Cuando un diálogo, bottom sheet o pantalla de formulario completa su trabajo con éxito, ese contexto debe eliminarse del historial de navegación.
-2. **Sin regreso a formularios consumidos:** Al presionar "Atrás", el usuario debe volver a la lista o pantalla principal del módulo, jamás a una pantalla de recepción, cobro o anulación que ya fue ejecutada.
-3. **Auto-cierre por desaparición de condición (`LaunchedEffect`):** Si una orden o entidad abierta cambia de estado en el servidor (o desde otro terminal) y ya no cumple con el filtro de la vista activa, la pantalla o detalle debe replegarse automáticamente:
-   ```kotlin
-   // Ejemplo: si el pedido abierto ya fue recibido o no está en camino, el detalle se repliega solo
-   LaunchedEffect(pedidosGuardados, abierto?.recepciones?.size) {
-       if (pedidoAbiertoId != null) {
-           val ordenEnServidor = pedidosGuardados.find { it.id == pedidoAbiertoId }
-           val yaNoEstaEnCamino = ordenEnServidor == null || !MaquinaEstadosPedido.perteneceAEnCamino(ordenEnServidor.estado)
-           if (yaNoEstaEnCamino) {
-               pedidoAbiertoId = null
-           }
-       }
-   }
-   ```
-
----
-
-## 9. Lista de Verificación (Checklist de 10 Puntos)
-
-Antes de dar por concluida cualquier implementación que toque una mutación de datos, verificar:
-
-- [ ] **1. Candado anti-doble clic:** ¿El botón se deshabilita inmediatamente al tocarlo (`enabled = !procesando`)?
-- [ ] **2. Confirmación real:** ¿El éxito solo se anuncia cuando la transacción de Firestore retornó `Result.success`?
-- [ ] **3. Preservación en error:** Si el servidor falla (ej. sin internet, error de validación), ¿el usuario se queda en su formulario con sus datos intactos para reintentar?
-- [ ] **4. Mensaje veraz de error:** ¿Se muestra `e.message` auténtico en lugar de un comodín vago?
-- [ ] **5. Cierre automático en éxito:** ¿Se cierra inmediatamente el diálogo/modal/formulario al tener éxito?
-- [ ] **6. Purga de estado temporal:** ¿Se limpiaron todas las variables temporales en el ViewModel (`clearTransientState`)?
-- [ ] **7. Avance al contexto lógico siguiente:** ¿La UI llevó al usuario a donde debe estar (ej. volver a la lista actualizada)?
-- [ ] **8. Nuevo estado visible:** ¿El elemento modificado refleja inmediatamente su nuevo estado (ej. RECIBIDO, ANULADA, stock nuevo)?
-- [ ] **9. Botones incompatibles destruidos:** ¿Desaparecieron por completo los botones que no tienen sentido sobre el nuevo estado (ej. "Recibir", "Anular")?
-- [ ] **10. Blindaje del botón Atrás:** ¿Al presionar atrás el sistema permanece en el contexto actual sin reabrir la operación consumida?
+- [ ] La acción se bloquea mientras está en proceso.
+- [ ] El éxito se confirma antes de mostrarlo.
+- [ ] Los errores reintentables conservan el trabajo útil.
+- [ ] Los conflictos invalidan el contexto que ya no sirve.
+- [ ] La cancelación se reconoce como tal y no como error o éxito.
+- [ ] Un resultado desconocido queda como pendiente, no como éxito.
+- [ ] El éxito limpia el estado temporal.
+- [ ] Solo se actualizan los datos afectados.
+- [ ] Atrás no reabre una operación consumida.
+- [ ] Se prueban también la cancelación, el conflicto y el reintento cuando aplican.

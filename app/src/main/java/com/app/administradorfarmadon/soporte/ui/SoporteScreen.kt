@@ -27,8 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -62,7 +64,16 @@ fun SoporteScreen(
     onVolver: () -> Unit = {},
     viewModel: SoporteViewModel = viewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val currentDensity = LocalDensity.current
+    val scaledDensity = remember(currentDensity) {
+        Density(
+            density = currentDensity.density * 0.85f,
+            fontScale = currentDensity.fontScale * 0.85f
+        )
+    }
+
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
 
     var textoMensajeInput by remember { mutableStateOf("") }
@@ -380,6 +391,7 @@ fun SoporteScreen(
             )
         }
     }
+}
 }
 
 // ───────────────────────────── PANEL IZQUIERDO: CONVERSACIONES ─────────────────────────────

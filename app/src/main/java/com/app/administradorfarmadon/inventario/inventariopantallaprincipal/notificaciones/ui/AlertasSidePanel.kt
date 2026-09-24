@@ -46,7 +46,7 @@ fun AlertasSidePanel(
     val unreadAlerts = remember(alertas, unreadAlertIds) {
         alertas.filter { al ->
             com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.base_datos.AlertPersistenceManager
-                .readKey(al.productId, al.tipo.name) in unreadAlertIds
+                .readKey(al.productId, al.tipo.name, al.subclave) in unreadAlertIds
         }
     }
 
@@ -81,12 +81,12 @@ fun AlertasSidePanel(
             ) {
                 alertas.forEach { alerta ->
                     val isUnread = com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.base_datos.AlertPersistenceManager
-                        .readKey(alerta.productId, alerta.tipo.name) in unreadAlertIds
+                        .readKey(alerta.productId, alerta.tipo.name, alerta.subclave) in unreadAlertIds
                     AlertaCardPremium(
                         alerta = alerta,
                         isUnread = isUnread,
                         readTime = readInfoMap[com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.base_datos.AlertPersistenceManager
-                            .readKey(alerta.productId, alerta.tipo.name)],
+                            .readKey(alerta.productId, alerta.tipo.name, alerta.subclave)],
                         onClick = {
                             onMarkAsRead(alerta)
                             onProductClick(alerta)
@@ -332,10 +332,14 @@ private fun EmptyAlertsState() {
 private fun getIconoParaTipo(tipo: InventarioAlertasLogic.TipoAlerta): ImageVector {
     return when (tipo) {
         InventarioAlertasLogic.TipoAlerta.STOCK_AGOTADO -> Icons.Default.RemoveShoppingCart
+        InventarioAlertasLogic.TipoAlerta.PENDIENTE_DE_ABASTECIMIENTO -> Icons.Default.AddShoppingCart
         InventarioAlertasLogic.TipoAlerta.STOCK_BAJO -> Icons.Default.Warning
         InventarioAlertasLogic.TipoAlerta.VENCIMIENTO_CRITICO -> Icons.Default.Timer
         InventarioAlertasLogic.TipoAlerta.VENCIMIENTO_PROXIMO -> Icons.Default.Schedule
         InventarioAlertasLogic.TipoAlerta.VENCIDO -> Icons.Default.Block
         InventarioAlertasLogic.TipoAlerta.MARGEN_BAJO -> Icons.AutoMirrored.Filled.TrendingDown
+        InventarioAlertasLogic.TipoAlerta.PRESENTACION_SIN_PRECIO -> Icons.Default.Tag
+        InventarioAlertasLogic.TipoAlerta.PRESENTACION_AGOTADA -> Icons.Default.ProductionQuantityLimits
+        InventarioAlertasLogic.TipoAlerta.DESACTIVADO_CON_STOCK -> Icons.Default.PauseCircle
     }
 }

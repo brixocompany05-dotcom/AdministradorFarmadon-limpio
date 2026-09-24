@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.app.administradorfarmadon.inventario.ajustesinventario.ui
 
 import androidx.compose.foundation.BorderStroke
@@ -7,10 +9,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -67,6 +71,7 @@ fun WorkspaceRegistrarEntrada(
     var loteSeleccionado by remember { mutableStateOf<LoteProducto?>(loteInicial) }
     var vistaLote by remember { mutableStateOf("FICHA") }
     var enDevolucion by remember { mutableStateOf(false) }
+    var mensajeAvisoLote by remember { mutableStateOf<String?>(null) }
 
     val onSeleccionarLoteInterno: (LoteProducto?) -> Unit = { loteSeleccionado = it; vistaLote = "FICHA" }
 
@@ -75,6 +80,25 @@ fun WorkspaceRegistrarEntrada(
             grupo = "ESTADO"
             loteSeleccionado = loteInicial
             vistaLote = "FICHA"
+        }
+    }
+
+    // BLINDAJE DE CARRERAS Y CERO ESTADO OBSOLETO:
+    // Si otro usuario/caja agota el lote o lo retira en tiempo real, se expulsa el
+    // panel de inmediato sin permitir interactuar con datos fantasma o viejos (R14).
+    LaunchedEffect(producto.lotes) {
+        val sel = loteSeleccionado ?: return@LaunchedEffect
+        val loteVivo = producto.lotes.values.firstOrNull { l ->
+            (sel.loteId.isNotBlank() && l.loteId.equals(sel.loteId, true)) ||
+            l.numero.trim().equals(sel.numero.trim(), true)
+        }
+        if (loteVivo == null || (loteVivo.cantidad <= 0.001 && loteVivo.cantidadBloqueada <= 0.001)) {
+            mensajeAvisoLote = "El lote ${sel.numero} se acaba de agotar o fue retirado en otra terminal."
+            loteSeleccionado = null
+            vistaLote = "FICHA"
+            enDevolucion = false
+        } else if (loteVivo != sel) {
+            loteSeleccionado = loteVivo
         }
     }
 
@@ -95,7 +119,19 @@ fun WorkspaceRegistrarEntrada(
         }
     }
 
-    val lotesConStock = producto.lotes.values.filter { it.cantidad > 0 }.sortedByDescending { it.cantidad }
+    val lotesConStock = remember(producto.lotes) {
+        producto.lotes.values.filter { it.cantidad > 0.001 || it.cantidadBloqueada > 0.001 }.sortedByDescending { it.cantidad }
+    }
+    val tieneStockActivo = lotesConStock.isNotEmpty()
+
+    LaunchedEffect(tieneStockActivo) {
+        if (!tieneStockActivo && (grupo == "SALIDA" || grupo == "ESTADO")) {
+            grupo = "ENTRADA"
+            loteSeleccionado = null
+            enDevolucion = false
+        }
+    }
+
     val pasoActual = when {
         estado.mostrandoDialogo -> if (grupo == "ENTRADA") "1 · Algo entró" else "2 · Algo sale"
         grupo == "ENTRADA" -> "1 · Registro de Entrada"
@@ -135,8 +171,14 @@ fun WorkspaceRegistrarEntrada(
                 shape = FDShapes.Full,
                 border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.25f))
             ) {
+                val empaqueProducto = (producto.empaque.ifBlank { producto.unidadBase }).ifBlank { "und" }
+                val disp = producto.stockDisponibleFisico
+                val dispStr = if (disp % 1.0 == 0.0) disp.toInt().toString() else String.format(java.util.Locale.US, "%.2f", disp).trimEnd('0').trimEnd('.')
+                val bloqTotal = lotesConStock.sumOf { it.cantidadBloqueada }
+                val bloqStr = if (bloqTotal % 1.0 == 0.0) bloqTotal.toInt().toString() else String.format(java.util.Locale.US, "%.2f", bloqTotal).trimEnd('0').trimEnd('.')
+                val textoStock = if (bloqTotal > 0.001) "Stock actual: $dispStr $empaqueProducto ($bloqStr en cuarentena)" else "Stock actual: $dispStr $empaqueProducto"
                 Text(
-                    "Stock actual: ${producto.stockDisponibleFisico.toInt()} und",
+                    textoStock,
                     style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
                     color = FDColors.Primary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -145,6 +187,40 @@ fun WorkspaceRegistrarEntrada(
         }
         
         HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f), thickness = 0.5.dp)
+
+        mensajeAvisoLote?.let { aviso ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = s.padScreenH, vertical = 6.dp),
+                color = FDColors.WarningSubtle,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.4f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.WarningAmber, null, tint = FDColors.Warning, modifier = Modifier.size(18.dp))
+                        Text(
+                            aviso,
+                            style = FDType.Caption.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
+                        )
+                    }
+                    IconButton(onClick = { mensajeAvisoLote = null }, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Default.Close, "Cerrar aviso", tint = FDColors.TextSecondary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
 
         Row(Modifier.fillMaxSize()) {
             // SIDEBAR SaaS MINIMALISTA (Background-Integrated)
@@ -157,14 +233,26 @@ fun WorkspaceRegistrarEntrada(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    ItemSidebarSaaS("1 · Entrar", Icons.Default.LocalShipping, grupo == "ENTRADA") {
+                    ItemSidebarSaaS("1 · Entrar", Icons.Default.LocalShipping, grupo == "ENTRADA", habilitado = true) {
                         if (!estado.procesando && !estado.exito) { grupo = "ENTRADA"; enDevolucion = false }
                     }
-                    ItemSidebarSaaS("2 · Salir", Icons.Default.DeleteOutline, grupo == "SALIDA") {
-                        if (!estado.procesando && !estado.exito) { grupo = "SALIDA"; enDevolucion = false }
+                    ItemSidebarSaaS(
+                        titulo = "2 · Salir",
+                        icono = Icons.Default.DeleteOutline,
+                        seleccionado = grupo == "SALIDA",
+                        habilitado = tieneStockActivo,
+                        badge = if (!tieneStockActivo) "Sin stock" else null
+                    ) {
+                        if (!estado.procesando && !estado.exito && tieneStockActivo) { grupo = "SALIDA"; enDevolucion = false }
                     }
-                    ItemSidebarSaaS("3 · Estado", Icons.Default.Lock, grupo == "ESTADO") {
-                        if (!estado.procesando && !estado.exito) { grupo = "ESTADO"; vistaLote = "FICHA" }
+                    ItemSidebarSaaS(
+                        titulo = "3 · Estado del lote",
+                        icono = Icons.Default.Lock,
+                        seleccionado = grupo == "ESTADO",
+                        habilitado = tieneStockActivo,
+                        badge = if (!tieneStockActivo) "Sin lotes" else null
+                    ) {
+                        if (!estado.procesando && !estado.exito && tieneStockActivo) { grupo = "ESTADO"; vistaLote = "FICHA" }
                     }
                 }
             }
@@ -225,6 +313,13 @@ fun WorkspaceRegistrarEntrada(
                             }
                         }
 
+                        grupo == "SALIDA" && !tieneStockActivo -> {
+                            EmptyStatePanel(
+                                mensaje = "Este producto aún no tiene existencias físicas para registrar salidas o mermas.",
+                                s = s
+                            )
+                        }
+
                         grupo == "SALIDA" -> ContenidoSalidaPremium(
                             producto = producto,
                             ajusteInventarioViewModel = ajusteInventarioViewModel,
@@ -239,6 +334,13 @@ fun WorkspaceRegistrarEntrada(
                             },
                             s = s
                         )
+
+                        grupo == "ESTADO" && !tieneStockActivo -> {
+                            EmptyStatePanel(
+                                mensaje = "Este producto no tiene lotes registrados. Para gestionar vencimientos, prioridades o cuarentena, primero debes ingresar mercadería.",
+                                s = s
+                            )
+                        }
 
                         grupo == "ESTADO" -> ContenidoEstadoPremium(
                             producto = producto,
@@ -266,10 +368,12 @@ private fun ItemSidebarSaaS(
     titulo: String,
     icono: ImageVector,
     seleccionado: Boolean,
+    habilitado: Boolean = true,
+    badge: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
-        onClick = onClick,
+        onClick = { if (habilitado) onClick() },
         color = if (seleccionado) FDColors.Primary.copy(alpha = 0.08f) else Color.Transparent,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth().height(48.dp)
@@ -277,12 +381,16 @@ private fun ItemSidebarSaaS(
         Row(
             modifier = Modifier.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
                 icono,
                 null,
-                tint = if (seleccionado) FDColors.Primary else FDColors.TextTertiary,
+                tint = when {
+                    !habilitado -> FDColors.TextTertiary.copy(alpha = 0.35f)
+                    seleccionado -> FDColors.Primary
+                    else -> FDColors.TextTertiary
+                },
                 modifier = Modifier.size(18.dp)
             )
             Text(
@@ -292,10 +400,28 @@ private fun ItemSidebarSaaS(
                     fontSize = 12.sp,
                     fontWeight = if (seleccionado) FontWeight.Black else FontWeight.SemiBold
                 ),
-                color = if (seleccionado) FDColors.Primary else FDColors.TextSecondary,
+                color = when {
+                    !habilitado -> FDColors.TextTertiary.copy(alpha = 0.35f)
+                    seleccionado -> FDColors.Primary
+                    else -> FDColors.TextSecondary
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (badge != null) {
+                Surface(
+                    color = FDColors.SurfaceElevated,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(0.5.dp, FDColors.Border)
+                ) {
+                    Text(
+                        text = badge,
+                        style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        color = FDColors.TextTertiary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -317,7 +443,7 @@ private fun ContenidoEstadoPremium(
 ) {
     val lotesConStock = remember(producto.lotes, producto.lotePrioritarioId, producto.fefoAutomatico) {
         ProductDetailMapper.ordenarLotesParaConsumo(
-            producto.lotes.values.filter { it.cantidad > 0 },
+            producto.lotes.values.filter { it.cantidad > 0.001 || it.cantidadBloqueada > 0.001 },
             if (producto.fefoAutomatico) "" else producto.lotePrioritarioId
         )
     }
@@ -572,7 +698,7 @@ private fun SeleccionarLote(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.weight(1f))
-        Text("3 · Elige el lote para gestionar", style = FDType.Heading3.copy(fontSize = 17.sp, fontWeight = FontWeight.Black), color = FDColors.TextPrimary)
+        Text("3 · Estado y Trazabilidad de Lote", style = FDType.Heading3.copy(fontSize = 17.sp, fontWeight = FontWeight.Black), color = FDColors.TextPrimary)
         Text("Toca un lote con stock para cambiar su prioridad o estado.", style = FDType.BodySmall.copy(fontSize = 13.sp), color = FDColors.TextSecondary)
 
         if (lotes.isEmpty()) {

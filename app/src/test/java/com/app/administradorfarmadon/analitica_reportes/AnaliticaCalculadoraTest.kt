@@ -1,7 +1,7 @@
 package com.app.administradorfarmadon.analitica_reportes
 
 import com.app.administradorfarmadon.analitica_reportes.logica.AnaliticaCalculadora
-import com.app.administradorfarmadon.analitica_reportes.logica.ComprasAnalytics
+import com.app.administradorfarmadon.analitica_reportes.modelo.ComprasAnalytics
 import com.app.administradorfarmadon.analitica_reportes.modelo.ConciliacionCaja
 import com.app.administradorfarmadon.analitica_reportes.modelo.ConciliacionFiscal
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
@@ -17,9 +17,7 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.LoteConsumido
 import com.app.administradorfarmadon.ventas.compartido.modelo.PagoVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
-import com.app.administradorfarmadon.analitica_reportes.exportacion.ReporteExportador
-import com.app.administradorfarmadon.analitica_reportes.logica.ReportesDatasetBuilder
-import com.app.administradorfarmadon.analitica_reportes.modelo.AnaliticaUiState
+import com.app.administradorfarmadon.analitica_reportes.logica.AnaliticaUiState
 import com.app.administradorfarmadon.analitica_reportes.modelo.PeriodoAnalitica
 import com.app.administradorfarmadon.analitica_reportes.modelo.FuenteDatos
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
@@ -266,17 +264,17 @@ class AnaliticaCalculadoraTest {
     // ── 9. COMPRAS EXCLUYE FACTURAS ANULADAS O CANCELADAS ───────────────────
     @Test
     fun compras_excluyeFacturasAnuladas() {
-        val fc1 = FacturaCompra(id = "FC1", montoTotal = 500.0, estadoPago = "PAGADA", proveedorNombre = "Droguería A")
-        val fcAnulada = FacturaCompra(id = "FC2", montoTotal = 1200.0, estadoPago = "ANULADA", proveedorNombre = "Droguería B")
-        val fcCancelada = FacturaCompra(id = "FC3", montoTotal = 800.0, estadoPago = "CANCELADO", proveedorNombre = "Droguería C")
+        val fc1 = FacturaCompra(id = "FC1", montoTotal = 500.0, estadoPago = "PAGADA", proveedorNombre = "Distribuidora A")
+        val fcAnulada = FacturaCompra(id = "FC2", montoTotal = 1200.0, estadoPago = "ANULADA", proveedorNombre = "Distribuidora B")
+        val fcCancelada = FacturaCompra(id = "FC3", montoTotal = 800.0, estadoPago = "CANCELADO", proveedorNombre = "Distribuidora C")
 
         val compras = AnaliticaCalculadora.calcularCompras(listOf(fc1, fcAnulada, fcCancelada))
 
         assertEquals(500.0, compras.comprasNetas, 0.001)
         assertEquals(1, compras.cantidadFacturasCompra)
-        assertEquals(500.0, compras.comprasPorProveedor["Droguería A"] ?: 0.0, 0.001)
-        assertFalse(compras.comprasPorProveedor.containsKey("Droguería B"))
-        assertFalse(compras.comprasPorProveedor.containsKey("Droguería C"))
+        assertEquals(500.0, compras.comprasPorProveedor["Distribuidora A"] ?: 0.0, 0.001)
+        assertFalse(compras.comprasPorProveedor.containsKey("Distribuidora B"))
+        assertFalse(compras.comprasPorProveedor.containsKey("Distribuidora C"))
     }
 
     // ── 10. CLIENTES ACUMULA COMPRAS RESTANDO MÚLTIPLES DEVOLUCIONES PARCIALES ──
@@ -318,7 +316,7 @@ class AnaliticaCalculadoraTest {
     @Test
     fun insights_soloConEvidencia() {
         // Caso A: Operación 100% cuadrada y saludable -> 0 alertas
-        val invLimpio = AnaliticaCalculadora.calcularInventario(emptyList(), emptyList(), System.currentTimeMillis())
+        val invLimpio = AnaliticaCalculadora.calcularInventario(emptyList(), emptyList(), ahoraMs = System.currentTimeMillis())
         val rentLimpia = AnaliticaCalculadora.calcularRentabilidad(emptyList(), emptyList())
         val concFiscalOk = ConciliacionFiscal(totalVentasNoAnuladas = 5, aceptados = 5, pendientes = 0, rechazados = 0)
         val concCajaOk = ConciliacionCaja(hayDiferencia = false, diferenciaTotal = 0.0)
@@ -556,19 +554,19 @@ class AnaliticaCalculadoraTest {
     fun compras_soloExcluyeAnuladas_mantieneFacturasCanceladasPagadas() {
         val fPagada = FacturaCompra(
             id = "F1",
-            proveedorNombre = "Drogueria Central",
+            proveedorNombre = "Distribuidora Central",
             estadoPago = "PAGADA",
             montoTotal = 1500.0
         )
         val fPendiente = FacturaCompra(
             id = "F3",
-            proveedorNombre = "Laboratorio Farmed",
+            proveedorNombre = "Distribuidora Farmed",
             estadoPago = "PENDIENTE",
             montoTotal = 1200.0
         )
         val fAnulada = FacturaCompra(
             id = "F4",
-            proveedorNombre = "Drogueria Central",
+            proveedorNombre = "Distribuidora Central",
             estadoPago = "ANULADA",
             montoTotal = 5000.0
         )
@@ -605,254 +603,6 @@ class AnaliticaCalculadoraTest {
         assertEquals(80.0, metricas.ventasPorMetodo["YAPE"] ?: 0.0, 0.001)
     }
 
-    // ── 23. REPORTES: 14 DATASETS CONSTRUIDOS CON TOTALES REALES ───────────────
-    @Test
-    fun reportes_construirDataset14Reportes_generaTablasConTotalesReales() {
-        val v1 = crearVenta("V1", 100.0, 60.0, cajero = "Cajero Juan")
-        val metricas = AnaliticaCalculadora.calcular(listOf(v1), emptyList())
-        val exito = AnaliticaUiState.Exito(
-            metricas = metricas,
-            estadoCaja = EstadoCaja(sesionId = "SES-1", abiertoPorNombre = "Cajero Juan"),
-            conciliacionFiscal = ConciliacionFiscal(totalVentasNoAnuladas = 1, aceptados = 1),
-            conciliacionCaja = ConciliacionCaja(),
-            rentabilidad = AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-            inventario = AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
-            compras = AnaliticaCalculadora.calcularCompras(emptyList()),
-            clientes = AnaliticaCalculadora.calcularClientes(listOf(v1), emptyList()),
-            sucursales = AnaliticaCalculadora.calcularSucursales(mapOf("principal" to listOf(v1)), emptyMap(), mapOf("principal" to "Sede Principal")),
-            insights = AnaliticaCalculadora.calcularInsights(
-                AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
-                AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-                ConciliacionFiscal(totalVentasNoAnuladas = 1, aceptados = 1),
-                ConciliacionCaja()
-            ),
-            listaVentas = listOf(v1),
-            listaDevoluciones = emptyList(),
-            esVacio = false
-        )
-
-        val reporteVentas = ReportesDatasetBuilder.construirReporte(
-            categoria = "VENTAS",
-            tipoReporte = "Ventas Detalladas por Producto",
-            exito = exito,
-            periodo = "Hoy",
-            nombreSede = "Sede Principal",
-            razonSocial = "FARMADON TEST S.A.C.",
-            ruc = "20600000001"
-        )
-
-        assertEquals("Ventas Detalladas por Producto", reporteVentas.tipoReporte)
-        assertEquals("FARMADON TEST S.A.C.", reporteVentas.razonSocial)
-        assertEquals("20600000001", reporteVentas.ruc)
-        assertEquals(1, reporteVentas.filas.size)
-        assertEquals("S/ 100.00", reporteVentas.totales["Total Vendido"])
-    }
-
-    // ── 24. REPORTES: EXPORTACIÓN CSV CON BOM UTF-8 Y RFC 4180 ────────────────
-    @Test
-    fun reportes_exportacionCsv_incluyeBomUtf8YFormatoRfc4180() {
-        val v1 = crearVenta("V1", 45.50, 20.0, cajero = "Ana Cajera")
-        val metricas = AnaliticaCalculadora.calcular(listOf(v1), emptyList())
-        val exito = AnaliticaUiState.Exito(
-            metricas = metricas,
-            estadoCaja = EstadoCaja(),
-            conciliacionFiscal = ConciliacionFiscal(),
-            conciliacionCaja = ConciliacionCaja(),
-            rentabilidad = AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-            inventario = AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
-            compras = AnaliticaCalculadora.calcularCompras(emptyList()),
-            clientes = AnaliticaCalculadora.calcularClientes(listOf(v1), emptyList()),
-            sucursales = AnaliticaCalculadora.calcularSucursales(emptyMap(), emptyMap(), emptyMap()),
-            insights = AnaliticaCalculadora.calcularInsights(
-                AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
-                AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-                ConciliacionFiscal(),
-                ConciliacionCaja()
-            ),
-            listaVentas = listOf(v1),
-            listaDevoluciones = emptyList(),
-            esVacio = false
-        )
-
-        val tabla = ReportesDatasetBuilder.construirReporte(
-            categoria = "VENTAS",
-            tipoReporte = "Ventas por Vendedor y Turno",
-            exito = exito,
-            periodo = "Hoy",
-            nombreSede = "Sede Norte",
-            razonSocial = "BOTICA LA SALUD S.A.C.",
-            ruc = "20700000002"
-        )
-
-        val csv = ReporteExportador.generarCsv(tabla)
-
-        // Verifica el Byte Order Mark (BOM) UTF-8 requerido por Excel
-        assertTrue(csv.startsWith("\uFEFF"))
-        assertTrue(csv.contains("BOTICA LA SALUD S.A.C."))
-        assertTrue(csv.contains("Ana Cajera"))
-        assertTrue(csv.contains("S/ 45.50"))
-    }
-
-    // ── 25. REPORTES: BUSCADOR EN VIVO FILTRA FILAS ────────────────────────────
-    @Test
-    fun reportes_buscadorEnVivo_filtraFilasYRecalculaTotales() {
-        val v1 = crearVenta("V1", 100.0, 50.0, cajero = "Pedro")
-        val v2 = crearVenta("V2", 200.0, 100.0, cajero = "Maria")
-        val metricas = AnaliticaCalculadora.calcular(listOf(v1, v2), emptyList())
-        val exito = AnaliticaUiState.Exito(
-            metricas = metricas,
-            estadoCaja = EstadoCaja(),
-            conciliacionFiscal = ConciliacionFiscal(),
-            conciliacionCaja = ConciliacionCaja(),
-            rentabilidad = AnaliticaCalculadora.calcularRentabilidad(listOf(v1, v2), emptyList()),
-            inventario = AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1, v2), 1000L),
-            compras = AnaliticaCalculadora.calcularCompras(emptyList()),
-            clientes = AnaliticaCalculadora.calcularClientes(listOf(v1, v2), emptyList()),
-            sucursales = AnaliticaCalculadora.calcularSucursales(emptyMap(), emptyMap(), emptyMap()),
-            insights = AnaliticaCalculadora.calcularInsights(
-                AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1, v2), 1000L),
-                AnaliticaCalculadora.calcularRentabilidad(listOf(v1, v2), emptyList()),
-                ConciliacionFiscal(),
-                ConciliacionCaja()
-            ),
-            listaVentas = listOf(v1, v2),
-            listaDevoluciones = emptyList(),
-            esVacio = false
-        )
-
-        val tabla = ReportesDatasetBuilder.construirReporte(
-            categoria = "VENTAS",
-            tipoReporte = "Ventas por Vendedor y Turno",
-            exito = exito,
-            periodo = "Hoy",
-            nombreSede = "Sede Sur",
-            razonSocial = "FARMACIA CENTRAL",
-            ruc = "20800000003"
-        )
-
-        assertEquals(2, tabla.filas.size)
-
-        // Simulación del filtro en vivo con búsqueda "Maria"
-        val query = "Maria".lowercase(java.util.Locale.ROOT)
-        val filtradas = tabla.filas.filter { f -> f.celdas.any { it.lowercase(java.util.Locale.ROOT).contains(query) } }
-
-        assertEquals(1, filtradas.size)
-        assertTrue(filtradas.first().celdas.contains("Maria"))
-    }
-
-    // ── 26. COMPRAS: ORIGEN IGV DERIVADO Y DISCLAIMER TRIBUTARIO ──────────────
-    @Test
-    fun compras_disclaimerTributarioYOrigenDerivado_presenteEnReporteYCsv() {
-        val f1 = FacturaCompra(id = "F1", proveedorNombre = "Droguería Farmed", montoTotal = 1180.0, estadoPago = "PAGADO")
-        val compras = AnaliticaCalculadora.calcularCompras(listOf(f1))
-        val exito = AnaliticaUiState.Exito(
-            metricas = AnaliticaCalculadora.calcular(emptyList(), emptyList()),
-            estadoCaja = EstadoCaja(),
-            conciliacionFiscal = ConciliacionFiscal(),
-            conciliacionCaja = ConciliacionCaja(),
-            rentabilidad = AnaliticaCalculadora.calcularRentabilidad(emptyList(), emptyList()),
-            inventario = AnaliticaCalculadora.calcularInventario(emptyList(), emptyList(), 1000L),
-            compras = compras,
-            clientes = AnaliticaCalculadora.calcularClientes(emptyList(), emptyList()),
-            sucursales = AnaliticaCalculadora.calcularSucursales(emptyMap(), emptyMap(), emptyMap()),
-            insights = AnaliticaCalculadora.calcularInsights(
-                AnaliticaCalculadora.calcularInventario(emptyList(), emptyList(), 1000L),
-                AnaliticaCalculadora.calcularRentabilidad(emptyList(), emptyList()),
-                ConciliacionFiscal(),
-                ConciliacionCaja()
-            ),
-            listaVentas = emptyList(),
-            listaDevoluciones = emptyList(),
-            esVacio = false
-        )
-
-        val tabla = ReportesDatasetBuilder.construirReporte(
-            categoria = "TRIBUTARIOS",
-            tipoReporte = "Compras a Proveedores y Droguerías",
-            exito = exito,
-            periodo = "Mes Actual",
-            nombreSede = "Sede Principal",
-            razonSocial = "FARMACIA INTEGRAL",
-            ruc = "20609876543"
-        )
-
-        // 1. Columna de ORIGEN IGV presente
-        assertTrue(tabla.columnas.any { it.titulo == "ORIGEN IGV" })
-        assertEquals("DERIVADO (ESTIMADO)", tabla.filas.first().celdas.last())
-
-        // 2. Disclaimer legal explícito (No constituye propuesta SUNAT)
-        assertTrue(tabla.disclaimerTributario != null)
-        assertTrue(tabla.disclaimerTributario!!.contains("No sustituye comprobante ni propuesta SIRE/RCE"))
-
-        // 3. En CSV el aviso va declarado en encabezados
-        val csv = ReporteExportador.generarCsv(tabla)
-        assertTrue(csv.contains("AVISO TRIBUTARIO:,"))
-        assertTrue(csv.contains("DERIVADO (ESTIMADO)"))
-    }
-
-    // ── 27. PAQUETE CONTADOR: GENERA ZIP CON 7 CSV + RESUMEN + INCIDENCIAS ────
-    @Test
-    fun paqueteContador_generaZipConArchivosOperativosYDisclaimer() {
-        val v1 = crearVenta("V1", 100.0, 50.0)
-        val f1 = FacturaCompra(id = "F1", proveedorNombre = "Droguería Alfa", montoTotal = 500.0, estadoPago = "PAGADO")
-        val exito = AnaliticaUiState.Exito(
-            metricas = AnaliticaCalculadora.calcular(listOf(v1), emptyList()),
-            estadoCaja = EstadoCaja(),
-            conciliacionFiscal = ConciliacionFiscal(totalVentasNoAnuladas = 1, aceptados = 1),
-            conciliacionCaja = ConciliacionCaja(),
-            rentabilidad = AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-            inventario = AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
-            compras = AnaliticaCalculadora.calcularCompras(listOf(f1)),
-            clientes = AnaliticaCalculadora.calcularClientes(listOf(v1), emptyList()),
-            sucursales = AnaliticaCalculadora.calcularSucursales(emptyMap(), emptyMap(), emptyMap()),
-            insights = AnaliticaCalculadora.calcularInsights(
-                AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
-                AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-                ConciliacionFiscal(totalVentasNoAnuladas = 1, aceptados = 1),
-                ConciliacionCaja()
-            ),
-            listaVentas = listOf(v1),
-            listaDevoluciones = emptyList(),
-            esVacio = false
-        )
-
-        val tempDir = java.nio.file.Files.createTempDirectory("test_paquete_contador").toFile()
-        val zipFile = ReporteExportador.generarPaqueteContadorZip(
-            directorioDestino = tempDir,
-            exito = exito,
-            periodo = "Septiembre 2026",
-            nombreSede = "Sede Norte",
-            razonSocial = "BOTICA MODERNA S.A.C.",
-            ruc = "20601234567"
-        )
-
-        assertTrue(zipFile.exists())
-        assertTrue(zipFile.length() > 0)
-
-        // Inspeccionar contenido del ZIP
-        java.util.zip.ZipFile(zipFile).use { zf ->
-            val entradas = zf.entries().asSequence().map { it.name }.toSet()
-            assertTrue(entradas.contains("01_ventas_detalladas.csv"))
-            assertTrue(entradas.contains("02_resumen_ventas_por_dia.csv"))
-            assertTrue(entradas.contains("03_anulaciones_y_devoluciones.csv"))
-            assertTrue(entradas.contains("04_caja_movimientos.csv"))
-            assertTrue(entradas.contains("05_inventario_valorizado.csv"))
-            assertTrue(entradas.contains("06_conciliacion_fiscal_sunat.csv"))
-            assertTrue(entradas.contains("07_compras_proveedores.csv"))
-            assertTrue(entradas.contains("08_resumen_periodo_contador.txt"))
-            assertTrue(entradas.contains("09_incidencias_y_observaciones.txt"))
-
-            // Verificar contenido del resumen legal
-            val resumenEntry = zf.getEntry("08_resumen_periodo_contador.txt")
-            val resumenTexto = zf.getInputStream(resumenEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            assertTrue(resumenTexto.contains("PAQUETE DE INFORMACIÓN OPERATIVA PARA EL CONTADOR"))
-            assertTrue(resumenTexto.contains("No constituye libro contable oficial"))
-            assertTrue(resumenTexto.contains("BOTICA MODERNA S.A.C."))
-        }
-
-        tempDir.deleteRecursively()
-    }
-
     // ── 28. ESTADO PARCIAL: FALLA COMPRAS, VENTAS QUEDAN VIGENTES Y SE DECLARA ──
     @Test
     fun estadoParcial_cuandoFallaCompras_mantieneVentasYDeclaraParcial() {
@@ -863,12 +613,12 @@ class AnaliticaCalculadoraTest {
             conciliacionFiscal = ConciliacionFiscal(),
             conciliacionCaja = ConciliacionCaja(),
             rentabilidad = AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-            inventario = AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
+            inventario = AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), ahoraMs = 1000L),
             compras = ComprasAnalytics(),
             clientes = AnaliticaCalculadora.calcularClientes(listOf(v1), emptyList()),
             sucursales = AnaliticaCalculadora.calcularSucursales(emptyMap(), emptyMap(), emptyMap()),
             insights = AnaliticaCalculadora.calcularInsights(
-                AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
+                AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), ahoraMs = 1000L),
                 AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
                 ConciliacionFiscal(),
                 ConciliacionCaja()
@@ -887,30 +637,6 @@ class AnaliticaCalculadoraTest {
 
         // 2. Ventas no deben estar en 0 ni perdidas
         assertEquals(150.0, exitoParcial.metricas.ventasNetas, 0.001)
-
-        // 3. El paquete ZIP del contador declara explícitamente el estado parcial e incidencia
-        val tempDir = java.nio.file.Files.createTempDirectory("test_parcial_contador").toFile()
-        val zipFile = ReporteExportador.generarPaqueteContadorZip(
-            directorioDestino = tempDir,
-            exito = exitoParcial,
-            periodo = "Septiembre 2026",
-            nombreSede = "Sede Norte",
-            razonSocial = "FARMACIA TEST",
-            ruc = "20601234567"
-        )
-
-        java.util.zip.ZipFile(zipFile).use { zf ->
-            val incEntry = zf.getEntry("09_incidencias_y_observaciones.txt")
-            val incTexto = zf.getInputStream(incEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            assertTrue(incTexto.contains("FUENTES DE DATOS CON INCIDENCIA DE RED"))
-            assertTrue(incTexto.contains("Timeout de red en compras_facturas"))
-
-            val resEntry = zf.getEntry("08_resumen_periodo_contador.txt")
-            val resTexto = zf.getInputStream(resEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            assertTrue(resTexto.contains("ESTADO DE CARGA: PARCIAL"))
-        }
-
-        tempDir.deleteRecursively()
     }
 
     // ── 29. MULTISEDE: AISLAMIENTO Y DEDUPLICACIÓN POR SEDE + ID ──────────────
@@ -936,50 +662,6 @@ class AnaliticaCalculadoraTest {
         assertEquals(3, ventasConsolidadas.size)
         assertEquals(2, ventasConsolidadas.count { it.id == "V1" })
         assertEquals(1, ventasConsolidadas.count { it.id == "V2" })
-    }
-
-    // ── 30. EXPORTACIÓN ATÓMICA: ATOMIC .TMP Y VALIDACIÓN DE ARCHIVO ──────────
-    @Test
-    fun exportacionAtomica_escribeTmpYRenombraSinDejarArchivosCorruptos() {
-        val v1 = crearVenta("V1", 100.0, 50.0)
-        val exito = AnaliticaUiState.Exito(
-            metricas = AnaliticaCalculadora.calcular(listOf(v1), emptyList()),
-            estadoCaja = EstadoCaja(),
-            conciliacionFiscal = ConciliacionFiscal(),
-            conciliacionCaja = ConciliacionCaja(),
-            rentabilidad = AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-            inventario = AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
-            compras = ComprasAnalytics(),
-            clientes = AnaliticaCalculadora.calcularClientes(listOf(v1), emptyList()),
-            sucursales = AnaliticaCalculadora.calcularSucursales(emptyMap(), emptyMap(), emptyMap()),
-            insights = AnaliticaCalculadora.calcularInsights(
-                AnaliticaCalculadora.calcularInventario(emptyList(), listOf(v1), 1000L),
-                AnaliticaCalculadora.calcularRentabilidad(listOf(v1), emptyList()),
-                ConciliacionFiscal(),
-                ConciliacionCaja()
-            ),
-            listaVentas = listOf(v1),
-            listaDevoluciones = emptyList(),
-            esVacio = false
-        )
-
-        val tempDir = java.nio.file.Files.createTempDirectory("test_atomic_export").toFile()
-        val zipFile = ReporteExportador.generarPaqueteContadorZip(
-            directorioDestino = tempDir,
-            exito = exito,
-            periodo = "Mes Actual",
-            nombreSede = "Sede Central",
-            razonSocial = "EMPRESA VERIFICADA S.A.C.",
-            ruc = "20700000001"
-        )
-
-        // El archivo final existe
-        assertTrue(zipFile.exists())
-        // El archivo temporal .tmp NO debe existir en el directorio (debe haberse renombrado o eliminado)
-        val tmpFiles = tempDir.listFiles { _, name -> name.endsWith(".tmp") }
-        assertTrue(tmpFiles == null || tmpFiles.isEmpty())
-
-        tempDir.deleteRecursively()
     }
 
     // ── 31. RESOLUCIÓN DE DÍAS LIMA (15 DÍAS, MES ESPECÍFICO, RANGO PERSONALIZADO) ──

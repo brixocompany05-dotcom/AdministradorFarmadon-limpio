@@ -38,12 +38,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compras.pagos.logica.EtiquetaMetodoPago
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonDestructivo
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.AbonoFactura
+import com.app.administradorfarmadon.inventario.compartido.modelo.DocumentoConError
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecundario
@@ -154,11 +156,12 @@ private fun calcularVencimientoHumano(factura: FacturaCompra): InfoVencimientoHu
     val fechaVenc = parsearFechaFlexible(factura.fechaVencimientoPago)
 
     if (fechaVenc == null) {
+        val estaEnBlanco = factura.fechaVencimientoPago.isBlank()
         return InfoVencimientoHumano(
             esContado = false,
-            textoTarjeta = "Vence: ${factura.fechaVencimientoPago.ifBlank { "Sin fecha" }}",
-            textoDetalle = "Fecha límite de pago: ${factura.fechaVencimientoPago.ifBlank { "Sin fecha fijada" }}",
-            esVencido = false,
+            textoTarjeta = if (estaEnBlanco) "Sin fecha" else "Vence: ${factura.fechaVencimientoPago}",
+            textoDetalle = if (estaEnBlanco) "Fecha límite de pago: Sin fecha fijada" else "Fecha límite de pago no legible: ${factura.fechaVencimientoPago}",
+            esVencido = !estaEnBlanco,
             esAlertaPronta = false
         )
     }
@@ -236,7 +239,8 @@ fun PestanaCuentasPorPagar(
     onAbrirDialogoNotaCredito: (FacturaCompra) -> Unit = {},
     onAbrirDialogoProrroga: (FacturaCompra) -> Unit = {},
     onAbrirDialogoAnular: (FacturaCompra) -> Unit = {},
-    listaState: LazyListState = LazyListState()
+    listaState: LazyListState = LazyListState(),
+    documentosConError: List<DocumentoConError> = emptyList()
 ) {
     val s = recordarMedidaAdaptativa()
     val simboloMoneda = SessionManager.monedaSimbolo.ifBlank { "S/" }
@@ -265,6 +269,9 @@ fun PestanaCuentasPorPagar(
     // cuentan como deuda pendiente, vencida ni pagada del período.
     val facturasVivasPeriodo = remember(facturasDelPeriodo) { facturasDelPeriodo.filter { !it.esAnulada } }
 
+    // KPI: la deuda total se calcula sobre TODAS las vivas, sin recorte de período.
+    val facturasVivas = remember(facturas) { facturas.filter { !it.esAnulada } }
+
     val facturasFiltradasPorEstado = remember(facturasDelPeriodo, facturasVivasPeriodo, filtroEstado) {
         when (filtroEstado) {
             "PENDIENTES" -> facturasVivasPeriodo.filter { !it.esTotalmentePagada }
@@ -285,7 +292,7 @@ fun PestanaCuentasPorPagar(
         }
     }
 
-    val facturaActiva = facturaSeleccionada ?: facturasMostradas.firstOrNull()
+    val facturaActiva = facturaSeleccionada
 
     Column(
         modifier = Modifier
@@ -357,9 +364,9 @@ fun PestanaCuentasPorPagar(
                     }
                 }
 
-                // KPIs Financieros
-                val montoPendienteTotal = facturasVivasPeriodo.sumOf { it.saldoPendienteReal }
-                val montoPagadoTotal = facturasVivasPeriodo.sumOf { it.totalAbonadoReal }
+                // KPIs Financieros — deuda real = todas las vivas sin recorte de período.
+                val montoPendienteTotal = facturasVivas.sumOf { it.saldoPendienteReal }
+                val montoPagadoTotal = facturasVivas.sumOf { it.totalAbonadoReal }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                     MetricaAireada(
@@ -371,6 +378,13 @@ fun PestanaCuentasPorPagar(
                         "TOTAL PAGADO",
                         "$simboloMoneda " + String.format(Locale.US, "%.2f", montoPagadoTotal),
                         color = FDColors.TextPrimary
+                    )
+                }
+                if (periodoSeleccionado != PeriodoContableFactura.TODO_HISTORIAL) {
+                    Text(
+                        text = "Viendo: ${periodoSeleccionado.label} (${facturasMostradas.size} de ${facturasVivas.size})",
+                        style = FDType.BodySmall.copy(fontSize = 10.sp),
+                        color = FDColors.TextTertiary
                     )
                 }
             }
@@ -459,12 +473,75 @@ fun PestanaCuentasPorPagar(
                     CampoBuscadorModerno(
                         busqueda = busquedaComprobante,
                         onBusquedaChange = { busquedaComprobante = it },
-                        placeholder = "Buscar factura o droguería...",
+                        placeholder = "Buscar factura o proveedor...",
                         modifier = Modifier.padding(s.padCard * 0.75f),
                         altura = s.inputMinH
                     )
 
                     HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
+
+                    if (documentosConError.isNotEmpty()) {
+                        Surface(
+                            color = FDColors.Warning.copy(alpha = 0.08f),
+                            shape = FDShapes.Small,
+                            border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = s.padCard * 0.75f, vertical = 6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = FDColors.Warning,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Revisar (${documentosConError.size})",
+                                        style = FDType.Label.copy(fontWeight = FontWeight.Bold),
+                                        color = FDColors.TextPrimary
+                                    )
+                                }
+                                documentosConError.forEach { docErr ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(FDColors.Surface, FDShapes.Small)
+                                            .border(BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.5f)), FDShapes.Small)
+                                            .padding(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Documento: ${docErr.id}",
+                                            style = FDType.Caption.copy(fontWeight = FontWeight.Bold),
+                                            color = FDColors.TextPrimary
+                                        )
+                                        Text(
+                                            text = docErr.motivo,
+                                            style = FDType.Caption,
+                                            color = FDColors.Error
+                                        )
+                                        if (docErr.fecha.isNotBlank()) {
+                                            Text(
+                                                text = "Fecha: ${docErr.fecha}",
+                                                style = FDType.Caption,
+                                                color = FDColors.TextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Lista de Facturas
                     if (facturasMostradas.isEmpty()) {
@@ -683,15 +760,15 @@ private fun DetalleFacturaLiquidacion(
                 verticalArrangement = Arrangement.spacedBy(s.xs)
             ) {
                 Surface(
-                    color = colorEstado.copy(alpha = 0.10f),
-                    shape = FDShapes.XSmall,
-                    border = BorderStroke(0.8.dp, colorEstado.copy(alpha = 0.4f))
+                    color = colorEstado.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(0.8.dp, colorEstado.copy(alpha = 0.35f))
                 ) {
                     Text(
                         text = etiquetaEstado,
-                        style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Black),
+                        style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
                         color = colorEstado,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
                 Row(
@@ -767,36 +844,65 @@ private fun DetalleFacturaLiquidacion(
 
         HorizontalDivider(color = FDColors.Border, thickness = s.separatorH)
 
-        // ── 2. PESTAÑAS DEL DOCUMENTO ──
-        Row(
+        // ── 2. PESTAÑAS DEL DOCUMENTO (iOS Segmented Control Rail) ──
+        Surface(
+            color = FDColors.InputBackground,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(0.8.dp, FDColors.InputBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = s.padCard, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = s.padCard, vertical = 6.dp)
         ) {
-            PestanaFactura(
-                texto = "INFORMACIÓN",
-                conteo = -1,
-                seleccionado = tabFactura == 0,
-                onClick = { tabFactura = 0 },
-                modifier = Modifier.weight(1f)
-            )
-            PestanaFactura(
-                texto = "PRODUCTOS",
-                conteo = factura.items.size,
-                seleccionado = tabFactura == 1,
-                onClick = { tabFactura = 1 },
-                modifier = Modifier.weight(1f)
-            )
-            PestanaFactura(
-                texto = "HISTORIAL",
-                conteo = factura.abonos.size + factura.ajustesFactura.size,
-                seleccionado = tabFactura == 2,
-                onClick = { tabFactura = 2 },
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier.padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    Triple(0, "INFORMACIÓN", -1),
+                    Triple(1, "PRODUCTOS", factura.items.size),
+                    Triple(2, "HISTORIAL", factura.abonos.size + factura.ajustesFactura.size)
+                ).forEach { (idx, label, count) ->
+                    val seleccionado = tabFactura == idx
+                    Surface(
+                        onClick = { tabFactura = idx },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (seleccionado) FDColors.SurfaceElevated else Color.Transparent,
+                        border = if (seleccionado) BorderStroke(0.8.dp, FDColors.Border) else null,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = FDType.Label.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (seleccionado) FontWeight.Bold else FontWeight.Medium,
+                                    letterSpacing = 0.4.sp
+                                ),
+                                color = if (seleccionado) FDColors.TextPrimary else FDColors.TextSecondary
+                            )
+                            if (count >= 0) {
+                                Spacer(Modifier.width(4.dp))
+                                Surface(
+                                    color = if (seleccionado) FDColors.Primary.copy(alpha = 0.12f) else FDColors.SurfaceElevated.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "$count",
+                                        style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                        color = if (seleccionado) FDColors.Primary else FDColors.TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
 
         // ── 3. CUERPO SCROLLABLE POR CARRIL ──
         Column(
@@ -807,72 +913,117 @@ private fun DetalleFacturaLiquidacion(
                 .padding(s.padCard),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // CARRIL 0: INFORMACIÓN — el documento como factura real informativa.
+            // CARRIL 0: INFORMACIÓN — Inset Grouped Sections (iPadOS Style)
             if (tabFactura == 0) {
-                Column(verticalArrangement = Arrangement.spacedBy(s.gapSmall)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(
-                        "DOCUMENTO",
-                        style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                        "DATOS DEL DOCUMENTO",
+                        style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
                         color = FDColors.TextSecondary
                     )
                     Surface(
                         color = FDColors.Surface,
-                        shape = FDShapes.Small,
-                        border = BorderStroke(s.borderWidth * 0.7f, FDColors.Border),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.8.dp, FDColors.Border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             FilaContable("Factura N°", factura.numeroFactura.ifBlank { "—" }, s, bold = true)
+                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                             FilaContable("Tipo", "${factura.tipoDoc.ifBlank { "FACTURA" }}${if (factura.serie.isNotBlank()) " · Serie ${factura.serie}" else ""}", s)
+                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                             FilaContable("Proveedor", factura.proveedorNombre.ifBlank { "—" }, s)
                             if (factura.rucProveedor.isNotBlank()) {
+                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                                 FilaContable("RUC", factura.rucProveedor, s)
                             }
+                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                             FilaContable("Emitida", factura.fechaEmision.ifBlank { factura.fechaRegistro.ifBlank { "—" } }, s)
+                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                             FilaContable("Recepción", factura.fechaRegistro.ifBlank { "—" }, s)
+                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                             FilaContable("Condición", factura.condicionPago.ifBlank { "—" }, s)
                             if (!factura.esContado) {
+                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                                 FilaContable("Vence", factura.fechaVencimientoPago.ifBlank { "Sin fecha" }, s)
                             }
                             if (factura.pedidoNumeroOrden.isNotBlank()) {
+                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                                 FilaContable("Orden", factura.pedidoNumeroOrden, s)
                             }
                         }
                     }
+
+                    // Hero Stat Block Financiero (iPadOS Style)
+                    val colorSaldo = if (saldoRestante > 0.01) FDColors.Warning else FDColors.Success
+                    Surface(
+                        color = colorSaldo.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.8.dp, colorSaldo.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (saldoRestante > 0.01) "SALDO PENDIENTE" else "TOTALMENTE PAGADO",
+                                    style = FDType.Label.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp),
+                                    color = colorSaldo
+                                )
+                                Text(
+                                    text = "$simboloMoneda " + String.format(Locale.US, "%.2f", saldoRestante),
+                                    style = FDType.NumericLg.copy(fontSize = 28.sp, fontWeight = FontWeight.Black),
+                                    color = colorSaldo
+                                )
+                            }
+                            Surface(
+                                color = colorSaldo.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = if (saldoRestante > 0.01) "POR PAGAR" else "SALDADO",
+                                    style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                    color = colorSaldo,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Text(
-                        "MONTOS",
-                        style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                        "DESGLOSE DE MONTOS",
+                        style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
                         color = FDColors.TextSecondary
                     )
                     Surface(
                         color = FDColors.Surface,
-                        shape = FDShapes.Small,
-                        border = BorderStroke(s.borderWidth * 0.7f, FDColors.Border),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.8.dp, FDColors.Border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (factura.totalAjustes > 0.01) {
                                 FilaContable("Total en papel", "$simboloMoneda " + String.format(Locale.US, "%.2f", factura.totalPapel), s)
+                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                                 FilaContable("Notas de crédito", "- $simboloMoneda " + String.format(Locale.US, "%.2f", factura.totalAjustes), s, color = FDColors.Warning)
+                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                                 FilaContable("Total efectivo", "$simboloMoneda " + String.format(Locale.US, "%.2f", factura.totalEfectivo), s, bold = true)
                             } else {
                                 FilaContable("Total", "$simboloMoneda " + String.format(Locale.US, "%.2f", factura.totalPapel), s, bold = true)
                             }
+                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
                             FilaContable("Abonado", "$simboloMoneda " + String.format(Locale.US, "%.2f", factura.totalAbonadoReal), s, color = FDColors.Success)
-                            FilaContable(
-                                "Saldo",
-                                "$simboloMoneda " + String.format(Locale.US, "%.2f", saldoRestante),
-                                s,
-                                color = if (saldoRestante > 0.01) FDColors.Warning else FDColors.Success,
-                                bold = true,
-                                grande = true
-                            )
                         }
                     }
                 }
@@ -1150,7 +1301,7 @@ private fun DetalleFacturaLiquidacion(
                         habilitado = !procesandoPago,
                         modifier = Modifier.weight(1f)
                     )
-                    FDBotonSecundario(
+                    FDBotonDestructivo(
                         texto = "ANULAR FACTURA",
                         onClick = { onAbrirDialogoAnular(factura) },
                         habilitado = !procesandoPago,

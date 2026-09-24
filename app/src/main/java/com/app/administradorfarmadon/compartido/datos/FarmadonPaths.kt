@@ -53,11 +53,26 @@ object FarmadonPaths {
     fun proveedores(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("proveedores")
 
+    fun proveedoresNombres(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
+        sucursal(db, farmaciaId, sucursalId).collection("proveedores_nombres")
+
+    /** Reserva única del documento fiscal (RUC/DNI) por sede: candado en la MISMA transacción que la ficha. */
+    fun proveedoresRuc(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
+        sucursal(db, farmaciaId, sucursalId).collection("proveedores_ruc")
+
+    /** Diccionario propio de categorías: UNO por farmacia, compartido entre sus sucursales. */
+    fun categorias(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("categorias")
+
     fun indicesCodigos(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("indices_codigos")
 
     fun indicesFichas(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("indices_fichas")
+
+    /** Marca de mantenimiento de identidad de la sede (una sola, por sede). */
+    fun marcaIdentidadSede(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): DocumentReference =
+        sucursal(db, farmaciaId, sucursalId).collection("configuracion").document("identidad")
 
     fun reclamosProveedores(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("reclamos_proveedores")
@@ -77,8 +92,38 @@ object FarmadonPaths {
     fun pedidosCompra(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("pedidos_compra")
 
+    /**
+     * Puntero determinista de la orden de compra viva (ENVIADO o ENTREGA_PARCIAL) por proveedor.
+     * Permite que dos terminales que intentan emitir una orden al mismo milisegundo se serialicen
+     * mediante runTransaction sobre este documento único (P2).
+     * Documento: sucursales/{s}/orden_viva/{claveProveedor}
+     */
+    fun ordenViva(
+        db: FirebaseFirestore,
+        farmaciaId: String,
+        sucursalId: String,
+        proveedorId: String,
+        proveedorNombre: String = ""
+    ): DocumentReference {
+        val docName = com.app.administradorfarmadon.compras.logica.claveOrdenVivaProveedor(proveedorId, proveedorNombre)
+        return sucursal(db, farmaciaId, sucursalId).collection("orden_viva").document(docName)
+    }
+
     fun carritoReposicion(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("carrito_reposicion")
+
+    /**
+     * Reserva única del número de orden de compra por sede: candado en la MISMA transacción que la orden (R-D).
+     * Garantiza que dos terminales no puedan emitir órdenes con el mismo número en la misma sucursal.
+     * Documento: sucursales/{s}/numeros_orden/{numeroOrden}
+     */
+    fun numeroOrdenUsado(
+        db: FirebaseFirestore,
+        farmaciaId: String,
+        sucursalId: String,
+        numeroOrden: String
+    ): DocumentReference =
+        sucursal(db, farmaciaId, sucursalId).collection("numeros_orden").document(numeroOrden.trim())
 
     // ── MÓDULO POS / VENTAS (todo aislado por farmacia + sucursal, R1) ──
 

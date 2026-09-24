@@ -58,7 +58,14 @@ data class ItemVenta(
     val lotesConsumidos: List<LoteConsumido> = emptyList(),
     /** Cuántas unidades de esta línea ya regresaron por devolución. */
     val cantidadDevuelta: Int = 0,
-    val costoTotalReal: Double = 0.0
+    val costoTotalReal: Double = 0.0,
+    /**
+     * Unidades FÍSICAS de inventario que consume UNA unidad de esta presentación
+     * (ej: caja sellada → 1.0; tableta suelta de caja x100 → 0.01). Se congela al
+     * agregar al carrito para descontar en la misma unidad que el stock físico.
+     * (Los números enteros viejos se leen como Double sin migrar.)
+     */
+    val unidadesPorPresentacion: Double = 1.0
 ) {
     val cantidadDevolvible: Int get() = (cantidad - cantidadDevuelta).coerceAtLeast(0)
 }
@@ -93,6 +100,7 @@ data class Venta(
     val totalItems: Int = 0,
     val subtotal: Double = 0.0,
     val descuento: Double = 0.0,
+    val redondeo: Double = 0.0,
     val total: Double = 0.0,
     val pagos: List<PagoVenta> = emptyList(),
     val montoRecibido: Double = 0.0,
@@ -111,6 +119,8 @@ data class Venta(
     val moduloOrigen: String = "POS",
     val anuladaPorId: String = "",
     val anuladaPorNombre: String = "",
+    /** Rol de quien ejecutó la anulación. */
+    val anuladaPorRol: String = "",
     val anulacionMotivo: String = "",
     val anuladaEnMs: Long = 0L,
     val numeroNotaCredito: String = "",
@@ -122,14 +132,34 @@ data class Venta(
     val devolucionEnMs: Long = 0L,
     val devolucionNumeroNotaCredito: String = "",
     val devolucionMetodoReembolso: String = "",
-    // Firma de autorización supervisor (POS Config)
-    val autorizadoPorId: String = "",
-    val autorizadoPorNombre: String = "",
-    val autorizadoPorRol: String = "",
+    // Vínculo de CAMBIO: NC que originó esta venta ("" = venta normal).
+    val origenCambioId: String = "",
+    val origenCambioNumero: String = "",
     // Rastro de receta verificada en mostrador (quién la pidió y cuándo)
     val recetaVerificada: Boolean = false,
     val recetaVerificadaPor: String = "",
-    val recetaVerificadaEnMs: Long = 0L
+    val recetaVerificadaEnMs: Long = 0L,
+    val sincronizadoServidorEnMs: Long = 0L,
+    /**
+     * Moneda CONGELADA al cobrar (verdad multi-cliente): símbolo y código
+     * vigentes de la farmacia en ese instante. El papel y la pantalla usan
+     * ESTO, jamás el símbolo de la sesión actual (que pudo cambiar).
+     * Vacío en documentos viejos = "S/"/"PEN" por compatibilidad.
+     */
+    val monedaSimbolo: String = "",
+    val monedaCodigo: String = "",
+    /**
+     * Configuración fiscal nacional APLICADA a la venta (grupo fiscal).
+     * Congelada al cobrar desde la ficha PUBLICADA vigente (paisVersion).
+     * paisVersion = 0 → legado pre-ficha (reglas Perú explícitas por compatibilidad).
+     * La venta histórica nunca se reinterpreta: facturación, reportes, NC y
+     * devoluciones usan ESTO, jamás la ficha viva actual.
+     */
+    val paisIso: String = "",
+    val paisVersion: Long = 0L,
+    val impuestoCodigo: String = "",
+    val impuestoTasa: Double = -1.0,
+    val impuestoIncluido: Boolean = true
 ) {
     companion object {
         const val ESTADO_COMPLETADA = "COMPLETADA"
@@ -140,6 +170,12 @@ data class Venta(
 
     val totalDevuelto: Double
         get() = items.sumOf { it.cantidadDevuelta * it.precioUnitario }
+
+    /** Símbolo congelado para pintar dinero de ESTA venta (nunca el de sesión). */
+    val simbolo: String get() = monedaSimbolo.ifBlank { "S/" }
+
+    /** Código congelado para esta venta (compatibilidad: viejos = PEN). */
+    val codigoMoneda: String get() = monedaCodigo.ifBlank { "PEN" }
 
     /**
      * Devolución prorrateada con el descuento original de la venta.
@@ -187,13 +223,19 @@ data class CajaSesion(
     val efectivoEsperado: Double = 0.0,
     val diferenciaEfectivo: Double = 0.0,
     val observaciones: String = "",
+    /** Desglose billete/moneda contado (permite re-contar y auditar después). */
+    val conteoDenominaciones: Map<String, Int> = emptyMap(),
     val ventasPorMetodo: Map<String, Double> = emptyMap(),
     val totalVentas: Double = 0.0,
     val ingresos: Double = 0.0,
     val retiros: Double = 0.0,
     val devolucionesEfectivo: Double = 0.0,
     val cantidadVentas: Int = 0,
-    val cantidadDevoluciones: Int = 0
+    val cantidadDevoluciones: Int = 0,
+    /** Foto original firmada al momento del cierre (auditoría post-cierre). */
+    val totalVentasCierre: Double = 0.0,
+    val efectivoEsperadoCierre: Double = 0.0,
+    val diferenciaEfectivoCierre: Double = 0.0
 ) {
     val cajaIdentificador: String
         get() = cajaId.ifBlank { if (abiertoPorId.isNotBlank()) "caja_$abiertoPorId" else "caja_principal" }
@@ -201,6 +243,35 @@ data class CajaSesion(
     companion object {
         const val ESTADO_ABIERTA = "ABIERTA"
         const val ESTADO_CERRADA = "CERRADA"
+
+        /**
+         * Sintetiza el turno en curso desde el puntero vivo (una sola verdad
+         * para historial y reportes): con el turno abierto, el documento de
+         * la sesión aún no tiene foto final; lo vivo está en el puntero.
+         * Lo no declarado (contado, diferencia) queda en 0 y la UI lo pinta
+         * como "En curso"/"—": jamás como un cero afirmado.
+         */
+        fun sintetizarTurnoEnCurso(estadoCaja: EstadoCaja): CajaSesion? {
+            if (estadoCaja.estado != ESTADO_ABIERTA) return null
+            return CajaSesion(
+                id = estadoCaja.sesionId.ifBlank { "turno-en-curso" },
+                estado = ESTADO_ABIERTA,
+                fondoInicial = estadoCaja.fondoInicial,
+                aperturaMs = estadoCaja.aperturaMs,
+                aperturaLegible = estadoCaja.fechaAperturaLegible(),
+                abiertoPorId = estadoCaja.abiertoPorId,
+                abiertoPorNombre = estadoCaja.abiertoPorNombre,
+                cajaId = estadoCaja.cajaIdentificador,
+                ventasPorMetodo = estadoCaja.ventasPorMetodo,
+                totalVentas = estadoCaja.totalVentas,
+                ingresos = estadoCaja.ingresos,
+                retiros = estadoCaja.retiros,
+                devolucionesEfectivo = estadoCaja.devolucionesEfectivo,
+                cantidadVentas = estadoCaja.cantidadVentas,
+                cantidadDevoluciones = estadoCaja.cantidadDevoluciones,
+                efectivoEsperado = estadoCaja.efectivoEsperado
+            )
+        }
     }
 }
 
@@ -240,36 +311,25 @@ data class EstadoCaja(
         get() = fondoInicial + ventasEfectivo + ingresos - retiros
     val totalVentas: Double get() = ventasPorMetodo.values.sum()
 
-    /**
-     * Determina si la caja está abierta pero corresponde a un día calendario anterior.
-     * En ese caso, el POS debe bloquear nuevas ventas y exigir el cierre formal de la jornada.
-     */
-    fun esDeJornadaAnterior(ahoraMs: Long = System.currentTimeMillis()): Boolean {
-        if (estado != CajaSesion.ESTADO_ABIERTA || aperturaMs <= 0L) return false
-        val tz = java.util.TimeZone.getTimeZone("America/Lima")
-        val calApertura = java.util.Calendar.getInstance(tz).apply { timeInMillis = aperturaMs }
-        val calHoy = java.util.Calendar.getInstance(tz).apply { timeInMillis = ahoraMs }
-        return calApertura.get(java.util.Calendar.YEAR) < calHoy.get(java.util.Calendar.YEAR) ||
-                (calApertura.get(java.util.Calendar.YEAR) == calHoy.get(java.util.Calendar.YEAR) &&
-                 calApertura.get(java.util.Calendar.DAY_OF_YEAR) < calHoy.get(java.util.Calendar.DAY_OF_YEAR))
-    }
-
     fun fechaAperturaLegible(): String {
         if (aperturaMs <= 0L) return ""
         val fmt = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault()).apply {
-            timeZone = java.util.TimeZone.getTimeZone("America/Lima")
+            timeZone = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
         }
         return fmt.format(java.util.Date(aperturaMs))
     }
 
-    val esCajaPendienteDeOtroDia: Boolean get() = esDeJornadaAnterior()
-    val esTurnoVencido: Boolean get() = esDeJornadaAnterior()
-
-    val estadoOperativo: EstadoOperativoTurno
-        get() {
-            if (estado != CajaSesion.ESTADO_ABIERTA || aperturaMs <= 0L) return EstadoOperativoTurno.CAJA_CERRADA
-            return if (esDeJornadaAnterior()) EstadoOperativoTurno.TURNO_VENCIDO else EstadoOperativoTurno.OPERATIVO
+    /**
+     * Fecha larga de apertura en español (ej: "jueves 29 de agosto").
+     * Se usa en la lámina de cierre guiado de turno vencido.
+     */
+    fun fechaAperturaLarga(): String {
+        if (aperturaMs <= 0L) return ""
+        val fmt = java.text.SimpleDateFormat("EEEE d 'de' MMMM", java.util.Locale.forLanguageTag("es-PE")).apply {
+            timeZone = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
         }
+        return fmt.format(java.util.Date(aperturaMs))
+    }
 }
 
 /** Estado operativo unificado del turno de caja para todo el POS (R1/R3/R14). */
@@ -285,7 +345,14 @@ enum class EstadoOperativoTurno {
 /** Movimiento de dinero de la caja: venta, devolución, ingreso manual, retiro o anulación. */
 data class MovimientoCaja(
     val id: String = "",
-    val tipo: String = "", // VENTA | DEVOLUCION | INGRESO | RETIRO | ANULACION
+    val tipo: String = "", // VENTA | DEVOLUCION | INGRESO | RETIRO | AJUSTE_CIERRE | ANULACION
+    /**
+     * Dirección contable SOLO para AJUSTE_CIERRE: INGRESO (suma a caja) o
+     * EGRESO (resta de caja). Los demás tipos la ignoran.
+     */
+    val direccion: String = "",
+    /** Observación obligatoria del ajuste de cierre (qué se corrigió y por qué). */
+    val observacion: String = "",
     val metodoTipo: String = "",
     val metodoNombre: String = "",
     val monto: Double = 0.0,
@@ -297,18 +364,25 @@ data class MovimientoCaja(
     val cajaId: String = "",
     val usuarioId: String = "",
     val usuarioNombre: String = "",
-    val fechaMs: Long = 0L,
-    // Firma de autorización supervisor (POS Config)
-    val autorizadoPorId: String = "",
-    val autorizadoPorNombre: String = "",
-    val autorizadoPorRol: String = ""
+    val fechaMs: Long = 0L
 ) {
     companion object {
         const val TIPO_VENTA = "VENTA"
         const val TIPO_DEVOLUCION = "DEVOLUCION"
         const val TIPO_INGRESO = "INGRESO"
         const val TIPO_RETIRO = "RETIRO"
+        /**
+         * AJUSTE REALIZADO DURANTE EL CIERRE (doctrina de caja 2026-09-07):
+         * declara dinero que el sistema no pudo conocer (olvido, error de
+         * conteo). Vive con fecha/hora REAL de registro, atado a la sesión
+         * que liquida, y JAMÁS reescribe el pasado.
+         */
+        const val TIPO_AJUSTE_CIERRE = "AJUSTE_CIERRE"
         const val TIPO_ANULACION = "ANULACION"
+
+        /** Direcciones contables del ajuste de cierre. */
+        const val AJUSTE_SUMA = "INGRESO"
+        const val AJUSTE_RESTA = "EGRESO"
     }
 }
 
@@ -334,19 +408,27 @@ data class VentaSuspendida(
 data class ItemDevolucion(
     val productoId: String = "",
     val nombreProducto: String = "",
+    val presentacionId: String = "",
     val presentacionNombre: String = "",
     val cantidad: Int = 0,
     val precioUnitario: Double = 0.0,
     val monto: Double = 0.0,
     val costoUnitarioReal: Double = 0.0,
-    val montoCosto: Double = 0.0
+    val montoCosto: Double = 0.0,
+    /** Condición física declarada (ver CondicionDevolucion en capa lógica). */
+    val condicion: String = "APTA"
 )
 
 /** Parámetro de solicitud de devolución para una línea vendida. */
 data class ItemDevolucionParam(
     val productoId: String = "",
     val presentacionId: String = "",
-    val cantidad: Int = 0
+    val cantidad: Int = 0,
+    /**
+     * Condición física OBLIGATORIA (ver CondicionDevolucion en capa lógica):
+     * sin marcarla no se confirma. Solo APTA vuelve al lote vendible.
+     */
+    val condicion: String = ""
 )
 
 /** Nota de crédito interna: stock regresa al lote original, dinero sale de la caja. */
@@ -375,11 +457,16 @@ data class DevolucionVenta(
     val ventaCajaSesionId: String = "",
     val ventaCajeroId: String = "",
     val ventaCajeroNombre: String = "",
-    // Firma de autorización supervisor (POS Config)
-    val autorizadoPorId: String = "",
-    val autorizadoPorNombre: String = "",
-    val autorizadoPorRol: String = ""
-)
+    // Vínculo de CAMBIO: boleta nueva nacida de esta devolución ("" = reembolso simple).
+    val ventaNuevaId: String = "",
+    val ventaNuevaNumero: String = "",
+    // Productos cuyo documento ya no existe: el dinero se devolvió igual,
+    // solo se saltó su restitución de stock (verdad visible, no bloqueo).
+    val productosSinRestitucion: List<String> = emptyList()
+) {
+    /** Esta NC nació dentro de un acto de cambio (tiene boleta nueva vinculada). */
+    val esCambio: Boolean get() = ventaNuevaId.isNotBlank()
+}
 
 /** Datos del emisor que van impresos en el ticket (vienen del documento de la farmacia). */
 data class EmisorComprobante(

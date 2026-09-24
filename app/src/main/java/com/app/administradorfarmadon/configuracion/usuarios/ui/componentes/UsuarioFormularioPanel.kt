@@ -69,6 +69,9 @@ fun UsuarioFormularioPanel(
         else -> "US"
     }
     val tieneErroresActivos = state.formErrores.any { it.value.isNotBlank() }
+    // R1: nadie se otorga pases a sí mismo (rol, sede, herramientas). Solo otro
+    // administrador o el dueño cambia los privilegios propios.
+    val esPropioFormulario = !state.esModoCreacion && state.usuarioSeleccionado?.id == state.usuarioActualUid
     val puedeGuardar = if (state.esModoCreacion) {
         !state.guardando &&
             state.formNombre.isNotBlank() &&
@@ -218,7 +221,7 @@ fun UsuarioFormularioPanel(
                                             modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(s.radiusChip))
                                                 .background(if (sel) colores.cardElevada else colores.cardBase.copy(alpha=0.0f))
                                                 .border(if (sel) s.borderWidth else 0.dp, if (sel) colores.cardBorde else colores.cardBase.copy(alpha=0f), RoundedCornerShape(s.radiusChip))
-                                                .clickable { onRolSelected(rol.id, rol.nombre) }
+                                                .clickable(enabled = !esPropioFormulario) { onRolSelected(rol.id, rol.nombre) }
                                                 .bounceClick(),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -227,6 +230,7 @@ fun UsuarioFormularioPanel(
                                     }
                                 }
                                 if (state.formErrores["rol"] != null) Text(state.formErrores["rol"]!!, color = colores.estadoPeligro, style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = s.textBody.value.sp))
+                                if (esPropioFormulario) Text("Tu propio rol, sede y herramientas solo los cambia otro administrador o el dueño.", color = colores.textoTerciario, style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = s.textBody.value.sp))
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(s.xs)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -236,9 +240,9 @@ fun UsuarioFormularioPanel(
                                     }
                                     if (state.herramientasPlan.isNotEmpty()) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(s.xs * 0.5f)) {
-                                            TextButton(onClick = { onToggleTodosPermisos(true) }, contentPadding = PaddingValues(horizontal = s.xs)) { Text("Todas", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp, fontWeight = FontWeight.Bold), color = FDColors.Primary) }
+                                            TextButton(onClick = { onToggleTodosPermisos(true) }, enabled = !esPropioFormulario, contentPadding = PaddingValues(horizontal = s.xs)) { Text("Todas", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp, fontWeight = FontWeight.Bold), color = FDColors.Primary) }
                                             Text("·", color = colores.cardBorde)
-                                            TextButton(onClick = { onToggleTodosPermisos(false) }, contentPadding = PaddingValues(horizontal = s.xs)) { Text("Ninguna", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp), color = colores.textoTerciario) }
+                                            TextButton(onClick = { onToggleTodosPermisos(false) }, enabled = !esPropioFormulario, contentPadding = PaddingValues(horizontal = s.xs)) { Text("Ninguna", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp), color = colores.textoTerciario) }
                                         }
                                     }
                                 }
@@ -252,7 +256,7 @@ fun UsuarioFormularioPanel(
                                     Column(verticalArrangement = Arrangement.spacedBy(1.dp), modifier = Modifier.clip(RoundedCornerShape(s.radiusInput)).background(colores.fondoBase).border(s.borderWidth, colores.cardBorde, RoundedCornerShape(s.radiusInput))) {
                                         state.herramientasPlan.forEachIndexed { idx, modulo ->
                                             val on = state.formPermisosModulos[modulo.modulo] ?: true
-                                            Row(modifier = Modifier.fillMaxWidth().clickable { onPermisoModuloChanged(modulo.modulo, !on) }.padding(horizontal = s.sm, vertical = s.xs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Row(modifier = Modifier.fillMaxWidth().clickable(enabled = !esPropioFormulario) { onPermisoModuloChanged(modulo.modulo, !on) }.padding(horizontal = s.sm, vertical = s.xs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(s.sm), modifier = Modifier.weight(1f)) {
                                                     Box(Modifier.size(s.iconMedium * 1.25f).clip(RoundedCornerShape(s.radiusChip * 0.8f)).background(if (on) FDColors.Primary.copy(alpha=0.12f) else colores.cardElevada).border(s.borderWidth, if (on) FDColors.Primary.copy(alpha=0.2f) else colores.cardBorde, RoundedCornerShape(s.radiusChip * 0.8f)), contentAlignment = Alignment.Center) {
                                                         Icon(if (on) Icons.Default.Check else Icons.Default.Block, null, tint = if (on) FDColors.Primary else colores.textoTerciario, modifier = Modifier.size(s.iconSmall * 0.9f))
@@ -262,7 +266,7 @@ fun UsuarioFormularioPanel(
                                                         Text("${modulo.categoria} · ${modulo.modulo}", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp * 0.85f), color = colores.textoTerciario)
                                                     }
                                                 }
-                                                Switch(checked = on, onCheckedChange = { onPermisoModuloChanged(modulo.modulo, it) }, colors = SwitchDefaults.colors(checkedThumbColor = colores.cardBase, checkedTrackColor = FDColors.Primary, uncheckedThumbColor = colores.cardBase, uncheckedTrackColor = colores.cardBorde))
+                                                Switch(checked = on, onCheckedChange = { if (!esPropioFormulario) onPermisoModuloChanged(modulo.modulo, it) }, colors = SwitchDefaults.colors(checkedThumbColor = colores.cardBase, checkedTrackColor = FDColors.Primary, uncheckedThumbColor = colores.cardBase, uncheckedTrackColor = colores.cardBorde))
                                             }
                                             if (idx < state.herramientasPlan.lastIndex) HorizontalDivider(color = colores.cardBorde.copy(alpha=0.5f), thickness = s.separatorH)
                                         }
@@ -273,7 +277,7 @@ fun UsuarioFormularioPanel(
                             Row(horizontalArrangement = Arrangement.spacedBy(s.sm)) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(s.xs * 0.8f)) {
                                     Text("SEDE", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp * 0.9f, fontWeight = FontWeight.Bold), color = colores.textoTerciario)
-                                    Box(modifier = Modifier.fillMaxWidth().height(s.inputMinH * 0.88f).clip(RoundedCornerShape(s.radiusInput)).background(colores.inputFondo).border(s.borderWidth, colores.cardBorde, RoundedCornerShape(s.radiusInput)).clickable { menuSedesExpandido = true }.padding(horizontal = s.sm), contentAlignment = Alignment.CenterStart) {
+                                    Box(modifier = Modifier.fillMaxWidth().height(s.inputMinH * 0.88f).clip(RoundedCornerShape(s.radiusInput)).background(colores.inputFondo).border(s.borderWidth, colores.cardBorde, RoundedCornerShape(s.radiusInput)).clickable(enabled = !esPropioFormulario) { menuSedesExpandido = true }.padding(horizontal = s.sm), contentAlignment = Alignment.CenterStart) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(s.xs)) {
                                             Icon(Icons.Default.Storefront, null, tint = colores.textoTerciario, modifier = Modifier.size(s.iconSmall))
                                             Text(state.formSucursalNombre, style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp), color = colores.textoPrincipal, maxLines = 1)
@@ -283,12 +287,20 @@ fun UsuarioFormularioPanel(
                                         state.sucursales.forEach { suc ->
                                             DropdownMenuItem(text = { Text(suc.nombre, style = TokensFarmadon.tipografia.cuerpo) }, onClick = { onSucursalSelected(suc.id, suc.nombre); menuSedesExpandido = false })
                                         }
-                                        DropdownMenuItem(text = { Text("Todas las Sedes (Itinerante)", style = TokensFarmadon.tipografia.cuerpo) }, onClick = { onSucursalSelected("todas", "Todas las Sedes"); menuSedesExpandido = false })
+                                        // R1: el itinerante no existe sin plan multi — ni se ofrece.
+                                        if (state.planPermiteMultiSede) {
+                                            DropdownMenuItem(text = { Text("Todas las Sedes (Itinerante)", style = TokensFarmadon.tipografia.cuerpo) }, onClick = { onSucursalSelected("todas", "Todas las Sedes"); menuSedesExpandido = false })
+                                        }
+                                    }
+                                    if (state.formErrores["sucursal"] != null) {
+                                        Text(state.formErrores["sucursal"]!!, color = colores.estadoPeligro, style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = s.textBody.value.sp))
+                                    } else if (state.formSucursalId == "todas" && !state.planPermiteMultiSede) {
+                                        Text("Figura como itinerante pero tu plan es de 1 sede. Asigna una sede fija para guardar.", color = colores.estadoPeligro, style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = s.textBody.value.sp))
                                     }
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(s.xs * 0.8f)) {
                                     Text("ACCESO", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp * 0.9f, fontWeight = FontWeight.Bold), color = colores.textoTerciario)
-                                    val esPropio = !state.esModoCreacion && state.usuarioSeleccionado?.id == state.usuarioActualUid
+                                    val esPropio = esPropioFormulario
                                     Row(modifier = Modifier.height(s.inputMinH * 0.88f).clip(RoundedCornerShape(s.radiusInput)).background(colores.fondoBase).border(s.borderWidth, colores.cardBorde, RoundedCornerShape(s.radiusInput)).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
                                         listOf(true to "On", false to "Off").forEach { (v, l) ->
                                             val sel = state.formAcceso == v

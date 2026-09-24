@@ -13,12 +13,10 @@ object LoginErrorHandler {
     fun mapearError(e: Exception?): LoginIncidenteTipo {
         return when (e) {
             is FirebaseNetworkException -> LoginIncidenteTipo.SIN_INTERNET
-            is FirebaseAuthInvalidUserException -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
-            is FirebaseAuthInvalidCredentialsException -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
             is ErrorVerificacionListaNegra -> LoginIncidenteTipo.ERROR_BASE_DATOS
             is FirebaseFirestoreException -> {
                 when (e.code) {
-                    FirebaseFirestoreException.Code.UNAVAILABLE, 
+                    FirebaseFirestoreException.Code.UNAVAILABLE,
                     FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> LoginIncidenteTipo.ERROR_BASE_DATOS
                     FirebaseFirestoreException.Code.PERMISSION_DENIED -> LoginIncidenteTipo.ACCESO_BLOQUEADO
                     FirebaseFirestoreException.Code.NOT_FOUND -> LoginIncidenteTipo.USUARIO_NO_REGISTRADO
@@ -27,16 +25,21 @@ object LoginErrorHandler {
             }
             is FirebaseAuthException -> {
                 when (e.errorCode) {
-                    "USER_DISABLED" -> LoginIncidenteTipo.ACCESO_BLOQUEADO
-                    "TOO_MANY_ATTEMPTS_TRY_LATER" -> LoginIncidenteTipo.DEMASIADOS_INTENTOS
-                    "INVALID_EMAIL" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
-                    "OPERATION_NOT_ALLOWED" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
-                    "WEAK_PASSWORD" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
-                    "CREDENTIAL_TOO_OLD_LOGIN_AGAIN" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
-                    "EMAIL_ALREADY_IN_USE" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
-                    "UNAVAILABLE" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
-                    "INTERNAL" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
-                    else -> LoginIncidenteTipo.ERROR_DESCONOCIDO
+                    "ERROR_USER_DISABLED", "USER_DISABLED" -> LoginIncidenteTipo.ACCESO_BLOQUEADO
+                    "ERROR_TOO_MANY_REQUESTS", "TOO_MANY_ATTEMPTS_TRY_LATER" -> LoginIncidenteTipo.DEMASIADOS_INTENTOS
+                    "ERROR_INVALID_EMAIL", "INVALID_EMAIL" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
+                    "ERROR_OPERATION_NOT_ALLOWED", "OPERATION_NOT_ALLOWED" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
+                    "ERROR_WEAK_PASSWORD", "WEAK_PASSWORD" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
+                    "ERROR_CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "CREDENTIAL_TOO_OLD_LOGIN_AGAIN" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
+                    "ERROR_EMAIL_ALREADY_IN_USE", "EMAIL_ALREADY_IN_USE" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
+                    "ERROR_NETWORK_REQUEST_FAILED" -> LoginIncidenteTipo.SIN_INTERNET
+                    "ERROR_UNAVAILABLE", "UNAVAILABLE" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
+                    "ERROR_INTERNAL_ERROR", "INTERNAL" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
+                    else -> when (e) {
+                        is FirebaseAuthInvalidUserException,
+                        is FirebaseAuthInvalidCredentialsException -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
+                        else -> LoginIncidenteTipo.ERROR_DESCONOCIDO
+                    }
                 }
             }
             else -> {

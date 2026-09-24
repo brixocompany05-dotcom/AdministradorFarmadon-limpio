@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.configuracion.sucursales.datos.SucursalesRepository
-import com.app.administradorfarmadon.facturacion.configuracion.datos.ActaCambioEmisor
 import com.app.administradorfarmadon.facturacion.configuracion.datos.EmisorFiscal
 import com.app.administradorfarmadon.facturacion.configuracion.datos.FacturacionConfigRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,42 +13,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-data class FacturacionConfigUiState(
-    val cargando: Boolean = true,
-    val guardando: Boolean = false,
-    val emisor: EmisorFiscal? = null,
-    val formRuc: String = "",
-    val formRazonSocial: String = "",
-    val formDireccionFiscal: String = "",
-    val formPersonaId: String = "",
-    val formPersonaToken: String = "",
-    val formModo: String = EmisorFiscal.MODO_DESARROLLO,
-    val verificadoOk: Boolean = false,
-    val ultimoError: String = "",
-    val formErrores: Map<String, String> = emptyMap(),
-    val mensajeError: String? = null,
-    val mensajeExito: String? = null,
-    val esAdmin: Boolean = false,
-    val esSedePrincipal: Boolean = false,
-    val puedeEditar: Boolean = false,
-    val formularioModificado: Boolean = false,
-    val sedes: List<Sucursal> = emptyList(),
-    val historial: List<ActaCambioEmisor> = emptyList(),
-    val cargandoHistorial: Boolean = false
-) {
-    /**
-     * Regla 3: Estado derivado, nunca declarado.
-     */
-    val estaCompleta: Boolean
-        get() = formRuc.trim().length == 11 &&
-                formRuc.trim().all { it.isDigit() } &&
-                formRazonSocial.isNotBlank() &&
-                formDireccionFiscal.isNotBlank() &&
-                formPersonaId.isNotBlank() &&
-                formPersonaToken.isNotBlank() &&
-                verificadoOk
-}
 
 class FacturacionConfigViewModel(
     private val configRepository: FacturacionConfigRepository = FacturacionConfigRepository(),
@@ -69,9 +32,7 @@ class FacturacionConfigViewModel(
 
     private fun evaluarPermisos() {
         val rolActual = SessionManager.rol
-        val esAdmin = rolActual.equals("Administrador", ignoreCase = true) ||
-                rolActual.equals("Dueño", ignoreCase = true) ||
-                rolActual.equals("Dueno", ignoreCase = true)
+        val esAdmin = com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = rolActual)
         val sucursalActiva = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId }
         val esSedePrincipal = sucursalActiva.equals("principal", ignoreCase = true)
         val puedeEditar = esAdmin && esSedePrincipal

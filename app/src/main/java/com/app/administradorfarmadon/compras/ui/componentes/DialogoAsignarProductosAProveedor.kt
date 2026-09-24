@@ -17,7 +17,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,17 +33,21 @@ import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecunda
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 
+import com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor
+import com.app.administradorfarmadon.compras.logica.perteneceAProveedor
+
 @Composable
 fun DialogoAsignarProductosAProveedor(
     proveedor: Proveedor,
     todosLosProductos: List<PharmProduct>,
-    onVincularProducto: (PharmProduct, Proveedor) -> Unit,
+    onVincularProducto: (PharmProduct, Proveedor, (Result<Unit>) -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = recordarMedidaAdaptativa()
     var busquedaProducto by rememberSaveable { mutableStateOf("") }
     var filtroRapido by rememberSaveable { mutableStateOf("TODOS") } // "TODOS" | "SIN_PROVEEDOR"
     var idProductoEnProceso by remember { mutableStateOf<String?>(null) }
+    var errorVinculo by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(todosLosProductos) {
         idProductoEnProceso = null
@@ -52,18 +55,18 @@ fun DialogoAsignarProductosAProveedor(
 
     val totalSinProveedor = remember(todosLosProductos) {
         todosLosProductos.count { prod ->
-            val provActual = prod.proveedor.trim()
-            prod.proveedorId.isBlank() && (provActual.isBlank() ||
-                listOf("SIN PROVEEDOR", "N/A", "GENÉRICO", "GENERICO", "SIN ASIGNAR").any { it.equals(provActual, ignoreCase = true) })
+            prod.proveedorId.isBlank() && (prod.proveedor.isBlank() || esPlaceholderProveedor(prod.proveedor))
         }
     }
 
-    val productosFiltrados = remember(todosLosProductos, busquedaProducto, filtroRapido, proveedor.id, proveedor.nombre) {
+    val productosFiltrados = remember(todosLosProductos, busquedaProducto, filtroRapido, proveedor.id, proveedor.nombre, proveedor.idFiscal) {
         val q = busquedaProducto.trim().lowercase()
         todosLosProductos.filter { prod ->
-            val provActual = prod.proveedor.trim()
-            val esSinProv = prod.proveedorId.isBlank() && (provActual.isBlank() ||
-                listOf("SIN PROVEEDOR", "N/A", "GENÉRICO", "GENERICO", "SIN ASIGNAR").any { it.equals(provActual, ignoreCase = true) })
+            // Lo que YA es de este proveedor no aparece aquí: ya se ve en la
+            // pestaña PRODUCTOS de atrás. Aquí solo lo asignable.
+            if (perteneceAProveedor(prod, proveedor)) return@filter false
+
+            val esSinProv = prod.proveedorId.isBlank() && (prod.proveedor.isBlank() || esPlaceholderProveedor(prod.proveedor))
 
             val coincideFiltro = when (filtroRapido) {
                 "SIN_PROVEEDOR" -> esSinProv
@@ -74,9 +77,12 @@ fun DialogoAsignarProductosAProveedor(
             if (q.isBlank()) return@filter true
             prod.name.lowercase().contains(q) ||
                 prod.code.lowercase().contains(q) ||
-                prod.category.lowercase().contains(q) ||
-                prod.laboratory.lowercase().contains(q)
+                prod.category.lowercase().contains(q)
         }
+    }
+
+    val totalAsignables = remember(todosLosProductos, proveedor.id, proveedor.nombre, proveedor.idFiscal) {
+        todosLosProductos.count { !perteneceAProveedor(it, proveedor) }
     }
 
     Dialog(
@@ -141,7 +147,7 @@ fun DialogoAsignarProductosAProveedor(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Droguería:",
+                                    text = "Proveedor:",
                                     style = FDType.Caption.copy(fontSize = 11.5.sp),
                                     color = FDColors.TextTertiary
                                 )
@@ -178,7 +184,7 @@ fun DialogoAsignarProductosAProveedor(
                 CampoBuscadorModerno(
                     busqueda = busquedaProducto,
                     onBusquedaChange = { busquedaProducto = it },
-                    placeholder = "Buscar por nombre, código o laboratorio...",
+                    placeholder = "Buscar por nombre o código...",
                     altura = 48.dp
                 )
 
@@ -189,7 +195,7 @@ fun DialogoAsignarProductosAProveedor(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf(
-                        "TODOS" to "TODOS (${todosLosProductos.size})",
+                        "TODOS" to "TODOS ($totalAsignables)",
                         "SIN_PROVEEDOR" to "SOLO SIN PROVEEDOR ($totalSinProveedor)"
                     ).forEach { (idFiltro, label) ->
                         val isSel = filtroRapido == idFiltro
@@ -259,7 +265,7 @@ fun DialogoAsignarProductosAProveedor(
                                     text = if (busquedaProducto.isNotBlank())
                                         "No hay coincidencias para '$busquedaProducto'"
                                     else
-                                        "No hay productos en esta categoría",
+                                        "No hay productos por asignar: todos ya son de este proveedor.",
                                     style = FDType.BodySmall.copy(fontSize = 12.sp),
                                     color = FDColors.TextSecondary,
                                     textAlign = TextAlign.Center
@@ -275,19 +281,12 @@ fun DialogoAsignarProductosAProveedor(
                         ) {
                             items(productosFiltrados, key = { it.id }) { prod ->
                                 val provActual = prod.proveedor.trim()
-                                val esDeEsteProveedor = (prod.proveedorId.isNotBlank() && prod.proveedorId == proveedor.id) ||
-                                    provActual.equals(proveedor.nombre, ignoreCase = true) ||
-                                    (proveedor.idFiscal.isNotBlank() && provActual == proveedor.idFiscal)
-                                val esSinProv = prod.proveedorId.isBlank() && (provActual.isBlank() ||
-                                    listOf("SIN PROVEEDOR", "N/A", "GENÉRICO", "GENERICO", "SIN ASIGNAR").any { it.equals(provActual, ignoreCase = true) })
+                                val esSinProv = prod.proveedorId.isBlank() && (provActual.isBlank() || esPlaceholderProveedor(provActual))
 
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (esDeEsteProveedor) FDColors.Success.copy(alpha = 0.06f) else FDColors.SurfaceElevated,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (esDeEsteProveedor) FDColors.Success.copy(alpha = 0.35f) else FDColors.Border.copy(alpha = 0.45f)
-                                    ),
+                                    color = FDColors.SurfaceElevated,
+                                    border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.45f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -301,16 +300,13 @@ fun DialogoAsignarProductosAProveedor(
                                             modifier = Modifier
                                                 .size(34.dp)
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    if (esDeEsteProveedor) FDColors.Success.copy(alpha = 0.12f)
-                                                    else FDColors.TextPrimary.copy(alpha = 0.05f)
-                                                ),
+                                                .background(FDColors.TextPrimary.copy(alpha = 0.05f)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 Icons.Default.Medication,
                                                 contentDescription = null,
-                                                tint = if (esDeEsteProveedor) FDColors.Success else FDColors.TextTertiary,
+                                                tint = FDColors.TextTertiary,
                                                 modifier = Modifier.size(19.dp)
                                             )
                                         }
@@ -328,7 +324,6 @@ fun DialogoAsignarProductosAProveedor(
                                             )
                                             Spacer(Modifier.height(2.dp))
                                             val detalle = listOfNotNull(
-                                                prod.laboratory.takeIf { it.isNotBlank() && it != "Genérico" },
                                                 prod.empaque.takeIf { it.isNotBlank() },
                                                 "Stock: ${prod.stock}u"
                                             ).joinToString(" · ")
@@ -340,65 +335,60 @@ fun DialogoAsignarProductosAProveedor(
                                         }
 
                                         // Estado y Botón de acción
-                                        if (esDeEsteProveedor) {
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = FDColors.Success.copy(alpha = 0.12f),
-                                                border = BorderStroke(1.dp, FDColors.Success.copy(alpha = 0.4f))
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.Check,
-                                                        contentDescription = null,
-                                                        tint = FDColors.Success,
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                    Text(
-                                                        text = "VINCULADO",
-                                                        style = FDType.Caption.copy(
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 10.5.sp
-                                                        ),
-                                                        color = FDColors.Success
-                                                    )
-                                                }
-                                            }
-                                        } else {
-                                            Column(
-                                                horizontalAlignment = Alignment.End,
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                if (!esSinProv) {
-                                                    Text(
-                                                        text = "De: $provActual",
-                                                        style = FDType.Caption.copy(fontSize = 9.5.sp),
-                                                        color = FDColors.TextTertiary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                                val enProceso = idProductoEnProceso == prod.id
-                                                FDBotonPrimario(
-                                                    texto = if (enProceso) "VINCULANDO..." else if (esSinProv) "+ VINCULAR" else "ASIGNAR A ESTE",
-                                                    icono = if (enProceso) null else if (esSinProv) Icons.Default.Add else Icons.Default.SwapHoriz,
-                                                    habilitado = idProductoEnProceso == null,
-                                                    cargando = enProceso,
-                                                    onClick = {
-                                                        idProductoEnProceso = prod.id
-                                                        onVincularProducto(prod, proveedor)
-                                                    },
-                                                    modifier = Modifier.height(28.dp)
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            if (!esSinProv) {
+                                                Text(
+                                                    text = "De: $provActual",
+                                                    style = FDType.Caption.copy(fontSize = 9.5.sp),
+                                                    color = FDColors.TextTertiary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
+                                            val enProceso = idProductoEnProceso == prod.id
+                                            FDBotonPrimario(
+                                                texto = if (enProceso) "VINCULANDO..." else if (esSinProv) "+ VINCULAR" else "ASIGNAR A ESTE",
+                                                icono = if (enProceso) null else if (esSinProv) Icons.Default.Add else Icons.Default.SwapHoriz,
+                                                habilitado = idProductoEnProceso == null,
+                                                cargando = enProceso,
+                                                onClick = {
+                                                    idProductoEnProceso = prod.id
+                                                    errorVinculo = null
+                                                    onVincularProducto(prod, proveedor) { res ->
+                                                        idProductoEnProceso = null
+                                                        res.onFailure { e ->
+                                                            errorVinculo = e.message ?: "No se pudo vincular el producto."
+                                                        }
+                                                    }
+                                                },
+                                                modifier = Modifier.height(28.dp)
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                // Error REAL del vínculo, aquí mismo donde se tocó (R3): el diálogo
+                // sigue abierto con todo intacto para reintentar.
+                errorVinculo?.let { err ->
+                    Surface(
+                        color = FDColors.Error.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = err,
+                            style = FDType.BodySmall.copy(fontSize = 11.5.sp),
+                            color = FDColors.Error,
+                            modifier = Modifier.padding(8.dp)
+                        )
                     }
                 }
 
@@ -409,7 +399,7 @@ fun DialogoAsignarProductosAProveedor(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Toca '+ VINCULAR' para asociar el producto a esta droguería.",
+                        text = "Toca '+ VINCULAR' para asociar el producto a este proveedor.",
                         style = FDType.Caption.copy(fontSize = 11.sp),
                         color = FDColors.TextTertiary
                     )

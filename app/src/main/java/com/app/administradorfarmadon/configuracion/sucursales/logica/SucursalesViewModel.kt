@@ -2,7 +2,6 @@ package com.app.administradorfarmadon.configuracion.sucursales.logica
 
 import android.app.Application
 import android.util.Log
-import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
@@ -10,7 +9,6 @@ import com.app.administradorfarmadon.configuracion.sucursales.datos.ManejoPerson
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.configuracion.sucursales.datos.SucursalesRepository
 import com.app.administradorfarmadon.facturacion.configuracion.datos.FacturacionConfigRepository
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -535,19 +533,7 @@ class SucursalesViewModel @JvmOverloads constructor(
 
         viewModelScope.launch {
             try {
-                val db = FarmadonFirestore.db
-                val usersSnap = com.app.administradorfarmadon.configuracion.sucursales.datos.SucursalesPaths.usuarios(db, s.clienteId)
-                    .whereEqualTo("sucursalId", sel.id)
-                    .get()
-                    .await()
-
-                val listaColaboradores = usersSnap.documents.map { doc ->
-                    ColaboradorItem(
-                        id = doc.id,
-                        nombre = doc.getString("nombre") ?: doc.getString("usuario") ?: "Colaborador",
-                        rol = doc.getString("rol") ?: "Personal"
-                    )
-                }
+                val listaColaboradores = repository.obtenerColaboradoresDeSucursal(s.clienteId, sel.id)
 
                 // Sede de destino por defecto (primera sede activa distinta a la que se elimina, o "principal")
                 val sedeDefecto = s.sucursales.firstOrNull { it.id != sel.id && it.activa }?.id ?: "principal"

@@ -1,0 +1,160 @@
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::load has been called by net.rubygrapefruit.platform.internal.NativeLibraryLoader in an unnamed module (file:/C:/Users/braya/.gradle/wrapper/dists/gradle-9.7.0-bin/d4tj7w02tcgubx9zk9hbippn6/gradle-9.7.0/lib/native-platform-0.22-milestone-29.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+Configuration on demand is an incubating feature.
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:dataBindingMergeDependencyArtifactsDebug UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:processDebugGoogleServices UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:dataBindingGenBaseClassesDebug UP-TO-DATE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+
+> Task :app:compileDebugKotlin FAILED
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/analitica_reportes/logica/AnaliticaCalculadora.kt:770:52 Unresolved reference 'esIngresoContable'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/analitica_reportes/logica/AnaliticaCalculadora.kt:776:51 Unresolved reference 'esEgresoContable'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/analitica_reportes/logica/AnaliticaCalculadora.kt:798:50 Unresolved reference 'esDeJornadaAnterior'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/analitica_reportes/logica/AnaliticaCalculadora.kt:827:30 Unresolved reference 'esDeJornadaAnterior'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/logica/CierreCajaViewModel.kt:321:26 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/logica/CierreCajaViewModel.kt:340:43 Unresolved reference 'descripcionTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/logica/CierreCajaViewModel.kt:394:21 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/logica/CierreCajaViewModel.kt:464:39 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/logica/CierreCajaViewModel.kt:479:39 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/ui/SubmoduloCierreCaja.kt:210:53 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/ui/SubmoduloCierreCaja.kt:843:53 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/ui/SubmoduloCierreCaja.kt:1058:46 Unresolved reference 'esAjusteCierre'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/cierrecaja/ui/SubmoduloCierreCaja.kt:1059:47 Unresolved reference 'esAjusteCierre'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/datos/VentasRepository.kt:743:90 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/datos/VentasRepository.kt:950:89 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/datos/VentasRepository.kt:977:93 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/datos/VentasRepository.kt:1065:97 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/datos/VentasRepository.kt:2312:123 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:268:43 Unresolved reference 'esEgresoContable'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:271:43 Unresolved reference 'esIngresoContable'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:338:53 Unresolved reference 'esAjusteCierre'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:376:49 Unresolved reference 'esAjusteCierre'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:512:53 Unresolved reference 'esAjusteCierre'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/PanelDetalleTurnoCaja.kt:544:49 Unresolved reference 'esAjusteCierre'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/TablaHistorialCajaSesiones.kt:27:63 Unresolved reference 'diaLimaDeFechaUtc'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/TablaHistorialCajaSesiones.kt:28:63 Unresolved reference 'inicioDiaLima'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/TablaHistorialCajaSesiones.kt:81:39 Unresolved reference 'inicioDiaLima'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/TablaHistorialCajaSesiones.kt:276:43 Unresolved reference 'diaLimaDeFechaUtc'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/compartido/ui/TablaHistorialCajaSesiones.kt:512:83 Unresolved reference 'esDeJornadaAnterior'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:20:63 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:145:25 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:159:17 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:188:25 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:526:14 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:940:40 Unresolved reference 'registrarCambio'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:954:17 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:954:29 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:955:28 Unresolved reference 'ventaNueva'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:974:74 Unresolved reference 'devolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:974:112 Unresolved reference 'ventaNueva'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:983:53 Unresolved reference 'devolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:988:53 Unresolved reference 'errorVentaPendiente'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:990:52 Unresolved reference 'devolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:990:124 Unresolved reference 'errorVentaPendiente'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:994:15 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1029:40 Unresolved reference 'completarVentaDeCambio'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1037:17 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1037:29 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1055:78 Unresolved reference 'numeroCompleto'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/logica/DevolucionesViewModel.kt:1059:15 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:34:63 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:83:32 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:590:56 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:607:56 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:993:25 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:993:67 Cannot infer type for implicit value parameter 'it'. Specify it explicitly.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:993:67 Operator call 'component1()' is ambiguous for destructuring of type '??? (Unknown type for value parameter <destruct>)'. Applicable candidates:
+fun <T> Array<out T>.component1(): T
+fun ByteArray.component1(): Byte
+fun ShortArray.component1(): Short
+fun IntArray.component1(): Int
+fun LongArray.component1(): Long
+fun FloatArray.component1(): Float
+fun DoubleArray.component1(): Double
+fun BooleanArray.component1(): Boolean
+fun CharArray.component1(): Char
+fun <T> List<T>.component1(): T
+fun <K, V> Map.Entry<K, V>.component1(): K
+fun UIntArray.component1(): UInt
+fun ULongArray.component1(): ULong
+fun UByteArray.component1(): UByte
+fun UShortArray.component1(): UShort
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:993:67 Operator call 'component2()' is ambiguous for destructuring of type '??? (Unknown type for value parameter <destruct>)'. Applicable candidates:
+fun <T> Array<out T>.component2(): T
+fun ByteArray.component2(): Byte
+fun ShortArray.component2(): Short
+fun IntArray.component2(): Int
+fun LongArray.component2(): Long
+fun FloatArray.component2(): Float
+fun DoubleArray.component2(): Double
+fun BooleanArray.component2(): Boolean
+fun CharArray.component2(): Char
+fun <T> List<T>.component2(): T
+fun <K, V> Map.Entry<K, V>.component2(): V
+fun UIntArray.component2(): UInt
+fun ULongArray.component2(): ULong
+fun UByteArray.component2(): UByte
+fun UShortArray.component2(): UShort
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:995:29 @Composable invocations can only happen from the context of a @Composable function
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1019:25 Condition type mismatch: inferred type is 'WideNavigationRailValue' but 'Boolean' was expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1019:26 Unresolved reference 'CondicionDevolucion'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1129:36 Unresolved reference 'cantidadMerma'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1131:43 Unresolved reference 'cantidadMerma'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1216:36 Unresolved reference 'cantidadMerma'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/devoluciones/ui/SubmoduloDevoluciones.kt:1218:43 Unresolved reference 'cantidadMerma'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/nuevaventa/logica/NuevaVentaViewModel.kt:430:49 Unresolved reference 'estadoOperativo'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/nuevaventa/logica/NuevaVentaViewModel.kt:610:53 Unresolved reference 'esDeJornadaAnterior'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/nuevaventa/logica/NuevaVentaViewModel.kt:2217:37 Unresolved reference 'esDeJornadaAnterior'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/nuevaventa/ui/SubmoduloNuevaVenta.kt:113:45 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/nuevaventa/ui/SubmoduloNuevaVenta.kt:289:50 Condition type mismatch: inferred type is 'WideNavigationRailValue' but 'Boolean' was expected.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/ui/PuntoVentaScreen.kt:158:86 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/ventasdia/logica/VentasDiaViewModel.kt:54:24 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/ventasdia/ui/SubmoduloVentasDia.kt:80:32 Unresolved reference 'esTurnoVencido'.
+e: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/app/src/main/java/com/app/administradorfarmadon/ventas/ventasdia/ui/SubmoduloVentasDia.kt:388:61 Unresolved reference 'esTurnoVencido'.
+
+[Incubating] Problems report is available at: file:///C:/Users/braya/AndroidStudioProjects/AdministradorFarmadon-limpio-main/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.7.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 21s
+22 actionable tasks: 1 executed, 21 up-to-date

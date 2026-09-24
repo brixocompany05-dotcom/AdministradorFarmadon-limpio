@@ -5,7 +5,7 @@ import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
-import com.app.administradorfarmadon.inventario.compartido.modelo.ExpedienteReclamoProveedor
+import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
@@ -15,6 +15,7 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
@@ -57,7 +58,7 @@ class LotesDevolucionCanjeRepository(
         // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), no el uid de auth.
         if (clienteId != SessionManager.clienteIdGarantizado) return Result.failure(SecurityException("Aislamiento entre farmacias: el registro no pertenece a tu farmacia."))
         if (clienteId.isBlank() || productId.isBlank() || lote.numero.isBlank() || cantidadDevuelta <= 0) {
-            return Result.failure(Exception("Datos inválidos para registrar devolución a droguería."))
+            return Result.failure(Exception("Datos inválidos para registrar devolución a proveedor."))
         }
         if (motivo.trim().isBlank()) return Result.failure(Exception("El motivo de devolución es obligatorio."))
 
@@ -83,7 +84,14 @@ class LotesDevolucionCanjeRepository(
                 if (tx.get(movimientoRef).exists()) return@runTransaction
 
                 val lotesMap = (snap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
-                val res2 = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero) ?: throw Exception("El lote no se encuentra en el inventario.")
+                lotesMap.entries.removeIf { (_, v) ->
+                    val m = v as? Map<*, *>
+                    val c = (m?.get("cantidad") as? Number)?.toDouble() ?: 0.0
+                    val cb = (m?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
+                    c < 0.001 && cb < 0.001
+                }
+                val res2 = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
+                    ?: throw IllegalStateException("El lote '${lote.numero}' ya no está disponible en inventario o fue consumido en otra terminal.")
                 val (cleanKeyReal, loteData) = res2
                 // Verdad del lote FRESCA (leída dentro del candado, no del objeto en memoria):
                 // sin proveedorId real la nota de crédito y el saldo a favor no tienen dueño.
@@ -155,9 +163,17 @@ class LotesDevolucionCanjeRepository(
                 if (cantidadDevuelta > cantDisponible) {
                     throw Exception("Este lote se acaba de actualizar. Intentaste devolver $cantidadDevuelta pero ahora solo hay $cantDisponible disponibles ($cantBloqueada en cuarentena). Actualicé el saldo — si quieres devolver lo de cuarentena, desbloquea primero o ajusta a $cantDisponible.")
                 }
-                loteData["cantidad"] = (cantDisponible - cantidadDevuelta).coerceAtLeast(0.0)
-                loteData["ultimaDevolucion"] = FieldValue.serverTimestamp()
-                lotesMap[cleanKeyReal] = loteData
+                // Regla lote agotado: la caja vacía se bota, no se deja en 0 (cero falsedad).
+                // La historia queda en el reclamo + kardex SALIDA_DEVOLUCION.
+                val restoDevSeguro = (cantDisponible - cantidadDevuelta).coerceAtLeast(0.0)
+                val loteAgotadoDev = restoDevSeguro < 0.001 && cantBloqueada < 0.001
+                if (loteAgotadoDev) {
+                    lotesMap.remove(cleanKeyReal)
+                } else {
+                    loteData["cantidad"] = restoDevSeguro
+                    loteData["ultimaDevolucion"] = Timestamp(Date(HoraServidor.ahoraMs()))
+                    lotesMap[cleanKeyReal] = loteData
+                }
 
                 val (nuevoStockDisponible, nuevoStockTotal, nuevoVencimientoMasCercano) = FechaVencimientoHelper.resumenStockYFefo(lotesMap)
 
@@ -166,10 +182,12 @@ class LotesDevolucionCanjeRepository(
                     "stock" to nuevoStockDisponible,
                     "stockTotal" to nuevoStockTotal,
                     "vencimientoMasCercano" to nuevoVencimientoMasCercano,
-                    "actualizadoEl" to FieldValue.serverTimestamp()
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoEn" to FieldValue.serverTimestamp()
                 )
-                // Si el lote principal de consumo queda en 0, se limpia solo.
-                if (((loteData["cantidad"] as? Number)?.toDouble() ?: 0.0) <= 0.0) {
+                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
+                // Si el lote principal de consumo se agotó y se borró, se limpia solo.
+                if (loteAgotadoDev) {
                     val principalActual = snap.getString("lotePrioritarioId") ?: ""
                     if (principalActual.isNotBlank() &&
                         (principalActual.equals(cleanKeyReal, true) || principalActual.equals(lote.numero, true))
@@ -185,13 +203,21 @@ class LotesDevolucionCanjeRepository(
                 )
 
                 // 3. Asiento inmutable en Kardex
+                val empaque = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
+                val refDoc = listOf(notaCredito.trim().uppercase(), guiaRetiro.trim().uppercase()).filter { it.isNotBlank() }.joinToString(" / ").ifBlank { lote.nroFactura }
+
                 val movData = mapOf(
                     "id" to movimientoRef.id,
                     "tipo" to "SALIDA_DEVOLUCION_PROVEEDOR",
                     "productoId" to productId,
                     "productoNombre" to (snap.getString("nombre") ?: ""),
-                    "loteNumero" to lote.numero,
+                    "empaque" to empaque,
+                    "empaqueComercial" to empaque,
+                    "cantidadComercial" to -cantidadDevuelta,
+                    "cantidadTotal" to -cantidadDevuelta,
                     "cantidad" to -cantidadDevuelta,
+                    "loteNumero" to lote.numero,
+                    "referenciaNumero" to refDoc,
                     "costoTotal" to montoTotalReclamo,
                     "costoUnitario" to costoUnitarioLote,
                     "proveedorNombre" to proveedorNombreLote.ifBlank { lote.proveedorNombre },
@@ -199,9 +225,11 @@ class LotesDevolucionCanjeRepository(
                     "guiaRetiro" to guiaRetiro.trim().uppercase(),
                     "notaCredito" to notaCredito.trim().uppercase(),
                     "motivo" to motivo,
+                    "notas" to "Devolución a proveedor · $motivo",
                     "modalidadCompensacion" to modalidadCompensacion,
                     "usuarioEmail" to usuarioEmail,
-                    "fecha" to FieldValue.serverTimestamp()
+                    "fecha" to FieldValue.serverTimestamp(),
+                    "fechaMs" to ahoraMs
                 )
                 tx.set(movimientoRef, movData)
 
@@ -231,7 +259,7 @@ class LotesDevolucionCanjeRepository(
 
                 // 5. La nota de crédito es información CONTABLE: reduce la deuda real de la factura
                 //    (ajustesFactura, que Cuentas por Pagar lee) y suma el "saldo a favor" del proveedor
-                //    (plata que la droguería nos debe). Todo en la misma transacción, jamás en silencio.
+                //    (plata que el proveedor nos debe). Todo en la misma transacción, jamás en silencio.
                 if (facturaRefEfectiva != null) {
                     // La foto de la factura se tomó en la fase de lecturas (jamás se lee tras escribir).
                     val snapFactura = snapFacturaPrevio
@@ -249,8 +277,9 @@ class LotesDevolucionCanjeRepository(
                         val totalPapel = (snapFactura.getDouble("montoTotal") ?: snapFactura.getDouble("montoAcumulado")) ?: totalItems
                         val maximoAjustable = (totalPapel - totalAjustesActual).coerceAtLeast(0.0)
                         if (montoTotalReclamo > maximoAjustable + 0.01) {
+                            val moneda = SessionManager.monedaSimbolo.ifBlank { "S/" }
                             throw IllegalStateException(
-                                "La nota de crédito de S/ ${String.format(Locale.US, "%.2f", montoTotalReclamo)} supera el saldo ajustable de la factura (S/ ${String.format(Locale.US, "%.2f", maximoAjustable)}). Revisa el costo del lote."
+                                "La nota de crédito de $moneda ${String.format(Locale.US, "%.2f", montoTotalReclamo)} supera el saldo ajustable de la factura ($moneda ${String.format(Locale.US, "%.2f", maximoAjustable)}). Revisa el costo del lote."
                             )
                         }
                         ajustesExistentes.add(
@@ -289,7 +318,7 @@ class LotesDevolucionCanjeRepository(
                         )
 
                         // Proveedor: SOLO si ya pagamos más de lo que la factura ahora vale,
-                        // esa diferencia es plata que la droguería nos debe (saldo a favor).
+                        // esa diferencia es plata que el proveedor nos debe (saldo a favor).
                         // Si la factura aún no estaba pagada, la nota solo reduce lo que debemos:
                         // no se inventa un saldo a favor.
                         val excesoPagado = (totalAbonado - nuevoTotalEfectivo).coerceAtLeast(0.0)
@@ -375,6 +404,7 @@ class LotesDevolucionCanjeRepository(
         return try {
             val tiendaRef = FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva)
             val idemFinal = idempotenciaId.trim().ifBlank { UUID.randomUUID().toString() }
+            val ahoraMs = HoraServidor.ahoraMs()
 
             val productRef = tiendaRef.collection("inventario").document(productId)
             val movimientoSalidaRef = tiendaRef.collection("movimientos").document("idem_$idemFinal")
@@ -390,7 +420,14 @@ class LotesDevolucionCanjeRepository(
                 if (tx.get(movimientoSalidaRef).exists()) return@runTransaction
 
                 val lotesMap = (snap.get("lotes") as? Map<String, Any?>)?.toMutableMap() as MutableMap<Any?, Any?>
-                val res3 = FechaVencimientoHelper.resolverLote(lotesMap, loteOrigen.numero) ?: throw Exception("El lote origen no se encuentra en el inventario.")
+                lotesMap.entries.removeIf { (_, v) ->
+                    val m = v as? Map<*, *>
+                    val c = (m?.get("cantidad") as? Number)?.toDouble() ?: 0.0
+                    val cb = (m?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
+                    c < 0.001 && cb < 0.001
+                }
+                val res3 = FechaVencimientoHelper.resolverLote(lotesMap, loteOrigen.numero)
+                    ?: throw IllegalStateException("El lote origen '${loteOrigen.numero}' ya no está disponible en inventario o fue consumido en otra terminal.")
                 val (cleanKeyOrigenReal, loteDataOrigen) = res3
                 val cleanKeyOrigen = cleanKeyOrigenReal
                 val cantDisponible = (loteDataOrigen["cantidad"] as? Number)?.toDouble() ?: 0.0
@@ -412,7 +449,7 @@ class LotesDevolucionCanjeRepository(
                 val desdeBloqueada = cantidadCanjeada - desdeDisponible
                 loteDataOrigen["cantidad"] = (cantDisponible - desdeDisponible).coerceAtLeast(0.0)
                 loteDataOrigen["cantidadBloqueada"] = (cantBloqueada - desdeBloqueada).coerceAtLeast(0.0)
-                loteDataOrigen["ultimoCanje"] = FieldValue.serverTimestamp()
+                loteDataOrigen["ultimoCanje"] = Timestamp(Date(HoraServidor.ahoraMs()))
                 lotesMap[cleanKeyOrigenReal] = loteDataOrigen
 
                 // 2. Acreditar en el lote nuevo
@@ -452,16 +489,16 @@ class LotesDevolucionCanjeRepository(
                 loteDataNuevo["proveedorNombre"] = proveedorOrigenNombre
                 loteDataNuevo["nroFactura"] = facturaOrigenTxt
                 loteDataNuevo["esCanje"] = true
-                loteDataNuevo["actualizadoEl"] = FieldValue.serverTimestamp()
+                loteDataNuevo["actualizadoEl"] = Timestamp(Date(HoraServidor.ahoraMs()))
                 lotesMap[keyLoteNuevo] = loteDataNuevo
 
                 // Si el lote origen quedó en 0 (y la reposición NO es el mismo lote),
                 // desaparece del stock activo; su historial queda en el kardex.
                 val cantidadOrigenFinal = (loteDataOrigen["cantidad"] as? Number)?.toDouble() ?: 0.0
                 val bloqueadaOrigenFinal = (loteDataOrigen["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
-                val esMismoLote = cleanKeyNuevo.equals(cleanKeyOrigen, true)
-                if (!esMismoLote && cantidadOrigenFinal <= 0.0 && bloqueadaOrigenFinal <= 0.0) {
-                    lotesMap.remove(cleanKeyOrigen)
+                val esMismoLote = cleanKeyNuevo.equals(cleanKeyOrigenReal, true)
+                if (!esMismoLote && cantidadOrigenFinal <= 0.001 && bloqueadaOrigenFinal <= 0.001) {
+                    lotesMap.remove(cleanKeyOrigenReal)
                 }
 
                 // 3. Sincronizar stock disponible, stock total y vencimiento FEFO tras el canje
@@ -472,8 +509,10 @@ class LotesDevolucionCanjeRepository(
                     "stock" to nuevoStockDisponible,
                     "stockTotal" to nuevoStockTotal,
                     "vencimientoMasCercano" to nuevoVencimientoMasCercano,
-                    "actualizadoEl" to FieldValue.serverTimestamp()
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoEn" to FieldValue.serverTimestamp()
                 )
+                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
                 // Si el lote origen (principal de consumo) queda en 0, se limpia solo.
                 if (((loteDataOrigen["cantidad"] as? Number)?.toDouble() ?: 0.0) <= 0.0) {
                     val principalActual = snap.getString("lotePrioritarioId") ?: ""
@@ -490,21 +529,31 @@ class LotesDevolucionCanjeRepository(
                     updatesProducto
                 )
 
+                val empaqueCanje = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
+                val refGuia = guiaCanje.trim().uppercase()
+
                 // 4. Asiento de SALIDA de mercadería dañada
                 val movSalida = mapOf(
                     "id" to movimientoSalidaRef.id,
                     "tipo" to "SALIDA_CANJE_PROVEEDOR",
                     "productoId" to productId,
                     "productoNombre" to (snap.getString("nombre") ?: ""),
-                    "loteNumero" to loteOrigen.numero,
+                    "empaque" to empaqueCanje,
+                    "empaqueComercial" to empaqueCanje,
+                    "cantidadComercial" to -cantidadCanjeada,
+                    "cantidadTotal" to -cantidadCanjeada,
                     "cantidad" to -cantidadCanjeada,
+                    "loteNumero" to loteOrigen.numero,
+                    "referenciaNumero" to refGuia,
                     "costoTotal" to (cantidadCanjeada * costoUnitarioHistorico),
                     "proveedorNombre" to proveedorOrigenNombre,
                     "facturaNumero" to facturaOrigenTxt,
-                    "guiaCanje" to guiaCanje.trim().uppercase(),
+                    "guiaCanje" to refGuia,
                     "motivo" to motivo,
+                    "notas" to "Salida por canje con proveedor · $motivo",
                     "usuarioEmail" to usuarioEmail,
-                    "fecha" to FieldValue.serverTimestamp()
+                    "fecha" to FieldValue.serverTimestamp(),
+                    "fechaMs" to ahoraMs
                 )
                 tx.set(movimientoSalidaRef, movSalida)
 
@@ -514,16 +563,23 @@ class LotesDevolucionCanjeRepository(
                     "tipo" to "ENTRADA_CANJE_PROVEEDOR",
                     "productoId" to productId,
                     "productoNombre" to (snap.getString("nombre") ?: ""),
+                    "empaque" to empaqueCanje,
+                    "empaqueComercial" to empaqueCanje,
+                    "cantidadComercial" to cantidadCanjeada,
+                    "cantidadTotal" to cantidadCanjeada,
+                    "cantidad" to cantidadCanjeada,
                     "loteNumero" to nuevoLoteNumero.trim().uppercase(),
                     "loteVencimiento" to nuevoVencimiento.trim(),
-                    "cantidad" to cantidadCanjeada,
+                    "referenciaNumero" to refGuia,
                     "costoTotal" to (cantidadCanjeada * costoUnitarioHistorico),
                     "costoUnitario" to costoUnitarioHistorico,
                     "proveedorNombre" to proveedorOrigenNombre,
-                    "guiaCanje" to guiaCanje.trim().uppercase(),
+                    "guiaCanje" to refGuia,
                     "motivo" to "Reposición física por canje ($motivo)",
+                    "notas" to "Ingreso por canje con proveedor ($motivo)",
                     "usuarioEmail" to usuarioEmail,
-                    "fecha" to FieldValue.serverTimestamp()
+                    "fecha" to FieldValue.serverTimestamp(),
+                    "fechaMs" to ahoraMs
                 )
                 tx.set(movimientoEntradaRef, movEntrada)
 

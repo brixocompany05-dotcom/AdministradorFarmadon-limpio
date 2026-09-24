@@ -47,6 +47,8 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.configuracion.plan.datos.BrixoCanalesPagoInfo
 import com.app.administradorfarmadon.configuracion.plan.datos.HistorialPagoItem
 import com.app.administradorfarmadon.configuracion.plan.datos.PlanFacturacionInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import com.app.administradorfarmadon.configuracion.plan.logica.PlanFacturacionViewModel
 import com.app.administradorfarmadon.configuracion.plan.ui.componentes.*
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
@@ -61,7 +63,16 @@ fun GestionPlanScreen(
     viewModel: PlanFacturacionViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val currentDensity = LocalDensity.current
+    val scaledDensity = remember(currentDensity) {
+        Density(
+            density = currentDensity.density * 0.85f,
+            fontScale = currentDensity.fontScale * 0.85f
+        )
+    }
+
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        val uiState by viewModel.uiState.collectAsState()
     val colores = TokensFarmadon.colores
     val s = recordarMedidaAdaptativa()
     var rootY by remember { mutableFloatStateOf(0f) }
@@ -91,8 +102,8 @@ fun GestionPlanScreen(
         label = "CableY"
     )
 
-    val nombreFarmacia = SessionManager.nombreUsuario.ifBlank { "Mi Farmacia" }
-    val rucFarmacia = SessionManager.dni.ifBlank { "" }
+    val nombreFarmacia = SessionManager.farmaciaNombre.ifBlank { "Mi Farmacia" }
+    val rucFarmacia = SessionManager.farmaciaRuc
     if (uiState.mostrarModalPlanes) {
         CatalogoPlanesModal(
             planes = uiState.catalogoPlanes,
@@ -248,6 +259,7 @@ fun GestionPlanScreen(
         }
         } // inner padded Box
     } // BoxWithConstraints
+}
 }
 
 @Composable

@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.inventario.compartido.logica
 
+import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 
@@ -36,21 +37,38 @@ object UnidadVentaHelper {
         val unidadProducto = (contenidoTexto?.let { extraerUnidadDeTexto(it) } ?: "").ifBlank {
             presentaciones.firstOrNull()?.unidadMedida ?: ""
         }
-        // La presentación de mayor contenido, normalizada a la unidad del producto,
+        val perfilProd = PerfilUnidades.perfilDeUnidad(unidadProducto)
+
+        // La presentación de mayor contenido, normalizada a la unidad del producto si son del mismo perfil,
         // para que el factor sea coherente aunque mezclen L/ml o kg/g entre presentaciones.
         val mayorPresentacion = presentaciones.maxByOrNull { p ->
-            PerfilUnidades.normalizarA(p.cantidad.toDouble(), p.unidadMedida, unidadProducto)
+            val perfilPres = PerfilUnidades.perfilDeUnidad(p.unidadMedida)
+            if (perfilProd == perfilPres) {
+                PerfilUnidades.normalizarA(p.cantidad.toDouble(), p.unidadMedida, unidadProducto)
+            } else {
+                p.cantidad.toDouble()
+            }
         }?.let { p ->
-            PerfilUnidades.normalizarA(p.cantidad.toDouble(), p.unidadMedida, unidadProducto)
+            val perfilPres = PerfilUnidades.perfilDeUnidad(p.unidadMedida)
+            if (perfilProd == perfilPres) {
+                PerfilUnidades.normalizarA(p.cantidad.toDouble(), p.unidadMedida, unidadProducto)
+            } else {
+                p.cantidad.toDouble()
+            }
         } ?: 0.0
         if (mayorPresentacion > 1) return mayorPresentacion
 
-        val numeroDelTexto = contenidoTexto
-            ?.trim()
-            ?.takeWhile { it.isDigit() || it == '.' || it == ',' }
-            ?.replace(',', '.')
-            ?.toDoubleOrNull()
-        if (numeroDelTexto != null && numeroDelTexto > 1.0) return numeroDelTexto
+        // Si el producto habla en unidades de conteo (cápsulas, tabletas, etc.), extraer el número
+        // del texto (ej: "100 cápsulas" → 100). Pero si es una unidad sellada líquida o peso
+        // sin presentaciones mayores (ej: "1.5 Litros", "500 mg"), la unidad física es 1 envase.
+        if (perfilProd == PerfilUnidades.PerfilFisico.CONTEO) {
+            val numeroDelTexto = contenidoTexto
+                ?.trim()
+                ?.takeWhile { it.isDigit() || it == '.' || it == ',' }
+                ?.replace(',', '.')
+                ?.toDoubleOrNull()
+            if (numeroDelTexto != null && numeroDelTexto > 1.0) return numeroDelTexto
+        }
 
         return 1.0
     }
@@ -69,6 +87,29 @@ object UnidadVentaHelper {
         if (cantidadUnidadesInternas <= 0.0) return 0.0
         val factor = factorContenido.coerceAtLeast(1.0)
         return (cantidadUnidadesInternas / factor).redondearA6()
+    }
+
+    /**
+     * INVERSO de [stockFisicoParaVender]: cuántas unidades FÍSICAS entran al estante
+     * al recibir [cantidad] unidades de una presentación de [contenidoPresentacion] unidades
+     * internas cada una, cuando el lote se cuenta en la presentación de [factorContenidoInventario].
+     *
+     * REGLA DE ORO (la misma que la venta, solo que al revés):
+     *   recibir 2 Cajas (contenido 100) con inventario en Cajas (factor 100) → 2.0 cajas al lote
+     *   recibir 5 Blísteres (contenido 10) con inventario en Cajas (factor 100) → 0.5 cajas al lote
+     *   factor 1 (producto suelto) → 12 unidades → 12.0 al lote
+     *
+     * NUNCA multiplicar por el factor para escribir el lote: eso mezclaría cápsulas con cajas.
+     */
+    fun unidadesFisicasParaEstante(
+        cantidad: Double,
+        contenidoPresentacion: Double,
+        factorContenidoInventario: Double
+    ): Double {
+        if (cantidad <= 0.0) return 0.0
+        val factorInv = factorContenidoInventario.coerceAtLeast(1.0)
+        val contenido = contenidoPresentacion.coerceAtLeast(1.0)
+        return ((cantidad * contenido) / factorInv).redondearA6()
     }
 
     /**
@@ -160,9 +201,10 @@ object UnidadVentaHelper {
         if (stockDisponible < fisicoTotal) {
             val disponibleContenido = (stockDisponible * factor).toLong()
             val unidad = producto.contenidoUnidad.ifBlank { producto.empaque.ifBlank { "unidades" } }
+            val moneda = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
             val mensaje = when {
                 stockDisponible <= 0.0 && stockSinCosto > 0.0 -> {
-                    "El lote de '${producto.nombre}' no tiene costo registrado (S/ 0.00). Registra la compra correspondiente antes de venderlo."
+                    "El lote de '${producto.nombre}' no tiene costo registrado ($moneda 0.00). Registra la compra correspondiente antes de venderlo."
                 }
                 stockDisponible <= 0.0 && stockVencido > 0.0 -> {
                     "El stock de '${producto.nombre}' está vencido. Retíralo del anaquel (Inventario → Merma)."
@@ -204,7 +246,26 @@ object UnidadVentaHelper {
 
         return Result.success(descuentos)
     }
-
     private fun Double.redondearA6(): Double =
         kotlin.math.round(this * 1_000_000.0) / 1_000_000.0
+
+    /**
+     * Orden de consumo: prioridad del dueño primero, resto FEFO (vence antes,
+     * sale antes). Fuente única para no bifurcar el criterio.
+     */
+    private fun lotesEnOrdenPrioritario(
+        lotes: List<LoteProducto>,
+        prioId: String
+    ): List<LoteProducto> {
+        val ordenados = lotes.sortedBy { FechaVencimientoHelper.diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
+        if (prioId.isBlank()) return ordenados
+        val prioritario = ordenados.firstOrNull {
+            it.loteId.equals(prioId, ignoreCase = true) || it.numero.equals(prioId, ignoreCase = true)
+        }
+        return if (prioritario != null) {
+            listOf(prioritario) + ordenados.filter { it != prioritario }
+        } else {
+            ordenados
+        }
+    }
 }

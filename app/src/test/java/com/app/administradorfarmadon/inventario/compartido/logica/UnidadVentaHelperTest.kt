@@ -37,6 +37,52 @@ class UnidadVentaHelperTest {
         assertEquals(0.01, UnidadVentaHelper.stockFisicoParaVender(1.0, factor), 0.000001)
     }
 
+    // ── INVERSO: lo que ENTRA al estante al recibir (el bug de la recepción) ──
+
+    @Test
+    fun `recibir 2 cajas entra 2 cajas al lote no 200`() {
+        // El lote se cuenta en cajas (factor 100). Recibir 2 cajas → 2.0 al lote.
+        val factor = UnidadVentaHelper.factorContenido("", cajaDe100())
+        val fisico = UnidadVentaHelper.unidadesFisicasParaEstante(
+            cantidad = 2.0,
+            contenidoPresentacion = 100.0, // la caja trae 100
+            factorContenidoInventario = factor
+        )
+        assertEquals(2.0, fisico, 0.000001)
+    }
+
+    @Test
+    fun `recibir 5 blísteres de 10 entra media caja al lote`() {
+        val factor = UnidadVentaHelper.factorContenido("", cajaDe100())
+        val fisico = UnidadVentaHelper.unidadesFisicasParaEstante(
+            cantidad = 5.0,
+            contenidoPresentacion = 10.0, // blíster de 10
+            factorContenidoInventario = factor
+        )
+        assertEquals(0.5, fisico, 0.000001)
+    }
+
+    @Test
+    fun `producto suelto factor 1 entra tal cual`() {
+        val fisico = UnidadVentaHelper.unidadesFisicasParaEstante(
+            cantidad = 12.0,
+            contenidoPresentacion = 1.0,
+            factorContenidoInventario = 1.0
+        )
+        assertEquals(12.0, fisico, 0.000001)
+    }
+
+    @Test
+    fun `entrada y salida son inversas`() {
+        val factor = UnidadVentaHelper.factorContenido("", cajaDe100())
+        // Entra 1 caja (100 de contenido) → 1.0 al lote
+        val entra = UnidadVentaHelper.unidadesFisicasParaEstante(1.0, 100.0, factor)
+        assertEquals(1.0, entra, 0.000001)
+        // Se venden 100 cápsulas → sale 1.0 del lote
+        val sale = UnidadVentaHelper.stockFisicoParaVender(100.0, factor)
+        assertEquals(1.0, sale, 0.000001)
+    }
+
     @Test
     fun `vender una caja completa descuenta exactamente una unidad fisica`() {
         val factor = UnidadVentaHelper.factorContenido("", cajaDe100())

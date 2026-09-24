@@ -8,14 +8,18 @@ import kotlin.reflect.KProperty
 /**
  * Gestión de preferencias de Experiencia de Usuario (UX) y Sonidos.
  * Submódulo: UX
+ *
+ * Principio R12 / Verdad del usuario:
+ * Al iniciar por primera vez, TODAS las preferencias nacen en FALSE (apagadas).
+ * Cero suposiciones prefijadas: el usuario es quien elige conscientemente
+ * encender o apagar cada opción.
  */
 object UxPrefs {
     private const val PREF_NAME = "pref_sistema_ux"
     private var prefs: SharedPreferences? = null
 
-    var sonidosOperacion: Boolean by BooleanPreference("sonidos_operacion", true)
+    var sonidosOperacion: Boolean by BooleanPreference("sonidos_operacion", false)
     var modoListaCompacta: Boolean by BooleanPreference("modo_lista_compacta", false)
-    var confirmarSalidaVentas: Boolean by BooleanPreference("confirmar_salida_ventas", true)
     var busquedaContinua: Boolean by BooleanPreference("busqueda_continua", false)
 
     fun init(context: Context) {

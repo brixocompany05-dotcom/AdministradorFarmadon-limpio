@@ -102,7 +102,7 @@ class PosConfigRepository(
 
     /**
      * Guarda la configuración del POS para una sucursal específica.
-     * Solo permitido para roles Administrador o Dueño.
+     * Puerta única de raíz: solo el dueño.
      */
     suspend fun guardar(
         sucursalId: String,
@@ -111,10 +111,8 @@ class PosConfigRepository(
         usuarioNombre: String,
         rolUsuario: String
     ): Result<Unit> {
-        val rolLimpio = rolUsuario.trim().lowercase()
-        val esAdmin = rolLimpio == "administrador" || rolLimpio == "dueño" || rolLimpio == "dueno"
-        if (!esAdmin) {
-            return Result.failure(SecurityException("Solo los administradores pueden modificar las reglas del POS."))
+        if (!com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = rolUsuario)) {
+            return Result.failure(SecurityException("Solo el dueño puede modificar las reglas del POS."))
         }
 
         val s = sucursalId.ifBlank { "principal" }
@@ -137,14 +135,26 @@ class PosConfigRepository(
                 "caja" to mapOf(
                     "retiroMax" to config.caja.retiroMax,
                     "vueltoMax" to config.caja.vueltoMax,
-                    "entregaCiegaTurno" to config.caja.entregaCiegaTurno
+                    "entregaCiegaTurno" to config.caja.entregaCiegaTurno,
+                    "ingresoMax" to config.caja.ingresoMax,
+                    "ajusteMax" to config.caja.ajusteMax,
+                    "retiroMaxDiario" to config.caja.retiroMaxDiario,
+                    "fondoMax" to config.caja.fondoMax,
+                    "redondearEfectivo" to config.caja.redondearEfectivo
                 ),
                 "ticket" to mapOf(
                     "copias" to config.ticket.copias,
-                    "pie" to config.ticket.pie.trim()
+                    "pie" to config.ticket.pie.trim(),
+                    "abrirCajonConEfectivo" to config.ticket.abrirCajonConEfectivo
                 ),
                 "receta" to mapOf(
                     "exigirConfirmacion" to config.receta.exigirConfirmacion
+                ),
+                "documento" to mapOf(
+                    "montoMinimoDocObligatorio" to config.documento.montoMinimoDocObligatorio
+                ),
+                "devolucion" to mapOf(
+                    "plazoDias" to config.devolucion.plazoDias
                 ),
                 "guardadoPorId" to usuarioId,
                 "guardadoPorNombre" to usuarioNombre.trim(),
@@ -171,10 +181,8 @@ class PosConfigRepository(
         usuarioNombre: String,
         rolUsuario: String
     ): Result<Int> {
-        val rolLimpio = rolUsuario.trim().lowercase()
-        val esAdmin = rolLimpio == "administrador" || rolLimpio == "dueño" || rolLimpio == "dueno"
-        if (!esAdmin) {
-            return Result.failure(SecurityException("Solo los administradores pueden aplicar reglas masivas."))
+        if (!com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = rolUsuario)) {
+            return Result.failure(SecurityException("Solo el dueño puede aplicar reglas masivas."))
         }
         val f = SessionManager.clienteIdGarantizado
         if (f.isBlank()) {
@@ -201,14 +209,26 @@ class PosConfigRepository(
                     "caja" to mapOf(
                         "retiroMax" to config.caja.retiroMax,
                         "vueltoMax" to config.caja.vueltoMax,
-                        "entregaCiegaTurno" to config.caja.entregaCiegaTurno
+                        "entregaCiegaTurno" to config.caja.entregaCiegaTurno,
+                        "ingresoMax" to config.caja.ingresoMax,
+                        "ajusteMax" to config.caja.ajusteMax,
+                        "retiroMaxDiario" to config.caja.retiroMaxDiario,
+                        "fondoMax" to config.caja.fondoMax,
+                        "redondearEfectivo" to config.caja.redondearEfectivo
                     ),
                     "ticket" to mapOf(
                         "copias" to config.ticket.copias,
-                        "pie" to config.ticket.pie.trim()
+                        "pie" to config.ticket.pie.trim(),
+                        "abrirCajonConEfectivo" to config.ticket.abrirCajonConEfectivo
                     ),
                     "receta" to mapOf(
                         "exigirConfirmacion" to config.receta.exigirConfirmacion
+                    ),
+                    "documento" to mapOf(
+                        "montoMinimoDocObligatorio" to config.documento.montoMinimoDocObligatorio
+                    ),
+                    "devolucion" to mapOf(
+                        "plazoDias" to config.devolucion.plazoDias
                     ),
                     "guardadoPorId" to usuarioId,
                     "guardadoPorNombre" to usuarioNombre.trim(),
@@ -228,54 +248,84 @@ class PosConfigRepository(
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun mapearDocumentoAPosConfig(
-        raw: Map<String, Any?>?,
-        farmaciaId: String,
-        sucursalId: String,
-        existe: Boolean = false
-    ): PosConfig {
-        if (raw == null) return PosConfig(farmaciaId = farmaciaId, sucursalId = sucursalId, existeEnServidor = false, esBorrador = true)
+    companion object {
+        @Suppress("UNCHECKED_CAST")
+        fun mapearDocumentoAPosConfig(
+            raw: Map<String, Any?>?,
+            farmaciaId: String,
+            sucursalId: String,
+            existe: Boolean = false
+        ): PosConfig {
+            if (raw == null) return PosConfig(farmaciaId = farmaciaId, sucursalId = sucursalId, existeEnServidor = false, esBorrador = true)
 
-        val rawDescuento = raw["descuento"] as? Map<String, Any?>
-        val descuento = PosDescuentoConfig(
-            maxPct = (rawDescuento?.get("maxPct") as? Number)?.toDouble() ?: 10.0,
-            maxMonto = (rawDescuento?.get("maxMonto") as? Number)?.toDouble() ?: 50.0
-        )
+            val descuento = leerTopesDescuento(raw)
 
-        val rawCaja = raw["caja"] as? Map<String, Any?>
-        val caja = PosCajaConfig(
-            retiroMax = (rawCaja?.get("retiroMax") as? Number)?.toDouble() ?: 500.0,
-            vueltoMax = (rawCaja?.get("vueltoMax") as? Number)?.toDouble() ?: 200.0,
-            entregaCiegaTurno = rawCaja?.get("entregaCiegaTurno") as? Boolean ?: true
-        )
+            val rawCaja = raw["caja"] as? Map<String, Any?>
+            val caja = PosCajaConfig(
+                retiroMax = (rawCaja?.get("retiroMax") as? Number)?.toDouble() ?: 500.0,
+                vueltoMax = (rawCaja?.get("vueltoMax") as? Number)?.toDouble() ?: 200.0,
+                entregaCiegaTurno = rawCaja?.get("entregaCiegaTurno") as? Boolean ?: true,
+                ingresoMax = (rawCaja?.get("ingresoMax") as? Number)?.toDouble() ?: 10000.0,
+                ajusteMax = (rawCaja?.get("ajusteMax") as? Number)?.toDouble() ?: 1000.0,
+                retiroMaxDiario = (rawCaja?.get("retiroMaxDiario") as? Number)?.toDouble() ?: 2000.0,
+                fondoMax = (rawCaja?.get("fondoMax") as? Number)?.toDouble() ?: 2000.0,
+                redondearEfectivo = rawCaja?.get("redondearEfectivo") as? Boolean ?: false
+            )
 
-        val rawTicket = raw["ticket"] as? Map<String, Any?>
-        val ticket = PosTicketConfig(
-            copias = (rawTicket?.get("copias") as? Number)?.toInt() ?: 1,
-            pie = rawTicket?.get("pie")?.toString() ?: "Gracias por su compra"
-        )
+            val rawTicket = raw["ticket"] as? Map<String, Any?>
+            val ticket = PosTicketConfig(
+                copias = (rawTicket?.get("copias") as? Number)?.toInt() ?: 1,
+                pie = rawTicket?.get("pie")?.toString() ?: "Gracias por su compra",
+                abrirCajonConEfectivo = rawTicket?.get("abrirCajonConEfectivo") as? Boolean ?: true
+            )
 
-        val rawReceta = raw["receta"] as? Map<String, Any?>
-        val receta = PosRecetaConfig(
-            exigirConfirmacion = rawReceta?.get("exigirConfirmacion") as? Boolean ?: true
-        )
+            val rawReceta = raw["receta"] as? Map<String, Any?>
+            val receta = PosRecetaConfig(
+                exigirConfirmacion = rawReceta?.get("exigirConfirmacion") as? Boolean ?: true
+            )
 
-        val esBorradorDoc = (raw["esBorrador"] as? Boolean) ?: false
+            val rawDocumento = raw["documento"] as? Map<String, Any?>
+            val documento = PosDocumentoConfig(
+                montoMinimoDocObligatorio = (rawDocumento?.get("montoMinimoDocObligatorio") as? Number)?.toDouble()
+                    ?: PosDocumentoConfig.PISO_LEGAL_SUNAT
+            )
 
-        return PosConfig(
-            farmaciaId = farmaciaId,
-            sucursalId = sucursalId,
-            descuento = descuento,
-            caja = caja,
-            ticket = ticket,
-            receta = receta,
-            actualizadoPorId = raw["actualizadoPorId"]?.toString() ?: "",
-            actualizadoPorNombre = raw["actualizadoPorNombre"]?.toString() ?: "",
-            actualizadoPorRol = raw["actualizadoPorRol"]?.toString() ?: "",
-            actualizadoEnMs = (raw["actualizadoEnMs"] as? Number)?.toLong() ?: 0L,
-            existeEnServidor = existe,
-            esBorrador = esBorradorDoc
-        )
+            val rawDevolucion = raw["devolucion"] as? Map<String, Any?>
+            val devolucion = PosDevolucionConfig(
+                plazoDias = (rawDevolucion?.get("plazoDias") as? Number)?.toInt() ?: 0
+            )
+
+            val esBorradorDoc = (raw["esBorrador"] as? Boolean) ?: false
+
+            return PosConfig(
+                farmaciaId = farmaciaId,
+                sucursalId = sucursalId,
+                descuento = descuento,
+                caja = caja,
+                ticket = ticket,
+                receta = receta,
+                documento = documento,
+                devolucion = devolucion,
+                actualizadoPorId = raw["actualizadoPorId"]?.toString() ?: "",
+                actualizadoPorNombre = raw["actualizadoPorNombre"]?.toString() ?: "",
+                actualizadoPorRol = raw["actualizadoPorRol"]?.toString() ?: "",
+                actualizadoEnMs = (raw["actualizadoEnMs"] as? Number)?.toLong() ?: 0L,
+                existeEnServidor = existe,
+                esBorrador = esBorradorDoc
+            )
+        }
+
+        /**
+         * Única verdad de los topes de descuento (R4): la conciliación offline los
+         * re-verifica contra lo vigente con estos mismos números, sin duplicarlos.
+         */
+        internal fun leerTopesDescuento(raw: Map<String, Any?>?): PosDescuentoConfig {
+            @Suppress("UNCHECKED_CAST")
+            val rawDescuento = raw?.get("descuento") as? Map<String, Any?>
+            return PosDescuentoConfig(
+                maxPct = (rawDescuento?.get("maxPct") as? Number)?.toDouble() ?: 10.0,
+                maxMonto = (rawDescuento?.get("maxMonto") as? Number)?.toDouble() ?: 50.0
+            )
+        }
     }
 }

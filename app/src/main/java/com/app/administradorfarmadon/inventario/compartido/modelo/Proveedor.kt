@@ -29,5 +29,10 @@ data class Proveedor(
     val montoMinimoPedido: Double = 0.0,
     // ── SALDO A FAVOR (el proveedor nos debe esta plata; nace de anulaciones con pagos) ──
     val saldoAFavor: Double = 0.0,
-    val historialSaldoAFavor: List<MovimientoSaldoProveedor> = emptyList()
+    val historialSaldoAFavor: List<MovimientoSaldoProveedor> = emptyList(),
+    // ── ARCHIVO (desactivado): oculto de pedidos y listas, historia intacta.
+    // Documento sin campo "activo" = activo (sin migración).
+    val activo: Boolean = true,
+    val desactivadoElMs: Long = 0L,
+    val desactivadoPorEmail: String = ""
 )

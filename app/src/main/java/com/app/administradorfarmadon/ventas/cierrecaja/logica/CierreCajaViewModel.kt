@@ -1,9 +1,20 @@
 package com.app.administradorfarmadon.ventas.cierrecaja.logica
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.configuracion.pos.datos.PosConfigRepository
+import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
+import com.app.administradorfarmadon.ventas.cierrecaja.apertura.logica.GestorAperturaCaja
+import com.app.administradorfarmadon.ventas.cierrecaja.arqueo.logica.CalculadoraArqueoPos
+import com.app.administradorfarmadon.ventas.cierrecaja.cierre.logica.GestorCierreTurno
+import com.app.administradorfarmadon.ventas.cierrecaja.historial.logica.GestorHistorialCaja
+import com.app.administradorfarmadon.ventas.cierrecaja.movimientos.logica.GestorMovimientosCaja
 import com.app.administradorfarmadon.ventas.compartido.datos.CajaRepository
+import com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository
+import com.app.administradorfarmadon.ventas.compartido.logica.DiagnosticoOperacionPos
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
@@ -16,67 +27,27 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-import com.app.administradorfarmadon.configuracion.pos.datos.PosConfigRepository
-import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
-import com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja
-
 /**
- * Estado UI completo del Cierre y Control de Caja (R3/R8).
- */
-data class CierreCajaUiState(
-    val cargando: Boolean = true,
-    val error: String? = null,
-    val mensajeExito: String? = null,
-    val procesandoAccion: Boolean = false,
-    val estadoCaja: EstadoCaja = EstadoCaja(),
-    val posConfig: PosConfig = PosConfig(),
-    val movimientos: List<MovimientoCaja> = emptyList(),
-    val conteoDenominaciones: Map<String, Int> = emptyMap(),
-    // Ventas en pausa del cajero: no se cierra con canastas colgadas sin resolver.
-    val ventasEnPausa: Int = 0,
-    // Diálogos
-    val mostrarDialogoApertura: Boolean = false,
-    val mostrarDialogoMovimiento: Boolean = false,
-    val tipoMovimientoManual: String = MovimientoCaja.TIPO_INGRESO,
-    val mostrarDialogoConfirmarCierre: Boolean = false,
-    val sesionCerradaResultado: CajaSesion? = null,
-    val historialSesiones: List<CajaSesion> = emptyList(),
-    val pestanaHistorialActiva: Boolean = false
-) {
-    /** Total contado físicamente sumando cada billete y moneda ingresada. */
-    val totalContado: Double
-        get() = conteoDenominaciones.entries.sumOf { (denom, cant) ->
-            (com.app.administradorfarmadon.ventas.compartido.logica.MontoFormateador.normalizarMonto(denom) ?: 0.0) * cant
-        }
-
-    /** Diferencia respecto al efectivo que DEBE haber en el cajón (contado - esperado). */
-    val diferenciaEfectivo: Double
-        get() = kotlin.math.round((totalContado - estadoCaja.efectivoEsperado) * 100.0) / 100.0
-
-    val estaAbierta: Boolean
-        get() = estadoCaja.estado == CajaSesion.ESTADO_ABIERTA
-
-    /** Modalidad Entrega Ciega: oculta el saldo teórico y la diferencia durante el arqueo. */
-    val esCierreCiego: Boolean
-        get() = posConfig.estaVigente && posConfig.caja.entregaCiegaTurno
-}
-
-/**
- * ViewModel de Cierre y Control de Caja (R1/R3/R8).
- * Administra la apertura, conteo físico de denominaciones, registro de ingresos/retiros,
- * escucha en vivo de movimientos y el cierre definitivo del turno.
+ * ViewModel orquestador del Cierre y Control de Caja (R4, R6, R8, R14).
+ * Responsabilidad única: Coordinar las escuchas vivas de Firestore y delegar
+ * la apertura, arqueo, movimientos, cierre e historial a sus gestores dedicados.
  */
 class CierreCajaViewModel(
     private val cajaRepository: CajaRepository = CajaRepository(),
     private val posConfigRepository: PosConfigRepository = PosConfigRepository(),
-    private val ventasRepository: com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository = com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository()
+    private val ventasRepository: VentasRepository = VentasRepository(),
+    private val gestorApertura: GestorAperturaCaja = GestorAperturaCaja(cajaRepository),
+    private val gestorMovimientos: GestorMovimientosCaja = GestorMovimientosCaja(cajaRepository),
+    private val gestorCierre: GestorCierreTurno = GestorCierreTurno(cajaRepository),
+    private val gestorHistorial: GestorHistorialCaja = GestorHistorialCaja(cajaRepository),
+    private val gestorReporteCierre: GestorReporteCierre = GestorReporteCierre(ventasRepository)
 ) : ViewModel() {
 
     companion object {
         private const val TAG = "CierreCajaViewModel"
 
-        val DENOMINACIONES_BILLETES = listOf("200", "100", "50", "20", "10")
-        val DENOMINACIONES_MONEDAS = listOf("5", "2", "1", "0.50", "0.20", "0.10", "0.05")
+        val DENOMINACIONES_BILLETES = CalculadoraArqueoPos.DENOMINACIONES_BILLETES
+        val DENOMINACIONES_MONEDAS = CalculadoraArqueoPos.DENOMINACIONES_MONEDAS
     }
 
     private val _uiState = MutableStateFlow(CierreCajaUiState())
@@ -99,8 +70,8 @@ class CierreCajaViewModel(
             var ultimaSucursal: String? = null
             var ultimoCajero: String? = null
             combine(
-                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.sucursalFlow,
-                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.cajeroFlow
+                SessionManager.sucursalFlow,
+                SessionManager.cajeroFlow
             ) { suc, caj -> suc to caj }
                 .collect { (sucursal, cajero) ->
                     if (sucursal != ultimaSucursal || cajero != ultimoCajero) {
@@ -140,7 +111,12 @@ class CierreCajaViewModel(
         if (sucursalId.isBlank()) return
         jobPosConfig = viewModelScope.launch {
             posConfigRepository.observar(sucursalId)
-                .catch { Log.e(TAG, "Error escuchando posConfig: ${it.message}", it) }
+                .catch { e ->
+                    Log.e(TAG, "Error escuchando posConfig: ${e.message}", e)
+                    _uiState.update {
+                        it.copy(error = "No se pudo leer la configuración del turno (${e.message ?: "sin conexión"}). Se mantiene conteo a ciegas por seguridad.")
+                    }
+                }
                 .collect { config ->
                     _uiState.update { it.copy(posConfig = config) }
                 }
@@ -149,11 +125,15 @@ class CierreCajaViewModel(
 
     private fun iniciarObservacionHistorial() {
         jobHistorial?.cancel()
-        val cajeroId = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.idCajera
         jobHistorial = viewModelScope.launch {
-            cajaRepository.observarHistorialSesiones(50, cajeroId = cajeroId)
+            gestorHistorial.observarHistorial(50)
                 .catch { e ->
                     Log.e(TAG, "Error escuchando historial de caja: ${e.message}", e)
+                    if (_uiState.value.historialSesiones.isEmpty()) {
+                        _uiState.update {
+                            it.copy(error = "No se pudo cargar el historial de turnos (${e.message ?: "sin conexión"}). Reintenta al recuperar señal.")
+                        }
+                    }
                 }
                 .collect { historial ->
                     _uiState.update { it.copy(historialSesiones = historial) }
@@ -165,13 +145,30 @@ class CierreCajaViewModel(
         _uiState.update { it.copy(pestanaHistorialActiva = mostrar ?: !it.pestanaHistorialActiva) }
     }
 
-    /**
-     * Cuadre honesto: el turno no se cierra con canastas en pausa colgadas.
-     * Se cobra, se reanuda o se descartan en Nueva Venta; si no, quedan ventas fantasma.
-     */
+    fun setObservacionesTexto(texto: String) {
+        _uiState.update { it.copy(observacionesTexto = texto) }
+    }
+
+    /** R8: al re-entrar a la pestaña se reanima la escucha si murió; botón REINTENTAR la invoca. */
+    fun reconectar() {
+        if (jobEstadoCaja?.isActive == true) return
+        jobMovimientos?.cancel()
+        jobMovimientos = null
+        jobHistorial?.cancel()
+        jobHistorial = null
+        jobPosConfig?.cancel()
+        jobPosConfig = null
+        jobPausas?.cancel()
+        jobPausas = null
+        iniciarObservacionEstadoCaja()
+        iniciarObservacionHistorial()
+        iniciarObservacionPosConfig(SessionManager.sucursalIdEfectiva)
+        iniciarObservacionPausas()
+    }
+
     private fun iniciarObservacionPausas() {
         jobPausas?.cancel()
-        val cajeroId = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.idCajera
+        val cajeroId = SessionManager.idCajera
         jobPausas = viewModelScope.launch {
             ventasRepository.observarSuspendidas(cajeroId)
                 .catch { e ->
@@ -183,12 +180,9 @@ class CierreCajaViewModel(
         }
     }
 
-    /**
-     * Escucha en tiempo real el puntero atómico del estado de caja individual del cajero (R8/R1).
-     */
     private fun iniciarObservacionEstadoCaja() {
         jobEstadoCaja?.cancel()
-        val cajeroId = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.idCajera
+        val cajeroId = SessionManager.idCajera
         jobEstadoCaja = viewModelScope.launch {
             _uiState.update { it.copy(cargando = true, error = null) }
             cajaRepository.observarEstadoCaja(cajeroId)
@@ -202,30 +196,33 @@ class CierreCajaViewModel(
                     var cerrarDialogoCierre = false
                     var cerrarDialogoApertura = false
                     var cerrarDialogoMovimiento = false
+                    var cerrarDialogoAjuste = false
                     var mensajeAviso: String? = null
 
-                    // Si el diálogo de confirmación de cierre estaba abierto y otra terminal ya cerró el turno
                     if (estadoPrevio.mostrarDialogoConfirmarCierre && nuevoEstado.estado != CajaSesion.ESTADO_ABIERTA) {
                         cerrarDialogoCierre = true
                         mensajeAviso = "El turno de caja ya fue cerrado desde otra terminal."
                     }
 
-                    // Si el diálogo de apertura estaba abierto y otra terminal ya abrió la caja
                     if (estadoPrevio.mostrarDialogoApertura && nuevoEstado.estado == CajaSesion.ESTADO_ABIERTA) {
                         cerrarDialogoApertura = true
                         val responsable = nuevoEstado.abiertoPorNombre.ifBlank { "otro usuario" }
                         mensajeAviso = "La caja ya fue abierta por $responsable."
                     }
 
-                    // Si el diálogo de movimiento estaba abierto y la caja ya fue cerrada
                     if (estadoPrevio.mostrarDialogoMovimiento && nuevoEstado.estado != CajaSesion.ESTADO_ABIERTA) {
                         cerrarDialogoMovimiento = true
                         if (mensajeAviso == null) {
                             mensajeAviso = "No se puede registrar movimientos porque la caja fue cerrada desde otra terminal."
                         }
                     }
+                    if (estadoPrevio.mostrarDialogoAjusteCierre && nuevoEstado.estado != CajaSesion.ESTADO_ABIERTA) {
+                        cerrarDialogoAjuste = true
+                        if (mensajeAviso == null) {
+                            mensajeAviso = "No se puede registrar ajustes porque la caja fue cerrada desde otra terminal."
+                        }
+                    }
 
-                    // Si la caja no está abierta, limpiar cualquier conteo físico residual
                     val conteoLimpio = if (nuevoEstado.estado != CajaSesion.ESTADO_ABIERTA) emptyMap() else estadoPrevio.conteoDenominaciones
 
                     _uiState.update {
@@ -235,11 +232,12 @@ class CierreCajaViewModel(
                             mostrarDialogoConfirmarCierre = if (cerrarDialogoCierre) false else it.mostrarDialogoConfirmarCierre,
                             mostrarDialogoApertura = if (cerrarDialogoApertura) false else it.mostrarDialogoApertura,
                             mostrarDialogoMovimiento = if (cerrarDialogoMovimiento) false else it.mostrarDialogoMovimiento,
+                            mostrarDialogoAjusteCierre = if (cerrarDialogoAjuste) false else it.mostrarDialogoAjusteCierre,
                             conteoDenominaciones = conteoLimpio,
                             error = mensajeAviso ?: it.error
                         )
                     }
-                    // Si la caja está abierta y tiene sesión, sincronizar listener de movimientos
+
                     if (nuevoEstado.estado == CajaSesion.ESTADO_ABIERTA && nuevoEstado.sesionId.isNotBlank()) {
                         conectarMovimientosSesion(nuevoEstado.sesionId)
                     } else {
@@ -264,11 +262,13 @@ class CierreCajaViewModel(
         }
     }
 
-    // ───────────────────────────── ACCIONES DE CAJA ─────────────────────────────
- 
+    // ───────────────────────────── APERTURA ─────────────────────────────
+
     fun abrirDialogoApertura() {
-        if (_uiState.value.estadoCaja.esTurnoVencido) {
-            _uiState.update { it.copy(error = ReglaBloqueoTurnoCaja.MENSAJE_BLOQUEO_TURNO_VENCIDO) }
+        if (_uiState.value.procesandoAccion) return
+        val validacion = gestorApertura.validarPrecondiciones(_uiState.value.estadoCaja, 0.0)
+        if (validacion.isFailure) {
+            _uiState.update { it.copy(error = validacion.exceptionOrNull()?.message) }
             return
         }
         _uiState.update { it.copy(mostrarDialogoApertura = true, error = null, mensajeExito = null) }
@@ -278,50 +278,57 @@ class CierreCajaViewModel(
         _uiState.update { it.copy(mostrarDialogoApertura = false) }
     }
 
-    /**
-     * Abre el turno de caja con fondo inicial.
-     */
     fun abrirCaja(fondoInicial: Double) {
-        if (_uiState.value.estadoCaja.esTurnoVencido) {
-            _uiState.update { it.copy(error = ReglaBloqueoTurnoCaja.MENSAJE_BLOQUEO_TURNO_VENCIDO) }
-            return
-        }
-        if (fondoInicial < 0.0) {
-            _uiState.update { it.copy(error = "El fondo inicial no puede ser negativo.") }
+        val validacion = gestorApertura.validarPrecondiciones(_uiState.value.estadoCaja, fondoInicial)
+        if (validacion.isFailure) {
+            _uiState.update { it.copy(error = validacion.exceptionOrNull()?.message) }
             return
         }
         if (_uiState.value.procesandoAccion) return
 
-        val cId = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.idCajera
-        val cNom = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.nombreUsuario
-
         viewModelScope.launch {
             _uiState.update { it.copy(procesandoAccion = true, error = null, mensajeExito = null) }
-            val result = cajaRepository.abrirCaja(fondoInicial, cajeroId = cId, cajeroNombre = cNom)
-            result.onSuccess { sesion ->
+            val result = gestorApertura.abrirCaja(fondoInicial)
+            result.onSuccess {
+                val simApertura = try {
+                    SessionManager.monedaSimbolo.ifBlank { "S/" }
+                } catch (_: Exception) { "S/" }
                 _uiState.update {
                     it.copy(
                         procesandoAccion = false,
                         mostrarDialogoApertura = false,
-                        mensajeExito = "Caja abierta exitosamente con fondo inicial de S/ ${String.format(java.util.Locale.US, "%.2f", fondoInicial)}",
+                        mensajeExito = "Caja abierta exitosamente con fondo inicial de $simApertura ${String.format(java.util.Locale.US, "%.2f", fondoInicial)}",
                         conteoDenominaciones = emptyMap()
                     )
                 }
             }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        procesandoAccion = false,
-                        error = err.message ?: "No se pudo abrir la caja."
-                    )
+                if (CajaRepository.esAperturaYaResuelta(err)) {
+                    _uiState.update {
+                        it.copy(
+                            procesandoAccion = false,
+                            mostrarDialogoApertura = false,
+                            mensajeExito = "Tu turno ya está abierto y listo para vender."
+                        )
+                    }
+                } else {
+                    val diag = DiagnosticoOperacionPos.analizar(err)
+                    _uiState.update {
+                        it.copy(
+                            procesandoAccion = false,
+                            error = diag.mensajeCompleto()
+                        )
+                    }
                 }
             }
         }
     }
 
+    // ───────────────────────────── MOVIMIENTOS Y AJUSTES ─────────────────────────────
+
     fun abrirDialogoMovimiento(tipo: String) {
-        val cId = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.idCajera
-        val validacion = ReglaBloqueoTurnoCaja.validarPermiteMovimientoManual(_uiState.value.estadoCaja, cId)
-        if (validacion.isFailure) {
+        if (_uiState.value.procesandoAccion) return
+        val validacion = gestorMovimientos.validarMovimientoManual(_uiState.value.estadoCaja, tipo, 1.0, "Prueba", "")
+        if (validacion.isFailure && validacion.exceptionOrNull() !is IllegalArgumentException) {
             _uiState.update { it.copy(error = validacion.exceptionOrNull()?.message) }
             return
         }
@@ -339,44 +346,124 @@ class CierreCajaViewModel(
         _uiState.update { it.copy(mostrarDialogoMovimiento = false) }
     }
 
-    /**
-     * Registra un ingreso o retiro manual de efectivo en el turno vigente.
-     */
-    fun registrarMovimientoManual(monto: Double, motivo: String) {
-        val cId = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.idCajera
-        val validacion = ReglaBloqueoTurnoCaja.validarPermiteMovimientoManual(_uiState.value.estadoCaja, cId)
+    fun registrarMovimientoManual(monto: Double, motivo: String, observacion: String = "") {
+        val tipo = _uiState.value.tipoMovimientoManual
+        val validacion = gestorMovimientos.validarMovimientoManual(_uiState.value.estadoCaja, tipo, monto, motivo, observacion)
         if (validacion.isFailure) {
             _uiState.update { it.copy(error = validacion.exceptionOrNull()?.message) }
             return
         }
-        if (monto <= 0.0) {
-            _uiState.update { it.copy(error = "El monto debe ser mayor a 0.") }
-            return
-        }
-        if (motivo.trim().length < 4) {
-            _uiState.update { it.copy(error = "Describe el motivo del movimiento (mínimo 4 caracteres).") }
-            return
-        }
         if (_uiState.value.procesandoAccion) return
 
-        val tipo = _uiState.value.tipoMovimientoManual
         viewModelScope.launch {
             _uiState.update { it.copy(procesandoAccion = true, error = null, mensajeExito = null) }
-            val result = cajaRepository.registrarMovimientoManual(tipo, monto, motivo, cajeroId = cId)
-            result.onSuccess { mov ->
+            val result = gestorMovimientos.registrarMovimientoManual(tipo, monto, motivo, observacion)
+            result.onSuccess {
                 val tipoLegible = if (tipo == MovimientoCaja.TIPO_INGRESO) "Ingreso" else "Retiro"
+                val simMov = try {
+                    SessionManager.monedaSimbolo.ifBlank { "S/" }
+                } catch (_: Exception) { "S/" }
                 _uiState.update {
                     it.copy(
                         procesandoAccion = false,
                         mostrarDialogoMovimiento = false,
-                        mensajeExito = "$tipoLegible de S/ ${String.format(java.util.Locale.US, "%.2f", monto)} registrado correctamente."
+                        mensajeExito = "$tipoLegible de $simMov ${String.format(java.util.Locale.US, "%.2f", monto)} registrado correctamente."
                     )
                 }
             }.onFailure { err ->
+                val diag = DiagnosticoOperacionPos.analizar(err)
                 _uiState.update {
                     it.copy(
                         procesandoAccion = false,
-                        error = err.message ?: "Error al registrar movimiento."
+                        error = diag.mensajeCompleto()
+                    )
+                }
+            }
+        }
+    }
+
+    fun abrirDialogoAjusteCierre() {
+        if (_uiState.value.procesandoAccion) return
+        _uiState.update {
+            it.copy(
+                mostrarDialogoAjusteCierre = true,
+                direccionAjusteCierre = MovimientoCaja.AJUSTE_SUMA,
+                error = null,
+                mensajeExito = null
+            )
+        }
+    }
+
+    fun cerrarDialogoAjusteCierre() {
+        if (_uiState.value.procesandoAccion) return
+        _uiState.update {
+            it.copy(
+                mostrarDialogoAjusteCierre = false,
+                ajustePendienteDireccion = "",
+                ajustePendienteMonto = 0.0,
+                ajustePendienteMotivo = "",
+                ajustePendienteObservacion = ""
+            )
+        }
+    }
+
+    fun setDireccionAjusteCierre(direccion: String) {
+        if (_uiState.value.procesandoAccion) return
+        if (direccion != MovimientoCaja.AJUSTE_SUMA && direccion != MovimientoCaja.AJUSTE_RESTA) return
+        _uiState.update { it.copy(direccionAjusteCierre = direccion) }
+    }
+
+    fun registrarAjusteCierre(direccion: String, monto: Double, motivo: String, observacion: String) {
+        if (_uiState.value.procesandoAccion) return
+
+        viewModelScope.launch {
+            when (val eval = gestorMovimientos.evaluarAjusteCierre(_uiState.value.estadoCaja, direccion, monto, motivo, observacion)) {
+                is GestorMovimientosCaja.EvaluacionAjuste.Bloqueado -> {
+                    _uiState.update { it.copy(error = eval.razon) }
+                }
+                is GestorMovimientosCaja.EvaluacionAjuste.ProcederDirecto -> {
+                    ejecutarAjusteCierreInterno(direccion, monto, motivo, observacion)
+                }
+            }
+        }
+    }
+
+    private fun ejecutarAjusteCierreInterno(
+        direccion: String,
+        monto: Double,
+        motivo: String,
+        observacion: String
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(procesandoAccion = true, error = null, mensajeExito = null) }
+            val result = gestorMovimientos.registrarAjusteCierre(
+                direccion = direccion,
+                monto = monto,
+                motivo = motivo,
+                observacion = observacion
+            )
+            result.onSuccess {
+                val dirLegible = if (direccion == MovimientoCaja.AJUSTE_SUMA) "suma" else "resta"
+                val simAjuste = try {
+                    SessionManager.monedaSimbolo.ifBlank { "S/" }
+                } catch (_: Exception) { "S/" }
+                _uiState.update {
+                    it.copy(
+                        procesandoAccion = false,
+                        mostrarDialogoAjusteCierre = false,
+                        ajustePendienteDireccion = "",
+                        ajustePendienteMonto = 0.0,
+                        ajustePendienteMotivo = "",
+                        ajustePendienteObservacion = "",
+                        mensajeExito = "Ajuste de cierre registrado: $dirLegible $simAjuste ${String.format(java.util.Locale.US, "%.2f", monto)}."
+                    )
+                }
+            }.onFailure { err ->
+                val diag = DiagnosticoOperacionPos.analizar(err)
+                _uiState.update {
+                    it.copy(
+                        procesandoAccion = false,
+                        error = diag.mensajeCompleto()
                     )
                 }
             }
@@ -386,6 +473,7 @@ class CierreCajaViewModel(
     // ───────────────────────────── CONTEO FÍSICO ─────────────────────────────
 
     fun actualizarDenominacion(denominacion: String, cantidad: Int) {
+        if (_uiState.value.procesandoAccion) return
         val cantFinal = cantidad.coerceAtLeast(0)
         val nuevoMapa = _uiState.value.conteoDenominaciones.toMutableMap()
         if (cantFinal == 0) {
@@ -397,12 +485,14 @@ class CierreCajaViewModel(
     }
 
     fun limpiarConteo() {
+        if (_uiState.value.procesandoAccion) return
         _uiState.update { it.copy(conteoDenominaciones = emptyMap()) }
     }
 
     // ───────────────────────────── CIERRE DE CAJA ─────────────────────────────
 
     fun abrirDialogoConfirmarCierre() {
+        if (_uiState.value.procesandoAccion) return
         _uiState.update { it.copy(mostrarDialogoConfirmarCierre = true, error = null) }
     }
 
@@ -412,20 +502,15 @@ class CierreCajaViewModel(
 
     fun cerrarCaja(observaciones: String) {
         if (_uiState.value.procesandoAccion) return
-
-        if (_uiState.value.ventasEnPausa > 0) {
-            val n = _uiState.value.ventasEnPausa
-            _uiState.update {
-                it.copy(error = "Tienes $n venta${if (n == 1) "" else "s"} en pausa. Córbralas, reanúdalas o elimínalas en Nueva Venta antes de cerrar, para no dejar ventas fantasma.")
-            }
+        val validacion = gestorCierre.validarPrecondiciones(_uiState.value)
+        if (validacion.isFailure) {
+            _uiState.update { it.copy(error = validacion.exceptionOrNull()?.message) }
             return
         }
 
-        val totalContado = _uiState.value.totalContado
-        val cId = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.idCajera
         viewModelScope.launch {
             _uiState.update { it.copy(procesandoAccion = true, error = null, mensajeExito = null) }
-            val result = cajaRepository.cerrarCaja(totalContado, observaciones, cajeroId = cId)
+            val result = gestorCierre.cerrarTurno(_uiState.value, observaciones)
             result.onSuccess { sesionCerrada ->
                 _uiState.update {
                     it.copy(
@@ -433,25 +518,54 @@ class CierreCajaViewModel(
                         mostrarDialogoConfirmarCierre = false,
                         sesionCerradaResultado = sesionCerrada,
                         conteoDenominaciones = emptyMap(),
+                        observacionesTexto = "",
                         mensajeExito = "Caja cerrada exitosamente."
                     )
                 }
             }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        procesandoAccion = false,
-                        error = err.message ?: "No se pudo cerrar la caja."
-                    )
+                if (CajaRepository.esCierreYaResuelto(err)) {
+                    _uiState.update {
+                        it.copy(
+                            procesandoAccion = false,
+                            mostrarDialogoConfirmarCierre = false,
+                            mensajeExito = "El turno ya quedó cerrado. Revisa el historial para ver el arqueo asentado."
+                        )
+                    }
+                } else {
+                    val diag = DiagnosticoOperacionPos.analizar(err)
+                    _uiState.update {
+                        it.copy(
+                            procesandoAccion = false,
+                            error = diag.mensajeCompleto()
+                        )
+                    }
                 }
             }
         }
     }
 
+    fun imprimirReporteCierre(context: Context, sesion: CajaSesion) {
+        if (_uiState.value.imprimiendoReporte) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(imprimiendoReporte = true, error = null, mensajeExito = null) }
+            val res = gestorReporteCierre.imprimir(context, sesion)
+            res.onSuccess { msg ->
+                _uiState.update { it.copy(imprimiendoReporte = false, mensajeExito = msg) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(imprimiendoReporte = false, error = err.message ?: "Error al imprimir reporte") }
+            }
+        }
+    }
+
     fun descartarResultadoCierre() {
-        _uiState.update { it.copy(sesionCerradaResultado = null) }
+        _uiState.update { it.copy(sesionCerradaResultado = null, observacionesTexto = "") }
     }
 
     fun limpiarMensajes() {
+        _uiState.update { it.copy(error = null, mensajeExito = null) }
+    }
+
+    fun limpiarNotificaciones() {
         _uiState.update { it.copy(error = null, mensajeExito = null) }
     }
 

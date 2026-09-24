@@ -106,4 +106,111 @@ class FacturaCompraTest {
         assertEquals("", factura.fechaEmision)
         assertEquals("03/09/2026", factura.fechaRegistro)
     }
+
+    @Test
+    fun `factura compra almacena creadoElTimestamp correctamente`() {
+        val now = com.google.firebase.Timestamp.now()
+        val factura = FacturaCompra(
+            numeroFactura = "F-001",
+            creadoElTimestamp = now
+        )
+        assertEquals(now, factura.creadoElTimestamp)
+    }
+
+    @Test
+    fun `parsearFechaSegura ordena fechas cronologicamente y no lexicograficamente`() {
+        val parser = com.app.administradorfarmadon.inventario.compartido.datos.FacturaCompraRepository.Companion::parsearFechaSegura
+        val msEnero = parser("15/01/2026")
+        val msDiciembre = parser("01/12/2025")
+
+        // 15/01/2026 es posterior a 01/12/2025
+        assertTrue(msEnero > msDiciembre)
+
+        val fc1 = FacturaCompra(numeroFactura = "F1", fechaEmision = "15/01/2026")
+        val fc2 = FacturaCompra(numeroFactura = "F2", fechaEmision = "01/12/2025")
+        val lista = listOf(fc2, fc1).sortedByDescending { fc ->
+            fc.creadoElTimestamp?.toDate()?.time
+                ?: parser(fc.fechaEmision).takeIf { ms -> ms > 0L }
+                ?: parser(fc.fechaRegistro)
+        }
+        assertEquals("F1", lista.first().numeroFactura)
+        assertEquals("F2", lista.last().numeroFactura)
+    }
+
+    @Test
+    fun `consolidarItemsFactura consolida entregas parciales del mismo producto y lote sumando cantidades y costos`() {
+        val entrega1 = listOf(
+            mapOf(
+                "productoId" to "prod-ibu",
+                "productoNombre" to "Ibuprofeno 400mg",
+                "empaque" to "Caja x 20",
+                "loteNumero" to "F-100",
+                "vencimiento" to "12/2027",
+                "cantidadTotal" to 40.0,
+                "cantidadComprada" to 40.0,
+                "bonificacionGratis" to 0.0,
+                "costoTotal" to 400.0,
+                "costoUnitario" to 10.0
+            )
+        )
+        val entrega2 = listOf(
+            mapOf(
+                "productoId" to "prod-ibu",
+                "productoNombre" to "Ibuprofeno 400mg",
+                "empaque" to "Caja x 20",
+                "loteNumero" to "F-100",
+                "vencimiento" to "12/2027",
+                "cantidadTotal" to 60.0,
+                "cantidadComprada" to 60.0,
+                "bonificacionGratis" to 0.0,
+                "costoTotal" to 600.0,
+                "costoUnitario" to 10.0
+            )
+        )
+
+        val consolidado = com.app.administradorfarmadon.inventario.compartido.datos.IngresoMercaderiaRepository.consolidarItemsFactura(entrega1, entrega2)
+
+        // Debe quedar 1 sola fila consolidada (no duplicar filas en Cuentas por Pagar)
+        assertEquals(1, consolidado.size)
+        val fila = consolidado.first()
+        assertEquals(100.0, (fila["cantidadTotal"] as Number).toDouble(), 0.001)
+        assertEquals(100.0, (fila["cantidadComprada"] as Number).toDouble(), 0.001)
+        assertEquals(1000.0, (fila["costoTotal"] as Number).toDouble(), 0.001)
+        assertEquals(10.0, (fila["costoUnitario"] as Number).toDouble(), 0.001)
+    }
+
+    @Test
+    fun `consolidarItemsFactura mantiene filas separadas si el lote es diferente para preservar verdad de lotes`() {
+        val entrega1 = listOf(
+            mapOf(
+                "productoId" to "prod-ibu",
+                "productoNombre" to "Ibuprofeno 400mg",
+                "loteNumero" to "LOTE-A",
+                "vencimiento" to "12/2027",
+                "cantidadTotal" to 40.0,
+                "costoTotal" to 400.0,
+                "costoUnitario" to 10.0
+            )
+        )
+        val entrega2 = listOf(
+            mapOf(
+                "productoId" to "prod-ibu",
+                "productoNombre" to "Ibuprofeno 400mg",
+                "loteNumero" to "LOTE-B",
+                "vencimiento" to "06/2028",
+                "cantidadTotal" to 60.0,
+                "costoTotal" to 600.0,
+                "costoUnitario" to 10.0
+            )
+        )
+
+        val consolidado = com.app.administradorfarmadon.inventario.compartido.datos.IngresoMercaderiaRepository.consolidarItemsFactura(entrega1, entrega2)
+
+        // Dos lotes físicamente distintos deben ser dos filas legítimas
+        assertEquals(2, consolidado.size)
+        assertEquals("LOTE-A", consolidado[0]["loteNumero"])
+        assertEquals(40.0, (consolidado[0]["cantidadTotal"] as Number).toDouble(), 0.001)
+        assertEquals("LOTE-B", consolidado[1]["loteNumero"])
+        assertEquals(60.0, (consolidado[1]["cantidadTotal"] as Number).toDouble(), 0.001)
+    }
 }

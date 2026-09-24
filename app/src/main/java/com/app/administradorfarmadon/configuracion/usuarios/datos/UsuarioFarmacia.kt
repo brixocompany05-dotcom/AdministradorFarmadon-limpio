@@ -18,10 +18,13 @@ data class UsuarioFarmacia(
     val acceso: Boolean = true,
     val estado: String = "ACTIVO", // "ACTIVO", "SUSPENDIDO", "DADO_DE_BAJA"
     val dadoDeBaja: Boolean = false,
+    // Cuenta titular de la farmacia: nace en la aprobación de BRIXO y es intocable
+    // (nadie puede editarla, suspenderla ni darla de baja desde Farmadon).
+    val esDueno: Boolean = false,
     val fechaCreacion: Any? = null,
     val actualizadoEn: Any? = null,
-    // RAÍZ: permisos por usuario y por módulo. Si el mapa está vacío, hereda del rol.
-    // Si tiene entrada { "inventario": true, "compras": false }, esa es la verdad final.
+    // RAÍZ: switches que el dueño le marcó a esta persona al crearle su usuario.
+    // Si el mapa está vacío, ve todo su plan contratado. El rol es solo etiqueta.
     // Solo se muestran/se guardan módulos que están en el plan contratado (ModulosResueltos).
     val permisosModulos: Map<String, Boolean> = emptyMap()
 )

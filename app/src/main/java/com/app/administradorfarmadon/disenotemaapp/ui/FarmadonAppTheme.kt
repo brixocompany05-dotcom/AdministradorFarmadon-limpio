@@ -3,6 +3,7 @@
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -61,6 +62,25 @@ fun FarmadonAppTheme(
         )
     }
 
+    val baseTypography = MaterialTheme.typography
+    val appTypography = Typography(
+        displayLarge = baseTypography.displayLarge.copy(fontFamily = InterPremium),
+        displayMedium = baseTypography.displayMedium.copy(fontFamily = InterPremium),
+        displaySmall = baseTypography.displaySmall.copy(fontFamily = InterPremium),
+        headlineLarge = baseTypography.headlineLarge.copy(fontFamily = InterPremium),
+        headlineMedium = baseTypography.headlineMedium.copy(fontFamily = InterPremium),
+        headlineSmall = baseTypography.headlineSmall.copy(fontFamily = InterPremium),
+        titleLarge = baseTypography.titleLarge.copy(fontFamily = InterPremium),
+        titleMedium = baseTypography.titleMedium.copy(fontFamily = InterPremium),
+        titleSmall = baseTypography.titleSmall.copy(fontFamily = InterPremium),
+        bodyLarge = baseTypography.bodyLarge.copy(fontFamily = InterPremium),
+        bodyMedium = baseTypography.bodyMedium.copy(fontFamily = InterPremium),
+        bodySmall = baseTypography.bodySmall.copy(fontFamily = InterPremium),
+        labelLarge = baseTypography.labelLarge.copy(fontFamily = InterPremium),
+        labelMedium = baseTypography.labelMedium.copy(fontFamily = InterPremium),
+        labelSmall = baseTypography.labelSmall.copy(fontFamily = InterPremium)
+    )
+
     CompositionLocalProvider(
         LocalDensity provides scaledDensity,
         LocalColoresFarmadon provides coloresFarmadon,
@@ -70,7 +90,7 @@ fun FarmadonAppTheme(
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = MaterialTheme.typography,
+            typography = appTypography,
             shapes = MaterialTheme.shapes,
             content = {
                 Surface(

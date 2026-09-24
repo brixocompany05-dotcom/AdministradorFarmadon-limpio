@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes
 
 import androidx.compose.foundation.*
@@ -126,7 +128,10 @@ internal fun ContenidoFicha(
                 PremiumPill(
                     texto = when {
                         lote.cantidadBloqueada > 0 && lote.cantidad == 0.0 -> "CUARENTENA TOTAL"
-                        lote.cantidadBloqueada > 0 -> "CUARENTENA · ${lote.cantidadBloqueada.toInt()} BLOQ."
+                        lote.cantidadBloqueada > 0 -> {
+                            val bloqFmt = if (lote.cantidadBloqueada % 1.0 == 0.0) lote.cantidadBloqueada.toLong().toString() else String.format(Locale.US, "%.2f", lote.cantidadBloqueada)
+                            "CUARENTENA · $bloqFmt BLOQ."
+                        }
                         else -> "ACTIVO · EN VENTA"
                     },
                     color = if (estaEnCuarentena) FDColors.Warning else FDColors.Success, filled = true
@@ -150,12 +155,14 @@ internal fun ContenidoFicha(
                 ) {
                     Column(modifier = Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("EXISTENCIA FÍSICA", style = FDType.Label.copy(fontSize = 10.sp, letterSpacing = 0.9.sp, color = FDColors.TextTertiary, fontWeight = FontWeight.Black))
+                        val cantFmt = if (lote.cantidad % 1.0 == 0.0) lote.cantidad.toLong().toString() else String.format(Locale.US, "%.2f", lote.cantidad)
+                        val bloqFmt = if (lote.cantidadBloqueada % 1.0 == 0.0) lote.cantidadBloqueada.toLong().toString() else String.format(Locale.US, "%.2f", lote.cantidadBloqueada)
                         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${lote.cantidad.toInt()}", style = FDType.NumericLg.copy(fontSize = 34.sp, fontWeight = FontWeight.Black, color = FDColors.Primary, letterSpacing = (-1).sp))
-                            Text(product.empaque.ifBlank { "Und." }, style = FDType.Body.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = FDColors.TextSecondary), modifier = Modifier.padding(bottom = 6.dp))
+                            Text(cantFmt, style = FDType.NumericLg.copy(fontSize = 34.sp, fontWeight = FontWeight.Black, color = FDColors.Primary, letterSpacing = (-1).sp))
+                            Text(product.empaque.ifBlank { product.unidadBase }.ifBlank { "Und." }, style = FDType.Body.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = FDColors.TextSecondary), modifier = Modifier.padding(bottom = 6.dp))
                         }
                         Text(
-                            if (lote.cantidadBloqueada > 0) "${(lote.cantidad).toInt()} disp. · ${lote.cantidadBloqueada.toInt()} en cuarentena" else "Disponible en mostrador · listo para venta",
+                            if (lote.cantidadBloqueada > 0) "$cantFmt disp. · $bloqFmt en cuarentena" else "Disponible en mostrador · listo para venta",
                             style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextSecondary)
                         )
                     }
@@ -176,7 +183,7 @@ internal fun ContenidoFicha(
                                 )
                             }
                         }
-                        Text(lote.vencimiento.ifBlank { "—”" }, style = FDType.Body.copy(fontSize = 16.sp, fontWeight = FontWeight.Black, color = colorVencimiento, fontFamily = FontFamily.Monospace))
+                        Text(lote.vencimiento.ifBlank { "—" }, style = FDType.Body.copy(fontSize = 16.sp, fontWeight = FontWeight.Black, color = colorVencimiento, fontFamily = FontFamily.Monospace))
                         Surface(color = colorVencimiento.copy(alpha = 0.12f), shape = RoundedCornerShape(100.dp), border = BorderStroke(1.dp, colorVencimiento.copy(alpha = 0.35f))) {
                             Text(
                                 when {
@@ -277,8 +284,9 @@ internal fun ContenidoFicha(
                 if (product.ubicacion.isNotBlank()) { PremiumDivider(); PremiumDossierRow(label = "Ubicación", value = product.ubicacion) }
                 if (lote.costoCompraUnitario > 0 || lote.costoUltimoIngresoUnitario > 0) {
                     val costo = if (lote.costoCompraUnitario > 0) lote.costoCompraUnitario else lote.costoUltimoIngresoUnitario
+                    val moneda = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
                     PremiumDivider()
-                    PremiumDossierRow(label = "Costo unitario", value = "S/ ${String.format(Locale.US, "%.2f", costo)}", isMonospace = true)
+                    PremiumDossierRow(label = "Costo unitario", value = "$moneda ${String.format(Locale.US, "%.2f", costo)}", isMonospace = true)
                 }
             }
         }
@@ -659,9 +667,10 @@ internal fun ContenidoDevolucionInline(
                     style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextSecondary)
                 )
                 val montoReal = CostoRealLote.monto(cantNum, costoUnitario)
+                val moneda = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
                 Text(
                     if (costoUnitario > 0)
-                        "Costo unitario de compra de este lote: S/ ${String.format(Locale.US, "%.2f", costoUnitario)} · Monto de la nota: S/ ${String.format(Locale.US, "%.2f", montoReal)}"
+                        "Costo unitario de compra de este lote: $moneda ${String.format(Locale.US, "%.2f", costoUnitario)} · Monto de la nota: $moneda ${String.format(Locale.US, "%.2f", montoReal)}"
                     else
                         "Este lote no tiene costo de compra registrado; la nota de crédito se registrará sin monto.",
                     style = FDType.Caption.copy(fontSize = 11.sp),
@@ -835,7 +844,22 @@ internal fun ContenidoHistorialLote(
             HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 0.5.dp)
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(delLote) { mov ->
-                    val esEntrada = mov.cantidad > 0
+                    val tipoUpper = mov.tipo.uppercase()
+                    val esCuarentena = tipoUpper == "BLOQUEO_CUARENTENA_LOTE"
+                    val esLiberacion = tipoUpper == "DESBLOQUEO_LOTE"
+                    val esEgreso = mov.cantidad < 0 || tipoUpper.startsWith("SALIDA_") || tipoUpper == "VENTA" || tipoUpper == "MERMA_DESCARTE" || tipoUpper == "BAJA_LOTE"
+
+                    val cantAbs = kotlin.math.abs(mov.cantidad)
+                    val cantStr = if (kotlin.math.abs(cantAbs - cantAbs.toInt()) < 0.001) cantAbs.toInt().toString() else String.format(Locale.US, "%.2f", cantAbs)
+
+                    val (textoVariacion, colorVariacion) = when {
+                        esCuarentena -> "🔒 -$cantStr" to FDColors.Warning
+                        esLiberacion -> "🔓 +$cantStr" to FDColors.Primary
+                        mov.cantidad == 0.0 -> "—" to FDColors.TextSecondary
+                        esEgreso -> "-$cantStr" to FDColors.Error
+                        else -> "+$cantStr" to FDColors.Success
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -849,9 +873,9 @@ internal fun ContenidoHistorialLote(
                             modifier = Modifier.weight(1.6f)
                         )
                         Text(
-                            "${if (esEntrada) "+" else ""}${mov.cantidad.toInt()}",
+                            textoVariacion,
                             style = FDType.Body.copy(fontSize = 12.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace),
-                            color = if (esEntrada) FDColors.Success else FDColors.Error,
+                            color = colorVariacion,
                             modifier = Modifier.weight(0.7f)
                         )
                         Text(

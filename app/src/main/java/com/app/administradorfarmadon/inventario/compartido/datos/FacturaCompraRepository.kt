@@ -3,9 +3,11 @@ package com.app.administradorfarmadon.inventario.compartido.datos
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.inventario.compartido.modelo.DocumentoConError
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.ItemFacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.RespuestaPlataAnulacion
+import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.AjusteFactura
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -15,6 +17,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import java.util.Locale
+
+data class ResultadoObservacionFacturas(
+    val facturasOk: List<FacturaCompra>,
+    val documentosConError: List<DocumentoConError>
+)
+
+sealed interface ResultadoMapeoFactura {
+    data class Exito(val factura: FacturaCompra) : ResultadoMapeoFactura
+    data class Error(val docError: DocumentoConError) : ResultadoMapeoFactura
+}
 
 /**
  * Repositorio Oficial de Facturas de Compra (Cuentas por Pagar Multi-Tenant).
@@ -26,7 +38,7 @@ class FacturaCompraRepository(
     companion object {
         private const val TAG = "FacturaCompraRepository"
 
-        fun mapear(doc: com.google.firebase.firestore.DocumentSnapshot): FacturaCompra? {
+        fun mapearDetallado(doc: com.google.firebase.firestore.DocumentSnapshot): ResultadoMapeoFactura {
             return try {
                 val id = doc.id
                 val num = doc.getString("numeroFactura") ?: id
@@ -50,7 +62,7 @@ class FacturaCompraRepository(
                     val sdf = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault())
                     sdf.format(creadoTimestamp.toDate())
                 } else {
-                    doc.getString("fechaEmision") ?: doc.getString("fecha") ?: ""
+                    (doc.get("fechaEmision") as? String) ?: (doc.get("fecha") as? String) ?: ""
                 }
 
                 val itemsRaw = doc.get("items") as? List<*>
@@ -156,7 +168,11 @@ class FacturaCompraRepository(
                     } else null
                 } ?: emptyList()
 
-                val totalFinal = totalDoc.takeIf { it > 0.0 } ?: itemsList.sumOf { it.costoTotal }
+                val totalFinal = when {
+                    totalDoc > 0.0 -> totalDoc
+                    montoAcumulado > 0.0 -> montoAcumulado
+                    else -> itemsList.sumOf { it.costoTotal }
+                }
 
                 val motivoAnulacion = doc.getString("motivoAnulacion") ?: ""
                 val anuladoPorEmail = doc.getString("anuladoPorEmail") ?: ""
@@ -180,7 +196,7 @@ class FacturaCompraRepository(
                 val tipoDoc = doc.getString("tipoDoc") ?: "FACTURA"
                 val serie = doc.getString("serie") ?: (if (num.contains("-")) num.substringBefore("-") else "")
                 val correlativo = doc.getString("correlativo") ?: (if (num.contains("-")) num.substringAfter("-") else num)
-                val fEmision = doc.getString("fechaEmision") ?: doc.getString("fecha") ?: ""
+                val fEmision = (doc.get("fechaEmision") as? String) ?: (doc.get("fecha") as? String) ?: ""
                 val mBase = doc.getDouble("montoBase") ?: 0.0
                 val mIgv = doc.getDouble("montoIgv") ?: 0.0
 
@@ -189,7 +205,7 @@ class FacturaCompraRepository(
                 val pedidoId = doc.getString("pedidoId") ?: ""
                 val pedidoNumeroOrden = doc.getString("pedidoNumeroOrden") ?: ""
 
-                FacturaCompra(
+                val factura = FacturaCompra(
                     id = id,
                     numeroFactura = num,
                     proveedorId = provId,
@@ -221,11 +237,48 @@ class FacturaCompraRepository(
                     sucursalId = sucursalId,
                     farmaciaId = farmaciaId,
                     pedidoId = pedidoId,
-                    pedidoNumeroOrden = pedidoNumeroOrden
+                    pedidoNumeroOrden = pedidoNumeroOrden,
+                    creadoElTimestamp = creadoTimestamp
                 )
+                ResultadoMapeoFactura.Exito(factura)
             } catch (e: Exception) {
-                Log.e(TAG, "Error mapeando factura ${doc.id}: ${e.message}")
-                null
+                val motivo = e.message ?: "Error al interpretar datos de la factura"
+                Log.e(TAG, "Error mapeando factura ${doc.id}: $motivo", e)
+                val fecha = try {
+                    doc.getTimestamp("creadoEl")?.toDate()?.let {
+                        val sdf = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault())
+                        sdf.format(it)
+                    } ?: (doc.get("fechaEmision") as? String) ?: (doc.get("fecha") as? String) ?: ""
+                } catch (_: Exception) { "" }
+                ResultadoMapeoFactura.Error(
+                    DocumentoConError(
+                        id = doc.id,
+                        motivo = motivo,
+                        fecha = fecha
+                    )
+                )
+            }
+        }
+
+        fun mapear(doc: com.google.firebase.firestore.DocumentSnapshot): FacturaCompra? {
+            return when (val res = mapearDetallado(doc)) {
+                is ResultadoMapeoFactura.Exito -> res.factura
+                is ResultadoMapeoFactura.Error -> null
+            }
+        }
+
+        fun parsearFechaSegura(fecha: String): Long {
+            val limpia = fecha.trim()
+            if (limpia.isBlank()) return 0L
+            val patron = if (limpia.length > 10) "dd/MM/yyyy HH:mm" else "dd/MM/yyyy"
+            return try {
+                java.text.SimpleDateFormat(patron, java.util.Locale.getDefault()).parse(limpia)?.time ?: 0L
+            } catch (_: Exception) {
+                try {
+                    java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault()).parse(limpia)?.time ?: 0L
+                } catch (_: Exception) {
+                    0L
+                }
             }
         }
     }
@@ -236,7 +289,7 @@ class FacturaCompraRepository(
         return SessionManager.clienteIdGarantizado
     }
 
-    fun observarFacturasRecientes(onErrorEscucha: ((String) -> Unit)? = null): Flow<List<FacturaCompra>> = callbackFlow {
+    fun observarFacturasRecientes(onErrorEscucha: ((String) -> Unit)? = null): Flow<ResultadoObservacionFacturas> = callbackFlow {
         val clienteId = getClienteId()
         if (clienteId.isBlank()) {
             close(IllegalStateException("No hay una farmacia activa para cargar facturas."))
@@ -244,7 +297,6 @@ class FacturaCompraRepository(
         }
 
         val ref = FarmadonPaths.comprasFacturas(db, clienteId, SessionManager.sucursalIdEfectiva)
-            .orderBy("creadoEl", Query.Direction.DESCENDING)
 
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
@@ -254,11 +306,23 @@ class FacturaCompraRepository(
                 return@addSnapshotListener
             }
 
-            val facturas = snapshot?.documents?.mapNotNull { doc ->
-                mapearFactura(doc)
-            } ?: emptyList()
+            val facturasOk = mutableListOf<FacturaCompra>()
+            val documentosConError = mutableListOf<DocumentoConError>()
 
-            trySend(facturas)
+            snapshot?.documents?.forEach { doc ->
+                when (val res = mapearDetallado(doc)) {
+                    is ResultadoMapeoFactura.Exito -> facturasOk.add(res.factura)
+                    is ResultadoMapeoFactura.Error -> documentosConError.add(res.docError)
+                }
+            }
+
+            facturasOk.sortByDescending {
+                it.creadoElTimestamp?.toDate()?.time
+                    ?: parsearFechaSegura(it.fechaEmision).takeIf { ms -> ms > 0L }
+                    ?: parsearFechaSegura(it.fechaRegistro)
+            }
+
+            trySend(ResultadoObservacionFacturas(facturasOk = facturasOk, documentosConError = documentosConError))
         }
 
         awaitClose {
@@ -317,7 +381,7 @@ class FacturaCompraRepository(
         idempotenciaId: String = "",
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null
-    ): Result<Unit> {
+    ): Result<Boolean> {
         val clienteId = farmaciaIdParam?.takeIf { it.isNotBlank() } ?: getClienteId()
         val sucursalId = sucursalIdParam?.takeIf { it.isNotBlank() } ?: SessionManager.sucursalIdEfectiva
         if (clienteId.isBlank() || facturaId.isBlank()) {
@@ -373,24 +437,25 @@ class FacturaCompraRepository(
                 "motivoAnulacion" to ""
             )
 
-            db.runTransaction { tx ->
+            // true = abono aplicado; false = ese intento ya estaba registrado (no se sumó).
+            val aplicado: Boolean = db.runTransaction { tx ->
                 val snap = tx.get(docRef)
                 if (!snap.exists()) throw IllegalStateException("La factura no existe.")
 
                 val fact = mapearFactura(snap) ?: throw IllegalStateException("No se pudo leer la factura.")
                 if (fact.esAnulada) throw IllegalStateException("No se puede registrar el abono: esta factura fue anulada en otra sesión.")
 
-                // Si la respuesta de Firebase se perdió, el mismo intento puede
-                // volver a llegar. El abono ya escrito significa éxito: no se suma
-                // otra vez ni se altera el saldo.
-                if (idempotenciaId.isNotBlank() && fact.abonos.any { it.id == idAbono }) {
-                    return@runTransaction
+                // Si la respuesta de Firebase se perdió, el mismo intento puede volver a
+                // llegar. El abono ya escrito NO se suma otra vez: se avisa como duplicado.
+                if (fact.abonos.any { it.id == idAbono }) {
+                    return@runTransaction false
                 }
 
                 val saldoActual = fact.saldoPendienteReal
 
+                val moneda = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
                 if (monto > (saldoActual + 0.01)) {
-                    throw IllegalArgumentException("El abono de S/ $monto supera el saldo pendiente de S/ ${String.format(java.util.Locale.US, "%.2f", saldoActual)}.")
+                    throw IllegalArgumentException("El abono de $moneda $monto supera el saldo pendiente de $moneda ${String.format(java.util.Locale.US, "%.2f", saldoActual)}.")
                 }
 
                 val nuevoMontoPagado = fact.totalAbonadoReal + monto
@@ -406,9 +471,10 @@ class FacturaCompraRepository(
                         "actualizadoEl" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                     )
                 )
+                true
             }.await()
 
-            Result.success(Unit)
+            Result.success(aplicado)
         } catch (e: Exception) {
             Log.e(TAG, "Error registrando abono en factura $facturaId: ${e.message}", e)
             Result.failure(e)
@@ -436,7 +502,7 @@ class FacturaCompraRepository(
         salidaProductoNombre: String = "",
         salidaLote: String = "",
         salidaCantidad: Double = 0.0
-    ): Result<Unit> {
+    ): Result<Boolean> {
         val clienteId = farmaciaIdParam?.takeIf { it.isNotBlank() } ?: getClienteId()
         if (clienteId.isBlank() || facturaId.isBlank()) {
             return Result.failure(IllegalStateException("Sesión no válida o ID de factura ausente."))
@@ -465,7 +531,9 @@ class FacturaCompraRepository(
             val sdf = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
             val fechaLegible = sdf.format(java.util.Date(ahoraMs))
 
-            val huellaNota = "nota_${facturaId}_${numDoc}_${String.format(Locale.US, "%.2f", monto)}"
+            // La huella del reintento cubre también el puente de stock: mismo número con
+            // otro lote/cantidad es OTRA nota y jamás reutiliza este id (G2).
+            val huellaNota = "nota_${facturaId}_${numDoc}_${String.format(Locale.US, "%.2f", monto)}_${motivo.trim()}_${salidaProductoId.trim()}_${loteSalidaLimpio}_${salidaCantidad}"
             val idAjuste = idempotenciaId.trim().ifBlank {
                 "nc_" + Math.abs(huellaNota.hashCode()).toString()
             }
@@ -481,19 +549,26 @@ class FacturaCompraRepository(
                 "usuarioEmail" to usuarioEmail
             )
 
-            db.runTransaction { tx ->
+            // true = nota aplicada; false = ese intento ya estaba registrado (no se repite).
+            val aplicado: Boolean = db.runTransaction { tx ->
                 val snap = tx.get(docRef)
                 if (!snap.exists()) throw IllegalStateException("La factura no existe.")
                 val fact = mapearFactura(snap) ?: throw IllegalStateException("No se pudo leer la factura.")
                 if (fact.esAnulada) throw IllegalStateException("No se puede ajustar una factura anulada.")
 
-                // Reintento de red: el ajuste ya escrito significa éxito, no se suma otra vez.
-                if (idempotenciaId.isNotBlank() && fact.ajustesFactura.any { it.id == idAjuste }) {
-                    return@runTransaction
+                // 1) El NÚMERO manda primero (G2): mismo número con OTRO intento (otro lote,
+                // otro motivo, otra terminal) es un choque real y se bloquea con la verdad —
+                // jamás sale como éxito con el texto del lote nuevo.
+                val ajusteMismoNumero = fact.ajustesFactura.firstOrNull {
+                    it.numeroDocumento.trim().equals(numDoc, ignoreCase = true)
                 }
-                // Mismo número dos veces = doble dinero y doble stock. El número manda.
-                if (fact.ajustesFactura.any { it.numeroDocumento.trim().equals(numDoc, ignoreCase = true) }) {
+                if (ajusteMismoNumero != null && ajusteMismoNumero.id != idAjuste) {
                     throw IllegalArgumentException("La nota de crédito $numDoc ya está registrada en esta factura.")
+                }
+                // 2) Reintento de red del MISMO intento: el ajuste ya escrito significa que
+                // estaba todo bien; no se suma otra vez ni se mueve stock otra vez.
+                if (fact.ajustesFactura.any { it.id == idAjuste }) {
+                    return@runTransaction false
                 }
 
                 val totalAjustesActual = fact.totalAjustes
@@ -617,7 +692,7 @@ class FacturaCompraRepository(
                                 "usuario" to firmaNc,
                                 "fecha" to fechaLegible,
                                 "fechaMs" to ahoraMs,
-                                "detalle" to "Nota de crédito $numDoc: FACTURADO baja S/ " +
+                                "detalle" to "Nota de crédito $numDoc: FACTURADO baja ${SessionManager.monedaSimbolo.ifBlank { "S/" }} " +
                                     String.format(java.util.Locale.US, "%.2f", monto) + "."
                             ),
                             "actualizadoEl" to com.google.firebase.firestore.FieldValue.serverTimestamp()
@@ -652,8 +727,9 @@ class FacturaCompraRepository(
                             )
                         )
                     } else {
+                        val moneda = SessionManager.monedaSimbolo.ifBlank { "S/" }
                         throw IllegalStateException(
-                            "El proveedor '${fact.proveedorNombre.ifBlank { "de esta factura" }}' fue eliminado y la nota deja S/ " +
+                            "El proveedor '${fact.proveedorNombre.ifBlank { "de esta factura" }}' fue eliminado y la nota deja $moneda " +
                                 String.format(java.util.Locale.US, "%.2f", excesoPagado) +
                                 " pagados de más sin dónde guardarse. Crea de nuevo la ficha del proveedor y reintenta: nada se guardó."
                         )
@@ -664,8 +740,9 @@ class FacturaCompraRepository(
                 // que baja la deuda. Si esto falla, la nota tampoco se escribe (cero mitades).
                 if (pideSalida && productRefNc != null && currentLotesNc != null && loteDataNc != null && loteKeyNc != null) {
                     val dispSalida = ((loteDataNc["cantidad"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0)
+                    val bloqSalida = ((loteDataNc["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0)
                     val nuevaCantSalida = (dispSalida - salidaCantidad).coerceAtLeast(0.0)
-                    if (nuevaCantSalida < 0.001) {
+                    if (nuevaCantSalida < 0.001 && bloqSalida < 0.001) {
                         currentLotesNc.remove(loteKeyNc)
                     } else {
                         loteDataNc["cantidad"] = nuevaCantSalida
@@ -683,6 +760,7 @@ class FacturaCompraRepository(
                         "vencimientoMasCercano" to com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper.vencimientoMasCercano(currentLotesNc),
                         "actualizadoEl" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                     )
+                    ActividadProductoHelper.aplicarMarcaActividad(updatesProdNc)
                     if (nuevaCantSalida < 0.001 && productSnapNc != null) {
                         val princNc = productSnapNc.getString("lotePrioritarioId") ?: ""
                         if (princNc.isNotBlank() &&
@@ -693,6 +771,7 @@ class FacturaCompraRepository(
                             updatesProdNc["lotePrioritarioPorRol"] = ""
                         }
                     }
+                    val empaqueNc = (loteDataNc["empaque"] as? String ?: productSnapNc?.getString("empaque") ?: "").trim()
                     tx.update(productRefNc, updatesProdNc)
                     tx.set(
                         tiendaRefNc.collection("movimientos").document("salida_$idAjuste"),
@@ -701,24 +780,32 @@ class FacturaCompraRepository(
                             "tipo" to "SALIDA_DEVOLUCION_PROVEEDOR",
                             "productoId" to salidaProductoId,
                             "productoNombre" to salidaProductoNombre.ifBlank { fact.items.firstOrNull { it.productoId == salidaProductoId }?.productoNombre ?: "" },
+                            "empaque" to empaqueNc,
+                            "empaqueComercial" to empaqueNc,
+                            "cantidad" to -salidaCantidad,
                             "cantidadTotal" to -salidaCantidad,
+                            "cantidadComercial" to -salidaCantidad,
                             "costoTotal" to salidaCantidad * costoUnitSalida,
                             "costoUnitario" to costoUnitSalida,
                             "loteNumero" to loteSalidaLimpio,
                             "vencimiento" to (loteDataNc["vencimiento"] as? String ?: ""),
+                            "referenciaNumero" to numDoc,
                             "usuarioEmail" to usuarioEmail,
                             "usuarioNombre" to usuarioNombre.ifBlank { SessionManager.nombreUsuario },
                             "pedidoId" to fact.pedidoId,
                             "origen" to "NOTA_CREDITO_DEVOLUCION",
                             "facturaNumero" to fact.numeroFactura,
+                            "motivo" to "Devolución con NC $numDoc (${motivo.trim()})",
                             "notas" to "Devolución con NC $numDoc: ${motivo.trim()}",
-                            "fecha" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                            "fecha" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                            "fechaMs" to ahoraMs
                         )
                     )
                 }
+                true
             }.await()
 
-            Result.success(Unit)
+            Result.success(aplicado)
         } catch (e: Exception) {
             Log.e(TAG, "Error registrando nota de crédito en factura $facturaId: ${e.message}", e)
             Result.failure(e)
@@ -736,6 +823,9 @@ class FacturaCompraRepository(
         if (clienteId.isBlank() || facturaId.isBlank()) {
             return Result.failure(IllegalStateException("Parámetros no válidos para prorrogar."))
         }
+        val fechaLimpia = nuevaFechaVencimiento.trim()
+        if (fechaLimpia.isBlank()) return Result.failure(IllegalStateException("Elige la nueva fecha de pago antes de guardar."))
+        if (!fechaLimpia.matches(Regex("\\d{2}/\\d{2}/\\d{4}"))) return Result.failure(IllegalStateException("Fecha no válida. Usa día/mes/año."))
 
         return try {
             val docRef = FarmadonPaths.comprasFacturas(db, clienteId, sucursalId).document(facturaId)
@@ -745,11 +835,48 @@ class FacturaCompraRepository(
 
                 val fact = mapearFactura(snap) ?: throw IllegalStateException("No se pudo leer la factura.")
                 if (fact.esAnulada) throw IllegalStateException("No se puede prorrogar: esta factura fue anulada en otra sesión.")
+                // Misma vara que la pantalla: pagada o contado no tienen plazo que estirar.
+                if (fact.estadoPago.equals("PAGADA", ignoreCase = true) || fact.esContado) {
+                    throw IllegalStateException("Esta factura ya está pagada: no hay vencimiento que prorrogar.")
+                }
+                // Misma vara que la pantalla: la nueva fecha debe superar lo más
+                // adelante entre el vencimiento vigente y hoy (nunca estira hacia atrás).
+                val sdfVto = java.text.SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).apply { isLenient = false }
+                val nuevaFecha = try {
+                    sdfVto.parse(fechaLimpia)
+                } catch (e: Exception) { null }
+                    ?: throw IllegalStateException("Fecha no válida. Usa día/mes/año.")
+                val hoyCeroMs = java.util.Calendar.getInstance().apply {
+                    timeInMillis = com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs()
+                    set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                // Vencimiento actual releído en la misma tx (vacío o inválido = solo hoy).
+                val vencCeroMs: Long? = fact.fechaVencimientoPago.trim().takeIf { it.isNotBlank() }?.let {
+                    try { sdfVto.parse(it) } catch (e: Exception) { null }
+                }?.let { venc ->
+                    java.util.Calendar.getInstance().apply {
+                        time = venc
+                        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+                        set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                }
+                val usaVencimiento = vencCeroMs != null && vencCeroMs >= hoyCeroMs
+                val minimoMs = vencCeroMs?.takeIf { usaVencimiento } ?: hoyCeroMs
+                if (nuevaFecha.time <= minimoMs) {
+                    throw IllegalStateException(
+                        if (usaVencimiento) {
+                            "La prórroga debe ser posterior al vencimiento actual (${fact.fechaVencimientoPago})."
+                        } else {
+                            "La prórroga debe ser una fecha futura (después de hoy)."
+                        }
+                    )
+                }
 
                 tx.update(
                     docRef,
                     mapOf(
-                        "fechaVencimientoPago" to nuevaFechaVencimiento.trim(),
+                        "fechaVencimientoPago" to fechaLimpia,
                         "actualizadoEl" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                     )
                 )

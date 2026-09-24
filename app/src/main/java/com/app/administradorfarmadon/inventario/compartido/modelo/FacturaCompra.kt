@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.inventario.compartido.modelo
 
+import com.google.firebase.Timestamp
+
 /**
  * Representa un abono parcial o pago registrado contra una factura comercial de compra.
  */
@@ -59,7 +61,7 @@ data class AjusteFactura(
 
 /**
  * Modelo Contable de Factura General de Compra Multi-Producto (Cuentas por Pagar).
- * Representa el documento comercial de compra emitido por una droguería o distribuidor.
+ * Representa el documento comercial de compra emitido por un proveedor o distribuidor.
  */
 data class FacturaCompra(
     val id: String = "",
@@ -96,8 +98,14 @@ data class FacturaCompra(
     val sucursalId: String = "",
     val farmaciaId: String = "",
     val pedidoId: String = "",
-    val pedidoNumeroOrden: String = ""
+    val pedidoNumeroOrden: String = "",
+    val creadoElTimestamp: Timestamp? = null
 ) {
+    companion object {
+        /** Tasa estimada solo cuando el papel del proveedor no trae base desglosada. Ver getter. */
+        const val TASA_ESTIMADA_LEGADO: Double = 18.0
+    }
+
     val esContado: Boolean
         get() = condicionPago.contains("Contado", ignoreCase = true)
 
@@ -129,8 +137,14 @@ data class FacturaCompra(
     val esTotalmentePagada: Boolean
         get() = !esAnulada && totalEfectivo > 0.01 && saldoPendienteReal <= 0.01
 
+    /**
+     * Estimación de base cuando el papel del proveedor no la trae desglosada.
+     * LEGADO explícito (no silencioso): el comprobante del proveedor es de un tercero
+     * y aún no captura su tasa al recepcionar. TODO(Pais): usar la tasa del documento
+     * proveedor cuando la recepción la registre; hoy equivale a la tasa PE vigente.
+     */
     val montoBaseCalculado: Double
-        get() = if (montoBase > 0) montoBase else Math.round((totalEfectivo / 1.18) * 100.0) / 100.0
+        get() = if (montoBase > 0) montoBase else Math.round((totalEfectivo / (1.0 + TASA_ESTIMADA_LEGADO / 100.0)) * 100.0) / 100.0
 
     val montoIgvCalculado: Double
         get() = if (montoIgv > 0) montoIgv else Math.round((totalEfectivo - montoBaseCalculado) * 100.0) / 100.0
@@ -161,3 +175,14 @@ data class ItemFacturaCompra(
     val costoTotal: Double = 0.0,
     val costoUnitario: Double = 0.0
 )
+
+/**
+ * Representa un documento de factura que no se pudo parsear correctamente por datos corruptos o inesperados.
+ * Se mantiene en memoria para visibilidad del usuario ("Revisar (N)").
+ */
+data class DocumentoConError(
+    val id: String = "",
+    val motivo: String = "",
+    val fecha: String = ""
+)
+

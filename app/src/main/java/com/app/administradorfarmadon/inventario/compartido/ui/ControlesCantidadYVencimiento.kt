@@ -97,11 +97,17 @@ internal fun SelectorVencimiento(
     val mesInicial = vencimiento.split("/").firstOrNull()?.toIntOrNull()?.coerceIn(1, 12)
         ?: (ahora.get(Calendar.MONTH) + 1)
     val anioInicial = vencimiento.split("/").lastOrNull()?.toIntOrNull()
-        ?: ahora.get(Calendar.YEAR)
+        ?: (ahora.get(Calendar.YEAR) + 2)
     var mes by remember(vencimiento) { mutableIntStateOf(mesInicial) }
     var anio by remember(vencimiento) { mutableIntStateOf(anioInicial) }
     val anioActual = ahora.get(Calendar.YEAR)
     val anios = (anioActual..anioActual + 15).map { it.toString() }
+
+    LaunchedEffect(vencimiento) {
+        if (vencimiento.isBlank()) {
+            onVencimientoChange(FechaVencimientoHelper.formatear(mesInicial, anioInicial))
+        }
+    }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(

@@ -28,55 +28,65 @@ val InterPremium: FontFamily = FontFamily(
 @Immutable
 data class TipografiaFarmadon(
     val visual: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 40.sp,
         letterSpacing = (-0.5).sp
     ),
     val titulo1: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         lineHeight = 32.sp,
         letterSpacing = (-0.3).sp
     ),
     val titulo2: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = 28.sp
     ),
     val titulo3: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp
     ),
     val cuerpo: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp
     ),
     val cuerpoPequeno: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
     val etiqueta: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.8.sp
     ),
     val leyenda: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.3.sp
     ),
     val numerica: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
         lineHeight = 24.sp
     ),
     val numericaGrande: TextStyle = TextStyle(
+        fontFamily = InterPremium,
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 34.sp

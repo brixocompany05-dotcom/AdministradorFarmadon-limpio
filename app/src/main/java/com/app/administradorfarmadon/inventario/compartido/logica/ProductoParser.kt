@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.app.administradorfarmadon.inventario.compartido.logica
 
 import android.util.Log
@@ -10,6 +12,7 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PresentacionResumen
 import com.google.firebase.firestore.DocumentSnapshot
 
 /**
@@ -57,8 +60,6 @@ object ProductoParser {
             val principioActivo = docString(doc, "principioActivo")
             val codigoBarras = docString(doc, "codigoBarras", "codigo")
             val categoria = docString(doc, "categoriaNombre", "categoriaPrincipal")
-            // R12: el laboratorio JAMÁS se rellena con el proveedor; vacío honesto si no existe.
-            val laboratorio = docString(doc, "laboratorio")
             val empaque = docString(doc, "empaque")
             val medida = docString(doc, "medidaConcentracion", "concentracion")
             val requiereReceta = docBoolean(doc, "requiereReceta", false)
@@ -87,6 +88,12 @@ object ProductoParser {
                     val venc = v["vencimiento"] as? String ?: ""
                     val cant = (v["cantidad"] as? Number)?.toDouble() ?: 0.0
                     val cantBloq = (v["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
+                    // CERO ESTADO OBSOLETO / CERO LOTES FANTASMA:
+                    // Si un lote está totalmente agotado (0 disponible y 0 en cuarentena),
+                    // no tiene existencia física activa. Su trazabilidad vive intacta en Kardex.
+                    if (cant < 0.001 && cantBloq < 0.001) {
+                        return@forEach
+                    }
                     val prov = (v["proveedor"] as? String) ?: (v["proveedorNombre"] as? String) ?: ""
                     val provId = v["proveedorId"] as? String ?: ""
                     val fact = (v["factura"] as? String) ?: (v["nroFactura"] as? String) ?: ""
@@ -131,22 +138,8 @@ object ProductoParser {
                 }
             }
 
-            // Fallback de verdad: si no tiene mapa de lotes pero el documento registra stock físico > 0,
-            // se sintetiza un lote base para no invisibilizar existencias ni distorsionar valor contable
-            if (lotesMap.isEmpty()) {
-                val docStock = docDouble(doc, "stock", "stockTotal", "totalStock", "stockDisponible", "stockFisico")
-                if (docStock > 0.0) {
-                    val vtoDoc = docString(doc, "vencimientoMasCercano", "vencimiento")
-                    lotesMap["LOTE_BASE"] = LoteProducto(
-                        numero = "LOTE-BASE",
-                        loteId = "LOTE_BASE",
-                        vencimiento = vtoDoc,
-                        cantidad = docStock,
-                        costoCompraUnitario = precioCompra,
-                        costoUltimoIngreso = precioCompra * docStock
-                    )
-                }
-            }
+            // REGLA LOTE AGOTADO: prohibido inventar LOTE-BASE (R12). Vacío honesto.
+            // Si la farmacia no tiene lotes registrados, se respeta el vacío honesto.
 
             val registroSanitario = docString(doc, "registroSanitario")
             val esRefrigerado = docBoolean(doc, "esRefrigerado", false) || (docString(doc, "temperaturaAlmacenamiento").contains("REFRIG", ignoreCase = true))
@@ -214,11 +207,15 @@ object ProductoParser {
             val sugerenciasPerfil = (doc.get("sugerenciasPerfil") as? List<*>)?.mapNotNull { it?.toString() }
                 ?: CatalogoEmpaques.obtenerUnidadesCompatibles(empaque, contenidoUnidad.ifBlank { unidadBase })
 
+            val provId = docString(doc, "proveedorId", "proveedorBaseId")
+            val provNombre = docString(doc, "proveedorNombre", "proveedor", "proveedorBaseNombre", "distribuidor")
+
             MoldeProductos(
                 indice = id, nombre = nombre, principioActivo = principioActivo, codigo = codigoBarras,
                 categoriaPrincipal = categoria, categoriaNombre = categoria,
-                laboratorio = laboratorio,
-                proveedorBaseNombre = docString(doc, "proveedorBaseNombre"),
+                tipoProducto = docString(doc, "tipoProducto"),
+                proveedorBaseId = provId,
+                proveedorBaseNombre = provNombre,
                 empaque = empaque, contenido = contenido, contenidoUnidad = contenidoUnidad,
                 concentracion = medida, concentracionUnidad = concentracionUnidad,
                 sugerenciasEnvase = sugerenciasEnvase, sugerenciasPerfil = sugerenciasPerfil,
@@ -255,7 +252,6 @@ object ProductoParser {
             val principioActivo = docString(doc, "principioActivo")
             val codigoBarras = docString(doc, "codigoBarras", "codigo")
             val categoria = docString(doc, "categoriaNombre", "categoriaPrincipal")
-            val laboratorio = docString(doc, "laboratorio")
             val empaque = docString(doc, "empaque")
             val medida = docString(doc, "medidaConcentracion", "concentracion")
             val requiereReceta = docBoolean(doc, "requiereReceta", false)
@@ -274,6 +270,9 @@ object ProductoParser {
                     val venc = v["vencimiento"] as? String ?: ""
                     val cant = (v["cantidad"] as? Number)?.toDouble() ?: 0.0
                     val cantBloq = (v["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
+                    if (cant < 0.001 && cantBloq < 0.001) {
+                        return@forEach
+                    }
                     val loteIdVal = v["loteId"] as? String ?: FechaVencimientoHelper.llaveLote(num)
                     lotesMap[k.toString()] = LoteProducto(
                         numero = num, vencimiento = venc, cantidad = cant, cantidadBloqueada = cantBloq,
@@ -283,34 +282,31 @@ object ProductoParser {
                 }
             }
 
-            if (lotesMap.isEmpty()) {
-                val docStock = docDouble(doc, "stock", "stockTotal", "totalStock", "stockDisponible", "stockFisico")
-                if (docStock > 0.0) {
-                    val vtoDoc = docString(doc, "vencimientoMasCercano", "vencimiento")
-                    lotesMap["LOTE_BASE"] = LoteProducto(
-                        numero = "LOTE-BASE",
-                        loteId = "LOTE_BASE",
-                        vencimiento = vtoDoc,
-                        cantidad = docStock
-                    )
-                }
-            }
+            // REGLA LOTE AGOTADO: vacío honesto, sin LOTE-BASE inventado (R12).
+            // Si la farmacia no tiene lotes registrados, se respeta el vacío honesto.
 
             val lotesList = lotesMap.values.toList()
-            val stockDisponible = lotesList.sumOf { it.cantidad.coerceAtLeast(0.0) }
+            val stockDisponibleLotes = lotesList.sumOf { it.cantidad.coerceAtLeast(0.0) }
             val stockBloqueado = lotesList.sumOf { it.cantidadBloqueada.coerceAtLeast(0.0) }
+            val stockDoc = docDouble(doc, "stock", "totalStock").coerceAtLeast(0.0)
+            val stockDisponible = if (lotesList.isNotEmpty()) stockDisponibleLotes else stockDoc
             val totalFisico = stockDisponible + stockBloqueado
 
             val loteMasProximo = lotesList.filter { it.cantidad > 0.0 }
                 .minByOrNull { FechaVencimientoHelper.diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
-            val vencimientoCalculado = loteMasProximo?.vencimiento?.ifBlank { "—" } ?: docString(doc, "vencimientoMasCercano", "vencimiento").ifBlank { "—" }
+                ?: lotesList.filter { it.cantidadBloqueada > 0.0 }
+                    .minByOrNull { FechaVencimientoHelper.diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
+            val vencimientoDoc = docString(doc, "vencimientoMasCercano", "fechaVencimiento").trim()
+            val vencimientoCalculado = loteMasProximo?.vencimiento?.ifBlank { "—" } ?: if (vencimientoDoc.isNotBlank()) vencimientoDoc else "—"
 
-            // Blindaje R3: si hay texto de vencimiento pero el parser da 0L/null, no apagues alertas — fuerza vencido
-            val expiryTimestampRaw = FechaVencimientoHelper.timestampDeVencimiento(vencimientoCalculado)
+            val expiryTimestampRaw = if (vencimientoCalculado != "—") FechaVencimientoHelper.timestampDeVencimiento(vencimientoCalculado) else 0L
             val expiryTimestamp = if (vencimientoCalculado != "—" && vencimientoCalculado.isNotBlank() && expiryTimestampRaw == 0L) 1L else expiryTimestampRaw
-            val diasHastaVencerRaw = FechaVencimientoHelper.diasHastaVencer(vencimientoCalculado)
-            val diasHastaVencer = diasHastaVencerRaw ?: if (vencimientoCalculado != "—" && vencimientoCalculado.isNotBlank()) -1 else null
+            val diasHastaVencer = if (vencimientoCalculado != "—") FechaVencimientoHelper.diasHastaVencer(vencimientoCalculado) else null
             val stockMinimo = docDouble(doc, "stockMinimo", "stockMinimoBase")
+            // Días elegidos por el dueño en la ficha (15..365, 90 si falta): el motor los honra.
+            val diasAlertaPharm = (doc.getLong("diasAlertaVencimiento")?.toInt()
+                ?: (doc.get("diasAlertaVencimiento") as? Number)?.toInt() ?: 90)
+                .takeIf { it in 1..365 } ?: 90
             val stockFisico = stockDisponible.coerceAtLeast(0.0)
             val empaqueDisplay = empaque.ifBlank { "unidades" }
             val contentFactor = doc.get("contenido")?.toString()?.toDoubleOrNull()?.takeIf { it > 1.0 } ?: 1.0
@@ -328,6 +324,8 @@ object ProductoParser {
                     "${restoContenido.toLong().coerceAtLeast(0)} $contenidoUnidadDisp"
                 }
                 "$enteras $empaqueDisplay + $restoTexto"
+            } else if ((stockFisico % 1.0) > 0.001) {
+                "${String.format(java.util.Locale.US, "%.2f", stockFisico).trimEnd('0').trimEnd('.')} $empaqueDisplay"
             } else {
                 "$stockInt $empaqueDisplay"
             }
@@ -337,12 +335,35 @@ object ProductoParser {
             val hayCuarentena = stockBloqueadoInt > 0
 
             val precioPrincipal = docDouble(doc, "precioVenta", "precio")
+            // Resumen por presentación (misma verdad que el POS): si el documento no
+            // trae arreglo, la presentación implícita es la principal (espejo del buscador).
+            val presentacionesResumen: List<PresentacionResumen> = run {
+                val arr = (doc.get("presentaciones") as? List<*>)?.mapNotNull { item ->
+                    if (item !is Map<*, *>) return@mapNotNull null
+                    val pId = (item["presentacionId"] as? String).orEmpty()
+                    val pNom = (item["nombre"] as? String).orEmpty()
+                    val pPre = (item["precioventa"] as? Number)?.toDouble() ?: 0.0
+                    val pCant = (item["cantidad"] as? Number)?.toInt() ?: 1
+                    if (pId.isBlank() && pNom.isBlank()) null
+                    else PresentacionResumen(id = pId, nombre = pNom, precio = pPre, unidades = pCant.coerceAtLeast(0))
+                } ?: emptyList()
+                if (arr.isEmpty()) {
+                    listOf(
+                        PresentacionResumen(
+                            id = "PRES_PRINCIPAL",
+                            nombre = empaque.ifBlank { "Unidad" },
+                            precio = precioPrincipal,
+                            unidades = 1
+                        )
+                    )
+                } else arr
+            }
             val status = when {
                 // Si no hay nada vendible y todo está bloqueado → cuarentena.
-                stockInt <= 0 && hayCuarentena -> "En cuarentena"
-                stockInt <= 0 -> "Agotado"
-                diasHastaVencer != null && diasHastaVencer < 0 -> "Vencido"
-                diasHastaVencer != null && diasHastaVencer <= 30 -> "Por vencer"
+                stockFisico <= 0.001 && stockInt <= 0 && hayCuarentena -> "En cuarentena"
+                stockFisico <= 0.001 && stockInt <= 0 -> "Agotado"
+                diasHastaVencer != null && diasHastaVencer <= 0 -> "Vencido"
+                diasHastaVencer != null && diasHastaVencer <= diasAlertaPharm -> "Por vencer"
                 // Producto con stock pero sin precio configurado: el cajero no puede venderlo.
                 precioPrincipal <= 0.0 -> "Sin precio"
                 stockMinimo > 0 && stockFisico <= stockMinimo -> "Stock bajo"
@@ -353,14 +374,15 @@ object ProductoParser {
                 empaque.isNotBlank() && medida.isNotBlank() -> "$empaque · $medida"
                 empaque.isNotBlank() -> empaque
                 medida.isNotBlank() -> medida
-                else -> "—”"
+                else -> "—"
             }
             val codigosSecundarios = (doc.get("codigosSecundarios") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
             val unidadReal = docString(doc, "contenidoUnidad", "unidadBase").ifBlank { "unidades" }
             val unidadSufijo = " $unidadReal"
 
             val creadoEnMillisPharm = try {
-                (doc.getTimestamp("creadoEn") ?: doc.getTimestamp("actualizadoEn"))?.toDate()?.time ?: 0L
+                (doc.getTimestamp("creadoEn") ?: doc.getTimestamp("creadoEl") ?: doc.getTimestamp("actualizadoEn") ?: doc.getTimestamp("actualizadoEl"))?.toDate()?.time
+                    ?: (doc.getLong("creadoEnMillis") ?: (doc.get("creadoEnMillis") as? Number)?.toLong() ?: 0L)
             } catch (e: Exception) {
                 android.util.Log.w("ProductoParser", "creadoEn parse falló en Pharm", e); 0L
             }
@@ -375,9 +397,10 @@ object ProductoParser {
                 stockHumanReadable = stockHumanReadable, stockBaseReadable = "$stockInt",
                 minStockHumanReadable = "$stockMinimoInt ${empaqueDisplay.let { if (stockMinimoInt == 1) it else if (it.endsWith("s", ignoreCase = true)) it else "${it}s" }}",
                 nearestLoteNumero = loteMasProximo?.numero ?: "",
-                code = codigoBarras, laboratory = laboratorio,
+                lotes = lotesList,
+                code = codigoBarras,
                 category = categoria, categories = listOf(categoria), empaque = empaque,
-                stock = stockInt, stockBloqueado = stockBloqueadoInt, minStock = stockMinimoInt,
+                stock = stockInt, stockBloqueado = stockBloqueadoInt, stockFisico = stockFisico, minStock = stockMinimoInt,
                 expiryDate = vencimientoCalculado,
                 expiryTimestamp = expiryTimestamp,
                 status = status, purchasePrice = precioCompra, salePrice = precioPrincipal, totalValue = totalFisico * precioCompra,
@@ -394,7 +417,9 @@ object ProductoParser {
                 permiteFraccionar = permiteFraccionarPharm,
                 estado = estadoPharm,
                 proveedor = docString(doc, "proveedor", "proveedorNombre", "proveedorBaseNombre", "distribuidor"),
-                proveedorId = docString(doc, "proveedorId")
+                proveedorId = docString(doc, "proveedorId"),
+                presentaciones = presentacionesResumen,
+                diasAlertaVencimiento = diasAlertaPharm
             )
         } catch (e: Exception) {
             Log.e("ProductoParser", "Error mapeando Pharm ${doc.id}: ${e.message}")

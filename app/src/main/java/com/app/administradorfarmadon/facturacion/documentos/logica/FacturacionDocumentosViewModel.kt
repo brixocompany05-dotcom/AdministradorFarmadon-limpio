@@ -4,163 +4,22 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
-import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
-import com.app.administradorfarmadon.configuracion.sucursales.datos.SucursalesRepository
-import com.app.administradorfarmadon.facturacion.configuracion.datos.EmisorFiscal
 import com.app.administradorfarmadon.facturacion.configuracion.datos.FacturacionConfigRepository
 import com.app.administradorfarmadon.facturacion.documentos.datos.FacturacionDocumentosRepository
 import com.app.administradorfarmadon.facturacion.envio.datos.FacturacionEnvioRepository
 import com.app.administradorfarmadon.facturacion.envio.datos.ResultadoEnvioFiscal
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
-import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Calendar
-
-data class FacturacionDocumentosUiState(
-    val cargando: Boolean = true,
-    val cargandoMas: Boolean = false,
-    val finDeLista: Boolean = false,
-    val documentos: List<FacturacionDocumento> = emptyList(),
-    val metricasServidor: FacturacionDocumentosRepository.MetricasFiscales? = null,
-    val emisor: EmisorFiscal? = null,
-    val sedes: List<Sucursal> = emptyList(),
-    val pestanaActual: Int = 0, // 0: Documentos, 1: Resumen, 2: Emisor
-    val filtroEstado: String = "TODOS", // TODOS, PENDIENTE, ENVIADO, ATENCION, ACEPTADO, ANULADO
-    val filtroTipo: String = "TODOS", // TODOS, BOLETA, FACTURA, NOTA_CREDITO, COMUNICACION_BAJA
-    val filtroSedeId: String = "TODAS",
-    val filtroFechaMs: Long? = null,
-    val busquedaTexto: String = "",
-    val documentoSeleccionado: FacturacionDocumento? = null,
-    val ventaVinculada: Venta? = null,
-    val cargandoVentaVinculada: Boolean = false,
-    val enviandoDocId: String? = null,
-    val enviandoLote: Boolean = false,
-    val documentoAConfirmarEnvio: FacturacionDocumento? = null,
-    val mostrarDialogoConfirmarLote: Boolean = false,
-    val resultadoLoteReciente: com.app.administradorfarmadon.facturacion.envio.datos.ReporteEnvioLote? = null,
-    val mensajeExito: String? = null,
-    val mensajeError: String? = null,
-    val error: String? = null
-) {
-    // ── Métricas 100% computadas de la verdad real del servidor (Regla R12) ──
-    // Si ya cargaron las métricas escalares de Firestore, reflejan la totalidad de la farmacia (ej: 200, 1500).
-    // Si aún están cargando, computan sobre los documentos actualmente visibles para jamás mostrar ceros o blanks.
-    val totalDocumentos: Int
-        get() = metricasServidor?.totalDocumentos ?: documentos.size
-
-    val totalSoloPendientes: Int
-        get() = metricasServidor?.totalPendientes ?: documentos.count { it.estadoEnvio == FacturacionDocumento.ESTADO_PENDIENTE && !it.numeroQuemado }
-
-    val totalEnviados: Int
-        get() = metricasServidor?.totalEnviados ?: documentos.count { it.estadoEnvio == FacturacionDocumento.ESTADO_ENVIADO && !it.numeroQuemado }
-
-    val totalPendientesEnCola: Int
-        get() = totalSoloPendientes
-
-    val totalRequierenAtencion: Int
-        get() = metricasServidor?.totalRequierenAtencion ?: documentos.count {
-            it.numeroQuemado || it.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO
-        }
-
-    val totalAceptados: Int
-        get() = metricasServidor?.totalAceptados ?: documentos.count { it.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO }
-
-    val totalAnulados: Int
-        get() = metricasServidor?.totalAnulados ?: documentos.count { it.estadoEnvio == FacturacionDocumento.ESTADO_ANULADO }
-
-    val totalPendientes: Int get() = totalSoloPendientes
-    val totalRechazados: Int get() = totalRequierenAtencion
-
-    /**
-     * R12/SUNAT: Monto facturado computa ÚNICAMENTE comprobantes ACEPTADOS con constancia.
-     * Documentos en cola, rechazados o anulados no suman ingresos fiscales.
-     */
-    val montoTotalFacturado: Double
-        get() = metricasServidor?.montoTotalFacturado ?: kotlin.math.round(
-            documentos.filter {
-                it.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO &&
-                        it.tipo != "NOTA_CREDITO" &&
-                        it.tipo != "COMUNICACION_BAJA"
-            }.sumOf { it.total } * 100.0
-        ) / 100.0
-
-    val baseGravadaTotal: Double
-        get() = metricasServidor?.baseGravadaTotal ?: (kotlin.math.round((montoTotalFacturado / 1.18) * 100.0) / 100.0)
-
-    val igvTotal: Double
-        get() = metricasServidor?.igvTotal ?: (kotlin.math.round((montoTotalFacturado - baseGravadaTotal) * 100.0) / 100.0)
-
-    val totalBoletas: Int
-        get() = metricasServidor?.totalBoletas ?: documentos.count { it.tipo.equals("BOLETA", ignoreCase = true) }
-
-    val totalFacturas: Int
-        get() = metricasServidor?.totalFacturas ?: documentos.count { it.tipo.equals("FACTURA", ignoreCase = true) }
-
-    val totalNotasCredito: Int
-        get() = metricasServidor?.totalNotasCredito ?: documentos.count { it.tipo.equals("NOTA_CREDITO", ignoreCase = true) }
-
-    val totalBajas: Int
-        get() = metricasServidor?.totalBajas ?: documentos.count { it.tipo.equals("COMUNICACION_BAJA", ignoreCase = true) }
-
-    val documentosFiltrados: List<FacturacionDocumento>
-        get() {
-            val q = busquedaTexto.trim().lowercase()
-            return documentos.filter { doc ->
-                val coincideEstado = when (filtroEstado) {
-                    "TODOS" -> true
-                    "PENDIENTE" -> doc.estadoEnvio == FacturacionDocumento.ESTADO_PENDIENTE && !doc.numeroQuemado
-                    FacturacionDocumento.ESTADO_ENVIADO -> doc.estadoEnvio == FacturacionDocumento.ESTADO_ENVIADO && !doc.numeroQuemado
-                    "ATENCION", "RECHAZADO" -> doc.numeroQuemado || doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO
-                    FacturacionDocumento.ESTADO_ACEPTADO -> doc.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO
-                    FacturacionDocumento.ESTADO_ANULADO -> doc.estadoEnvio == FacturacionDocumento.ESTADO_ANULADO
-                    else -> doc.estadoEnvio.equals(filtroEstado, ignoreCase = true)
-                }
-
-                val coincideTipo = when (filtroTipo) {
-                    "TODOS" -> true
-                    else -> doc.tipo.equals(filtroTipo, ignoreCase = true)
-                }
-
-                val coincideSede = when (filtroSedeId) {
-                    "TODAS" -> true
-                    else -> doc.sucursalId == filtroSedeId
-                }
-
-                val coincideFecha = if (filtroFechaMs == null || filtroFechaMs <= 0L) {
-                    true
-                } else {
-                    val calDoc = Calendar.getInstance().apply { timeInMillis = doc.fechaMs }
-                    val calFiltro = Calendar.getInstance().apply { timeInMillis = filtroFechaMs }
-                    calDoc.get(Calendar.YEAR) == calFiltro.get(Calendar.YEAR) &&
-                            calDoc.get(Calendar.DAY_OF_YEAR) == calFiltro.get(Calendar.DAY_OF_YEAR)
-                }
-
-                val coincideBusqueda = if (q.isBlank()) {
-                    true
-                } else {
-                    doc.numeroCompleto.lowercase().contains(q) ||
-                            doc.clienteNombre.lowercase().contains(q) ||
-                            doc.clienteNumeroDoc.contains(q) ||
-                            doc.serie.lowercase().contains(q) ||
-                            doc.motivo.lowercase().contains(q)
-                }
-
-                coincideEstado && coincideTipo && coincideSede && coincideFecha && coincideBusqueda
-            }
-        }
-}
 
 class FacturacionDocumentosViewModel(
     private val docsRepository: FacturacionDocumentosRepository = FacturacionDocumentosRepository(),
     private val configRepository: FacturacionConfigRepository = FacturacionConfigRepository(),
-    private val sucursalesRepository: SucursalesRepository = SucursalesRepository(),
     private val envioRepository: FacturacionEnvioRepository = FacturacionEnvioRepository()
 ) : ViewModel() {
 
@@ -170,13 +29,10 @@ class FacturacionDocumentosViewModel(
     private val farmaciaId: String
         get() = SessionManager.clienteIdGarantizado
 
-    private var sucursalObserverJob: Job? = null
-
     init {
         recargarMetricasServidor()
         iniciarEscuchaDocumentos()
         cargarDatosComplementarios()
-        observarCambiosDeSucursal()
     }
 
     fun recargarMetricasServidor() {
@@ -218,23 +74,6 @@ class FacturacionDocumentosViewModel(
             } catch (e: Exception) {
                 Log.e("FacturacionDocsVM", "Error cargando más documentos: ${e.message}", e)
                 _uiState.update { it.copy(cargandoMas = false) }
-            }
-        }
-    }
-
-    private fun observarCambiosDeSucursal() {
-        sucursalObserverJob?.cancel()
-        sucursalObserverJob = viewModelScope.launch {
-            var ultimaSucursal: String? = null
-            SessionManager.sucursalFlow.collect { sucursal ->
-                if (sucursal != ultimaSucursal) {
-                    ultimaSucursal = sucursal
-                    _uiState.update { current ->
-                        if (current.filtroSedeId != "TODAS") {
-                            current.copy(filtroSedeId = sucursal)
-                        } else current
-                    }
-                }
             }
         }
     }
@@ -285,14 +124,6 @@ class FacturacionDocumentosViewModel(
                     _uiState.update { it.copy(emisor = emisor) }
                 }
         }
-
-        viewModelScope.launch {
-            sucursalesRepository.observarSucursales(farmaciaId)
-                .catch { /* Falla tolerada en complementario */ }
-                .collect { sedes ->
-                    _uiState.update { it.copy(sedes = sedes) }
-                }
-        }
     }
 
     fun setPestanaActual(index: Int) {
@@ -305,14 +136,6 @@ class FacturacionDocumentosViewModel(
 
     fun setFiltroEstado(estado: String) {
         _uiState.update { it.copy(filtroEstado = estado) }
-    }
-
-    fun setFiltroTipo(tipo: String) {
-        _uiState.update { it.copy(filtroTipo = tipo) }
-    }
-
-    fun setFiltroSede(sedeId: String) {
-        _uiState.update { it.copy(filtroSedeId = sedeId) }
     }
 
     fun setFiltroFecha(fechaMs: Long?) {

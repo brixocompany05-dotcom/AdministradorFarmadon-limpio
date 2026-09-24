@@ -8,6 +8,7 @@ import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.Reg
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RegistroIncidenteAccion
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RegistroIncidenteTipo
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.logica.RegistroFarmaciaViewModel
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.logica.mapearIncidente
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuth
@@ -127,6 +128,13 @@ class RegistroFarmaciaViewModelTest {
         advanceUntilIdle()
 
         assertEquals(RegistroIncidenteTipo.DATOS_IDENTICOS, viewModel.state.value.incidenteActual?.tipo)
+    }
+
+    @Test
+    fun `correo existente ofrece ir al login como accion principal`() {
+        val incidente = mapearIncidente(RegistroIncidenteTipo.CORREO_EXISTENTE)
+        assertEquals(RegistroIncidenteAccion.IrALogin, incidente.accionPrincipal)
+        assertEquals(RegistroIncidenteAccion.ContactarSoporte, incidente.accionSecundaria)
     }
 
     @Test

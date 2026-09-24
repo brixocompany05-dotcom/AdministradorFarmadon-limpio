@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.app.administradorfarmadon.inventario.ajustesinventario.ui
 
 import androidx.compose.foundation.BorderStroke
@@ -48,6 +50,8 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDLottieFeedback
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.inventario.compartido.ui.SelectorVencimiento
 import com.app.administradorfarmadon.inventario.compartido.ui.StepperCantidad
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
@@ -64,10 +68,10 @@ private data class OpcionAjuste(
 )
 
 private val OPCIONES_AJUSTE = listOf(
-    OpcionAjuste("MUESTRA", "Muestra del laboratorio", "Llegó una muestra gratis para probar o promocionar", Icons.Default.Info, true),
+    OpcionAjuste("MUESTRA", "Muestra", "Llegó una muestra gratis para probar o promocionar", Icons.Default.Info, true),
     OpcionAjuste("DONACION", "Regalo o donación", "Nos regalaron o donaron mercadería sin costo", Icons.Default.Star, true),
     OpcionAjuste("SOBRANTE", "Sobró del proveedor", "El proveedor dejó unidades de más sin cobrar", Icons.Default.Inventory2, true),
-    OpcionAjuste("INVENTARIO_INICIAL", "Primera carga de stock", "Estamos cargando el stock que ya había en la farmacia", Icons.Default.Add, true),
+    OpcionAjuste("INVENTARIO_INICIAL", "Carga inicial sin factura", "Stock físico que ya tenías en estante (sin montos ni factura de proveedor)", Icons.Default.Add, true),
     OpcionAjuste("MERMA", "Se dañó o se venció", "Mercadería dañada, rota o vencida que hay que sacar", Icons.Default.Warning, false),
     OpcionAjuste("PERDIDA", "Se perdió", "Se perdió o se extravió y ya no está en el estante", Icons.Default.Search, false),
     OpcionAjuste("ERROR_INVENTARIO", "Me equivoqué al contar", "El sistema dice que hay más de lo que realmente hay", Icons.Default.Edit, false),
@@ -101,20 +105,31 @@ fun DialogoAjusteInventario(
     val tecladoAbierto = WindowInsets.isImeVisible
 
     var opcionSeleccionada by remember {
-        mutableStateOf(tipoInicial?.let { t -> OPCIONES_AJUSTE.firstOrNull { it.tipo == t } })
+        mutableStateOf(
+            tipoInicial?.let { t -> OPCIONES_AJUSTE.firstOrNull { it.tipo == t } }
+                ?: if (direccionInicial == "ENTRADA" && producto.stockDisponibleFisico <= 0.001) {
+                    OPCIONES_AJUSTE.firstOrNull { it.tipo == "INVENTARIO_INICIAL" }
+                } else null
+        )
     }
     // Sincronizamos con direccionInicial para que responda al navegador lateral
     var direccion by remember(direccionInicial) { mutableStateOf(direccionInicial) }
     
     var loteNumero by remember { mutableStateOf(loteEntradaInicial?.numero ?: "") }
     var vencimiento by remember { mutableStateOf(loteEntradaInicial?.vencimiento ?: "") }
-    var cantidadTexto by remember { mutableStateOf("") }
+    var cantidadTexto by remember { mutableStateOf(if (direccionInicial == "ENTRADA") "1" else "") }
     var notasAdicionales by remember { mutableStateOf("") }
     var errorLocal by remember { mutableStateOf<String?>(null) }
     
     // Al cambiar la dirección desde afuera (navegador), reseteamos la opción
     LaunchedEffect(direccionInicial) {
         opcionSeleccionada = tipoInicial?.let { t -> OPCIONES_AJUSTE.firstOrNull { it.tipo == t } }
+            ?: if (direccionInicial == "ENTRADA" && producto.stockDisponibleFisico <= 0.001) {
+                OPCIONES_AJUSTE.firstOrNull { it.tipo == "INVENTARIO_INICIAL" }
+            } else null
+        if (direccionInicial == "ENTRADA" && cantidadTexto.isBlank()) {
+            cantidadTexto = "1"
+        }
         errorLocal = null
     }
 
@@ -127,7 +142,7 @@ fun DialogoAjusteInventario(
             opcionSeleccionada = null
             loteNumero = ""
             vencimiento = ""
-            cantidadTexto = ""
+            cantidadTexto = if (direccionInicial == "ENTRADA") "1" else ""
             notasAdicionales = ""
             loteSalidaSeleccionado = null
             errorLocal = null
@@ -145,8 +160,17 @@ fun DialogoAjusteInventario(
     val lotesDisponibles by remember(producto.lotes) {
         derivedStateOf {
             producto.lotes.values
-                .filter { it.cantidad > 0 }
+                .filter { it.cantidad > 0.001 }
                 .sortedByDescending { it.cantidad }
+        }
+    }
+    
+    // Si otro usuario/caja agotó el lote que estaba seleccionado para salida,
+    // se deselecciona automáticamente y se avisa de inmediato.
+    LaunchedEffect(lotesDisponibles) {
+        if (!esEntrada && loteSalidaSeleccionado != null && lotesDisponibles.none { it.numero.equals(loteSalidaSeleccionado, ignoreCase = true) }) {
+            errorLocal = "El lote seleccionado se acaba de agotar en otra terminal."
+            loteSalidaSeleccionado = lotesDisponibles.firstOrNull()?.numero
         }
     }
     
@@ -214,6 +238,10 @@ fun DialogoAjusteInventario(
     }
 
     fun seleccionarOpcion(op: OpcionAjuste) {
+        if (!op.esEntrada && producto.stockDisponibleFisico <= 0.001) {
+            errorLocal = "No puedes registrar salidas de un producto sin existencias físicas."
+            return
+        }
         if (op.tipo == "DEVOLUCION") {
             val lote = loteSalidaSeleccionado?.let { n ->
                 lotesDisponibles.firstOrNull { it.numero.equals(n, true) }
@@ -583,7 +611,7 @@ internal fun TablaLotes(
                     modifier = Modifier.weight(0.8f)
                 )
                 Text(
-                    "${lote.cantidad.toInt()}",
+                    numeroLegible(lote.cantidad),
                     style = FDType.Body.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
                     color = FDColors.TextPrimary,
                     modifier = Modifier.weight(0.6f),
@@ -668,7 +696,7 @@ internal fun TablaLotesAnimada(
                         modifier = Modifier.weight(0.8f)
                     )
                     Text(
-                        "${lote.cantidad.toInt()}",
+                        numeroLegible(lote.cantidad),
                         style = FDType.Body.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
                         color = FDColors.TextPrimary,
                         modifier = Modifier.weight(0.6f),
@@ -719,7 +747,7 @@ private fun CamposAjuste(
             
             if (esEntrada) {
                 Text(
-                    "Entra mercadería sin compra. No crea factura ni toca pedidos al proveedor.",
+                    "Carga física sin factura de compra. No genera deudas con proveedores.",
                     style = FDType.Caption.copy(fontSize = 11.sp),
                     color = FDColors.TextSecondary
                 )
@@ -730,38 +758,30 @@ private fun CamposAjuste(
                     maximo = Int.MAX_VALUE
                 )
 
-                // Fila 2: Lote y Vencimiento en grilla 2 col
-                if (loteNumero.isBlank()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        FDSlimTextField(
-                            value = loteNumero,
-                            onValueChange = onLoteNumeroChange,
-                            label = "Número de Lote",
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
-                            s = s
-                        )
-                        SelectorVencimiento(
-                            vencimiento = vencimiento,
-                            onVencimientoChange = onVencimientoChange,
-                            label = "Vencimiento",
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    Text(
-                        "Indica en qué lote entra la mercadería y cuándo vence.",
-                        style = FDType.Caption.copy(fontSize = 11.sp),
-                        color = FDColors.TextSecondary
+                // Fila 2: Lote y Vencimiento
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FDSlimTextField(
+                        value = loteNumero,
+                        onValueChange = onLoteNumeroChange,
+                        label = "Número de Lote",
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        s = s
                     )
-                } else {
-                    Text(
-                        "Entrando al lote ${loteNumero.uppercase()} · Vence ${vencimiento.ifBlank { "—" }}",
-                        style = FDType.Body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.Primary
+                    SelectorVencimiento(
+                        vencimiento = vencimiento,
+                        onVencimientoChange = onVencimientoChange,
+                        label = "Vencimiento",
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
+                Text(
+                    "Indica el número de lote y fecha de vencimiento impresos en la caja.",
+                    style = FDType.Caption.copy(fontSize = 11.sp),
+                    color = FDColors.TextSecondary
+                )
             } else {
                 if (lotesDisponibles.isEmpty()) {
                     Text(
@@ -829,7 +849,7 @@ private fun SeccionCantidadPorLote(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    "Disponible: ${disponible.toInt()}",
+                    "Disponible: ${numeroLegible(disponible)}",
                     style = FDType.Label.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
                     color = FDColors.TextSecondary
                 )
@@ -846,7 +866,7 @@ private fun SeccionCantidadPorLote(
                 text = when {
                     cantidadTexto.isBlank() -> "Escribe cuántas unidades salen de este lote."
                     cantNum <= 0 -> "La cantidad debe ser mayor a 0."
-                    cantNum > disponible -> "Solo hay ${disponible.toInt()} unidades en este lote."
+                    cantNum > disponible -> "Solo hay ${numeroLegible(disponible)} unidades en este lote."
                     else -> "Salen ${numeroLegible(cantNum)} → quedan ${numeroLegible(quedan)} en el lote ${lote.numero}."
                 },
                 style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = if (hayError) FontWeight.Bold else FontWeight.Medium),
@@ -862,7 +882,7 @@ private fun SeccionCantidadPorLote(
 }
 
 private fun numeroLegible(v: Double): String =
-    if (kotlin.math.abs(v - v.toInt()) < 0.001) v.toInt().toString() else String.format("%.2f", v)
+    if (kotlin.math.abs(v - v.toInt()) < 0.001) v.toInt().toString() else String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 
 /**
  * Campo de texto optimizado para Enterprise SaaS: elimina padding excesivo
@@ -999,29 +1019,30 @@ private fun PanelResumenAjuste(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(s.padCard), verticalArrangement = Arrangement.spacedBy(s.gapSmall)) {
+                    val unidadEmpaque = (producto.empaque.ifBlank { producto.unidadBase }).ifBlank { "und" }
                     FilaResumenAjuste("Producto", producto.nombre)
-                    FilaResumenAjuste("Stock actual", "${stockActual.toInt()} und")
+                    FilaResumenAjuste("Stock actual", "${numeroLegible(stockActual)} $unidadEmpaque")
                     opcion?.let {
                         FilaResumenAjuste("Motivo base", it.etiqueta, color = FDColors.Primary)
                     }
                     if (opcion?.tipo in listOf("MUESTRA", "DONACION", "SOBRANTE")) {
-                        FilaResumenAjuste("Costo del lote", "S/ 0.00 (NO VALORIZADO)", color = FDColors.Warning)
+                        FilaResumenAjuste("Costo del lote", "${com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }} 0.00 (NO VALORIZADO)", color = FDColors.Warning)
                     }
                     if (cantidad > 0.0) {
                         FilaResumenAjuste(
                             if (opcion?.esEntrada == true) "Entran" else "Saldrán",
-                            "${cantidad.toInt()} und",
+                            "${numeroLegible(cantidad)} $unidadEmpaque",
                             color = if (opcion?.esEntrada == true) FDColors.Success else FDColors.Warning
                         )
                     }
                     if (opcion?.esEntrada == false && loteSalidaActual != null) {
-                        FilaResumenAjuste("Del lote", "${loteSalidaActual.numero} (hay ${loteSalidaActual.cantidad.toInt()})")
+                        FilaResumenAjuste("Del lote", "${loteSalidaActual.numero} (hay ${numeroLegible(loteSalidaActual.cantidad)})")
                     }
                     HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = s.separatorH)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("QUEDARÁ", style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black), color = FDColors.TextTertiary)
                         Text(
-                            if (nuevoStock < 0.0) "NO PERMITIDO" else "${nuevoStock.toInt()} UND",
+                            if (nuevoStock < 0.0) "NO PERMITIDO" else "${numeroLegible(nuevoStock)} ${unidadEmpaque.uppercase()}",
                             style = FDType.Numeric.copy(fontSize = 26.sp, fontWeight = FontWeight.Black),
                             color = if (nuevoStock < 0.0) FDColors.Error else FDColors.Primary
                         )
@@ -1146,25 +1167,17 @@ private fun PieBotonesAjuste(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Button(
+        FDBotonPrimario(
+            texto = if (procesando) "REGISTRANDO..." else "CONFIRMAR REGISTRO",
             onClick = onGuardar,
-            enabled = puedeGuardar,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = FDColors.Primary,
-                contentColor = FDColors.PrimaryText,
-                disabledContainerColor = FDColors.Primary.copy(alpha = 0.2f)
-            ),
-            shape = RoundedCornerShape(s.radiusButton),
-            modifier = Modifier.width(320.dp).height(56.dp)
-        ) {
-            if (procesando) {
-                Text("GUARDANDO AJUSTE...", style = FDType.Label.copy(fontSize = 13.sp, fontWeight = FontWeight.Black, color = FDColors.PrimaryText))
-            } else {
-                Icon(Icons.Default.Check, null, modifier = Modifier.size(20.dp), tint = FDColors.PrimaryText)
-                Spacer(Modifier.width(12.dp))
-                Text("GUARDAR AJUSTE", style = FDType.Label.copy(fontSize = 13.sp, fontWeight = FontWeight.Black, color = FDColors.PrimaryText))
-            }
-        }
+            habilitado = puedeGuardar,
+            cargando = procesando,
+            icono = Icons.Default.Check,
+            modifier = Modifier
+                .widthIn(min = 220.dp, max = 300.dp)
+                .fillMaxWidth()
+                .bounceClick()
+        )
     }
 }
 

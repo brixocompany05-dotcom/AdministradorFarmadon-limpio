@@ -31,8 +31,7 @@ class AlertaSuscripcionViewModel(
         escuchaJob?.cancel()
         val clienteId = SessionManager.clienteIdGarantizado
         val usuarioUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
-        val rol = SessionManager.rol.lowercase()
-        val esAdminODueno = rol == "dueño" || rol == "dueno" || rol == "administrador" || rol == "admin" || rol.isBlank()
+        val esAdminODueno = com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = SessionManager.rol)
 
         if (clienteId.isBlank() || usuarioUid.isBlank()) {
             _alertaVisible.value = null

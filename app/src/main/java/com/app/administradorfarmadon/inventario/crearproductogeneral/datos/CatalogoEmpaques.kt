@@ -83,33 +83,6 @@ object CatalogoEmpaques {
         "Unidad"
     )
 
-    val CATEGORIAS_VALIDAS: List<String> = listOf(
-        "Analgésicos & Antipiréticos",
-        "Antibióticos & Antimicrobianos",
-        "Antiinflamatorios",
-        "Antigripales & Respiratorio",
-        "Gastroenterología & Digestivo",
-        "Cardiología & Hipertensión",
-        "Dermatología & Piel",
-        "Vitaminas & Suplementos",
-        "Cuidado Personal & Belleza",
-        "Bebés & Maternidad",
-        "Bebidas & Snacks",
-        "Primeros Auxilios & Botiquín",
-        "Diabetes & Endocrinología",
-        "Neurología & Sistema Nervioso",
-        "Oftalmología & Óptica",
-        "Otorrinolaringología",
-        "Alergias & Inmunología",
-        "Salud Sexual & Anticonceptivos",
-        "Higiene Bucal",
-        "Dispositivos Médicos & Ortopedia",
-        "Cuidado de Heridas",
-        "Salud de la Mujer",
-        "Veterinaria",
-        "General"
-    )
-
     // Unidades de Medida Comerciales Oficiales
     val UNIDADES_MEDIDA_VALIDAS: List<String> = listOf(
         "Tab",
@@ -128,6 +101,26 @@ object CatalogoEmpaques {
         "Dosis"
     )
 
+    // Envases indivisibles o cerrados físicamente que no permiten venta en fracciones sueltas sin reenvasar
+    val EMPAQUES_INDIVISIBLES: Set<String> = setOf(
+        "botella",
+        "tubo",
+        "spray",
+        "gotero",
+        "ampolla",
+        "inhalador",
+        "lata"
+    )
+
+    fun esEmpaqueIndivisible(empaque: String): Boolean {
+        val norm = normalizarEmpaque(empaque).lowercase()
+        return norm in EMPAQUES_INDIVISIBLES
+    }
+
+    fun esEmpaqueFraccionablePermitido(empaque: String): Boolean {
+        return !esEmpaqueIndivisible(empaque)
+    }
+
     private val RECHAZADOS = setOf("galón", "galon", "libra", "onza", "kit", "pch")
 
     fun normalizarEmpaque(raw: String): String {
@@ -136,13 +129,48 @@ object CatalogoEmpaques {
         return EMPAQUES_VALIDOS.firstOrNull { it.lowercase() == limpio } ?: ""
     }
 
-    fun normalizarCategoria(raw: String): String {
-        val limpio = raw.trim().lowercase()
-        return CATEGORIAS_VALIDAS.firstOrNull { it.lowercase() == limpio } ?: raw.trim()
+    /**
+     * Limpieza de categoría libre: la farmacia escribe lo que quiera.
+     * Una categoría por producto: sin espacios de sobra, primera letra
+     * mayúscula, tope 40 letras. Sin listas cerradas, sin "General" por defecto.
+     */
+    fun limpiarCategoria(raw: String): String {
+        val compacta = raw.trim().replace(Regex("\\s+"), " ").take(40).trim()
+        if (compacta.isBlank()) return ""
+        return compacta.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    }
+
+    /**
+     * Llave de identidad de una categoría: "Cremas", "cremas", "  CREMAS " y
+     * "Crema" caen a la misma ("crema"). Tildes, mayúsculas y plural simple
+     * no crean categorías nuevas: imposible duplicar por construcción.
+     */
+    fun llaveCategoria(raw: String): String {
+        val sinTildes = java.text.Normalizer.normalize(raw.trim(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        return sinTildes.lowercase()
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+            .replace(Regex("\\s+"), "-")
+            .take(60)
+    }
+
+    private fun llaveSingular(llave: String): String =
+        if (llave.length > 4 && llave.endsWith("s") && !llave.endsWith("ss")) llave.dropLast(1) else llave
+
+    /**
+     * Llaves candidatas en orden: la exacta primero, luego su singular/plural.
+     * La primera que exista en el diccionario gana (su nombre canónico manda).
+     */
+    fun llavesCandidatas(raw: String): List<String> {
+        val base = llaveCategoria(raw)
+        if (base.isBlank()) return emptyList()
+        val sing = llaveSingular(base)
+        return if (sing != base) listOf(base, sing) else listOf(base, "${base}s")
     }
 
     fun normalizarUnidad(raw: String): String {
-        val limpio = raw.trim().lowercase()
+        val limpio = raw.replace(Regex("""\(.*?\)"""), "").trim().lowercase()
         if (limpio in RECHAZADOS) return ""
         return when {
             limpio == "ml" || limpio.startsWith("mili") || limpio == "cc" -> "ml"
@@ -218,12 +246,5 @@ object CatalogoEmpaques {
             return Pair(cant, unitNormalizada)
         }
         return Pair(limpio, "")
-    }
-
-    fun esCategoriaMedica(categoria: String): Boolean {
-        return when (normalizarCategoria(categoria)) {
-            "Cuidado Personal & Belleza", "Bebés & Maternidad", "Bebidas & Snacks", "General" -> false
-            else -> true
-        }
     }
 }

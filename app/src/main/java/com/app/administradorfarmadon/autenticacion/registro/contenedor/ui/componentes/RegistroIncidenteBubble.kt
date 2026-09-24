@@ -155,6 +155,7 @@ fun RegistroIncidenteBubble(
                                 text = when (accion) {
                                     RegistroIncidenteAccion.Descartar -> "Descartar"
                                     RegistroIncidenteAccion.VolverYCorregir -> "Corregir"
+                                    RegistroIncidenteAccion.ContactarSoporte -> "Soporte"
                                     else -> "Cerrar"
                                 },
                                 style = FDType.Label.copy(fontSize = 12.sp),

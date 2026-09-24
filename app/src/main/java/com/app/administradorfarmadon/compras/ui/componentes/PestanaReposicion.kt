@@ -17,8 +17,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
-import com.app.administradorfarmadon.compras.datos.PedidoCompra
-import com.app.administradorfarmadon.compras.logica.PedidoProveedor
+import com.app.administradorfarmadon.compras.modelo.*
+import com.app.administradorfarmadon.compras.logica.MaquinaEstadosPedido
+import com.app.administradorfarmadon.compras.logica.agregarCarrosPlaceholder
+import com.app.administradorfarmadon.compras.logica.clavesCarritoGrupo
+import com.app.administradorfarmadon.compras.logica.esProveedorPlaceholder
+import com.app.administradorfarmadon.compras.logica.filtrarProductosCatalogo
+import com.app.administradorfarmadon.compras.logica.resolverProveedorConAviso
 import com.app.administradorfarmadon.compras.ui.componentes.reposicion.*
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
@@ -41,27 +46,33 @@ fun PestanaReposicion(
     pedidosGuardados: List<PedidoCompra> = emptyList(),
     proveedores: List<Proveedor> = emptyList(),
     pedidosPorProveedor: Map<String, Map<String, Int>>,
-    contribuidoresCarrito: Map<String, Map<String, Map<String, Int>>> = emptyMap(),
+    contribuidoresCarrito: Map<String, Map<String, Map<String, AporteCarrito>>> = emptyMap(),
     enviandoPedido: Boolean = false,
     onModificarCantidadProducto: (PharmProduct, Int) -> Unit,
-    onReponerSugeridosProveedor: (String) -> Unit = {},
     onRealizarPedido: (PedidoProveedor) -> Unit = {},
     onLimpiarPedidoProveedor: (String) -> Unit,
-    enCaminoPorProducto: Map<String, com.app.administradorfarmadon.compras.logica.ProductoEnCamino> = emptyMap(),
+    enCaminoPorProducto: Map<String, ProductoEnCamino> = emptyMap(),
     productoPendienteConfirmar: PharmProduct? = null,
     cantidadExtraPropuesta: Int = 0,
     onConfirmarAdicionExtra: () -> Unit = {},
     onDescartarAdicionExtra: () -> Unit = {},
-    onVincularProducto: (PharmProduct, Proveedor) -> Unit = { _, _ -> },
+    onVincularProducto: (PharmProduct, Proveedor, Int) -> Unit = { _, _, _ -> },
     onRecibirMercaderia: (PedidoCompra) -> Unit = {},
-    onCerrarConAjuste: (PedidoCompra) -> Unit = {},
-    onDescartarProducto: (String, String) -> Unit = { _, _ -> },
-    onCancelarPedido: (String) -> Unit = {},
+    onCerrarConAjuste: (PedidoCompra, ((Boolean, String) -> Unit)?) -> Unit = { _, _ -> },
+    onDescartarProducto: (String, String, ((Boolean, String) -> Unit)?) -> Unit = { _, _, _ -> },
+    onCancelarPedido: (String, ((Boolean, String) -> Unit)?) -> Unit = { _, _ -> },
     listaState: LazyListState = LazyListState(),
     cargando: Boolean = false,
     errorEscucha: String? = null,
     envioExitosoProveedor: String? = null,
+    unidadesExitoEnvio: Int = 0,
+    envioExitosoNumeroOrden: String? = null,
+    envioExitosoEstado: String? = null,
+    proveedoresConTrabajoPendiente: Set<String> = emptySet(),
+    onReintentar: () -> Unit = {},
     onConsumirEnvioExitoso: () -> Unit = {},
+    onProveedorAbiertoChange: (Boolean) -> Unit = {},
+    onProveedorSeleccionadoChange: (String?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = recordarMedidaAdaptativa()
@@ -71,6 +82,23 @@ fun PestanaReposicion(
     // Sin filtros por pestaña: una sola lista de proveedores (incluye SIN PROVEEDOR como fila).
     var proveedorAbierto by rememberSaveable { mutableStateOf<String?>(null) }
     var busquedaProducto by rememberSaveable { mutableStateOf("") }
+    // Celebración del envío: el panel derecho muestra el éxito 2 segundos y se
+    // cierra solo (sin toast). Vive solo en la composición: si se sale antes,
+    // al volver se celebra lo pendiente una vez y se consume.
+    var exitoMostrado by remember { mutableStateOf(false) }
+
+    // La pantalla afina: con pedido abierto las pestañas se ocultan, al volver
+    // reaparecen. Al desmontar (cambio de pestaña) siempre se liberan.
+    LaunchedEffect(proveedorAbierto) {
+        onProveedorAbiertoChange(proveedorAbierto != null)
+        onProveedorSeleccionadoChange(proveedorAbierto)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onProveedorAbiertoChange(false)
+            onProveedorSeleccionadoChange(null)
+        }
+    }
 
     val focusManagerRepo = LocalFocusManager.current
     val keyboardControllerRepo = LocalSoftwareKeyboardController.current
@@ -85,7 +113,8 @@ fun PestanaReposicion(
             }
 
             productoPendienteConfirmar != null -> onDescartarAdicionExtra()
-            proveedorAbierto != null -> proveedorAbierto = null
+            // Durante la celebración no se sale a medias: termina sola en 2 s.
+            proveedorAbierto != null -> if (!exitoMostrado) proveedorAbierto = null
             else -> {}
         }
     }
@@ -101,12 +130,33 @@ fun PestanaReposicion(
         )
     }
 
-    // El detalle del proveedor se cierra SOLO cuando el envío terminó con ÉXITO
-    // (evento explícito del ViewModel). Si el envío falla, la persona queda en el
-    // detalle con su borrador restaurado para reintentar — jamás se le bota.
+    // El detalle celebra el éxito en su panel derecho y se cierra solo a los
+    // 2 segundos. Si el evento no es de este detalle, solo se consume.
+    // Si falla, la persona queda en su borrador para reintentar — jamás se le bota.
     LaunchedEffect(envioExitosoProveedor) {
         val prov = envioExitosoProveedor ?: return@LaunchedEffect
-        if (proveedorAbierto == prov) proveedorAbierto = null
+        val abierto = proveedorAbierto
+        val coincide = if (abierto == null) false else {
+            val esSinProv = esProveedorPlaceholder(abierto)
+            if (esSinProv) {
+                esProveedorPlaceholder(prov)
+            } else {
+                val ficha = resolverProveedorConAviso(
+                    id = abierto,
+                    ruc = abierto,
+                    nombre = abierto,
+                    proveedores = proveedores
+                ).first
+                abierto == prov ||
+                    (ficha != null && (ficha.id == prov || ficha.nombre.equals(prov, ignoreCase = true)))
+            }
+        }
+        if (coincide) {
+            exitoMostrado = true
+            kotlinx.coroutines.delay(2000)
+            exitoMostrado = false
+            proveedorAbierto = null
+        }
         onConsumirEnvioExitoso()
     }
 
@@ -130,81 +180,114 @@ fun PestanaReposicion(
                 // Incluye a los sin afiliar como una fila más; nada se esconde.
                 val gruposFiltrados = remember(productosAgrupadosPorProveedor, busquedaProducto) {
                     productosAgrupadosPorProveedor.mapValues { (_, prods) ->
-                        prods.filter { p ->
-                            busquedaProducto.isBlank() ||
-                                    p.name.contains(busquedaProducto, ignoreCase = true) ||
-                                    p.category.contains(busquedaProducto, ignoreCase = true) ||
-                                    p.laboratory.contains(busquedaProducto, ignoreCase = true)
-                        }
+                        filtrarProductosCatalogo(prods, busquedaProducto)
                     }.filter { it.value.isNotEmpty() }
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = paddingHorizontal, vertical = paddingVertical),
+                        .padding(
+                            start = paddingHorizontal,
+                            end = paddingHorizontal,
+                            top = if (proveedorAbierto != null) 0.dp else paddingVertical,
+                            bottom = paddingVertical
+                        ),
                     horizontalArrangement = Arrangement.spacedBy(espacioEntreColumnas)
                 ) {
                     if (proveedorAbierto != null) {
-                        val nombreAbierto = proveedorAbierto ?: return@Row
-                        val esSinProveedorAbierto = esProveedorPlaceholder(nombreAbierto)
+                        val claveAbierta = proveedorAbierto ?: return@Row
+                        val esSinProveedorAbierto = esProveedorPlaceholder(claveAbierta)
+                        val (fichaAbierta, _) = if (esSinProveedorAbierto) Pair(null, null) else {
+                            resolverProveedorConAviso(
+                                id = claveAbierta,
+                                ruc = claveAbierta,
+                                nombre = claveAbierta,
+                                proveedores = proveedores
+                            )
+                        }
+                        val nombreVisible = if (esSinProveedorAbierto) "Sin Proveedor" else (fichaAbierta?.nombre?.takeIf { it.isNotBlank() } ?: claveAbierta)
                         val carroAbierto = if (esSinProveedorAbierto) {
-                            val agregado = mutableMapOf<String, Int>()
-                            pedidosPorProveedor.forEach { (prov, carro) ->
-                                if (esProveedorPlaceholder(prov)) {
-                                    carro.forEach { (idProd, cant) ->
-                                        agregado[idProd] = (agregado[idProd] ?: 0) + cant
-                                    }
-                                }
-                            }
-                            agregado
+                            agregarCarrosPlaceholder(pedidosPorProveedor)
                         } else {
-                            pedidosPorProveedor[nombreAbierto] ?: emptyMap()
+                            clavesCarritoGrupo(claveAbierta, fichaAbierta).firstNotNullOfOrNull { pedidosPorProveedor[it] } ?: emptyMap()
                         }
 
                         Box(modifier = Modifier.fillMaxSize()) {
-                            ReposicionDetalleProveedor(
-                                proveedorNombre = nombreAbierto,
-                                productos = if (esSinProveedorAbierto) {
+                            // Lista estable por proveedor abierto: los toques al carrito
+                            // no la reconstruyen (los filtros de abajo no parpadean).
+                            val productosDetalle = remember(claveAbierta, productosAgrupadosPorProveedor) {
+                                if (esSinProveedorAbierto) {
                                     productosAgrupadosPorProveedor.entries
                                         .filter { esProveedorPlaceholder(it.key) }
                                         .flatMap { it.value }
                                 } else {
-                                    productosAgrupadosPorProveedor[nombreAbierto] ?: emptyList()
-                                },
+                                    productosAgrupadosPorProveedor[claveAbierta]
+                                        ?: (fichaAbierta?.id?.let { productosAgrupadosPorProveedor[it] })
+                                        ?: (fichaAbierta?.nombre?.let { productosAgrupadosPorProveedor[it] })
+                                        ?: emptyList()
+                                }
+                            }
+                            ReposicionDetalleProveedor(
+                                proveedorNombre = nombreVisible,
+                                productos = productosDetalle,
                                 carroProv = carroAbierto,
                                 enCaminoPorProducto = enCaminoPorProducto,
                                 proveedores = proveedores,
                                 simboloMoneda = simboloMoneda,
                                 esSinProveedor = esSinProveedorAbierto,
-                                pedidoActivo = pedidosActivos.firstOrNull {
-                                    it.proveedorNombre == nombreAbierto
+                                pedidoActivo = pedidosActivos.firstOrNull { p ->
+                                    if (esSinProveedorAbierto) {
+                                        esProveedorPlaceholder(p.proveedorNombre)
+                                    } else {
+                                        (fichaAbierta?.id?.isNotBlank() == true && p.proveedorId == fichaAbierta.id) ||
+                                            p.proveedorId == claveAbierta ||
+                                            p.proveedorNombre.equals(fichaAbierta?.nombre ?: claveAbierta, ignoreCase = true)
+                                    }
                                 },
                                 enviandoPedido = enviandoPedido,
                                 s = s,
-                                ordenEnCamino = pedidosGuardados.firstOrNull {
-                                    it.proveedorNombre.equals(nombreAbierto, ignoreCase = true) &&
-                                    it.estado == "ENVIADO" &&
-                                    it.recepciones.isEmpty()
+                                ordenEnCamino = pedidosGuardados.firstOrNull { orden ->
+                                    val coincideProv = if (esSinProveedorAbierto) {
+                                        esProveedorPlaceholder(orden.proveedorNombre)
+                                    } else {
+                                        (fichaAbierta?.id?.isNotBlank() == true && orden.proveedorId == fichaAbierta.id) ||
+                                            orden.proveedorId == claveAbierta ||
+                                            orden.proveedorNombre.equals(fichaAbierta?.nombre ?: claveAbierta, ignoreCase = true)
+                                    }
+                                    coincideProv && MaquinaEstadosPedido.perteneceAEnCamino(orden.estado)
                                 },
-                                contribuidoresProv = contribuidoresCarrito[nombreAbierto].orEmpty(),
-                                onVolver = { proveedorAbierto = null },
+                                contribuidoresProv = if (esSinProveedorAbierto) {
+                                    contribuidoresCarrito["Sin Proveedor"].orEmpty()
+                                } else {
+                                    clavesCarritoGrupo(claveAbierta, fichaAbierta)
+                                        .firstNotNullOfOrNull { contribuidoresCarrito[it] }
+                                        .orEmpty()
+                                },
+                                mostrarExitoEnvio = exitoMostrado,
+                                unidadesExito = unidadesExitoEnvio,
+                                numeroOrdenExito = envioExitosoNumeroOrden,
+                                estadoExito = envioExitosoEstado ?: "EN CAMINO",
+                                tieneTrabajoPendiente = proveedoresConTrabajoPendiente.any { prov ->
+                                    prov == claveAbierta || prov == fichaAbierta?.id || prov.equals(fichaAbierta?.nombre ?: claveAbierta, ignoreCase = true)
+                                },
+                                onVolver = { if (!exitoMostrado) proveedorAbierto = null },
                                 onModificarCantidad = { prod, delta ->
-                                    onModificarCantidadProducto(prod, delta)
-                                },
-                                onReponerSugeridos = {
-                                    onReponerSugeridosProveedor(nombreAbierto)
+                                    if (!exitoMostrado) onModificarCantidadProducto(prod, delta)
                                 },
                                 onLimpiarPedido = {
-                                    onLimpiarPedidoProveedor(nombreAbierto)
+                                    if (!exitoMostrado) {
+                                        val claveCola = if (esSinProveedorAbierto) "Sin Proveedor" else (fichaAbierta?.nombre?.takeIf { it.isNotBlank() } ?: claveAbierta)
+                                        onLimpiarPedidoProveedor(claveCola)
+                                    }
                                 },
                                 onRealizarPedido = { pedido ->
-                                    // El panel NO se cierra aquí: se cierra solo cuando
-                                    // el envío termina con éxito (carrito consumido). Si
-                                    // falla, la persona queda donde estaba para reintentar.
-                                    onRealizarPedido(pedido)
+                                    // El panel NO se cierra aquí: celebra 2 s y se cierra
+                                    // solo cuando el envío termina con éxito. Si falla,
+                                    // la persona queda donde estaba para reintentar.
+                                    if (!exitoMostrado) onRealizarPedido(pedido)
                                 },
-                                onVincular = onVincularProducto
+                                onVincular = if (exitoMostrado) null else onVincularProducto
                             )
                         }
                     } else {
@@ -229,18 +312,6 @@ fun PestanaReposicion(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         when {
-                                            cargando -> Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(s.gapMedium)
-                                            ) {
-                                                CircularProgressIndicator(color = FDColors.Primary, modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                                                Text(
-                                                    text = "Cargando catálogo de productos…",
-                                                    style = FDType.Body.copy(fontSize = 13.5.sp),
-                                                    color = FDColors.TextSecondary,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
                                             errorEscucha != null -> Column(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(s.gapMedium)
@@ -258,6 +329,18 @@ fun PestanaReposicion(
                                                     textAlign = TextAlign.Center
                                                 )
                                             }
+                                            cargando -> Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(s.gapMedium)
+                                            ) {
+                                                CircularProgressIndicator(color = FDColors.Primary, modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                                                Text(
+                                                    text = "Cargando catálogo de productos…",
+                                                    style = FDType.Body.copy(fontSize = 13.5.sp),
+                                                    color = FDColors.TextSecondary,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
                                             else -> Column(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(s.gapMedium)
@@ -268,7 +351,7 @@ fun PestanaReposicion(
                                                     color = FDColors.TextPrimary
                                                 )
                                                 Text(
-                                                    text = "No se encontraron productos registrados en el inventario. Al agregar productos y asignarles proveedor o laboratorio, se organizarán aquí.",
+                                                    text = "No se encontraron productos registrados en el inventario. Al agregar productos y asignarles proveedor, se organizarán aquí.",
                                                     style = FDType.Body.copy(fontSize = 13.sp),
                                                     color = FDColors.TextSecondary,
                                                     textAlign = TextAlign.Center
@@ -280,14 +363,13 @@ fun PestanaReposicion(
                                     ReposicionDirectorio(
                                         gruposFiltrados = gruposFiltrados,
                                         pedidosPorProveedor = pedidosPorProveedor,
-                                        enCaminoPorProducto = enCaminoPorProducto,
                                         simboloMoneda = simboloMoneda,
                                         busquedaProducto = busquedaProducto,
                                         s = s,
                                         listaState = listaState,
                                         onCambiarBusqueda = { busquedaProducto = it },
                                         onAbrirProveedor = { proveedorAbierto = it },
-                                        onReponerSugeridosProveedor = onReponerSugeridosProveedor
+                                        proveedores = proveedores
                                     )
                                 }
                             }
@@ -304,6 +386,9 @@ fun PestanaReposicion(
                                 simboloMoneda = simboloMoneda,
                                 s = s,
                                 paddingTarjeta = paddingTarjeta,
+                                cargando = cargando,
+                                errorEscucha = errorEscucha,
+                                onReintentar = onReintentar,
                                 onRecibirMercaderia = onRecibirMercaderia,
                                 onCerrarConAjuste = onCerrarConAjuste,
                                 onDescartarProducto = onDescartarProducto,

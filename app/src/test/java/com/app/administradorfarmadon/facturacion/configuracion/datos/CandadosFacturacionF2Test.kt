@@ -44,13 +44,10 @@ class CandadosFacturacionF2Test {
     @Test
     fun puedeCobrar_conEmisorCompleto_retornaTrueCuandoTodoEstaListo() {
         val stateListoConEmisor = NuevaVentaUiState(
+            isOnline = true, // Sin conexión no se cobra: la conexión es parte de "listo".
             emisorCompleto = true, // CANDADO F2: emisor verificado ok
             checklist = com.app.administradorfarmadon.ventas.compartido.modelo.ChecklistAperturaSede(
-                farmaciaActiva = true,
-                suscripcionValida = true,
-                sedeActiva = true,
                 emisorFiscalCompleto = true,
-                seriesFiscalesCompletas = true,
                 metodosPagoConfigurados = true,
                 cantidadMetodosActivos = 1,
                 posConfigGuardado = true,
@@ -111,5 +108,47 @@ class CandadosFacturacionF2Test {
         )
 
         assertFalse("No se puede cobrar con caja cerrada", stateCajaCerrada.puedeCobrar)
+    }
+
+    @Test
+    fun puedeCobrar_sinConexion_retornaTrueSiTodoLoDemasEstaListo() {
+        val stateSinRed = NuevaVentaUiState(
+            isOnline = false,
+            emisorCompleto = true,
+            checklist = com.app.administradorfarmadon.ventas.compartido.modelo.ChecklistAperturaSede(
+                emisorFiscalCompleto = true,
+                metodosPagoConfigurados = true,
+                cantidadMetodosActivos = 1,
+                posConfigGuardado = true,
+                cajaAbierta = true
+            ),
+            estadoCaja = EstadoCaja(estado = CajaSesion.ESTADO_ABIERTA, aperturaMs = System.currentTimeMillis()),
+            metodosPagoDisponibles = listOf(
+                InstanciaPago(
+                    id = "inst_efectivo",
+                    tipoId = "EFECTIVO",
+                    activa = true
+                )
+            ),
+            carrito = listOf(
+                ItemVenta(
+                    productoId = "p1",
+                    presentacionId = "pr1",
+                    nombreProducto = "Paracetamol 500mg",
+                    precioUnitario = 10.0,
+                    cantidad = 1
+                )
+            ),
+            lineasPago = listOf(
+                PagoVenta(
+                    tipoId = "EFECTIVO",
+                    instanciaId = "inst_efectivo",
+                    nombreMetodo = "Efectivo",
+                    monto = 10.0
+                )
+            )
+        )
+
+        assertTrue("El botón permanece habilitado según R11 (Firebase decide la red en la transacción)", stateSinRed.puedeCobrar)
     }
 }

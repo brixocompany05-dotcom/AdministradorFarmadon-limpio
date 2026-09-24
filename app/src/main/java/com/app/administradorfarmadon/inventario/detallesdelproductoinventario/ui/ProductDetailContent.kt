@@ -36,9 +36,12 @@ import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.lo
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes.ModuloLotesYStock
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes.ModuloPreciosYFraccionamiento
-import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.configuracion.LabelPdfExporter
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.configuracion.ModuloConfiguracionPrincipal
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.datos.ImpresionPrefs
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.ImpresionEtiquetas
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
+import com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor
 
 /**
  * Vista de Detalle de Producto Enterprise a Pantalla Completa.
@@ -61,14 +64,20 @@ fun ProductDetailContent(
     onGenerarCodigoUnico: suspend () -> String = { "" },
     onVerificarDuplicadoCodigo: suspend (String) -> String? = { null },
     onMarcarEtiquetaImpresa: () -> Unit = {},
+    // Avisa qué pestaña mira la persona para que al volver de editar
+    // la ficha abra donde estaba y no salte a la primera (R14/R15).
+    onTabChanged: (Int) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scopeEtiquetas = rememberCoroutineScope()
+    var imprimiendoPendientes by remember { mutableStateOf(false) }
     var selectedTabIndex by remember(initialTabIndex) { mutableIntStateOf(initialTabIndex) }
     // Búsqueda pre-cargada del Kardex cuando se pide "historial de ESTE lote" desde Lotes.
     // Al SALIR de la pestaña Kardex se limpia: jamás un filtro fantasma que esconda datos.
     var filtroKardexInicial by remember { mutableStateOf("") }
     LaunchedEffect(selectedTabIndex) {
-        if (selectedTabIndex != 2 && filtroKardexInicial.isNotBlank()) filtroKardexInicial = ""
+        if (selectedTabIndex != 3 && filtroKardexInicial.isNotBlank()) filtroKardexInicial = ""
+        onTabChanged(selectedTabIndex)
     }
 
     val stockDisponible = remember(p.lotes) { p.stockDisponibleUnidades }
@@ -93,10 +102,11 @@ fun ProductDetailContent(
     }
     val diasVencimiento = nearestExpiryLote?.let { ProductDetailMapper.diasHastaVencer(it.vencimiento) }
 
-    val lotesActivos = remember(p.lotes) { p.lotes.values.count { it.cantidad + it.cantidadBloqueada > 0 } }
+    val lotesActivos = remember(p.lotes) { p.lotes.values.count { it.cantidad > 0.001 || it.cantidadBloqueada > 0.001 } }
     val tabs = listOf(
-        "Lotes" to if (lotesActivos > 0) "$lotesActivos" else if (p.lotes.isNotEmpty()) "${p.lotes.size}" else "0",
+        "Lotes" to "$lotesActivos",
         "Precios y Presentaciones" to "${p.presentaciones.size}",
+        "Analítica de Demanda y Cobertura" to null,
         "Kardex y Auditoría" to if (movements.isNotEmpty()) "${movements.size}" else null,
         "Configuración" to null
     )
@@ -170,8 +180,19 @@ fun ProductDetailContent(
                             else -> "${p.ubicacion} · también en ${p.ubicacionSecundaria}"
                         }
                     }
+                    val textoProveedor = remember(p.proveedorBaseNombre, p.lotes) {
+                        val provFicha = p.proveedorBaseNombre.trim()
+                        if (provFicha.isNotBlank() && !esPlaceholderProveedor(provFicha)) {
+                            provFicha
+                        } else {
+                            val provLote = p.lotes.values.firstOrNull {
+                                it.proveedorNombre.isNotBlank() && !esPlaceholderProveedor(it.proveedorNombre)
+                            }?.proveedorNombre?.trim() ?: ""
+                            if (provLote.isNotBlank()) provLote else "Sin compras aún"
+                        }
+                    }
                     Text(
-                        text = "${p.categoriaPrincipal.ifBlank { "Sin categoría" }}  ·  Lab: ${p.laboratorio.ifBlank { "Sin laboratorio" }}  ·  $textoUbicacion",
+                        text = "${p.categoriaPrincipal.ifBlank { "Sin categoría" }}  ·  Prov: $textoProveedor  ·  $textoUbicacion",
                         style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextSecondary),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -248,7 +269,7 @@ fun ProductDetailContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { selectedTabIndex = 3 },
+                            onClick = { selectedTabIndex = 4 },
                             shape = RoundedCornerShape(6.dp),
                             border = BorderStroke(0.5.dp, FDColors.Border),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -262,6 +283,7 @@ fun ProductDetailContent(
 
                         Button(
                             onClick = {
+                                if (imprimiendoPendientes || !ImpresionPrefs.tieneImpresora) return@Button
                                 val itemsToPrint = if (p.etiquetasPendientesLista.isNotEmpty()) {
                                     // Solo presentaciones que SIGUEN existiendo en la ficha:
                                     // una etiqueta pendiente de una presentación eliminada
@@ -284,21 +306,33 @@ fun ProductDetailContent(
                                     } else emptyList()
                                 }
 
-                                if (itemsToPrint.isNotEmpty()) {
-                                    val pdfFile = LabelPdfExporter.generarPdfEtiquetasLote(
-                                        context = context,
-                                        producto = p,
-                                        items = itemsToPrint,
-                                        formatoGondola = true
-                                    )
-                                    LabelPdfExporter.imprimirPdfDirecto(
-                                        context = context,
-                                        pdfFile = pdfFile,
-                                        nombreTrabajo = "Etiquetas_${p.nombre.take(15)}",
-                                        onImpresionConfirmada = { onMarcarEtiquetaImpresa() }
-                                    )
+                                if (itemsToPrint.isEmpty()) return@Button
+                                // Directo a la impresora de la caja: nada de PDF.
+                                imprimiendoPendientes = true
+                                scopeEtiquetas.launch {
+                                    try {
+                                        val pedidos = ImpresionEtiquetas.pedidosDesdePendientes(p, itemsToPrint)
+                                        if (pedidos.isEmpty()) return@launch
+                                        when (val r = ImpresionEtiquetas.imprimir(context, pedidos)) {
+                                            is ImpresionEtiquetas.Resultado.Ok -> onMarcarEtiquetaImpresa()
+                                            is ImpresionEtiquetas.Resultado.Fallo ->
+                                                android.widget.Toast.makeText(
+                                                    context, r.mensaje.take(140),
+                                                    android.widget.Toast.LENGTH_LONG
+                                                ).show()
+                                            is ImpresionEtiquetas.Resultado.Sistema ->
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Configura tu impresora en Configuración > Preferencias de la Terminal.",
+                                                    android.widget.Toast.LENGTH_LONG
+                                                ).show()
+                                        }
+                                    } finally {
+                                        imprimiendoPendientes = false
+                                    }
                                 }
                             },
+                            enabled = !imprimiendoPendientes && ImpresionPrefs.tieneImpresora,
                             shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = FDColors.Primary,
@@ -311,9 +345,15 @@ fun ProductDetailContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.Print, null, modifier = Modifier.size(14.dp))
+                                if (imprimiendoPendientes) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.Print, null, modifier = Modifier.size(14.dp))
+                                }
                                 Text(
-                                    text = if (p.etiquetasPendientesLista.size > 1) "Imprimir (${p.etiquetasPendientesLista.size})" else "Imprimir",
+                                    text = if (!ImpresionPrefs.tieneImpresora) "Sin impresora"
+                                    else if (p.etiquetasPendientesLista.size > 1) "Imprimir (${p.etiquetasPendientesLista.size})"
+                                    else "Imprimir",
                                     style = FDType.Caption.copy(fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
                                 )
                             }
@@ -422,7 +462,7 @@ fun ProductDetailContent(
                     movements = movements,
                     onVerKardexDelLote = { numero ->
                         filtroKardexInicial = numero
-                        selectedTabIndex = 2
+                        selectedTabIndex = 3
                     },
                     onAdjustStock = onAdjustStock
                 )
@@ -432,8 +472,12 @@ fun ProductDetailContent(
                     isPrivileged = true, // Edición habilitada para todos según instrucción
                     onGuardarPrecios = onGuardarPrecios
                 )
-                2 -> ModuloKardexYAuditoria(movements, p, busquedaInicial = filtroKardexInicial)
-                3 -> ModuloConfiguracionPrincipal(
+                2 -> ModuloAnaliticaYPrediccion(
+                    product = p,
+                    movements = movements
+                )
+                3 -> ModuloKardexYAuditoria(movements, p, busquedaInicial = filtroKardexInicial)
+                4 -> ModuloConfiguracionPrincipal(
                     product = p,
                     movements = movements,
                     ubicacionesDisponibles = ubicacionesDisponibles,

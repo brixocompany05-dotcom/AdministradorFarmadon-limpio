@@ -57,8 +57,7 @@ Buscar tareas repetitivas, datos que se vuelven a introducir, decisiones simples
 sistema podría resolver y procesos donde la persona funciona como conexión manual entre
 partes que ya conocen la misma información.
 
-Preguntar: ¿por qué una persona debe hacer esto si el sistema tiene suficiente información
-para ayudar?
+Preguntar por qué una persona debe hacer esto si el sistema tiene suficiente información para ayudar. Esta pregunta sirve para detectar trabajo innecesario; no autoriza agregar una función nueva por iniciativa propia.
 
 ### Consecuencias completas
 
@@ -78,8 +77,7 @@ información está vigente y si un mensaje bonito está ocultando incertidumbre.
 
 ### Estados y tiempo
 
-Todo estado necesita inicio, duración, cambios posibles, condición de término y siguiente
-paso. No crear estados que no tengan ciclo de vida completo.
+Todo estado visible o persistente que afecte una decisión necesita inicio, duración, cambios posibles, condición de término y siguiente paso. No se modelan como estados persistentes los detalles transitorios sin consecuencias.
 
 ### Personas y fuentes de verdad
 
@@ -107,8 +105,7 @@ la solución debe ser simple hoy y no encerrar el cambio mañana.
 
 ## Modo crítico y profundidad
 
-Antes de aceptar una propuesta, asumir temporalmente que puede estar mal. No defender la
-primera idea; intentar mejorarla o reemplazarla por una alternativa más simple y poderosa.
+Antes de aceptar una propuesta, asumir temporalmente que puede estar mal. No defender la primera idea; compararla con una alternativa más simple. Proponer una alternativa no autoriza cambiar el alcance aprobado.
 
 La profundidad se ajusta al impacto:
 
@@ -124,4 +121,4 @@ Así se piensa siempre en consecuencias sin convertir cada ajuste visual en un t
 > Si esto estuviera funcionando en un negocio real durante un día completo, ¿seguiría siendo
 > lógico, útil, vigente y fácil para las personas que lo usan?
 
-Si no es claramente sí, seguir cuestionando.
+Si la respuesta no es claramente afirmativa, declarar qué evidencia falta y detener el avance hasta obtenerla o registrar el riesgo.

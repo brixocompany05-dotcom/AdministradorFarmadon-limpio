@@ -48,6 +48,11 @@ class MetodosPagoViewModel(
     var sucursalConfiguradaId by mutableStateOf<String?>(null)
         private set
 
+    // R1: configurar otra sede solo con puerta multi (dueño/itinerante + plan).
+    // Sin puerta, el selector ni ofrece vecinas y el setter las ignora.
+    var puedeConfigurarMultisede by mutableStateOf(false)
+        private set
+
     private val nombreSucursal: String
         get() = sucursales.firstOrNull { it.id == sucursalConfiguradaId }?.nombre
             ?: SessionManager.sucursalNombre.ifBlank { "Sede Principal" }
@@ -59,6 +64,13 @@ class MetodosPagoViewModel(
         val sesionSucursal = SessionManager.sucursalIdEfectiva
         val inicial = if (sesionSucursal.isBlank() || sesionSucursal == "todas") "principal" else sesionSucursal
         sucursalConfiguradaId = inicial
+        viewModelScope.launch {
+            puedeConfigurarMultisede =
+                com.app.administradorfarmadon.compartido.logica.PuertaMultisede.puedeOperarMultisede()
+            if (!puedeConfigurarMultisede && sucursalConfiguradaId != sesionSucursal) {
+                seleccionarSucursal(sesionSucursal.ifBlank { "principal" })
+            }
+        }
         iniciarObservacionSucursales()
         iniciarObservacionMetodos(inicial)
     }
@@ -110,6 +122,8 @@ class MetodosPagoViewModel(
     /** El administrador elige qué sucursal configurar. Cada una tiene sus propios métodos. */
     fun seleccionarSucursal(sucursalId: String) {
         if (sucursalId == sucursalConfiguradaId) return
+        // Sin puerta multi no hay camino a otra sede (ni siquiera programático).
+        if (!puedeConfigurarMultisede && sucursalId != SessionManager.sucursalIdEfectiva) return
         sucursalConfiguradaId = sucursalId
         seleccionTipoId = null
         procesandoId = null

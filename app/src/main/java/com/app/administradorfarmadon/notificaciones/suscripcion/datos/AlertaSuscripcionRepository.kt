@@ -21,7 +21,7 @@ class AlertaSuscripcionRepository(
     companion object {
         private const val TAG = "AlertaSuscripcionRepo"
         private const val MAX_HISTORIAL_LEIDAS = 30
-        private val TIMEZONE_LIMA = TimeZone.getTimeZone("America/Lima")
+        private val TIMEZONE_LIMA = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
     }
 
     fun escucharAlertaPendiente(

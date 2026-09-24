@@ -19,8 +19,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecundario
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
-import com.app.administradorfarmadon.compras.datos.PedidoCompra
+import com.app.administradorfarmadon.compras.modelo.PedidoCompra
 import com.app.administradorfarmadon.compras.logica.MaquinaEstadosPedido
 import com.app.administradorfarmadon.compras.recepcion.logica.RecepcionMercaderiaEstado
 import com.app.administradorfarmadon.compras.ui.componentes.reposicion.ReposicionDetallePedidoRealizado
@@ -41,14 +43,13 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
-import java.text.SimpleDateFormat
 import java.util.*
 
 /**
  * Pestaña HISTORIAL DE PEDIDOS:
- * Espacio de trabajo enterprise dedicado exclusivamente a consultar, auditar y recibir
- * órdenes de compra emitidas a los proveedores. No se mezcla con la reposición ni el catálogo.
- * Permite filtrar por fechas (Hoy, Esta Semana, Este Mes, Fecha puntual) y por estado.
+ * Consulta de órdenes de compra emitidas a proveedores: productos, entregas,
+ * devoluciones, facturas y bitácora. Filtra por fecha (Hoy, Esta Semana, Este Mes,
+ * Un mes) y por estado. Para recibir mercadería se usa En camino, no esta pestaña.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,11 +58,15 @@ fun PestanaHistorialPedidos(
     simboloMoneda: String,
     s: MedidaAdaptativa,
     pedidoIdInicial: String? = null,
+    cargando: Boolean = false,
+    errorEscucha: String? = null,
+    onReintentar: () -> Unit = {},
     onRecibirMercaderia: (PedidoCompra) -> Unit,
-    onCerrarConAjuste: (PedidoCompra) -> Unit,
-    onDescartarProducto: (String, String) -> Unit,
-    onCancelarPedido: (String) -> Unit,
+    onCerrarConAjuste: (PedidoCompra, ((Boolean, String) -> Unit)?) -> Unit = { _, _ -> },
+    onDescartarProducto: (String, String, ((Boolean, String) -> Unit)?) -> Unit = { _, _, _ -> },
+    onCancelarPedido: (String, ((Boolean, String) -> Unit)?) -> Unit = { _, _ -> },
     anexandoFactura: Boolean = false,
+    errorAnexarFactura: String? = null,
     onAnexarFactura: (String, String, Double, String, String, String) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     var pedidoSeleccionadoId by rememberSaveable { mutableStateOf(pedidoIdInicial) }
@@ -84,26 +89,14 @@ fun PestanaHistorialPedidos(
             .sortedByDescending { fechaReferenciaMsPedido(it) }
     }
 
-    // El detalle seleccionado se resuelve desde la lista del historial
-    val pedidoSeleccionado = remember(pedidosHistorial, pedidoSeleccionadoId) {
-        pedidoSeleccionadoId?.let { id -> pedidosHistorial.firstOrNull { it.id == id } }
-    }
-
     // Botón atrás del sistema: si hay un pedido seleccionado, lo deselecciona
     BackHandler(enabled = pedidoSeleccionadoId != null) {
         pedidoSeleccionadoId = null
     }
 
-    // Auto-cierre post-mutación: si la orden seleccionada fue eliminada o mutó, se deselecciona sola.
-    LaunchedEffect(pedidosHistorial) {
-        if (pedidoSeleccionadoId != null && pedidoSeleccionado == null) {
-            pedidoSeleccionadoId = null
-        }
-    }
-
     // Diálogo Selector de Mes y Año (reemplaza el calendario de días por requerimiento de negocio)
     if (mostrarDialogoMes) {
-        val zonaLima = TimeZone.getTimeZone("America/Lima")
+        val zonaLima = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
         val calAhora = Calendar.getInstance(zonaLima).apply { timeInMillis = HoraServidor.ahoraMs() }
         DialogoSelectorMes(
             anioInicial = anioSeleccionado ?: calAhora.get(Calendar.YEAR),
@@ -118,112 +111,67 @@ fun PestanaHistorialPedidos(
         )
     }
 
-    // ── FILTRADO RIGUROSO POR FECHA, ESTADO Y BÚSQUEDA ──
-    val pedidosFiltrados = remember(
+    // ── FILTRADO POR FECHA, ESTADO Y BÚSQUEDA (la regla vive en logica, no aquí) ──
+    val pedidosSinEstado = remember(
         pedidosHistorial,
         busquedaQuery,
-        filtroEstado,
         filtroFechaRapido,
         mesSeleccionado,
         anioSeleccionado
     ) {
-        val zonaLima = TimeZone.getTimeZone("America/Lima")
+        val zona = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
         val ahoraMs = HoraServidor.ahoraMs()
-
-        val calHoyInicio = Calendar.getInstance(zonaLima).apply {
+        val calHoyInicio = Calendar.getInstance(zona).apply {
             timeInMillis = ahoraMs
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
-        val calHoyFin = Calendar.getInstance(zonaLima).apply {
+        val calHoyFin = Calendar.getInstance(zona).apply {
             timeInMillis = ahoraMs
-            set(Calendar.HOUR_OF_DAY, 23)
-            set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 59)
-            set(Calendar.MILLISECOND, 999)
+            set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 999)
         }
-
-        val calSemana = Calendar.getInstance(zonaLima).apply {
+        val calSemana = Calendar.getInstance(zona).apply {
             timeInMillis = ahoraMs
             add(Calendar.DAY_OF_YEAR, -7)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
-
-        val calAhora = Calendar.getInstance(zonaLima).apply { timeInMillis = ahoraMs }
-        val anioActual = calAhora.get(Calendar.YEAR)
-        val mesActual = calAhora.get(Calendar.MONTH)
-
+        val calAhora = Calendar.getInstance(zona).apply { timeInMillis = ahoraMs }
         pedidosHistorial.filter { pedido ->
-            // 1. Filtro de Estado
-            val coincideEstado = when (filtroEstado) {
-                "PARCIALES" -> pedido.estado == "ENTREGA_PARCIAL"
-                "RECIBIDOS" -> pedido.estado == "RECIBIDO"
-                "CON_AJUSTE" -> pedido.estado == "COMPLETADA_AJUSTE"
-                "CANCELADOS" -> pedido.estado == "CANCELADO"
-                else -> true
-            }
-            if (!coincideEstado) return@filter false
-
-            // 2. Filtro de Fecha robusto (resuelve tanto recepción física como emisión contable)
-            val timestampsPedido = extraerTimestampsPedido(pedido)
-            val coincideFecha = when (filtroFechaRapido) {
-                "HOY" -> {
-                    if (timestampsPedido.isEmpty()) true
-                    else timestampsPedido.any { it in calHoyInicio.timeInMillis..calHoyFin.timeInMillis }
-                }
-                "SEMANA" -> {
-                    if (timestampsPedido.isEmpty()) true
-                    else timestampsPedido.any { it >= calSemana.timeInMillis }
-                }
-                "MES" -> {
-                    if (timestampsPedido.isEmpty()) true
-                    else timestampsPedido.any { ts ->
-                        val c = Calendar.getInstance(zonaLima).apply { timeInMillis = ts }
-                        c.get(Calendar.YEAR) == anioActual && c.get(Calendar.MONTH) == mesActual
-                    }
-                }
-                "MES_PUNTUAL" -> {
-                    if (mesSeleccionado == null || anioSeleccionado == null) true
-                    else if (timestampsPedido.isEmpty()) false
-                    else timestampsPedido.any { ts ->
-                        val c = Calendar.getInstance(zonaLima).apply { timeInMillis = ts }
-                        c.get(Calendar.YEAR) == anioSeleccionado && c.get(Calendar.MONTH) == mesSeleccionado
-                    }
-                }
-                else -> true
-            }
-            if (!coincideFecha) return@filter false
-
-            // 3. Búsqueda por texto
-            if (busquedaQuery.isNotBlank()) {
-                val q = busquedaQuery.trim()
-                val coincideOrden = pedido.numeroOrden.contains(q, ignoreCase = true)
-                val coincideProv = pedido.proveedorNombre.contains(q, ignoreCase = true)
-                val coincideProd = pedido.items.any { it.productoNombre.contains(q, ignoreCase = true) }
-                coincideOrden || coincideProv || coincideProd
-            } else {
-                true
-            }
-        }.sortedByDescending { fechaReferenciaMsPedido(it) }
+            val fechas = com.app.administradorfarmadon.compras.logica.fechasParaFiltroPedido(pedido, zona)
+            com.app.administradorfarmadon.compras.logica.coincideFechaHistorial(
+                timestamps = fechas,
+                filtro = filtroFechaRapido,
+                hoyInicioMs = calHoyInicio.timeInMillis,
+                hoyFinMs = calHoyFin.timeInMillis,
+                semanaInicioMs = calSemana.timeInMillis,
+                anioActual = calAhora.get(Calendar.YEAR),
+                mesActual = calAhora.get(Calendar.MONTH),
+                anioSel = anioSeleccionado,
+                mesSel = mesSeleccionado,
+                zona = zona
+            ) && com.app.administradorfarmadon.compras.logica.coincideBusquedaHistorial(pedido, busquedaQuery)
+        }
+    }
+    // Badges y lista salen del MISMO conjunto: lo que dice el contador es lo que verás.
+    val conteosEstado = remember(pedidosSinEstado) {
+        com.app.administradorfarmadon.compras.logica.conteosEstadoHistorial(pedidosSinEstado)
+    }
+    val pedidosFiltrados = remember(pedidosSinEstado, filtroEstado) {
+        pedidosSinEstado
+            .filter { com.app.administradorfarmadon.compras.logica.coincideEstadoHistorial(it.estado, filtroEstado) }
+            .sortedByDescending { com.app.administradorfarmadon.compras.logica.fechaReferenciaPedido(it, com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()) }
     }
 
-    // Conteos rápidos para badges en filtros
-    val conteoParciales = remember(pedidosHistorial) {
-        pedidosHistorial.count { it.estado == "ENTREGA_PARCIAL" }
+    // El detalle seleccionado se resuelve SOLO si sigue visible en la lista filtrada.
+    // Si el filtro lo oculta, no se muestra un detalle fantasma fuera de la lista.
+    val pedidoSeleccionado = remember(pedidosFiltrados, pedidoSeleccionadoId) {
+        pedidoSeleccionadoId?.let { id -> pedidosFiltrados.firstOrNull { it.id == id } }
     }
-    val conteoRecibidos = remember(pedidosHistorial) {
-        pedidosHistorial.count { it.estado == "RECIBIDO" }
-    }
-    val conteoConAjuste = remember(pedidosHistorial) {
-        pedidosHistorial.count { it.estado == "COMPLETADA_AJUSTE" }
-    }
-    val conteoCancelados = remember(pedidosHistorial) {
-        pedidosHistorial.count { it.estado == "CANCELADO" }
+
+    // Auto-cierre: si la orden sale del filtro o del historial, se deselecciona sola.
+    LaunchedEffect(pedidosFiltrados) {
+        if (pedidoSeleccionadoId != null && pedidoSeleccionado == null) {
+            pedidoSeleccionadoId = null
+        }
     }
 
     Column(
@@ -244,7 +192,7 @@ fun PestanaHistorialPedidos(
                     color = FDColors.TextPrimary
                 )
                 Text(
-                    text = "Control de órdenes de compra, actas de recepción, facturas de compras y auditoría.",
+                    text = "Control de órdenes de compra, entregas, devoluciones y facturas.",
                     style = FDType.BodySmall.copy(fontSize = 12.sp),
                     color = FDColors.TextSecondary
                 )
@@ -272,7 +220,8 @@ fun PestanaHistorialPedidos(
                     unfocusedContainerColor = FDColors.Surface
                 ),
                 modifier = Modifier
-                    .width(360.dp)
+                    .widthIn(min = 220.dp, max = 420.dp)
+                    .weight(1f, fill = false)
                     .height(s.inputMinH)
             )
         }
@@ -288,11 +237,11 @@ fun PestanaHistorialPedidos(
             // Selector de Estado: un solo desplegable en vez de 5 chips.
             // (TODOS, PARCIALES, RECIBIDOS, CON AJUSTE, CANCELADOS con su conteo)
             val opcionesEstado = listOf(
-                Triple("TODOS", "Todos", pedidosHistorial.size),
-                Triple("PARCIALES", "Parciales", conteoParciales),
-                Triple("RECIBIDOS", "Recibidos", conteoRecibidos),
-                Triple("CON_AJUSTE", "Con ajuste", conteoConAjuste),
-                Triple("CANCELADOS", "Cancelados", conteoCancelados)
+                Triple("TODOS", "Todos", conteosEstado["TODOS"] ?: 0),
+                Triple("PARCIALES", "A medias", conteosEstado["PARCIALES"] ?: 0),
+                Triple("RECIBIDOS", "Recibidos", conteosEstado["RECIBIDOS"] ?: 0),
+                Triple("CON_AJUSTE", "Con ajuste", conteosEstado["CON_AJUSTE"] ?: 0),
+                Triple("CANCELADOS", "Cancelados", conteosEstado["CANCELADOS"] ?: 0)
             )
             val etiquetaEstado = opcionesEstado.firstOrNull { it.first == filtroEstado }?.second ?: "Todos"
             val conteoEstado = opcionesEstado.firstOrNull { it.first == filtroEstado }?.third ?: 0
@@ -483,6 +432,15 @@ fun PestanaHistorialPedidos(
                             color = FDColors.TextSecondary
                         )
                     }
+                    // F1: si se llegó al techo de la escucha, se dice. Sin esto, el usuario
+                    // cree que eso es TODO el historial.
+                    if (pedidosGuardados.size >= 200) {
+                        Text(
+                            text = "Mostrando los 200 pedidos más recientes. Usa los filtros por mes para ver lo anterior.",
+                            style = FDType.Caption.copy(fontSize = 10.5.sp),
+                            color = FDColors.Warning
+                        )
+                    }
 
                     HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
 
@@ -491,18 +449,84 @@ fun PestanaHistorialPedidos(
                             modifier = Modifier.fillMaxSize().padding(16.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.DateRange, null, tint = FDColors.TextTertiary, modifier = Modifier.size(36.dp))
-                                Text(
-                                    text = if (pedidosHistorial.isEmpty()) "Aún no hay pedidos en el historial."
-                                    else "Ninguna orden coincide con los filtros seleccionados.",
-                                    style = FDType.BodySmall.copy(fontSize = 12.sp),
-                                    color = FDColors.TextSecondary,
-                                    textAlign = TextAlign.Center
-                                )
+                            when {
+                                cargando && errorEscucha == null -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = FDColors.Primary,
+                                            modifier = Modifier.size(28.dp),
+                                            strokeWidth = 2.5.dp
+                                        )
+                                        Text(
+                                            text = "Cargando historial…",
+                                            style = FDType.BodySmall.copy(fontSize = 12.sp),
+                                            color = FDColors.TextSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                                errorEscucha != null && pedidosHistorial.isEmpty() -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.WarningAmber,
+                                            null,
+                                            tint = FDColors.Error,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                        Text(
+                                            text = "No se pudo cargar el historial",
+                                            style = FDType.Body.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                                            color = FDColors.TextPrimary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = "Motivo real: $errorEscucha",
+                                            style = FDType.BodySmall.copy(fontSize = 11.5.sp),
+                                            color = FDColors.TextSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        FDBotonSecundario(
+                                            texto = "REINTENTAR",
+                                            onClick = onReintentar
+                                        )
+                                    }
+                                }
+                                pedidosHistorial.isEmpty() && errorEscucha == null -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Default.DateRange, null, tint = FDColors.TextTertiary, modifier = Modifier.size(36.dp))
+                                        Text(
+                                            text = "Aún no hay pedidos en el historial.",
+                                            style = FDType.BodySmall.copy(fontSize = 12.sp),
+                                            color = FDColors.TextSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Default.DateRange, null, tint = FDColors.TextTertiary, modifier = Modifier.size(36.dp))
+                                        Text(
+                                            text = "Ninguna orden coincide con los filtros seleccionados.",
+                                            style = FDType.BodySmall.copy(fontSize = 12.sp),
+                                            color = FDColors.TextSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -541,27 +565,28 @@ fun PestanaHistorialPedidos(
                         .fillMaxHeight()
                 ) {
                     if (pedidoSeleccionado != null) {
-                        // Papel tardío: orden cerrada con mercadería sin comprobante.
-                        // En camino no lo muestra: allá el papel nace con la recepción.
-                        val puedeAnexar = (pedidoSeleccionado.estado == "RECIBIDO" ||
-                            pedidoSeleccionado.estado == "COMPLETADA_AJUSTE") &&
-                            pedidoSeleccionado.recepciones.any { rec ->
+                        // F1: el papel tardío se puede anexar siempre que haya mercadería
+                        // sin comprobante (S/C), incluso en una orden parcial.
+                        val puedeAnexar = pedidoSeleccionado.recepciones.any { rec ->
+                            rec.esEntregaFisica && (
                                 rec.numeroFactura.isBlank() ||
                                     RecepcionMercaderiaEstado.esSinComprobante(rec.numeroFactura)
-                            }
+                                )
+                        }
                         ReposicionDetallePedidoRealizado(
                             pedido = pedidoSeleccionado,
                             simboloMoneda = simboloMoneda,
                             s = s,
-                            // Historial = vitrina: todo visible, nada accionable.
+                            // Historial = consulta: todo visible, nada accionable.
                             soloLectura = true,
                             onVolver = { pedidoSeleccionadoId = null },
                             onRecibirMercaderia = { onRecibirMercaderia(pedidoSeleccionado) },
-                            onCerrarConAjuste = { onCerrarConAjuste(pedidoSeleccionado) },
-                            onCancelar = { onCancelarPedido(pedidoSeleccionado.id) },
-                            onDescartarProducto = { prodId -> onDescartarProducto(pedidoSeleccionado.id, prodId) },
+                            onCerrarConAjuste = { onResultado -> onCerrarConAjuste(pedidoSeleccionado, onResultado) },
+                            onCancelar = { onResultado -> onCancelarPedido(pedidoSeleccionado.id, onResultado) },
+                            onDescartarProducto = { prodId, onResultado -> onDescartarProducto(pedidoSeleccionado.id, prodId, onResultado) },
                             mostrarAnexarFactura = puedeAnexar,
                             anexandoFactura = anexandoFactura,
+                            errorAnexarFactura = errorAnexarFactura,
                             onAnexarFactura = { num, monto, cond, venc, emi ->
                                 onAnexarFactura(pedidoSeleccionado.id, num, monto, cond, venc, emi)
                             }
@@ -587,7 +612,7 @@ fun PestanaHistorialPedidos(
                                     color = FDColors.TextTertiary
                                 )
                                 Text(
-                                    text = "Selecciona cualquier pedido de la izquierda para revisar sus productos solicitados, asentar la recepción de mercadería física o consultar su bitácora de auditoría.",
+                                    text = "Revisa productos, entregas, devoluciones y bitácora. Para recibir mercadería, ve a En camino.",
                                     style = FDType.BodySmall.copy(fontSize = 12.sp),
                                     color = FDColors.TextTertiary,
                                     textAlign = TextAlign.Center,
@@ -611,11 +636,14 @@ private fun TarjetaOrdenHistorial(
     onClick: () -> Unit
 ) {
     val (etiquetaEstado, colorEstado) = when (pedido.estado) {
-        "RECIBIDO" -> "RECIBIDO" to FDColors.Success
-        "COMPLETADA_AJUSTE" -> "CON AJUSTE" to FDColors.Warning
-        "CANCELADO" -> "CANCELADO" to FDColors.Error
-        "ENTREGA_PARCIAL" -> "PARCIAL" to FDColors.Warning
-        else -> pedido.estado to FDColors.TextSecondary
+        // Nombres que se entienden en el mostrador, sin jerga de oficina.
+        "RECIBIDO" -> "TODO LLEGÓ" to FDColors.Success
+        "COMPLETADA_AJUSTE" -> "CERRADO · NO LLEGÓ EL RESTO" to FDColors.Warning
+        "CANCELADO" -> "CANCELADO · NO LLEGÓ NADA" to FDColors.Error
+        "ENTREGA_PARCIAL" -> "AÚN EN CAMINO" to FDColors.Warning
+        "ENVIADO" -> "EN CAMINO" to FDColors.Primary
+        "DESCONOCIDO" -> "ESTADO NO RECONOCIDO — REVISAR" to FDColors.Error
+        else -> "ESTADO NO RECONOCIDO — REVISAR" to FDColors.Error
     }
 
     Surface(
@@ -673,23 +701,34 @@ private fun TarjetaOrdenHistorial(
                     style = FDType.Numeric.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                     color = if (seleccionado) FDColors.Primary else FDColors.TextTertiary
                 )
-                Text(
-                    text = "$simboloMoneda ${String.format(Locale.US, "%.2f", pedido.totalInversion)}",
-                    style = FDType.Numeric.copy(fontSize = 13.sp, fontWeight = FontWeight.Black),
-                    color = FDColors.TextPrimary
-                )
+                // El dinero se dice según lo que PASÓ, no según lo que se pidió.
+                // Un cancelado no costó nada; un con ajuste costó solo lo que llegó.
+                val dinero = com.app.administradorfarmadon.compras.modelo.dineroRealDelPedido(pedido)
+                if (dinero.costado <= 0.0 && pedido.estado == "CANCELADO") {
+                    Text(
+                        text = "No se compró",
+                        style = FDType.Numeric.copy(fontSize = 13.sp, fontWeight = FontWeight.Black),
+                        color = FDColors.TextTertiary
+                    )
+                } else {
+                    Text(
+                        text = "$simboloMoneda ${String.format(Locale.US, "%.2f", dinero.costado)}",
+                        style = FDType.Numeric.copy(fontSize = 13.sp, fontWeight = FontWeight.Black),
+                        color = FDColors.TextPrimary
+                    )
+                }
             }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (pedido.estado == "ENTREGA_PARCIAL") {
-                        "Recibido ${pedido.totalUnidadesRecibidas} de ${pedido.totalUnidades} · Falta ${pedido.totalUnidadesPendientes}"
-                    } else {
-                        "${pedido.items.size} productos · ${pedido.totalUnidades} und."
+                    text = when (pedido.estado) {
+                        "ENTREGA_PARCIAL" -> "Llegó ${pedido.totalUnidadesRecibidas} de ${pedido.totalUnidades} · falta ${pedido.totalUnidadesPendientes}"
+                        "CANCELADO" -> "No entró mercadería"
+                        "COMPLETADA_AJUSTE" -> "Llegó ${pedido.totalUnidadesRecibidas} de ${pedido.totalUnidades} · el resto no vino"
+                        else -> "${pedido.items.size} productos · ${pedido.totalUnidades} und."
                     },
                     style = FDType.BodySmall.copy(
                         fontSize = 11.sp,
@@ -697,6 +736,25 @@ private fun TarjetaOrdenHistorial(
                     ),
                     color = if (pedido.estado == "ENTREGA_PARCIAL") FDColors.Warning else FDColors.TextSecondary
                 )
+                // Si hubo devoluciones o anulaciones, la lista lo dice. Sin esto,
+                // una orden con devolución parece impecable de un vistazo.
+                val unidadesDevueltas = pedido.recepciones.sumOf { it.unidadesDevueltas }
+                val hayDevolucion = pedido.recepciones.any { it.esAnulacion }
+                if (hayDevolucion) {
+                    val textoDevolucion = when {
+                        unidadesDevueltas > 0 -> "⚠ Se devolvieron $unidadesDevueltas und."
+                        else -> "⚠ Factura anulada"
+                    }
+                    Text(
+                        text = textoDevolucion,
+                        style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                        color = FDColors.Warning
+                    )
+                }
+                val sinTimestamps = com.app.administradorfarmadon.compras.logica.fechasParaFiltroPedido(
+                    pedido,
+                    com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
+                ).isEmpty()
                 val fechaTarjeta = if (pedido.fechaRecepcion.isNotBlank()) {
                     "Recibido: ${pedido.fechaRecepcion}"
                 } else if (pedido.fechaEmision.isNotBlank()) {
@@ -704,11 +762,19 @@ private fun TarjetaOrdenHistorial(
                 } else {
                     ""
                 }
-                Text(
-                    text = fechaTarjeta,
-                    style = FDType.Caption.copy(fontSize = 10.5.sp),
-                    color = FDColors.TextTertiary
-                )
+                if (sinTimestamps) {
+                    Text(
+                        text = if (fechaTarjeta.isNotBlank()) "$fechaTarjeta · Fecha no legible" else "Fecha no legible",
+                        style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                        color = FDColors.Warning
+                    )
+                } else {
+                    Text(
+                        text = fechaTarjeta,
+                        style = FDType.Caption.copy(fontSize = 10.5.sp),
+                        color = FDColors.TextTertiary
+                    )
+                }
             }
         }
     }
@@ -728,8 +794,7 @@ private val ABREV_MESES = listOf(
 )
 
 /**
- * Diálogo enterprise para filtrar por Año y Mes.
- * Reemplaza el calendario de días para permitir auditoría contable y operativa mes a mes.
+ * Diálogo para elegir Año y Mes del filtro.
  */
 @Composable
 private fun DialogoSelectorMes(
@@ -864,73 +929,11 @@ private fun DialogoSelectorMes(
 }
 
 /**
- * Resuelve todos los timestamps asociados a un pedido (emisión, recepciones, bitácora y textos legibles).
- * Permite que los filtros por fecha encuentren la orden independientemente de si la acción ocurrió al
- * emitir la orden o al recibir mercadería física.
+ * Fecha de referencia para ordenamiento: la actividad más reciente del pedido.
  */
-private fun extraerTimestampsPedido(pedido: PedidoCompra): List<Long> {
-    val timestamps = mutableListOf<Long>()
-    if (pedido.fechaEmisionMs > 0L) timestamps.add(pedido.fechaEmisionMs)
-    pedido.recepciones.forEach { r ->
-        if (r.fechaMs > 0L) timestamps.add(r.fechaMs)
-        val ms = parsearFechaSegura(r.fechaLegible)
-        if (ms > 0L) timestamps.add(ms)
-    }
-    pedido.bitacora.forEach { b ->
-        if (b.fechaMs > 0L) timestamps.add(b.fechaMs)
-    }
-    val msRec = parsearFechaSegura(pedido.fechaRecepcion)
-    if (msRec > 0L) timestamps.add(msRec)
-    val msEmision = parsearFechaSegura(pedido.fechaEmision)
-    if (msEmision > 0L) timestamps.add(msEmision)
-    return timestamps
-}
-
-/**
- * Parsea de manera ultra-resiliente cadenas de fecha con o sin hora, en formatos dd/MM/yyyy o yyyy-MM-dd.
- */
-private fun parsearFechaSegura(texto: String): Long {
-    if (texto.isBlank()) return 0L
-    val zonaLima = TimeZone.getTimeZone("America/Lima")
-    val formatos = listOf(
-        "dd/MM/yyyy HH:mm:ss",
-        "dd/MM/yyyy HH:mm",
-        "dd/MM/yyyy",
-        "yyyy-MM-dd HH:mm:ss",
-        "yyyy-MM-dd HH:mm",
-        "yyyy-MM-dd"
+private fun fechaReferenciaMsPedido(pedido: PedidoCompra): Long =
+    com.app.administradorfarmadon.compras.logica.fechaReferenciaPedido(
+        pedido,
+        com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
     )
-    for (f in formatos) {
-        try {
-            val sdf = SimpleDateFormat(f, Locale.getDefault()).apply {
-                timeZone = zonaLima
-                isLenient = true
-            }
-            val d = sdf.parse(texto.trim())
-            if (d != null) return d.time
-        } catch (_: Exception) {}
-    }
-    try {
-        val limpia = texto.trim().take(10)
-        val partes = if (limpia.contains("/")) limpia.split("/") else limpia.split("-")
-        if (partes.size == 3) {
-            val cal = Calendar.getInstance(zonaLima)
-            if (partes[0].length == 4) {
-                cal.set(partes[0].toInt(), partes[1].toInt() - 1, partes[2].toInt(), 12, 0, 0)
-            } else {
-                cal.set(partes[2].toInt(), partes[1].toInt() - 1, partes[0].toInt(), 12, 0, 0)
-            }
-            return cal.timeInMillis
-        }
-    } catch (_: Exception) {}
-    return 0L
-}
-
-/**
- * Fecha de referencia para ordenamiento en historial: la actividad más reciente del pedido.
- */
-private fun fechaReferenciaMsPedido(pedido: PedidoCompra): Long {
-    val todos = extraerTimestampsPedido(pedido)
-    return todos.maxOrNull() ?: 0L
-}
 

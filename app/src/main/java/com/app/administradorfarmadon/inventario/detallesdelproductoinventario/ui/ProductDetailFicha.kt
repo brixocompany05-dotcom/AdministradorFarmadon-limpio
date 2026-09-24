@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui
 
 import androidx.compose.foundation.BorderStroke
@@ -269,7 +271,6 @@ internal fun ModuloFichaTecnicaSanitaria(p: MoldeProductos) {
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 FichaFieldEnterprise("PRINCIPIO ACTIVO", p.principioActivo.ifBlank { "Sin principio activo" }, Modifier.weight(1f))
-                FichaFieldEnterprise("LABORATORIO", p.proveedorBaseNombre.ifBlank { "Sin laboratorio" }, Modifier.weight(1f))
                 FichaFieldEnterprise("UBICACIÓN", p.ubicacion.ifBlank { "Sin asignar" }, Modifier.weight(1f))
             }
 
