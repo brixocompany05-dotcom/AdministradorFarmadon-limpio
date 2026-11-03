@@ -7,28 +7,39 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compras.modelo.AporteCarrito
+import com.app.administradorfarmadon.compras.modelo.ItemPedidoCompra
 import com.app.administradorfarmadon.compras.modelo.PedidoCompra
 import com.app.administradorfarmadon.compras.modelo.PedidoProveedor
 import com.app.administradorfarmadon.compras.modelo.ProductoEnCamino
@@ -36,24 +47,41 @@ import com.app.administradorfarmadon.compras.logica.claveUsuarioCarrito
 import com.app.administradorfarmadon.compras.logica.esProductoPorAgotarse
 import com.app.administradorfarmadon.compras.logica.filtrarProductosCatalogo
 import com.app.administradorfarmadon.compras.logica.haceCuantoTexto
+import com.app.administradorfarmadon.compras.logica.idsFueraDeInventario
 import com.app.administradorfarmadon.compras.logica.lineaAportesProd
 import com.app.administradorfarmadon.compras.logica.nombreCortoColaborador
+import com.app.administradorfarmadon.compras.logica.productosDelCarrito
 import com.app.administradorfarmadon.compras.logica.resumenEquipoEnVivo
 import com.app.administradorfarmadon.compras.logica.resumirCarritoProveedor
-import com.app.administradorfarmadon.compras.ui.componentes.CampoBuscadorModerno
+import com.app.administradorfarmadon.compras.modelo.puedeEnviarPedido
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecundario
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AlertaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AvisoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.ControlCantidadApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstadoVacioApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.NotaEnLineaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoAppleControl
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFino
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import java.util.Locale
 
 /**
- * Pantalla de Reposición de un proveedor: se siente como una vista nueva de
- * escritorio. Barra superior arriba (volver + nombre + acción real), y debajo
- * dos zonas sin cajas anidadas: catálogo (izquierda) y carrito (derecha).
- * Las acciones del carrito viven dentro del carrito, nunca fuera.
+ * Pantalla de Reposición y armado de pedido de compra bajo el estándar SaaS Apple iPadOS.
+ *
+ * Estructura de dos columnas principales:
+ * - Columna Izquierda: Panel de Catálogo con buscador, selector por segmentos («Por reponer», «En orden», «Todos»)
+ *   y tarjetas de producto con icono clínico universal, stock semántico y control stepper ergonómico.
+ * - Columna Derecha: Panel de Orden de Compra / Carrito con resumen en vivo, lista de ítems compactos,
+ *   y pie tipo checkout con subtotal transparente y botón principal de emisión.
+ *
+ * Cumple con el estándar de Clean Architecture y SSOT (Fuente Única de Verdad).
  */
 @Composable
 fun ReposicionDetalleProveedor(
@@ -67,33 +95,46 @@ fun ReposicionDetalleProveedor(
     pedidoActivo: PedidoProveedor?,
     enviandoPedido: Boolean,
     s: MedidaAdaptativa,
+    productosGlobales: List<PharmProduct> = emptyList(),
+    idsProductosAfiliados: Set<String> = emptySet(),
     ordenEnCamino: PedidoCompra? = null,
     contribuidoresProv: Map<String, Map<String, AporteCarrito>> = emptyMap(),
     mostrarExitoEnvio: Boolean = false,
     unidadesExito: Int = 0,
     numeroOrdenExito: String? = null,
-    estadoExito: String = "EN CAMINO",
+    estadoExito: String = "",
     tieneTrabajoPendiente: Boolean = false,
     onVolver: () -> Unit,
     onModificarCantidad: (PharmProduct, Int) -> Unit,
+    onModificarCantidadPedido: (PharmProduct, Int) -> Unit = { _, _ -> },
     onLimpiarPedido: () -> Unit,
     onRealizarPedido: (PedidoProveedor) -> Unit,
-    onVincular: ((PharmProduct, Proveedor, Int) -> Unit)? = null
+    onElegirProveedorParaPedido: () -> Unit = {},
+    onQuitarProductoCarrito: (String) -> Unit = {},
+    onVincular: ((PharmProduct, Proveedor, Int, (Result<Unit>) -> Unit) -> Unit)? = null
 ) {
-    var busquedaLocal by remember { mutableStateOf("") }
+    var busquedaLocal by rememberSaveable { mutableStateOf("") }
     var confirmarVaciado by remember { mutableStateOf(false) }
-    // Dos filtros y nada más: lo que está bien y lo que se acaba (incluye agotados).
-    var filtroEstado by remember { mutableStateOf("POR_AGOTARSE") } // "POR_AGOTARSE" | "EN_ORDEN"
-    // Mi firma en el balde (misma regla con la que firmo al tocar) y reloj vivo
-    // para el "hace cuánto": el tiempo se refresca solo cada minuto.
+    var clicEnviado by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    // Filtros de catálogo: "POR_AGOTARSE" (Por reponer) | "EN_ORDEN" | "TODOS"
+    var filtroEstado by rememberSaveable { mutableStateOf("POR_AGOTARSE") }
+
+    LaunchedEffect(enviandoPedido) {
+        if (!enviandoPedido) {
+            clicEnviado = false
+        }
+    }
+
     val miUsuarioKey = remember {
         claveUsuarioCarrito(SessionManager.nombreUsuario, SessionManager.idCajera)
     }
-    var ahoraTik by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var ahoraTik by remember { mutableLongStateOf(HoraServidor.ahoraMs()) }
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(60_000)
-            ahoraTik = System.currentTimeMillis()
+            ahoraTik = HoraServidor.ahoraMs()
         }
     }
 
@@ -107,202 +148,929 @@ fun ReposicionDetalleProveedor(
     val enOrdenVisibles = remember(productosVisibles) {
         productosVisibles.filterNot { esProductoPorAgotarse(it) }
     }
-    val listaEstado = if (filtroEstado == "POR_AGOTARSE") porAgotarseVisibles else enOrdenVisibles
+    val listaEstado = when (filtroEstado) {
+        "POR_AGOTARSE" -> porAgotarseVisibles
+        "EN_ORDEN" -> enOrdenVisibles
+        else -> productosVisibles
+    }
+    val listaProductosState = rememberLazyListState()
 
-    // Pedido en vivo desde la capa lógica (mismo orden del catálogo).
-    val resumenPedido = remember(productos, carroProv) {
-        resumirCarritoProveedor(productos, carroProv)
+    LaunchedEffect(busquedaLocal, filtroEstado) {
+        listaProductosState.scrollToItem(0)
+    }
+
+    val catalogoGlobal = remember(productos, productosGlobales) {
+        if (productosGlobales.isEmpty()) productos else productosGlobales
+    }
+    val productosCarrito = remember(productos, catalogoGlobal, carroProv) {
+        productosDelCarrito(productos, catalogoGlobal, carroProv)
+    }
+    val resumenPedido = remember(productosCarrito, carroProv) {
+        resumirCarritoProveedor(productosCarrito, carroProv)
     }
     val itemsPedido = resumenPedido.items
     val unidadesPedidas = resumenPedido.unidades
     val subtotal = resumenPedido.subtotal
+    val itemsSinPrecio = itemsPedido.count { it.producto.purchasePrice <= 0.0 }
+    val idsHuerfanos = remember(carroProv, catalogoGlobal) {
+        idsFueraDeInventario(carroProv, catalogoGlobal)
+    }
+    val bloqueoCatalogo = enviandoPedido || mostrarExitoEnvio
+
+    val fichaProveedor = remember(pedidoActivo, proveedorNombre, proveedores) {
+        pedidoActivo?.let { p ->
+            proveedores.find { it.id.isNotBlank() && it.id == p.proveedorId }
+                ?: proveedores.find { it.nombre.trim().equals(p.proveedorNombre.trim(), ignoreCase = true) }
+        } ?: proveedores.find { it.nombre.trim().equals(proveedorNombre.trim(), ignoreCase = true) }
+    }
+    val pedidoParaEnviar = remember(pedidoActivo, fichaProveedor, itemsPedido, proveedorNombre) {
+        val items = itemsPedido.map { (p, cantidad, _) ->
+            ItemPedidoCompra(
+                productoId = p.id,
+                productoNombre = p.name,
+                presentacion = p.empaque.ifBlank { "Und" },
+                categoria = p.category,
+                codigo = p.code,
+                precioCompra = Math.round(p.purchasePrice * 100.0) / 100.0,
+                cantidad = cantidad
+            )
+        }
+        when {
+            pedidoActivo != null -> pedidoActivo.copy(items = items)
+            fichaProveedor != null -> PedidoProveedor(
+                proveedorId = fichaProveedor.id.ifBlank { fichaProveedor.nombre },
+                proveedorNombre = fichaProveedor.nombre.ifBlank { proveedorNombre },
+                proveedorRuc = fichaProveedor.idFiscal,
+                proveedorTelefono = fichaProveedor.telefono,
+                items = items
+            )
+            else -> null
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(start = s.padScreenH, end = s.padScreenH, top = 2.dp, bottom = s.padScreenV)
     ) {
-        // ── Barra superior de pantalla ──
+        // ── Barra Superior de Navegación Apple iPadOS ──
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(s.gapMedium)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            FDBotonSecundario(
-                texto = "VOLVER",
-                onClick = onVolver,
-                icono = Icons.AutoMirrored.Filled.ArrowBack,
-                modifier = Modifier.height(38.dp)
-            )
-
-            Text(
-                text = if (esSinProveedor) "Medicamentos pendientes de asignar proveedor" else proveedorNombre,
-                style = FDType.Heading1.copy(fontSize = s.textTitle.value.sp),
-                color = FDColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        HorizontalDivider(
-            color = FDColors.Border.copy(alpha = 0.5f),
-            thickness = s.separatorH,
-            modifier = Modifier.padding(top = s.gapMedium)
-        )
-
-        if (ordenEnCamino != null) {
-            Surface(
-                color = FDColors.Primary.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(s.radiusCard),
-                border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = s.gapSmall)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (FDColors.isDark) Color(0xFF27272A) else Color(0xFFF1F5F9))
+                        .border(1.dp, FDColors.Border, CircleShape)
+                        .toqueApple(
+                            enabled = !enviandoPedido && !mostrarExitoEnvio,
+                            onClick = onVolver
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Default.LocalShipping,
-                        contentDescription = null,
-                        tint = FDColors.Primary,
-                        modifier = Modifier.size(20.dp)
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Volver",
+                        tint = if (enviandoPedido || mostrarExitoEnvio) {
+                            FDColors.TextTertiary
+                        } else {
+                            FDColors.TextPrimary
+                        },
+                        modifier = Modifier.size(18.dp)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = "ORDEN EN CAMINO ABIERTA: ${ordenEnCamino.numeroOrden}",
-                            style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Black),
-                            color = FDColors.Primary
+                            text = if (esSinProveedor) "Pedido sin proveedor" else proveedorNombre,
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp
+                            ),
+                            color = FDColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+
+                        if (!esSinProveedor && fichaProveedor?.idFiscal?.isNotBlank() == true) {
+                            Surface(
+                                shape = CircleShape,
+                                color = EstiloApple.acento.copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = "RUC ${fichaProveedor.idFiscal}",
+                                    style = EstiloApple.auxiliar.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = EstiloApple.acento,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (esSinProveedor) {
+                            "Arma el pedido y elige el proveedor al final"
+                        } else {
+                            "${listaEstado.size} productos en catálogo · Selecciona cantidades para emitir la orden"
+                        },
+                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                        color = FDColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Indicador contextual a la derecha (orden en camino o mínimo de despacho)
+            if (ordenEnCamino != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = EstiloApple.acento.copy(alpha = 0.12f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            text = "Este proveedor ya tiene ${ordenEnCamino.items.size} productos (${ordenEnCamino.totalUnidades} unidades) en camino. Los productos que agregues aquí se sumarán directamente a esta orden.",
-                            style = FDType.BodySmall.copy(fontSize = 11.sp),
-                            color = FDColors.TextSecondary
+                            text = "🚚 Orden ${ordenEnCamino.numeroOrden} en camino",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = EstiloApple.acento
+                        )
+                    }
+                }
+            } else if (!esSinProveedor && fichaProveedor != null && fichaProveedor.montoMinimoPedido > 0.0) {
+                Surface(
+                    shape = CircleShape,
+                    color = EstiloApple.ambar.copy(alpha = 0.12f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "📦 Mín. despacho: $simboloMoneda ${String.format(Locale.US, "%.2f", fichaProveedor.montoMinimoPedido)}",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = EstiloApple.ambar
                         )
                     }
                 }
             }
         }
 
+        Spacer(modifier = Modifier.height(s.gapSmall))
+
+        ordenEnCamino?.let { BannerOrdenEnCaminoDetalle(ordenEnCamino = it, s = s) }
+
         if (enviandoPedido) {
-            Surface(
-                color = FDColors.Warning.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(s.radiusCard),
-                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = s.gapSmall)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = FDColors.Warning
-                    )
-                    Text(
-                        text = "Enviando pedido a proveedor… Las cantidades y el carrito están bloqueados hasta confirmar.",
-                        style = FDType.BodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextPrimary
-                    )
-                }
-            }
+            BannerEnviandoPedidoDetalle(s = s)
         }
 
-        // ── Workspace enmarcado: un solo cuadro que abraza catálogo y carrito ──
-        Surface(
-            color = FDColors.Surface,
-            shape = RoundedCornerShape(s.radiusCard),
-            border = BorderStroke(s.borderWidth, FDColors.Border),
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // ── Espacio Principal de 2 Columnas (Catálogo y Pedido) ──
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
+            val compacto = maxWidth < 920.dp
+            val pesoCatalogo = if (compacto) 1.15f else 1.25f
+            val pesoCarrito = if (compacto) 0.85f else 1.0f
+
             Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(s.padCard),
-                horizontalArrangement = Arrangement.spacedBy(s.gapLarge)
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-            // Zona izquierda: catálogo del proveedor
-            Column(
-                modifier = Modifier
-                    .weight(1.3f)
-                    .fillMaxHeight()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(s.gapMedium)
-                ) {
-                    CampoBuscadorModerno(
-                        busqueda = busquedaLocal,
-                        onBusquedaChange = { busquedaLocal = it },
-                        placeholder = "Buscar producto o categoría…",
-                        altura = s.inputMinH
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(s.gapSmall))
-
-                Spacer(modifier = Modifier.height(s.gapSmall))
-
-                // iOS Segmented Picker Container
+                // ── COLUMNA 1: Catálogo del Proveedor ──
                 Surface(
-                    color = FDColors.InputBackground,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(0.8.dp, FDColors.InputBorder),
-                    modifier = Modifier.padding(vertical = 4.dp)
+                    shape = RoundedCornerShape(18.dp),
+                    color = EstiloApple.fondoTarjeta,
+                    border = BorderStroke(1.dp, FDColors.Border),
+                    modifier = Modifier
+                        .weight(pesoCatalogo)
+                        .fillMaxHeight()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(
-                            "POR_AGOTARSE" to "POR AGOTARSE",
-                            "EN_ORDEN" to "EN ORDEN"
-                        ).forEach { (clave, etiqueta) ->
-                            val conteo = if (clave == "POR_AGOTARSE") porAgotarseVisibles.size else enOrdenVisibles.size
-                            val seleccionado = filtroEstado == clave
-                            Surface(
-                                onClick = { filtroEstado = clave },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (seleccionado) FDColors.SurfaceElevated else Color.Transparent,
-                                border = if (seleccionado) BorderStroke(0.8.dp, FDColors.Border) else null
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Cabecera del Panel Catálogo
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (FDColors.isDark) Color(0xFF18181A) else Color(0xFFFAFAFC))
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Text(
+                                    text = "Catálogo",
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = FDColors.TextPrimary
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE2E8F0)
                                 ) {
                                     Text(
-                                        text = etiqueta,
-                                        style = FDType.Label.copy(
-                                            fontWeight = if (seleccionado) FontWeight.Bold else FontWeight.Medium,
+                                        text = "${listaEstado.size}",
+                                        style = EstiloApple.auxiliar.copy(
                                             fontSize = 11.sp,
-                                            letterSpacing = 0.5.sp
+                                            fontWeight = FontWeight.Bold
                                         ),
-                                        color = if (seleccionado) FDColors.TextPrimary else FDColors.TextSecondary
+                                        color = FDColors.TextPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Toca + para agregar",
+                                style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
+                                color = FDColors.TextTertiary
+                            )
+                        }
+
+                        SeparadorFino()
+
+                        // Buscador y Selector por Segmentos
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(EstiloApple.fondoTarjeta)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            BuscadorApple(
+                                texto = busquedaLocal,
+                                onTextoCambiado = { busquedaLocal = it },
+                                marcador = "Buscar por producto, código o categoría...",
+                                modifier = Modifier.fillMaxWidth(),
+                                onEnviar = {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                }
+                            )
+
+                            SegmentoAppleControl(
+                                segmentos = listOf(
+                                    SegmentoApple("POR_AGOTARSE", "Por reponer", porAgotarseVisibles.size),
+                                    SegmentoApple("EN_ORDEN", "En orden", enOrdenVisibles.size),
+                                    SegmentoApple("TODOS", "Todos", productosVisibles.size)
+                                ),
+                                seleccionado = filtroEstado,
+                                onSeleccion = { filtroEstado = it },
+                                modifier = Modifier.wrapContentWidth(),
+                                colorPista = EstiloApple.fondoCampo
+                            )
+                        }
+
+                        SeparadorFino()
+
+                        // Lista de Productos del Catálogo
+                        if (listaEstado.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .background(if (FDColors.isDark) Color(0xFF121214) else Color(0xFFF8FAFC))
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    val tituloVacio: String
+                                    val detalleVacio: String
+                                    var accionVacio: Pair<String, () -> Unit>? = null
+                                    when {
+                                        productos.isEmpty() && carroProv.isNotEmpty() -> {
+                                            tituloVacio = "Sin catálogo en este proveedor"
+                                            detalleVacio = "Los productos ya están en el pedido. Puedes enviarlos así o volver a «Sin proveedor» para agregar más."
+                                        }
+                                        productos.isEmpty() -> {
+                                            tituloVacio = "Sin productos afiliados"
+                                            detalleVacio = "Este proveedor todavía no tiene productos en su catálogo."
+                                        }
+                                        busquedaLocal.isNotBlank() && productosVisibles.isEmpty() -> {
+                                            tituloVacio = "Sin resultados"
+                                            detalleVacio = "Nada coincide con «${busquedaLocal.trim()}» en el catálogo de este proveedor."
+                                            accionVacio = "Limpiar búsqueda" to { busquedaLocal = "" }
+                                        }
+                                        busquedaLocal.isNotBlank() && filtroEstado == "POR_AGOTARSE" && enOrdenVisibles.isNotEmpty() -> {
+                                            tituloVacio = "Sin resultados en «Por reponer»"
+                                            detalleVacio = "Hay ${enOrdenVisibles.size} producto(s) en «En orden»."
+                                            accionVacio = "Ver en orden (${enOrdenVisibles.size})" to {
+                                                filtroEstado = "EN_ORDEN"
+                                            }
+                                        }
+                                        busquedaLocal.isNotBlank() && filtroEstado == "EN_ORDEN" && porAgotarseVisibles.isNotEmpty() -> {
+                                            tituloVacio = "Sin resultados en «En orden»"
+                                            detalleVacio = "Hay ${porAgotarseVisibles.size} producto(s) en «Por reponer»."
+                                            accionVacio = "Ver por reponer (${porAgotarseVisibles.size})" to {
+                                                filtroEstado = "POR_AGOTARSE"
+                                            }
+                                        }
+                                        filtroEstado == "POR_AGOTARSE" -> {
+                                            tituloVacio = "Todo en orden"
+                                            detalleVacio = "Ningún producto está por reponer con este proveedor."
+                                            if (productosVisibles.isNotEmpty()) {
+                                                accionVacio = "Ver todos (${productosVisibles.size})" to {
+                                                    filtroEstado = "TODOS"
+                                                }
+                                            }
+                                        }
+                                        filtroEstado == "EN_ORDEN" -> {
+                                            tituloVacio = "Todos requieren reposición"
+                                            detalleVacio = "Todo el catálogo se encuentra por reponer."
+                                            if (porAgotarseVisibles.isNotEmpty()) {
+                                                accionVacio = "Ver por reponer (${porAgotarseVisibles.size})" to {
+                                                    filtroEstado = "POR_AGOTARSE"
+                                                }
+                                            }
+                                        }
+                                        else -> {
+                                            tituloVacio = "Sin resultados"
+                                            detalleVacio = "Ningún producto coincide con la búsqueda."
+                                        }
+                                    }
+                                    EstadoVacioApple(
+                                        icono = if (busquedaLocal.isNotBlank()) {
+                                            Icons.Default.SearchOff
+                                        } else {
+                                            Icons.Default.Inventory2
+                                        },
+                                        titulo = tituloVacio,
+                                        detalle = detalleVacio
+                                    )
+                                    accionVacio?.let { (texto, accion) ->
+                                        BotonPastilla(
+                                            texto = texto,
+                                            onClick = accion,
+                                            destacado = true
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listaProductosState,
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .background(if (FDColors.isDark) Color(0xFF121214) else Color(0xFFF8FAFC))
+                            ) {
+                                items(listaEstado, key = { it.id }) { prod ->
+                                    FilaProductoDetalleProveedor(
+                                        prod = prod,
+                                        cantPedir = carroProv[prod.id] ?: 0,
+                                        enCamino = enCaminoPorProducto[prod.id]?.unidades ?: 0,
+                                        simboloMoneda = simboloMoneda,
+                                        esSinProveedor = esSinProveedor,
+                                        proveedores = proveedores,
+                                        s = s,
+                                        enviandoPedido = bloqueoCatalogo,
+                                        onModificarCantidad = { delta ->
+                                            focusManager.clearFocus()
+                                            keyboardController?.hide()
+                                            if (esSinProveedor || prod.id in idsProductosAfiliados) {
+                                                onModificarCantidad(prod, delta)
+                                            } else {
+                                                onModificarCantidadPedido(prod, delta)
+                                            }
+                                        },
+                                        onVincular = if (prod.id in idsProductosAfiliados) onVincular else null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── COLUMNA 2: Pedido / Orden de Compra (Checkout) ──
+                if (mostrarExitoEnvio) {
+                    Box(
+                        modifier = Modifier
+                            .weight(pesoCarrito)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimacionExitoPedido(
+                            proveedorNombre = proveedorNombre,
+                            unidades = unidadesExito,
+                            numeroOrden = numeroOrdenExito,
+                            estado = estadoExito
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = EstiloApple.fondoTarjeta,
+                        border = BorderStroke(1.dp, FDColors.Border),
+                        modifier = Modifier
+                            .weight(pesoCarrito)
+                            .fillMaxHeight()
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Cabecera del Panel Orden de Compra
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (FDColors.isDark) Color(0xFF18181A) else Color(0xFFFAFAFC))
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (esSinProveedor) "Pedido sin proveedor" else "Orden de Compra",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = FDColors.TextPrimary
                                     )
                                     Surface(
-                                        color = if (seleccionado) FDColors.Primary.copy(alpha = 0.12f) else Color.Transparent,
-                                        shape = RoundedCornerShape(50)
+                                        shape = CircleShape,
+                                        color = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE2E8F0)
                                     ) {
                                         Text(
-                                            text = "$conteo",
-                                            style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                            color = if (seleccionado) FDColors.Primary else FDColors.TextTertiary,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            text = when {
+                                                itemsPedido.isEmpty() && idsHuerfanos.isEmpty() -> "0 ítems"
+                                                idsHuerfanos.isEmpty() -> "${itemsPedido.size} ${if (itemsPedido.size == 1) "ítem" else "ítems"} · $unidadesPedidas und"
+                                                else -> "${itemsPedido.size} ítems · ${idsHuerfanos.size} huérfanos"
+                                            },
+                                            style = EstiloApple.auxiliar.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = FDColors.TextPrimary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+
+                                if (itemsPedido.isNotEmpty() || idsHuerfanos.isNotEmpty()) {
+                                    Text(
+                                        text = "Vaciar",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = EstiloApple.rojo,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable(enabled = !enviandoPedido) {
+                                                confirmarVaciado = true
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            SeparadorFino()
+
+                            // Avisos Contextuales si aplican
+                            val equipoEnVivo = remember(contribuidoresProv, ahoraTik) {
+                                resumenEquipoEnVivo(contribuidoresProv)
+                            }
+                            if (equipoEnVivo.size > 1) {
+                                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                    NotaEnLineaApple(
+                                        icono = Icons.Default.People,
+                                        texto = "Equipo en vivo: " + equipoEnVivo.joinToString(" · ") { m ->
+                                            val quien = if (m.nombre == miUsuarioKey && miUsuarioKey != "Sistema") {
+                                                "Tú"
+                                            } else {
+                                                nombreCortoColaborador(m.nombre)
+                                            }
+                                            val tiempo = haceCuantoTexto(m.ultimoMs, ahoraTik)
+                                            if (tiempo.isBlank()) "$quien ${m.unidades}" else "$quien ${m.unidades} ($tiempo)"
+                                        },
+                                        color = EstiloApple.acento
+                                    )
+                                }
+                            }
+
+                            if (idsHuerfanos.isNotEmpty()) {
+                                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                    NotaEnLineaApple(
+                                        icono = Icons.Default.WarningAmber,
+                                        texto = if (idsHuerfanos.size == 1) {
+                                            "Hay 1 producto que ya no está en el inventario: quítalo para poder enviar."
+                                        } else {
+                                            "Hay ${idsHuerfanos.size} productos que ya no están en el inventario: quítalos para poder enviar."
+                                        },
+                                        color = EstiloApple.ambar,
+                                        accionTexto = if (idsHuerfanos.size == 1) {
+                                            "Quitar"
+                                        } else {
+                                            "Quitar ${idsHuerfanos.size}"
+                                        },
+                                        onAccion = { idsHuerfanos.forEach(onQuitarProductoCarrito) }
+                                    )
+                                }
+                            }
+
+                            // Contenido del Carrito (Scroll o Estado Vacío)
+                            if (itemsPedido.isEmpty() && idsHuerfanos.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .background(if (FDColors.isDark) Color(0xFF121214) else Color(0xFFF8FAFC))
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(EstiloApple.fondoTarjeta)
+                                                .border(1.dp, FDColors.Border, RoundedCornerShape(16.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ShoppingCart,
+                                                contentDescription = null,
+                                                tint = FDColors.TextTertiary,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Aquí va tu pedido",
+                                            style = EstiloApple.cuerpo.copy(
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = FDColors.TextPrimary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = "Toca + Agregar en el catálogo para armar la orden.",
+                                            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                            color = FDColors.TextSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .background(if (FDColors.isDark) Color(0xFF121214) else Color(0xFFF8FAFC))
+                                ) {
+                                    items(itemsPedido, key = { it.producto.id }) { (prod, cant, subtotalItem) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = EstiloApple.fondoTarjeta,
+                                            border = BorderStroke(1.dp, FDColors.Border),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                // Icono Clínico Universal Neutro
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(if (FDColors.isDark) Color(0xFF27272A) else Color(0xFFF1F5F9)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Medication,
+                                                        contentDescription = null,
+                                                        tint = if (FDColors.isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = prod.name,
+                                                        style = EstiloApple.cuerpo.copy(
+                                                            fontSize = 13.5.sp,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        ),
+                                                        color = FDColors.TextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (prod.purchasePrice > 0.0) {
+                                                            "$cant ${prod.empaque.ifBlank { "Und" }} × $simboloMoneda ${String.format(Locale.US, "%.2f", prod.purchasePrice)}"
+                                                        } else {
+                                                            "$cant ${prod.empaque.ifBlank { "Und" }} · sin precio"
+                                                        },
+                                                        style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
+                                                        color = FDColors.TextTertiary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+
+                                                    val lineaAportes = remember(contribuidoresProv[prod.id], miUsuarioKey, ahoraTik) {
+                                                        lineaAportesProd(contribuidoresProv[prod.id].orEmpty(), miUsuarioKey, ahoraTik)
+                                                    }
+                                                    if (lineaAportes.isNotBlank()) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.Person,
+                                                                contentDescription = null,
+                                                                tint = FDColors.TextTertiary.copy(alpha = 0.7f),
+                                                                modifier = Modifier.size(10.dp)
+                                                            )
+                                                            Text(
+                                                                text = lineaAportes,
+                                                                style = EstiloApple.auxiliar.copy(fontSize = 10.5.sp),
+                                                                color = FDColors.TextTertiary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                Column(
+                                                    horizontalAlignment = Alignment.End,
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "$simboloMoneda ${String.format(Locale.US, "%.2f", subtotalItem)}",
+                                                        style = EstiloApple.cuerpo.copy(
+                                                            fontSize = 13.5.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = FDColors.TextPrimary,
+                                                        maxLines = 1
+                                                    )
+                                                    ControlCantidadApple(
+                                                        cantidad = cant,
+                                                        onRestar = {
+                                                            if (esSinProveedor || prod.id in idsProductosAfiliados) {
+                                                                onModificarCantidad(prod, -1)
+                                                            } else {
+                                                                onModificarCantidadPedido(prod, -1)
+                                                            }
+                                                        },
+                                                        onSumar = {
+                                                            if (esSinProveedor || prod.id in idsProductosAfiliados) {
+                                                                onModificarCantidad(prod, 1)
+                                                            } else {
+                                                                onModificarCantidadPedido(prod, 1)
+                                                            }
+                                                        },
+                                                        habilitado = !bloqueoCatalogo
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── Pie del Carrito tipo Checkout ──
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(EstiloApple.fondoTarjeta)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SeparadorFino()
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Total estimado",
+                                            style = EstiloApple.cuerpo.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = FDColors.TextSecondary
+                                        )
+                                        Text(
+                                            text = "Costo base del inventario · Se confirma en recepción",
+                                            style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
+                                            color = FDColors.TextTertiary
+                                        )
+                                    }
+
+                                    Text(
+                                        text = if (itemsSinPrecio > 0) {
+                                            "$simboloMoneda ${String.format(Locale.US, "%.2f", subtotal)} (parcial)"
+                                        } else {
+                                            "$simboloMoneda ${String.format(Locale.US, "%.2f", subtotal)}"
+                                        },
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = (-0.4).sp
+                                        ),
+                                        color = if (itemsSinPrecio > 0) EstiloApple.ambar else FDColors.TextPrimary
+                                    )
+                                }
+
+                                if (itemsSinPrecio > 0) {
+                                    Text(
+                                        text = if (itemsSinPrecio == 1) {
+                                            "1 producto no tiene precio de compra: el subtotal es parcial y su costo se confirma al recibir."
+                                        } else {
+                                            "$itemsSinPrecio productos no tienen precio de compra: el subtotal es parcial y su costo se confirma al recibir."
+                                        },
+                                        style = EstiloApple.auxiliar.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = EstiloApple.ambar
+                                    )
+                                }
+
+                                val montoMinimo = fichaProveedor?.montoMinimoPedido ?: 0.0
+                                if (montoMinimo > 0 && subtotal > 0 && subtotal < montoMinimo) {
+                                    Text(
+                                        text = "Este pedido no llega al mínimo de despacho del proveedor ($simboloMoneda ${String.format(Locale.US, "%.2f", montoMinimo)}). Faltan $simboloMoneda ${String.format(Locale.US, "%.2f", montoMinimo - subtotal)}.",
+                                        style = EstiloApple.auxiliar.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = EstiloApple.ambar
+                                    )
+                                }
+
+                                val proveedorArchivado = fichaProveedor?.activo == false
+                                val proveedorValido = !esSinProveedor &&
+                                    proveedorNombre.isNotBlank() &&
+                                    !proveedorNombre.equals("SIN PROVEEDOR", ignoreCase = true) &&
+                                    !proveedorNombre.equals("Sin proveedor asignado", ignoreCase = true) &&
+                                    !proveedorArchivado &&
+                                    pedidoParaEnviar != null &&
+                                    pedidoParaEnviar.proveedorId.isNotBlank() &&
+                                    pedidoParaEnviar.proveedorId != "SIN_PROVEEDOR"
+
+                                val puedeEnviar = idsHuerfanos.isEmpty() && puedeEnviarPedido(
+                                    tieneItems = itemsPedido.isNotEmpty(),
+                                    enviandoPedido = enviandoPedido,
+                                    tieneTrabajoPendiente = tieneTrabajoPendiente,
+                                    proveedorValido = proveedorValido
+                                )
+                                val puedeElegirProveedor = esSinProveedor &&
+                                    itemsPedido.isNotEmpty() &&
+                                    idsHuerfanos.isEmpty() &&
+                                    !enviandoPedido &&
+                                    !tieneTrabajoPendiente
+
+                                if (proveedorArchivado) {
+                                    Text(
+                                        text = "Este proveedor está archivado: no admite pedidos nuevos. Reactívalo desde Proveedores para poder pedirle.",
+                                        style = EstiloApple.auxiliar.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = EstiloApple.ambar
+                                    )
+                                } else if (!esSinProveedor && !proveedorValido && itemsPedido.isNotEmpty()) {
+                                    Text(
+                                        text = "Asigna un proveedor a cada producto para poder pedirlo.",
+                                        style = EstiloApple.auxiliar.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = EstiloApple.ambar
+                                    )
+                                }
+                                if (idsHuerfanos.isNotEmpty()) {
+                                    Text(
+                                        text = "Quita las líneas sin inventario para poder enviar el pedido.",
+                                        style = EstiloApple.auxiliar.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = EstiloApple.ambar
+                                    )
+                                }
+
+                                val accionHabilitada = if (esSinProveedor) {
+                                    puedeElegirProveedor
+                                } else {
+                                    puedeEnviar && !clicEnviado
+                                }
+
+                                Button(
+                                    onClick = {
+                                        if (esSinProveedor) {
+                                            if (puedeElegirProveedor) {
+                                                focusManager.clearFocus()
+                                                keyboardController?.hide()
+                                                onElegirProveedorParaPedido()
+                                            }
+                                        } else if (!clicEnviado && puedeEnviar) {
+                                            focusManager.clearFocus()
+                                            keyboardController?.hide()
+                                            clicEnviado = true
+                                            pedidoParaEnviar?.let(onRealizarPedido)
+                                        }
+                                    },
+                                    enabled = accionHabilitada,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EstiloApple.acento,
+                                        disabledContainerColor = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE2E8F0),
+                                        contentColor = Color.White,
+                                        disabledContentColor = FDColors.TextTertiary
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                ) {
+                                    if (!esSinProveedor && enviandoPedido) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Enviando pedido…",
+                                            style = EstiloApple.cuerpo.copy(
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.LocalShipping,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = when {
+                                                tieneTrabajoPendiente -> "Esperando cambios…"
+                                                esSinProveedor -> "Elegir proveedor y pedir"
+                                                ordenEnCamino != null -> "Sumar a la orden ${ordenEnCamino.numeroOrden}"
+                                                else -> "Enviar pedido al proveedor"
+                                            },
+                                            style = EstiloApple.cuerpo.copy(
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         )
                                     }
                                 }
@@ -310,470 +1078,81 @@ fun ReposicionDetalleProveedor(
                         }
                     }
                 }
-
-                if (listaEstado.isEmpty()) {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = when {
-                                productos.isEmpty() -> "Este proveedor aún no tiene productos afiliados."
-                                busquedaLocal.isNotBlank() -> "Ningún producto coincide con la búsqueda."
-                                filtroEstado == "POR_AGOTARSE" -> "Todo en orden: nada por agotarse."
-                                else -> "Nada en orden por aquí: todo está por agotarse."
-                            },
-                            style = FDType.BodySmall.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    ) {
-                        items(listaEstado, key = { it.id }) { prod ->
-                            FilaProductoDetalleProveedor(
-                                prod = prod,
-                                cantPedir = carroProv[prod.id] ?: 0,
-                                enCamino = enCaminoPorProducto[prod.id]?.unidades ?: 0,
-                                simboloMoneda = simboloMoneda,
-                                esSinProveedor = esSinProveedor,
-                                proveedores = proveedores,
-                                s = s,
-                                enviandoPedido = enviandoPedido,
-                                onModificarCantidad = { delta -> onModificarCantidad(prod, delta) },
-                                onVincular = onVincular
-                            )
-                        }
-                    }
-                }
             }
-
-            // Separador vertical entre catálogo y pedido
-            VerticalDivider(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .padding(vertical = s.gapSmall),
-                thickness = 1.dp,
-                color = FDColors.Border.copy(alpha = 0.5f)
-            )
-
-            // Zona derecha: carrito o panel informativo de asignación de proveedor
-            if (mostrarExitoEnvio) {
-                Box(
-                    modifier = Modifier
-                        .weight(0.75f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AnimacionExitoPedido(
-                        proveedorNombre = proveedorNombre,
-                        unidades = unidadesExito,
-                        numeroOrden = numeroOrdenExito,
-                        estado = estadoExito
-                    )
-                }
-            } else if (esSinProveedor) {
-                Column(
-                    modifier = Modifier
-                        .weight(0.75f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(s.gapMedium)
-                ) {
-                    Text(
-                        text = "ASIGNACIÓN DE PROVEEDOR",
-                        style = FDType.Heading3.copy(
-                            fontWeight = FontWeight.Black,
-                            fontSize = s.textBody.value.sp
-                        ),
-                        color = FDColors.TextPrimary
-                    )
-
-                    HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-
-                    Surface(
-                        color = FDColors.Primary.copy(alpha = 0.06f),
-                        shape = RoundedCornerShape(s.radiusCard),
-                        border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.25f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(s.padCard),
-                            verticalArrangement = Arrangement.spacedBy(s.gapSmall)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.People,
-                                    contentDescription = null,
-                                    tint = FDColors.Primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Medicamentos Huérfanos",
-                                    style = FDType.Heading3.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                                    color = FDColors.Primary
-                                )
-                            }
-
-                            Text(
-                                text = "Estos medicamentos con stock bajo aún no tienen un proveedor asignado. En 'Sin Proveedor' no existe pedido de compra directo.",
-                                style = FDType.BodySmall.copy(fontSize = 12.sp),
-                                color = FDColors.TextSecondary
-                            )
-
-                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
-
-                            Text(
-                                text = "Pasos para reponer:\n1. Pulsa [ Asignar a... ] en el producto que deseas pedir.\n2. Selecciona el proveedor correspondiente de la lista.\n3. El medicamento pasará inmediatamente al borrador de pedido de ese proveedor.",
-                                style = FDType.BodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.sp),
-                                color = FDColors.TextPrimary
-                            )
-                        }
-                    }
-                }
-            } else {
-            Column(
-                modifier = Modifier
-                    .weight(0.75f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(s.gapSmall)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "PEDIDO",
-                        style = FDType.Heading3.copy(
-                            fontWeight = FontWeight.Black,
-                            fontSize = s.textBody.value.sp
-                        ),
-                        color = FDColors.TextPrimary
-                    )
-                    Text(
-                        text = if (itemsPedido.isEmpty()) "vacío"
-                        else "${itemsPedido.size} productos · $unidadesPedidas unidades",
-                        style = FDType.Label.copy(
-                            fontSize = s.textLabel.value.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = if (itemsPedido.isEmpty()) FDColors.TextTertiary else FDColors.Primary
-                    )
-                }
-
-                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-
-                val equipoEnVivo = remember(contribuidoresProv, ahoraTik) {
-                    resumenEquipoEnVivo(contribuidoresProv)
-                }
-                if (equipoEnVivo.size > 1) {
-                    Surface(
-                        color = FDColors.Primary.copy(alpha = 0.06f),
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.25f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Default.People, null, tint = FDColors.Primary, modifier = Modifier.size(13.dp))
-                            Text(
-                                text = "Equipo en vivo: " + equipoEnVivo.joinToString(" · ") { m ->
-                                    val quien = if (m.nombre == miUsuarioKey && miUsuarioKey != "Sistema") "Tú" else nombreCortoColaborador(m.nombre)
-                                    val tiempo = haceCuantoTexto(m.ultimoMs, ahoraTik)
-                                    if (tiempo.isBlank()) "$quien ${m.unidades}" else "$quien ${m.unidades} ($tiempo)"
-                                },
-                                style = FDType.BodySmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                                color = FDColors.Primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                if (itemsPedido.isEmpty()) {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Aún no agregaste productos. Usa los botones [+] del catálogo.",
-                            style = FDType.BodySmall.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(s.gapSmall * 0.8f)
-                    ) {
-                        items(itemsPedido, key = { it.producto.id }) { (prod, cant, subtotalItem) ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        text = prod.name,
-                                        style = FDType.Body.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.5.sp
-                                        ),
-                                        color = FDColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "$cant ${prod.empaque.ifBlank { "Und" }} x $simboloMoneda ${String.format(Locale.US, "%.2f", prod.purchasePrice)}",
-                                        style = FDType.BodySmall.copy(fontSize = 11.sp),
-                                        color = FDColors.TextTertiary
-                                    )
-                                    // Lo mío + lo de cada compañero con su hora: el balde
-                                    // es de todos pero cada aporte tiene dueño y tiempo.
-                                    val lineaAportes = remember(contribuidoresProv[prod.id], miUsuarioKey, ahoraTik) {
-                                        lineaAportesProd(contribuidoresProv[prod.id].orEmpty(), miUsuarioKey, ahoraTik)
-                                    }
-                                    if (lineaAportes.isNotBlank()) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Person,
-                                                contentDescription = null,
-                                                tint = FDColors.TextTertiary.copy(alpha = 0.7f),
-                                                modifier = Modifier.size(10.dp)
-                                            )
-                                            Text(
-                                                text = lineaAportes,
-                                                style = FDType.BodySmall.copy(fontSize = 9.5.sp),
-                                                color = FDColors.TextTertiary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = "$simboloMoneda ${String.format(Locale.US, "%.2f", subtotalItem)}",
-                                    style = FDType.Numeric.copy(
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Black
-                                    ),
-                                    color = FDColors.TextPrimary
-                                )
-                            }
-                            // Raya entre productos del carrito: gris visible en claro,
-                            // gris blanquecino en oscuro (100% token, sin color fijo).
-                            HorizontalDivider(color = FDColors.TextTertiary.copy(alpha = 0.55f))
-                        }
-                    }
-                }
-
-                // Pie del carrito: total + referencia + acciones (dentro del carrito)
-                Column(verticalArrangement = Arrangement.spacedBy(s.gapSmall)) {
-                    HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "SUBTOTAL ESTIMADO",
-                            style = FDType.Label.copy(
-                                fontSize = s.textLabel.value.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = FDColors.TextSecondary
-                        )
-                        Text(
-                            text = "$simboloMoneda ${String.format(Locale.US, "%.2f", subtotal)}",
-                            style = FDType.Heading1.copy(
-                                fontWeight = FontWeight.Black,
-                                fontSize = s.textSubtitle.value.sp
-                            ),
-                            color = FDColors.TextPrimary
-                        )
-                    }
-
-                    Text(
-                        text = "Precios de referencia de la última compra. Si cambian, se actualizan al recibir la mercadería.",
-                        style = FDType.BodySmall.copy(fontSize = 10.5.sp),
-                        color = FDColors.TextTertiary
-                    )
-
-                    // B2 (raíz): el mínimo de despacho del proveedor se evalúa contra el
-                    // subtotal real del carrito y se dice a la vista, no se queda como
-                    // adorno en la ficha. Avisa, no bloquea (decisión del dueño).
-                    val proveedorActual = remember(pedidoActivo, proveedores) {
-                        pedidoActivo?.let { p ->
-                            proveedores.find { it.id.isNotBlank() && it.id == p.proveedorId }
-                                ?: proveedores.find { it.nombre.trim().equals(p.proveedorNombre.trim(), ignoreCase = true) }
-                        }
-                    }
-                    val montoMinimo = proveedorActual?.montoMinimoPedido ?: 0.0
-                    if (montoMinimo > 0 && subtotal > 0 && subtotal < montoMinimo) {
-                        Text(
-                            text = "Este pedido no llega al mínimo de despacho del proveedor ($simboloMoneda ${String.format(Locale.US, "%.2f", montoMinimo)}). Faltan $simboloMoneda ${String.format(Locale.US, "%.2f", montoMinimo - subtotal)}.",
-                            style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                            color = FDColors.Warning
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(s.gapSmall)
-                    ) {
-                        if (itemsPedido.isNotEmpty()) {
-                            IconButton(
-                                onClick = { if (!enviandoPedido) confirmarVaciado = true },
-                                enabled = !enviandoPedido,
-                                modifier = Modifier
-                                    .size(s.btnMediumH)
-                                    .border(
-                                        s.borderWidth,
-                                        if (enviandoPedido) FDColors.Border else FDColors.Warning.copy(alpha = 0.45f),
-                                        RoundedCornerShape(s.radiusButton)
-                                    )
-                                    .alpha(if (enviandoPedido) 0.4f else 1f)
-                            ) {
-                                Icon(
-                                    Icons.Default.DeleteOutline,
-                                    contentDescription = "Vaciar pedido",
-                                    tint = if (enviandoPedido) FDColors.TextTertiary else FDColors.Warning,
-                                    modifier = Modifier.size(s.iconSmall)
-                                )
-                            }
-                        }
-
-                        // Estándar global: primario negro+blanco en claro, marfil+negro
-                        // en oscuro (se invierte solo con el tema). Apagado: mismo
-                        // botón atenuado, sin perder contraste.
-                        val puedeEnviar = com.app.administradorfarmadon.compras.modelo.puedeEnviarPedido(
-                            tieneItems = pedidoActivo?.tieneItems == true,
-                            enviandoPedido = enviandoPedido,
-                            tieneTrabajoPendiente = tieneTrabajoPendiente
-                        )
-                        Button(
-                            onClick = { pedidoActivo?.let(onRealizarPedido) },
-                            enabled = puedeEnviar,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = FDColors.Primary,
-                                contentColor = FDColors.PrimaryText,
-                                disabledContainerColor = FDColors.Primary,
-                                disabledContentColor = FDColors.PrimaryText
-                            ),
-                            shape = RoundedCornerShape(s.radiusButton),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(s.btnMediumH)
-                                .alpha(if (puedeEnviar) 1f else 0.45f)
-                        ) {
-                            if (enviandoPedido) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(s.iconSmall),
-                                    color = FDColors.PrimaryText,
-                                    strokeWidth = 2.dp
-                                )
-                            } else if (tieneTrabajoPendiente) {
-                                Text(
-                                    text = "ESPERANDO CAMBIOS ANTERIORES…",
-                                    style = FDType.Label.copy(
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = s.textLabel.value.sp,
-                                        letterSpacing = 0.4.sp
-                                    ),
-                                    color = FDColors.PrimaryText
-                                )
-                            } else {
-                                Text(
-                                    text = if (ordenEnCamino != null) "SUMAR A ORDEN (${ordenEnCamino.numeroOrden})" else "REALIZAR PEDIDO",
-                                    style = FDType.Label.copy(
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = s.textLabel.value.sp,
-                                        letterSpacing = 0.4.sp
-                                    ),
-                                    color = FDColors.PrimaryText
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            }
-        }
         }
     }
 
-    // Confirmación contextual antes de vaciar el pedido
     if (confirmarVaciado) {
-        AlertDialog(
-            onDismissRequest = { confirmarVaciado = false },
-            containerColor = FDColors.SurfaceElevated,
-            title = {
-                Text(
-                    "¿Vaciar el pedido?",
-                    style = FDType.Heading3.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = FDColors.TextPrimary
-                )
+        AlertaApple(
+            titulo = "¿Vaciar el pedido?",
+            mensaje = "Se quitarán todos los productos del pedido compartido de $proveedorNombre, incluidos los que agregaron tus compañeros desde otras tablets. Esta acción no se puede deshacer.",
+            textoPrimario = "Vaciar pedido",
+            onPrimario = {
+                confirmarVaciado = false
+                onLimpiarPedido()
             },
-            text = {
-                Text(
-                    "Se quitarán todos los productos agregados al pedido de $proveedorNombre. Esta acción no se puede deshacer.",
-                    style = FDType.Body.copy(fontSize = 12.5.sp),
-                    color = FDColors.TextSecondary
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirmarVaciado = false
-                        onLimpiarPedido()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FDColors.Primary,
-                        contentColor = FDColors.PrimaryText
-                    ),
-                    shape = RoundedCornerShape(s.radiusInput * 0.75f)
-                ) {
-                    Text(
-                        "SÍ, VACIAR",
-                        style = FDType.Label.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black
-                        ),
-                        color = FDColors.PrimaryText
-                    )
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = { confirmarVaciado = false },
-                    shape = RoundedCornerShape(s.radiusInput * 0.75f)
-                ) {
-                    Text(
-                        "CANCELAR",
-                        style = FDType.Label.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = FDColors.Primary
-                    )
-                }
-            }
+            icono = Icons.Default.DeleteOutline,
+            colorIcono = EstiloApple.rojo,
+            textoSecundario = "Cancelar",
+            onSecundario = { confirmarVaciado = false },
+            destructiva = true
         )
+    }
+}
+
+/**
+ * Banner informativo que alerta sobre una orden de reposición abierta en camino para el proveedor.
+ *
+ * @param ordenEnCamino Datos de la orden abierta actualmente en camino.
+ * @param s Medidas adaptativas para espaciados y radios.
+ */
+@Composable
+private fun BannerOrdenEnCaminoDetalle(
+    ordenEnCamino: PedidoCompra,
+    s: MedidaAdaptativa
+) {
+    AvisoApple(
+        icono = Icons.Default.LocalShipping,
+        colorIcono = EstiloApple.acento,
+        titulo = "Orden ${ordenEnCamino.numeroOrden} en camino",
+        texto = "Este proveedor ya tiene ${ordenEnCamino.items.size} productos (${ordenEnCamino.totalUnidades} unidades) en camino. Lo que agregues aquí se suma a esa orden.",
+        modifier = Modifier.padding(top = s.gapSmall)
+    )
+}
+
+/**
+ * Banner de advertencia y bloqueo visual mostrado mientras se realiza el envío del pedido al proveedor.
+ *
+ * @param s Medidas adaptativas para espaciados y radios.
+ */
+@Composable
+private fun BannerEnviandoPedidoDetalle(
+    s: MedidaAdaptativa
+) {
+    Surface(
+        color = EstiloApple.ambar.copy(alpha = 0.10f),
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = s.gapSmall)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = EstiloApple.ambar
+            )
+            Text(
+                text = "Enviando el pedido al proveedor… El carrito queda bloqueado hasta confirmar.",
+                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                color = FDColors.TextSecondary
+            )
+        }
     }
 }

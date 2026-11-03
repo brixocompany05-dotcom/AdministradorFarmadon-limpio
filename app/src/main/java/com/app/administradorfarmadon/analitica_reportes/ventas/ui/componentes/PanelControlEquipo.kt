@@ -1,9 +1,6 @@
 package com.app.administradorfarmadon.analitica_reportes.ventas.ui.componentes
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -13,22 +10,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TarjetaPanelAnalytics
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import java.util.Locale
 
+/**
+ * Panel de control y auditoría del equipo: descuentos otorgados, recetas verificadas y devoluciones (Enterprise SaaS 2026).
+ *
+ * @param ventas Lista de comprobantes del período.
+ * @param devoluciones Lista de notas de crédito y devoluciones.
+ * @param periodo Etiqueta legible del período.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ */
 @Composable
 fun PanelControlEquipo(
     ventas: List<Venta>,
     devoluciones: List<DevolucionVenta>,
-    periodo: String
+    periodo: String,
+    monedaSimbolo: String = "S/"
 ) {
     val ventasVigentes = remember(ventas) { ventas.filter { it.estado != Venta.ESTADO_ANULADA } }
     // Filas de venta: moneda congelada de cada comprobante; agregados y
     // devoluciones: vigente de la farmacia (misma sede que mira).
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
 
     val conDescuento = remember(ventasVigentes) {
         ventasVigentes.filter { it.descuento > 0.0 }.sortedByDescending { it.descuento }
@@ -50,42 +57,39 @@ fun PanelControlEquipo(
 
     if (conDescuento.isEmpty() && conReceta.isEmpty() && devsOrdenadas.isEmpty()) return
 
-    Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+    TarjetaPanelAnalytics(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "CONTROL DEL EQUIPO · QUIÉN HIZO QUÉ",
-                    style = FDType.Heading2.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextPrimary
+                    text = "Control del equipo · quién hizo qué",
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = FDColors.TextPrimary
+                    )
                 )
                 Text(
-                    text = "Descuentos, recetas y devoluciones del período con responsable ($periodo)",
-                    style = FDType.Caption.copy(fontSize = 10.5.sp),
+                    text = "Descuentos, recetas y devoluciones del período con responsable ($periodo).",
+                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
                     color = FDColors.TextSecondary
                 )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // Columna 1: Descuentos con responsable
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "DESCUENTOS · $sim ${"%.2f".format(Locale.US, totalDescuentos)} (${conDescuento.size})",
-                        style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextSecondary
+                        style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp)
                     )
                     if (conDescuento.isEmpty()) {
-                        Text("Sin descuentos.", style = FDType.Caption.copy(fontSize = 11.sp), color = FDColors.TextTertiary)
+                        Text(
+                            text = "Sin descuentos.",
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                            color = FDColors.TextTertiary
+                        )
                     } else {
                         conDescuento.take(5).forEach { v ->
                             val pct = if (v.subtotal > 0.0) (v.descuento / v.subtotal) * 100.0 else 0.0
@@ -96,42 +100,56 @@ fun PanelControlEquipo(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        v.numeroCompleto.ifBlank { v.id },
-                                        style = FDType.Body.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                                        color = FDColors.TextPrimary,
+                                        text = v.numeroCompleto.ifBlank { v.id },
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = FDColors.TextPrimary
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        v.cajeroNombre.ifBlank { "Sin cajero" },
-                                        style = FDType.Caption.copy(fontSize = 10.sp),
+                                        text = v.cajeroNombre.ifBlank { "Sin cajero" },
+                                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
                                         color = FDColors.TextSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Text(
-                                    "-${v.simbolo} ${"%.2f".format(Locale.US, v.descuento)} (${"%.0f".format(Locale.US, pct)}%)",
-                                    style = FDType.Numeric.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                                    color = FDColors.Warning
+                                    text = "-${v.simbolo} ${"%.2f".format(Locale.US, v.descuento)} (${"%.0f".format(Locale.US, pct)}%)",
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = EstiloApple.ambar
+                                    ),
+                                    maxLines = 1
                                 )
                             }
                         }
                         if (conDescuento.size > 5) {
-                            Text("+${conDescuento.size - 5} más en el libro diario.", style = FDType.Caption.copy(fontSize = 10.sp), color = FDColors.TextTertiary)
+                            Text(
+                                text = "+${conDescuento.size - 5} más en el libro diario.",
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+                                color = FDColors.TextTertiary
+                            )
                         }
                     }
                 }
 
                 // Columna 2: Recetas verificadas con responsable
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "RECETAS · ${conReceta.size} comprobante${if (conReceta.size == 1) "" else "s"}",
-                        style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextSecondary
+                        style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp)
                     )
                     if (conReceta.isEmpty()) {
-                        Text("Sin recetas en el período.", style = FDType.Caption.copy(fontSize = 11.sp), color = FDColors.TextTertiary)
+                        Text(
+                            text = "Sin recetas en el período.",
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                            color = FDColors.TextTertiary
+                        )
                     } else {
                         conReceta.take(5).forEach { v ->
                             val itemsReceta = v.items.count { it.requiereReceta }
@@ -143,42 +161,56 @@ fun PanelControlEquipo(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        v.numeroCompleto.ifBlank { v.id },
-                                        style = FDType.Body.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                                        color = FDColors.TextPrimary,
+                                        text = v.numeroCompleto.ifBlank { v.id },
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = FDColors.TextPrimary
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        if (v.recetaVerificada) "Verificó: $verificador" else "Sin rastro (venta antigua)",
-                                        style = FDType.Caption.copy(fontSize = 10.sp),
-                                        color = if (v.recetaVerificada) FDColors.Success else FDColors.TextSecondary,
+                                        text = if (v.recetaVerificada) "Verificó: $verificador" else "Sin rastro (venta antigua)",
+                                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                                        color = if (v.recetaVerificada) EstiloApple.verde else FDColors.TextSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Text(
-                                    "$itemsReceta ítem${if (itemsReceta == 1) "" else "s"}",
-                                    style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                                    color = FDColors.TextSecondary
+                                    text = "$itemsReceta ítem${if (itemsReceta == 1) "" else "s"}",
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = FDColors.TextSecondary
+                                    ),
+                                    maxLines = 1
                                 )
                             }
                         }
                         if (conReceta.size > 5) {
-                            Text("+${conReceta.size - 5} más en el libro diario.", style = FDType.Caption.copy(fontSize = 10.sp), color = FDColors.TextTertiary)
+                            Text(
+                                text = "+${conReceta.size - 5} más en el libro diario.",
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+                                color = FDColors.TextTertiary
+                            )
                         }
                     }
                 }
 
                 // Columna 3: Devoluciones con motivo y origen
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "DEVOLUCIONES · $sim ${"%.2f".format(Locale.US, totalReembolsos)} (${devsOrdenadas.size})",
-                        style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextSecondary
+                        style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp)
                     )
                     if (devsOrdenadas.isEmpty()) {
-                        Text("Sin devoluciones.", style = FDType.Caption.copy(fontSize = 11.sp), color = FDColors.TextTertiary)
+                        Text(
+                            text = "Sin devoluciones.",
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                            color = FDColors.TextTertiary
+                        )
                     } else {
                         devsOrdenadas.take(5).forEach { d ->
                             val otroTurno = d.ventaCajeroId.isNotBlank() && d.usuarioId.isNotBlank() && d.ventaCajeroId != d.usuarioId
@@ -189,23 +221,26 @@ fun PanelControlEquipo(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        d.numeroCompleto.ifBlank { d.id },
-                                        style = FDType.Body.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                                        color = FDColors.TextPrimary,
+                                        text = d.numeroCompleto.ifBlank { d.id },
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = FDColors.TextPrimary
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        "→ ${d.numeroVenta.ifBlank { "venta" }} · ${d.usuarioNombre.ifBlank { "Sin cajero" }}${if (otroTurno) " · OTRO TURNO (${d.ventaCajeroNombre.ifBlank { "origen" }})" else ""}",
-                                        style = FDType.Caption.copy(fontSize = 10.sp),
-                                        color = if (otroTurno) FDColors.Warning else FDColors.TextSecondary,
+                                        text = "→ ${d.numeroVenta.ifBlank { "venta" }} · ${d.usuarioNombre.ifBlank { "Sin cajero" }}${if (otroTurno) " · OTRO TURNO (${d.ventaCajeroNombre.ifBlank { "origen" }})" else ""}",
+                                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                                        color = if (otroTurno) EstiloApple.ambar else FDColors.TextSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     if (d.motivo.isNotBlank()) {
                                         Text(
-                                            d.motivo,
-                                            style = FDType.Caption.copy(fontSize = 10.sp),
+                                            text = d.motivo,
+                                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
                                             color = FDColors.TextTertiary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -214,14 +249,22 @@ fun PanelControlEquipo(
                                 }
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "-$sim ${"%.2f".format(Locale.US, d.montoReembolso)}",
-                                    style = FDType.Numeric.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                                    color = FDColors.Error
+                                    text = "-$sim ${"%.2f".format(Locale.US, d.montoReembolso)}",
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = EstiloApple.rojo
+                                    ),
+                                    maxLines = 1
                                 )
                             }
                         }
                         if (devsOrdenadas.size > 5) {
-                            Text("+${devsOrdenadas.size - 5} más en el libro diario.", style = FDType.Caption.copy(fontSize = 10.sp), color = FDColors.TextTertiary)
+                            Text(
+                                text = "+${devsOrdenadas.size - 5} más en el libro diario.",
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+                                color = FDColors.TextTertiary
+                            )
                         }
                     }
                 }
@@ -229,11 +272,10 @@ fun PanelControlEquipo(
 
             if (conReceta.any { !it.recetaVerificada }) {
                 Text(
-                    "“Sin rastro” = ventas con receta de antes de activar la huella. Desde hoy toda receta queda con quién y cuándo.",
-                    style = FDType.Caption.copy(fontSize = 10.sp),
+                    text = "“Sin rastro” = ventas con receta de antes de activar la huella. Desde hoy toda receta queda con quién y cuándo.",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
                     color = FDColors.TextTertiary
                 )
             }
-        }
     }
 }

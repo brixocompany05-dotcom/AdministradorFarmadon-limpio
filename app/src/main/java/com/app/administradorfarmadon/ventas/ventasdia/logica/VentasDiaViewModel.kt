@@ -28,7 +28,7 @@ import java.util.Date
  * Responsabilidad única: Coordinar la escucha viva de Firestore y delegar
  * el filtrado, impresión y anulación a sus respectivos gestores de subdominio.
  */
-class VentasDiaViewModel(
+class VentasDiaViewModel @JvmOverloads constructor(
     private val ventasRepository: VentasRepository = VentasRepository(),
     private val cajaRepository: CajaRepository = CajaRepository(),
     private val gestorDetalle: GestorDetalleVentaDia = GestorDetalleVentaDia(ventasRepository),

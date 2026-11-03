@@ -1,12 +1,17 @@
 package com.app.administradorfarmadon.autenticacion.registro.contenedor.logica
 
 import com.app.administradorfarmadon.autenticacion.datos.AuthPaths
-import com.app.administradorfarmadon.autenticacion.login.datos.ListaNegraRepository
+import com.app.administradorfarmadon.autenticacion.listanegra.datos.ListaNegraRepository
+import com.app.administradorfarmadon.autenticacion.listanegra.datos.esFallaConexion
+import com.app.administradorfarmadon.compartido.codigoSoporte
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.ESTADOS_SOLICITUD_ACTIVA
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.LectorPlanRegistro
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RegistroIncidenteTipo
 import com.app.administradorfarmadon.base_datos.PlanSuscripcion
 import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.sha256
+import com.app.administradorfarmadon.compartido.normalizarDocumento
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
@@ -21,18 +26,28 @@ sealed class FiltroRegistroResultado {
     ) : FiltroRegistroResultado()
 }
 
-/** Estados con solicitud VIVA en cola: un reenvío los pisaría. íšnica fuente (filtro + transacción). */
-internal val ESTADOS_SOLICITUD_ACTIVA = setOf("pendiente", "en_revision", "observada")
-
 object RegistroFiltros {
 
+    /**
+     * Revisa, en orden y contra el servidor, los cuatro motivos que impiden
+     * registrar un RUC: ya es cliente, ya tiene solicitud viva, está
+     * restringido o el plan elegido ya no está disponible. Corta en el primer
+     * motivo encontrado. Es un aviso previo para la persona; la escritura
+     * vuelve a comprobar todo dentro de su transacción.
+     *
+     * @param db    base de datos de la central.
+     * @param ruc   documento del postulante (se normaliza aquí).
+     * @param email correo del postulante (se normaliza aquí).
+     * @param plan  plan elegido, si el paso ya lo tiene.
+     * @return PASA si nada bloquea, o FALLA con el motivo y su tipo de aviso.
+     */
     suspend fun verificar(
         db: FirebaseFirestore,
         ruc: String,
         email: String,
         plan: PlanSuscripcion?
     ): FiltroRegistroResultado {
-        val rucLimpio = ruc.trim()
+        val rucLimpio = ruc.normalizarDocumento()
         val emailLimpio = email.trim().lowercase()
         if (rucLimpio.isBlank()) {
             return FiltroRegistroResultado.FALLA(
@@ -87,8 +102,8 @@ object RegistroFiltros {
         		ListaNegraRepository.consultar(db, rucLimpio, emailLimpio)?.getString("motivo")
         	} catch (e: Exception) {
         		return FiltroRegistroResultado.FALLA(
-        			"No se pudo verificar la lista negra: ${e.message ?: e.toString()}",
-        			tipo = RegistroIncidenteTipo.ERROR_BASE_DATOS
+        			"No pudimos verificar la lista de bloqueados. Código para soporte: ${e.codigoSoporte()}.",
+        			tipo = if (esFallaConexion(e)) RegistroIncidenteTipo.SIN_INTERNET else RegistroIncidenteTipo.ERROR_BASE_DATOS
         		)
         	}
 
@@ -105,7 +120,7 @@ object RegistroFiltros {
             } catch (e: FirebaseFirestoreException) {
                 if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) null else throw e
             }
-            if (planDoc != null && (!planDoc.exists() || planDoc.getBoolean("activo") == false || planDoc.getBoolean("eliminado") == true)) {
+            if (planDoc != null && !LectorPlanRegistro.estaVivo(planDoc)) {
                 return FiltroRegistroResultado.FALLA(
                     "El plan seleccionado ya no está disponible. Elige otro.",
                     tipo = RegistroIncidenteTipo.PLAN_NO_DISPONIBLE

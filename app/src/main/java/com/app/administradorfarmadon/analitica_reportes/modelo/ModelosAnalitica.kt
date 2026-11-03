@@ -11,6 +11,9 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 // CAPA MODELO (MOLDES): CONTRATOS, ENUMS Y ESTADOS DE ANALÍTICA Y REPORTES
 // ═════════════════════════════════════════════════════════════════════════════
 
+/**
+ * Catálogo canónico de períodos de análisis financiero y operativo (F2 Reloj Servidor).
+ */
 enum class PeriodoAnalitica(val label: String) {
     HOY("Hoy"),
     AYER("Ayer"),
@@ -23,6 +26,10 @@ enum class PeriodoAnalitica(val label: String) {
     PERSONALIZADO("Rango Personalizado")
 }
 
+/**
+ * Fuentes de datos de las que se nutre el módulo de analítica (R3/R8/R19).
+ * Permite identificar con honestidad qué fuentes sincronizaron y cuáles fallaron de forma aislada.
+ */
 enum class FuenteDatos(val label: String, val esCritica: Boolean) {
     VENTAS("Ventas y Facturación POS", esCritica = true),
     CAJA("Caja y Movimientos de Gaveta", esCritica = false),
@@ -60,7 +67,9 @@ data class ConciliacionCaja(
 
 /**
  * Estado de carga y frescura de cada fuente de datos (R8/R11).
+ * @deprecated Reemplazado por el modelo SSOT en [AnaliticaUiState.Exito.fuentesOK] y [AnaliticaUiState.Exito.fuentesFallidas].
  */
+@Deprecated("Usar fuentesOK y fuentesFallidas de AnaliticaUiState.Exito (SSOT R25)")
 data class EstadoCargaModulo(
     val fuente: FuenteDatos,
     val cargando: Boolean = false,

@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.inventario.compartido.modelo
 
+import com.app.administradorfarmadon.base_datos.MonedaHelper
+import com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
 import com.google.firebase.Timestamp
 
 /**
@@ -24,7 +26,8 @@ data class AbonoFactura(
     val anuladoPorNombre: String = "",
     val anuladoPorEmail: String = "",
     val anuladoElLegible: String = "",
-    val motivoAnulacion: String = ""
+    val motivoAnulacion: String = "",
+    val huella: String = ""
 )
 
 /**
@@ -56,8 +59,27 @@ data class AjusteFactura(
     val fechaLegible: String = "",
     val fechaMs: Long = 0L,
     val usuarioNombre: String = "",
-    val usuarioEmail: String = ""
+    val usuarioEmail: String = "",
+    val productoId: String = "",
+    val productoNombre: String = "",
+    val loteNumero: String = "",
+    val cantidad: Double = 0.0,
+    val huella: String = ""
 )
+
+
+/**
+ * Marca de conciliación: alguien con autorización vio la diferencia de esta
+ * factura y se hizo responsable (nombre y fecha). Un solo slot: la última
+ * revisión vigente es la que vale; el historial vive en operaciones_compras.
+ */
+data class RevisionConciliacion(
+    val revisadoPorNombre: String = "",
+    val revisadoPorEmail: String = "",
+    val fechaLegible: String = "",
+    val fechaMs: Long = 0L
+)
+
 
 /**
  * Modelo Contable de Factura General de Compra Multi-Producto (Cuentas por Pagar).
@@ -71,7 +93,7 @@ data class FacturaCompra(
     val rucProveedor: String = "",
     val condicionPago: String = "Contado",
     val fechaVencimientoPago: String = "",
-    val estadoPago: String = "PENDIENTE", // "PENDIENTE" | "ABONADO_PARCIAL" | "PAGADA" | "PAGADO" | "ANULADA"
+    val estadoPago: String = "PENDIENTE", // "PENDIENTE" | "ABONO PARCIAL" | "PAGADA" | "CUBIERTA POR CRÉDITO" | "CUBIERTA POR NC" | "ANULADA"
     val montoTotal: Double = 0.0,
     val montoAcumulado: Double = 0.0,
     val montoPagado: Double = 0.0,
@@ -99,6 +121,8 @@ data class FacturaCompra(
     val farmaciaId: String = "",
     val pedidoId: String = "",
     val pedidoNumeroOrden: String = "",
+    // Conciliación de diferencias (Fase 3): null = pendiente de mirar.
+    val revision: RevisionConciliacion? = null,
     val creadoElTimestamp: Timestamp? = null
 ) {
     companion object {
@@ -115,27 +139,63 @@ data class FacturaCompra(
 
     /** El total que dice el PAPEL (inmutable por sí solo; solo baja con nota de crédito documentada). */
     val totalPapel: Double
-        get() = if (montoTotal > 0) montoTotal else if (montoAcumulado > 0) montoAcumulado else items.sumOf { it.costoTotal }
+        get() = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura.calcularTotalPapel(
+            montoTotal = montoTotal,
+            montoAcumulado = montoAcumulado,
+            itemsCostoTotal = items.sumOf { it.costoTotal }
+        )
 
     /** Suma de notas de crédito registradas contra esta factura. */
     val totalAjustes: Double
-        get() = ajustesFactura.sumOf { it.monto.coerceAtLeast(0.0) }
+        get() = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura.calcularTotalAjustes(
+            ajustesMontos = ajustesFactura.map { it.monto }
+        )
 
     /** Lo que realmente se debe: total del papel menos notas de crédito. */
     val totalEfectivo: Double
-        get() = (totalPapel - totalAjustes).coerceAtLeast(0.0)
+        get() = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura.calcularTotalEfectivo(
+            totalPapel = totalPapel,
+            totalAjustes = totalAjustes
+        )
 
     val totalAbonadoReal: Double
-        get() {
-            val vigentes = abonos.filterNot { it.anulado }.sumOf { it.monto }
-            return if (abonos.isNotEmpty()) vigentes else montoPagado
-        }
+        get() = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura.calcularTotalAbonadoVigente(
+            abonos = abonos,
+            montoPagadoFallback = montoPagado
+        )
 
     val saldoPendienteReal: Double
-        get() = if (esAnulada) 0.0 else (totalEfectivo - totalAbonadoReal).coerceAtLeast(0.0)
+        get() = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura.calcularSaldoPendiente(
+            totalEfectivo = totalEfectivo,
+            totalAbonadoVigente = totalAbonadoReal,
+            esAnulada = esAnulada
+        )
+
+    val excesoPagadoReal: Double
+        get() = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura.calcularExcesoPagado(
+            totalEfectivo = totalEfectivo,
+            totalAbonadoVigente = totalAbonadoReal
+        )
+
+    val desglosePagos: com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura.DesglosePagosFactura
+        get() = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura.desglosarPagos(abonos, montoPagado)
+
+    val dineroRealPagado: Double
+        get() = desglosePagos.dineroReal
+
+    val creditoProveedorAplicado: Double
+        get() = desglosePagos.creditoAplicado
+
+    val esCubiertaPorNotaCredito: Boolean
+        get() = estadoPago.equals("CUBIERTA POR NC", ignoreCase = true) ||
+                (!esAnulada && totalPapel > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS && totalAjustes >= (totalPapel - CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) && totalAbonadoReal <= CalculoFinancieroFactura.TOLERANCIA_CENTIMOS)
+
+    val esCubiertaPorCredito: Boolean
+        get() = estadoPago.equals("CUBIERTA POR CRÉDITO", ignoreCase = true) ||
+                (!esAnulada && saldoPendienteReal <= CalculoFinancieroFactura.TOLERANCIA_CENTIMOS && creditoProveedorAplicado >= (totalEfectivo - CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) && dineroRealPagado <= CalculoFinancieroFactura.TOLERANCIA_CENTIMOS && totalEfectivo > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS)
 
     val esTotalmentePagada: Boolean
-        get() = !esAnulada && totalEfectivo > 0.01 && saldoPendienteReal <= 0.01
+        get() = !esAnulada && (estadoPago.equals("PAGADA", ignoreCase = true) || ((totalPapel > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS || totalAbonadoReal > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) && saldoPendienteReal <= CalculoFinancieroFactura.TOLERANCIA_CENTIMOS))
 
     /**
      * Estimación de base cuando el papel del proveedor no la trae desglosada.
@@ -144,23 +204,14 @@ data class FacturaCompra(
      * proveedor cuando la recepción la registre; hoy equivale a la tasa PE vigente.
      */
     val montoBaseCalculado: Double
-        get() = if (montoBase > 0) montoBase else Math.round((totalEfectivo / (1.0 + TASA_ESTIMADA_LEGADO / 100.0)) * 100.0) / 100.0
+        get() = if (montoBase > 0) montoBase else MonedaHelper.redondearMoneda(totalEfectivo / (1.0 + TASA_ESTIMADA_LEGADO / 100.0))
 
     val montoIgvCalculado: Double
-        get() = if (montoIgv > 0) montoIgv else Math.round((totalEfectivo - montoBaseCalculado) * 100.0) / 100.0
+        get() = if (montoIgv > 0) montoIgv else MonedaHelper.redondearMoneda(totalEfectivo - montoBaseCalculado)
 
     /** Plata real ya pagada al proveedor por esta factura (contado invertido o abonos de crédito). */
     val plataPagadaEnFactura: Double
         get() = totalAbonadoReal.coerceAtLeast(0.0)
-
-    val saldoRestantePorAsignar: Double
-        get() = (totalPapel - (if (montoAcumulado > 0) montoAcumulado else items.sumOf { it.costoTotal })).coerceAtLeast(0.0)
-
-    val porcentajeAsignado: Float
-        get() = if (totalPapel > 0) {
-            val acum = if (montoAcumulado > 0) montoAcumulado else items.sumOf { it.costoTotal }
-            (acum / totalPapel).toFloat().coerceIn(0f, 1f)
-        } else 0f
 }
 
 data class ItemFacturaCompra(

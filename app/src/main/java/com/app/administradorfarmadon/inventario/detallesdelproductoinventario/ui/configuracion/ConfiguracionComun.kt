@@ -1,83 +1,54 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.configuracion
 
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.HourglassBottom
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Place
-import androidx.compose.material.icons.outlined.QrCode
-import androidx.compose.material.icons.outlined.ToggleOn
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoInsetApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
 /**
- * Secciones de configuración operativa en Detalle del Producto.
+ * Campo de texto de Configuración con el "inset" de iOS.
+ *
+ * Mismo aspecto que el resto del inventario: fondo gris, sin contorno, anillo
+ * azul al enfocarse y el campo siempre por encima del teclado.
+ *
+ * @param label Nombre del campo.
+ * @param value Texto actual.
+ * @param onValueChange Aviso con el texto nuevo.
+ * @param placeholder Texto de ayuda cuando está vacío.
+ * @param modifier Modificador del contenedor.
+ * @param leadingIcon Icono a la izquierda (opcional).
+ * @param keyboardType Tipo de teclado.
  */
-enum class SeccionConfiguracion(
-    val titulo: String,
-    val subtitulo: String,
-    val icon: ImageVector
-) {
-    UBICACION("Ubicación y Almacén", "Estante, vitrina o pasillo asignado", Icons.Outlined.Place),
-    STOCK_MINIMO("Alerta de Stock Mínimo", "Umbral crítico de reabastecimiento", Icons.Outlined.NotificationsActive),
-    ALERTA_VENCIMIENTO("Alerta Preventiva de Vencimiento", "Anticipación para canjes y devoluciones", Icons.Outlined.HourglassBottom),
-    CONSUMO_FEFO("Consumo de Lotes (FEFO)", "Orden automático por vencimiento o elección manual", Icons.Outlined.DateRange),
-    ESTADO_OPERATIVO("Estado de Venta en Mostrador", "Habilitado o pausado para facturación", Icons.Outlined.ToggleOn),
-    CODIGO_BARRAS("Código de Barras y Etiquetas", "Generador, escáner e impresión de góndola", Icons.Outlined.QrCode)
-}
-
-@Composable
-fun ConfigSectionHeader(title: String, description: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = title,
-            style = FDType.Heading3.copy(
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = FDColors.TextPrimary,
-                letterSpacing = 0.5.sp
-            )
-        )
-        Text(
-            text = description,
-            style = FDType.Caption.copy(
-                fontSize = 11.5.sp,
-                color = FDColors.TextSecondary
-            )
-        )
-    }
-}
-
 @Composable
 fun ConfiguracionTextField(
     label: String,
@@ -85,82 +56,27 @@ fun ConfiguracionTextField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    leadingIcon: ImageVector? = null,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     keyboardType: KeyboardType = KeyboardType.Text
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-
-    Column(modifier = modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = label.uppercase(),
-            style = FDType.Label.copy(
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isFocused) FDColors.Primary else FDColors.TextSecondary
-            )
+            text = label,
+            style = EstiloApple.auxiliar.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = FDColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (isFocused) FDColors.SurfaceElevated else FDColors.Surface)
-                .border(
-                    width = if (isFocused) 1.5.dp else 1.dp,
-                    color = if (isFocused) FDColors.Primary else FDColors.Border,
-                    shape = RoundedCornerShape(8.dp)
-                )
-                .padding(horizontal = 14.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (leadingIcon != null) {
-                    Icon(
-                        imageVector = leadingIcon,
-                        contentDescription = null,
-                        tint = if (isFocused) FDColors.Primary else FDColors.TextTertiary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                }
-
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    interactionSource = interactionSource,
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                    textStyle = FDType.Body.copy(
-                        color = FDColors.TextPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    cursorBrush = SolidColor(FDColors.Primary),
-                    decorationBox = { innerTextField ->
-                        if (value.isEmpty()) {
-                            Text(
-                                text = placeholder,
-                                style = FDType.Body.copy(
-                                    color = FDColors.TextTertiary,
-                                    fontSize = 12.5.sp
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        innerTextField()
-                    }
-                )
-            }
-        }
+        CampoInsetApple(
+            valor = value,
+            onValorChange = onValueChange,
+            placeholder = placeholder,
+            icono = leadingIcon,
+            teclado = keyboardType
+        )
     }
 }
 
@@ -174,6 +90,14 @@ enum class EstadoAutoGuardado {
     ERROR
 }
 
+/**
+ * Aviso de autoguardado con el aspecto de iOS: una cápsula discreta que
+ * aparece solo cuando hay algo que contar (guardando, guardado o error).
+ *
+ * @param estado Estado actual del autoguardado.
+ * @param mensajeError Causa real del fallo, en palabras simples.
+ * @param onReintentar Acción para reintentar cuando hubo un error.
+ */
 @Composable
 fun AutoSaveBadge(
     estado: EstadoAutoGuardado,
@@ -182,73 +106,93 @@ fun AutoSaveBadge(
 ) {
     AnimatedVisibility(
         visible = estado != EstadoAutoGuardado.REPOSO,
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically()
+        enter = fadeIn() + expandHorizontally(),
+        exit = fadeOut() + shrinkHorizontally()
     ) {
-        val (bg, border, text, label) = when (estado) {
-            EstadoAutoGuardado.GUARDANDO -> listOf(
-                FDColors.Primary.copy(alpha = 0.1f),
-                FDColors.Primary.copy(alpha = 0.3f),
-                FDColors.Primary,
-                "Guardando en tiempo real..."
-            )
-            EstadoAutoGuardado.GUARDADO -> listOf(
-                FDColors.Success.copy(alpha = 0.12f),
-                FDColors.Success.copy(alpha = 0.4f),
-                FDColors.Success,
-                " Guardado automáticamente"
-            )
-            EstadoAutoGuardado.ERROR -> listOf(
-                FDColors.Error.copy(alpha = 0.12f),
-                FDColors.Error.copy(alpha = 0.4f),
-                FDColors.Error,
-                mensajeError ?: "Error al sincronizar"
-            )
-            EstadoAutoGuardado.REPOSO -> listOf(
-                FDColors.Surface,
-                FDColors.Border,
-                FDColors.TextSecondary,
-                ""
-            )
+        val color = when (estado) {
+            EstadoAutoGuardado.GUARDANDO -> FDColors.TextSecondary
+            EstadoAutoGuardado.GUARDADO -> EstiloApple.verde
+            EstadoAutoGuardado.ERROR -> EstiloApple.rojo
+            EstadoAutoGuardado.REPOSO -> FDColors.TextSecondary
         }
 
-        Surface(
-            color = bg as androidx.compose.ui.graphics.Color,
-            shape = RoundedCornerShape(6.dp),
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, border as androidx.compose.ui.graphics.Color),
-            modifier = Modifier.padding(vertical = 2.dp)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(color.copy(alpha = 0.12f))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (estado == EstadoAutoGuardado.GUARDANDO) {
-                    androidx.compose.material3.CircularProgressIndicator(
+            when (estado) {
+                EstadoAutoGuardado.GUARDANDO -> {
+                    CircularProgressIndicator(
                         modifier = Modifier.size(12.dp),
                         strokeWidth = 1.5.dp,
-                        color = FDColors.Primary
+                        color = color
                     )
-                }
-                Text(
-                    text = label as String,
-                    style = FDType.Caption.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = text as androidx.compose.ui.graphics.Color
-                    )
-                )
-                if (estado == EstadoAutoGuardado.ERROR && onReintentar != null) {
                     Text(
-                        text = "· Reintentar",
-                        style = FDType.Caption.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = FDColors.Primary
+                        text = "Guardando",
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
                         ),
-                        modifier = Modifier.clickable { onReintentar() }
+                        color = color
                     )
                 }
+
+                EstadoAutoGuardado.GUARDADO -> {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = color,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Guardado",
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = color
+                    )
+                }
+
+                EstadoAutoGuardado.ERROR -> {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = color,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = mensajeError ?: "No se pudo guardar",
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = color,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (onReintentar != null) {
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = "Reintentar",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = EstiloApple.acento,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onReintentar() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                EstadoAutoGuardado.REPOSO -> Unit
             }
         }
     }

@@ -15,7 +15,7 @@ object CatalogoEmpaques {
         SOLIDO_ORAL(
             etiqueta = "Sólidos Orales / Dosificados",
             empaquesCompatibles = listOf("Caja", "Blíster", "Sobre", "Tira", "Frasco", "Unidad"),
-            unidadesCompatibles = listOf("Tab", "Cáp", "Sob", "mg", "g", "Und"),
+            unidadesCompatibles = listOf("Tab", "Cáp", "Sob", "g", "Und"),
             unidadKardexSugerida = "Tab"
         ),
         LIQUIDO_VOLUMEN(
@@ -51,7 +51,7 @@ object CatalogoEmpaques {
         PESO_MASA(
             etiqueta = "Peso / Granel / Polvos",
             empaquesCompatibles = listOf("Pote", "Lata", "Bolsa", "Caja", "Paquete", "Unidad"),
-            unidadesCompatibles = listOf("g", "kg", "mg", "mcg"),
+            unidadesCompatibles = listOf("g", "kg"),
             unidadKardexSugerida = "g"
         ),
         INSUMOS_PIEZAS(
@@ -109,7 +109,23 @@ object CatalogoEmpaques {
         "gotero",
         "ampolla",
         "inhalador",
-        "lata"
+        "lata",
+        "sobre",
+        "sachet",
+        "pote",
+        "unidad"
+    )
+
+    /** Unidades discretas de piezas que solo aceptan cantidades enteras. */
+    private val UNIDADES_CONTEO_ENTERO: Set<String> = setOf(
+        "tab",
+        "cáp",
+        "cap",
+        "sob",
+        "und",
+        "par",
+        "dosis",
+        "got"
     )
 
     fun esEmpaqueIndivisible(empaque: String): Boolean {
@@ -117,11 +133,65 @@ object CatalogoEmpaques {
         return norm in EMPAQUES_INDIVISIBLES
     }
 
-    fun esEmpaqueFraccionablePermitido(empaque: String): Boolean {
-        return !esEmpaqueIndivisible(empaque)
+    /**
+     * Dice si una unidad de contenido cuenta piezas enteras que no se parten
+     * en el contenido del envase (ej. no existe una caja de 1.5 tabletas).
+     */
+    fun esUnidadDeConteoEntero(unidad: String): Boolean {
+        val norm = normalizarUnidad(unidad).lowercase()
+        return norm in UNIDADES_CONTEO_ENTERO
+    }
+
+    /**
+     * Dice si la presentación completa permite venta fraccionada en mostrador.
+     *
+     * Solo se fracciona un envase divisible que trae más de 1 pieza contable
+     * (Tab, Cáp, Sob, Und, Par, Ampolla en Caja): un jarabe en ml, una crema en g
+     * o un envase de 1 sola unidad jamás se parten por unidades sueltas.
+     */
+    fun permiteFraccionarPresentacion(
+        empaque: String,
+        unidad: String = "",
+        cantidad: String = ""
+    ): Boolean {
+        if (esEmpaqueIndivisible(empaque)) return false
+        val u = normalizarUnidad(unidad).lowercase()
+        if (u.isNotBlank() && u !in setOf("tab", "cáp", "sob", "und", "par")) return false
+        val cantNum = cantidad.trim().replace(',', '.').toDoubleOrNull()
+        if (cantNum != null && cantNum <= 1.0) return false
+        return true
+    }
+
+    /**
+     * Verifica si la cantidad del contenido contradice la unidad elegida
+     * (por ejemplo, "1.5 Tab" o "2.3 Cáp").
+     *
+     * @param cantidad Cantidad escrita en el campo Contenido.
+     * @param unidad Unidad de medida elegida.
+     * @return Mensaje claro si hay decimales en una unidad entera, o null si es válida.
+     */
+    fun errorCantidadYUnidad(cantidad: String, unidad: String): String? {
+        val cantLimpia = cantidad.trim().replace(',', '.')
+        val num = cantLimpia.toDoubleOrNull() ?: return null
+        if (num <= 0.0) return null
+        val uCanon = normalizarUnidad(unidad)
+        if (uCanon.isBlank() || !esUnidadDeConteoEntero(uCanon)) return null
+        if (num % 1.0 != 0.0) {
+            return "El contenido en $uCanon debe ser un número entero (ej. ${num.toInt().coerceAtLeast(1)} $uCanon)."
+        }
+        return null
     }
 
     private val RECHAZADOS = setOf("galón", "galon", "libra", "onza", "kit", "pch")
+
+    /**
+     * Tope de letras de una categoría.
+     *
+     * Dueño único del número: lo usan la limpieza canónica, el campo de texto
+     * (para no dejar escribir de más) y la pantalla. Antes estaba escrito a
+     * mano en dos sitios y una categoría larga se cortaba sin avisar.
+     */
+    const val LONGITUD_MAXIMA_CATEGORIA: Int = 40
 
     fun normalizarEmpaque(raw: String): String {
         val limpio = raw.trim().lowercase()
@@ -132,10 +202,11 @@ object CatalogoEmpaques {
     /**
      * Limpieza de categoría libre: la farmacia escribe lo que quiera.
      * Una categoría por producto: sin espacios de sobra, primera letra
-     * mayúscula, tope 40 letras. Sin listas cerradas, sin "General" por defecto.
+     * mayúscula, tope [LONGITUD_MAXIMA_CATEGORIA]. Sin listas cerradas, sin
+     * "General" por defecto.
      */
     fun limpiarCategoria(raw: String): String {
-        val compacta = raw.trim().replace(Regex("\\s+"), " ").take(40).trim()
+        val compacta = raw.trim().replace(Regex("\\s+"), " ").take(LONGITUD_MAXIMA_CATEGORIA).trim()
         if (compacta.isBlank()) return ""
         return compacta.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
     }
@@ -148,15 +219,30 @@ object CatalogoEmpaques {
     fun llaveCategoria(raw: String): String {
         val sinTildes = java.text.Normalizer.normalize(raw.trim(), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "")
-        return sinTildes.lowercase()
+        val base = sinTildes.lowercase()
             .replace(Regex("[^a-z0-9]+"), " ")
             .trim()
             .replace(Regex("\\s+"), "-")
             .take(60)
+        return base
     }
 
-    private fun llaveSingular(llave: String): String =
-        if (llave.length > 4 && llave.endsWith("s") && !llave.endsWith("ss")) llave.dropLast(1) else llave
+    /**
+     * Singular aproximado de una llave de categoría. Cubre el plural simple en
+     * "-s" y el plural en "-es" (ej. "jabones" -> "jabon"). No es un
+     * analizador morfológico completo: la resolución real se hace por llaves
+     * candidatas, y la nota usa las mismas candidatas para no mentir.
+     */
+    private fun llaveSingular(llave: String): String {
+        if (llave.length <= 3) return llave
+        return when {
+            llave.endsWith("es") && !llave.endsWith("les") && !llave.endsWith("nes") && llave.length > 4 ->
+                llave.dropLast(2)
+            llave.endsWith("s") && !llave.endsWith("ss") ->
+                llave.dropLast(1)
+            else -> llave
+        }
+    }
 
     /**
      * Llaves candidatas en orden: la exacta primero, luego su singular/plural.
@@ -208,18 +294,52 @@ object CatalogoEmpaques {
         }
     }
 
+    /**
+     * Dice si un envase y una unidad pueden convivir en la misma ficha.
+     *
+     * ÚNICA dueña de la regla de coherencia física (F1): la usan el formulario
+     * (para avisar y para habilitar Guardar), la ayuda que sugiere
+     * presentaciones (para no ofrecer lo que el formulario va a rechazar) y el
+     * guardado (para no escribir una ficha imposible). Con una sola regla, la
+     * app nunca ofrece una combinación que después le rebota a la persona.
+     *
+     * La familia se decide con la pareja completa: un envase y una unidad que
+     * pertenecen a familias distintas no forman una presentación válida.
+     *
+     * @param empaque Envase del catálogo (se normaliza aquí).
+     * @param unidad Unidad del catálogo (se normaliza aquí).
+     * @return true si la pareja sostiene una presentación guardable.
+     */
+    fun combinaEnvaseYUnidad(empaque: String, unidad: String): Boolean {
+        val e = normalizarEmpaque(empaque)
+        val u = normalizarUnidad(unidad)
+        if (e.isBlank() || u.isBlank()) return true
+        val familia = detectarFamiliaFisica(e, u)
+        return familia.empaquesCompatibles.any { it.equals(e, ignoreCase = true) } &&
+            familia.unidadesCompatibles.any { it.equals(u, ignoreCase = true) }
+    }
+
+    /**
+     * Empaques que realmente combinan con la unidad dada (intersección real,
+     * no la unión de familias). Usa la misma regla que el guardado
+     * (combinaEnvaseYUnidad), para que la UI no ofrezca lo que se rechaza.
+     */
     fun obtenerEmpaquesPorUnidad(unidad: String): List<String> {
         val u = normalizarUnidad(unidad)
         if (u.isBlank()) return EMPAQUES_VALIDOS
-        val familia = FamiliaFisica.entries.firstOrNull { fam -> fam.unidadesCompatibles.any { it.equals(u, ignoreCase = true) } }
-        return familia?.empaquesCompatibles ?: EMPAQUES_VALIDOS
+        val compatibles = EMPAQUES_VALIDOS.filter { combinaEnvaseYUnidad(it, u) }
+        return if (compatibles.isNotEmpty()) compatibles else EMPAQUES_VALIDOS
     }
 
+    /**
+     * Unidades que realmente combinan con el envase dado (intersección real,
+     * no la unión de familias). Usa la misma regla que el guardado.
+     */
     fun obtenerUnidadesPorEmpaque(empaque: String): List<String> {
         val e = normalizarEmpaque(empaque)
         if (e.isBlank()) return UNIDADES_MEDIDA_VALIDAS
-        val familia = FamiliaFisica.entries.firstOrNull { fam -> fam.empaquesCompatibles.any { it.equals(e, ignoreCase = true) } }
-        return familia?.unidadesCompatibles ?: UNIDADES_MEDIDA_VALIDAS
+        val compatibles = UNIDADES_MEDIDA_VALIDAS.filter { combinaEnvaseYUnidad(e, it) }
+        return if (compatibles.isNotEmpty()) compatibles else UNIDADES_MEDIDA_VALIDAS
     }
 
     fun obtenerEmpaquesCompatibles(empaque: String, unidad: String): List<String> {
@@ -230,6 +350,34 @@ object CatalogoEmpaques {
     fun obtenerUnidadesCompatibles(empaque: String, unidad: String): List<String> {
         val familia = detectarFamiliaFisica(empaque, unidad)
         return familia.unidadesCompatibles
+    }
+
+    /**
+     * Deja un único número decimal válido para la cantidad del contenido.
+     *
+     * Acepta coma o punto, descarta todo lo que no sea dígito o separador,
+     * conserva un solo separador y corta en 15 caracteres. Es la ÚNICA dueña
+     * de esa limpieza: la usan el campo del formulario y la ayuda, así un valor
+     * raro ("1.5 L", "1,5", "1.5.5") nunca llega a la ficha.
+     *
+     * @param raw Texto tal como llegó.
+     * @param unidadMedida Unidad actual del contenido. Si es una unidad de conteo
+     *        discreto (Tab, Cáp, Und, Sob...), descarta el separador decimal.
+     * @return Cantidad limpia (vacía si no había ningún número).
+     */
+    fun normalizarCantidad(raw: String, unidadMedida: String = ""): String {
+        if (esUnidadDeConteoEntero(unidadMedida)) {
+            val antesDelSeparador = raw.replace(',', '.').substringBefore('.')
+            return antesDelSeparador.filter { it.isDigit() }.take(15)
+        }
+        val soloDigitosYPunto = raw.replace(',', '.').filter { it.isDigit() || it == '.' }
+        val partes = soloDigitosYPunto.split('.')
+        val limpio = if (partes.size > 2) {
+            "${partes.first()}.${partes.drop(1).joinToString("")}"
+        } else {
+            soloDigitosYPunto
+        }
+        return limpio.take(15)
     }
 
     fun separarContenidoYUnidad(raw: String): Pair<String, String> {

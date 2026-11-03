@@ -10,15 +10,19 @@ import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProdu
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
+import com.app.administradorfarmadon.inventario.compartido.logica.RotacionStockHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.ventas.compartido.logica.CondicionDevolucion
+import com.app.administradorfarmadon.ventas.compartido.logica.ContratoVenta
 import com.app.administradorfarmadon.ventas.compartido.logica.IdsVentas
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
+import com.app.administradorfarmadon.ventas.compartido.modelo.ESTADO_PAUSA_CONSUMIDA
+import com.app.administradorfarmadon.ventas.compartido.modelo.ESTADO_PAUSA_RECUPERANDO
 import com.app.administradorfarmadon.ventas.compartido.modelo.EmisorComprobante
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemDevolucion
@@ -27,11 +31,13 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.LoteConsumido
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.PagoVenta
+import com.app.administradorfarmadon.ventas.compartido.modelo.VENTANA_RECUPERACION_VENTA_SUSPENDIDA_MS
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import com.app.administradorfarmadon.ventas.compartido.modelo.VentaSuspendida
 import com.app.administradorfarmadon.configuracion.pos.datos.PosConfigRepository
 import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
 import com.app.administradorfarmadon.ventas.devoluciones.logica.ReglaPlazoDevolucion
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -69,6 +75,10 @@ open class VentasRepository(
 
     companion object {
         private const val TAG = "VentasRepository"
+
+        /** Tope de documentos alternativos para un mismo intento de pausa. */
+        private const val MAX_DOCUMENTOS_PAUSA_POR_INTENTO = 10
+
         val TIMEZONE_LIMA: TimeZone get() = ZonaComercial.horaria()
         fun formatoDiaClave(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TIMEZONE_LIMA }
 
@@ -247,11 +257,27 @@ open class VentasRepository(
                 // ── 1. TODAS LAS LECTURAS ANTES DE CUALQUIER ESCRITURA (Regla 1) ──
                 val ventaSnap = tx.get(ventaRef)
                 if (ventaSnap.exists()) {
-                    // Idempotencia anti doble-tap: ya existía la venta
                     val existente = parseVenta(ventaSnap.id, ventaSnap.data)
                     if (existente != null) {
-                        ventaResult = existente
-                        return@runTransaction
+                        val mismoContrato = ContratoVenta.coincide(
+                            itemsActuales = items,
+                            itemsVenta = existente.items,
+                            descuentoActual = descuentoRedondeado,
+                            descuentoVenta = existente.descuento,
+                            pagosActuales = pagos,
+                            pagosVenta = existente.pagos,
+                            clienteActual = cliente,
+                            clienteVenta = existente.cliente,
+                            cajaSesionActual = cajaSesionId,
+                            cajaSesionVenta = existente.cajaSesionId
+                        )
+                        if (mismoContrato) {
+                            ventaResult = existente
+                            return@runTransaction
+                        }
+                        throw IllegalStateException(
+                            "Esta venta ya se registró con otros datos (ítems, pagos, cliente o turno). Revisa antes de reintentar."
+                        )
                     }
                 }
 
@@ -264,6 +290,44 @@ open class VentasRepository(
 
                 val metodosDocRef = FarmadonPaths.sucursal(db, farmaciaId, sucursalId).collection("catalogos").document("metodosPago")
                 val metodosSnap = tx.get(metodosDocRef)
+                // Revalidacion fresca de las reglas POS dentro de la transaccion (Punto 6).
+                val posConfigRef = FarmadonPaths.sucursal(db, farmaciaId, sucursalId).collection("catalogos").document("posConfig")
+                val posConfigSnap = tx.get(posConfigRef)
+                val posConfigFresco = if (posConfigSnap.exists()) {
+                    PosConfigRepository.mapearDocumentoAPosConfig(posConfigSnap.data, farmaciaId, sucursalId, existe = true)
+                } else {
+                    com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig(farmaciaId = farmaciaId, sucursalId = sucursalId, existeEnServidor = false, esBorrador = true)
+                }
+                if (!posConfigFresco.estaVigente) {
+                    throw IllegalStateException("APERTURA PENDIENTE: La sede no tiene reglas de POS guardadas en Firestore.")
+                }
+                if (posConfigFresco.caja.redondearEfectivo != posConfig.caja.redondearEfectivo) {
+                    throw IllegalStateException("Las reglas de redondeo de la sede cambiaron. Revisa el carrito antes de cobrar.")
+                }
+                if (descuentoRedondeado > 0.0) {
+                    val pctDescuento = if (subtotalCalculado > 0.0) (descuentoRedondeado / subtotalCalculado) * 100.0 else 0.0
+                    if (posConfigFresco.excedeLimitesDescuento(pctDescuento, descuentoRedondeado)) {
+                        throw IllegalArgumentException("El descuento supera el limite comercial vigente de la sede. Revisa el carrito.")
+                    }
+                }
+                if (posConfigFresco.receta.exigirConfirmacion && items.any { it.requiereReceta } && !confirmoReceta) {
+                    throw IllegalArgumentException("Esta venta contiene medicamentos bajo receta medica obligatoria.")
+                }
+                // Vuelto maximo fresco (Punto 5).
+                if (posConfigFresco.estaVigente && vuelto > posConfigFresco.caja.vueltoMax + 0.009) {
+                    throw IllegalArgumentException("El vuelto supera el limite maximo vigente de la sede.")
+                }
+                // Umbral de documento fresco (Punto 5).
+                val paisVentaFresh = paisVenta
+                if (cliente.esConsumidorFinal && posConfigFresco.documento.exigeDocumento(totalCalculado, paisVentaFresh)) {
+                    throw IllegalArgumentException("Las ventas desde este monto exigen documento del cliente. Agregalo para cobrar.")
+                }
+                if (com.app.administradorfarmadon.configuracion.pos.modelo.PosDocumentoConfig.esPeru(paisVentaFresh) &&
+                    cliente.tipoDocumento.trim().uppercase() == "RUC" &&
+                    !com.app.administradorfarmadon.configuracion.pos.modelo.PosDocumentoConfig.esRucValido(cliente.numeroDocumento)
+                ) {
+                    throw IllegalArgumentException("El RUC no pasa la verificacion (digito invalido).")
+                }
 
                 val productSnaps = distinctProductIds.associateWith { prodId ->
                     tx.get(FarmadonPaths.inventario(db, farmaciaId, sucursalId).document(prodId))
@@ -375,14 +439,14 @@ open class VentasRepository(
                         // Resolución de presentación (con cálculo de precio vivo y unidad coherente si es descontinuada)
                         val pres = if (item.presentacionId.startsWith("descontinuada_")) {
                             val cant = item.presentacionId.removePrefix("descontinuada_").toIntOrNull() ?: 1
-                            val precioBaseUnitario = (molde.presentaciones.firstOrNull { it.cantidad == 1 } ?: molde.presentaciones.firstOrNull())?.let {
+                            val precioBaseUnitario = (molde.presentaciones.minByOrNull { it.cantidad } ?: molde.presentaciones.firstOrNull())?.let {
                                 if (it.cantidad > 0) it.precioventa / it.cantidad else it.precioventa
                             } ?: 0.0
                             val precioVivoDescontinuada = redondear2(precioBaseUnitario * cant)
                             PresentacionProducto(
                                 presentacionId = item.presentacionId,
                                 nombre = item.presentacionNombre,
-                                cantidad = cant,
+                                cantidad = cant.toDouble(),
                                 unidadMedida = molde.contenidoUnidad.ifBlank { molde.empaque.ifBlank { "unidad" } },
                                 precioventa = precioVivoDescontinuada
                             )
@@ -437,7 +501,7 @@ open class VentasRepository(
                         )
 
                         // Escalamiento de presentación para FEFO
-                        val presEscalada = pres.copy(cantidad = pres.cantidad.coerceAtLeast(1) * item.cantidad)
+                        val presEscalada = pres.copy(cantidad = pres.cantidad.coerceAtLeast(1.0) * item.cantidad)
                         val descuentoResult = UnidadVentaHelper.calcularDescuentoFEFO(moldeTrabajo, presEscalada)
                         if (descuentoResult.isFailure) {
                             throw IllegalStateException(descuentoResult.exceptionOrNull()?.message ?: "Stock insuficiente para '${molde.nombre}'.")
@@ -510,6 +574,18 @@ open class VentasRepository(
                         "vencimientoMasCercano" to vencMasCercano,
                         "actualizadoEl" to FieldValue.serverTimestamp()
                     )
+                    // Demanda real: el consumo físico de esta venta se suma al día
+                    // comercial de la ficha, en la MISMA transacción que descuenta el
+                    // stock. Es la verdad con la que la tabla mide autonomía y sugiere
+                    // reposición, sin abrir el Kardex de cada producto.
+                    val consumoNuevo = RotacionStockHelper.registrarConsumo(
+                        mapaConsumo = prodSnap.get(RotacionStockHelper.CAMPO_CONSUMO_POR_DIA) as? Map<*, *>,
+                        ahoraMs = ahoraMs,
+                        cantidadFisica = lotesConsumidosTotalesProducto.sumOf { it.cantidadFisica }
+                    )
+                    if (consumoNuevo != null) {
+                        updatesProd[RotacionStockHelper.CAMPO_CONSUMO_POR_DIA] = consumoNuevo
+                    }
                     ActividadProductoHelper.aplicarMarcaActividad(updatesProd)
 
                     // Regla 8: Si lote prioritario quedó en < 0.001, limpiar prioridad
@@ -822,20 +898,23 @@ open class VentasRepository(
     }
 
     /**
-     * Consulta si una venta ya fue grabada previamente por su ID de idempotencia (FASE 11 H1).
+     * Consulta si una venta ya fue grabada previamente por su ID de idempotencia.
+     * Devuelve Result.success(null) si no existe, Result.success(venta) si existe,
+     * y Result.failure si hubo error de lectura (para distinguir NoExiste de ErrorLectura).
      */
-    suspend fun consultarVentaPorIdempotencia(rawIdem: String): Venta? {
-        val (farmaciaId, sucursalId) = ids() ?: return null
-        if (rawIdem.isBlank()) return null
+    suspend fun consultarVentaPorIdempotencia(rawIdem: String): Result<Venta?> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (rawIdem.isBlank()) return Result.success(null)
         val ventaId = if (rawIdem.startsWith("v_")) rawIdem else "v_$rawIdem"
         return try {
             val snap = FarmadonPaths.ventas(db, farmaciaId, sucursalId).document(ventaId).get().await()
             if (snap.exists()) {
-                parseVenta(snap.id, snap.data)
-            } else null
+                Result.success(parseVenta(snap.id, snap.data))
+            } else Result.success(null)
         } catch (e: Exception) {
             Log.e(TAG, "Error consultando venta previa por idempotencia: ${e.message}", e)
-            null
+            Result.failure(e)
         }
     }
 
@@ -2183,6 +2262,7 @@ open class VentasRepository(
                 return@addSnapshotListener
             }
             val lista = snap?.documents?.mapNotNull { parseVentaSuspendida(it.id, it.data) }
+                ?.filter { it.estado != ESTADO_PAUSA_CONSUMIDA }
                 ?.sortedByDescending { it.fechaMs }
                 ?: emptyList()
             trySend(lista)
@@ -2193,12 +2273,24 @@ open class VentasRepository(
     /**
      * Guarda una venta en pausa en la nube para retomarla luego desde cualquier caja.
      * Preserva los ítems, el cliente y el descuento pactado (R3/R8).
+     *
+     * Identidad determinista (R9/R26): el documento es `pausa_{cajero}_{huella}`.
+     * Reintentar con la misma huella cae sobre el MISMO documento, así que un
+     * parpadeo de red jamás crea dos pausas con los mismos productos. El número
+     * amigable ("Pausa 3") se calcula dentro de la transacción con un contador
+     * por cajero, sin leer ni sobrescribir pausas de otros (R1).
+     *
+     * Si el documento ya existe y sigue activo, se ACTUALIZA con el carrito
+     * actual: un reintento nunca devuelve una pausa vieja ni muestra un error
+     * por diferencia de contenido. Si ya se está recuperando o fue consumida,
+     * se crea una pausa nueva determinista (`_n2`, `_n3`...) sin tocar la
+     * anterior ni borrar el carrito actual.
      */
     suspend fun suspenderVenta(
         items: List<ItemVenta>,
         cliente: ClienteDeVenta = ClienteDeVenta(),
         descuento: Double = 0.0,
-        nota: String = ""
+        idempotenciaId: String = ""
     ): Result<VentaSuspendida> {
         val (farmaciaId, sucursalId) = ids()
             ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
@@ -2206,7 +2298,8 @@ open class VentasRepository(
 
         return try {
             val ahoraMs = HoraServidor.ahoraMs()
-            val pointerSnap = FarmadonPaths.estadoCaja(db, farmaciaId, sucursalId, SessionManager.idCajera).get().await()
+            val punteroRef = FarmadonPaths.estadoCaja(db, farmaciaId, sucursalId, SessionManager.idCajera)
+            val pointerSnap = punteroRef.get().await()
             val estadoCajaObj = CajaRepository.parseEstadoCaja(pointerSnap.data)
             com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja.exigirTurnoOperativo(
                 estadoCaja = estadoCajaObj,
@@ -2216,32 +2309,24 @@ open class VentasRepository(
             )
 
             val cajeroId = SessionManager.idCajera.trim()
-            val docPrefix = if (cajeroId.isNotBlank()) "pausa_${cajeroId}_" else "pausa_"
+            if (cajeroId.isBlank()) {
+                return Result.failure(IllegalStateException("No hay cajero en sesión."))
+            }
+            val huella = idempotenciaId.trim().ifBlank { "auto_${UUID.randomUUID()}" }
+            val huellaSegura = huella.replace(Regex("[^A-Za-z0-9_-]"), "_").take(90)
+            val docId = "pausa_${cajeroId}_$huellaSegura"
 
             val suspendidasRef = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId)
-            val punteroRef = FarmadonPaths.estadoCaja(db, farmaciaId, sucursalId, SessionManager.idCajera)
 
-            // Detección de números en uso EXCLUSIVAMENTE para ESTE cajero (aislamiento total R1)
-            val snapSuspendidas = if (cajeroId.isNotBlank()) {
-                suspendidasRef.whereEqualTo("creadoPorId", cajeroId).get().await()
-            } else {
-                suspendidasRef.get().await()
-            }
-
+            // Solo los números de ESTE cajero (aislamiento R1). Sirven para que el
+            // contador nuevo no repita un número que ya existía antes de este cambio.
+            val snapSuspendidas = suspendidasRef.whereEqualTo("creadoPorId", cajeroId).get().await()
             val numerosEnUso = snapSuspendidas.documents.mapNotNull { doc ->
-                val porId = Regex("""${Regex.escape(docPrefix)}(\d+)""", RegexOption.IGNORE_CASE)
-                    .find(doc.id)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                (doc.get("numero") as? Number)?.toInt()
                     ?: Regex("""pausa_(\d+)""", RegexOption.IGNORE_CASE)
-                    .find(doc.id)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                val porNota = Regex("""Pausa\s+(\d+)""", RegexOption.IGNORE_CASE)
-                    .find(doc.getString("nota").orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
-                porId ?: porNota
+                        .find(doc.id)?.groupValues?.getOrNull(1)?.toIntOrNull()
             }.toSet()
-
-            var candidato = 1
-            while (candidato in numerosEnUso) {
-                candidato++
-            }
+            val maximoPrevio = numerosEnUso.maxOrNull() ?: 0
 
             val nombreCliente = cliente.nombre.trim()
             val tieneClienteReal = nombreCliente.isNotBlank() &&
@@ -2252,10 +2337,15 @@ open class VentasRepository(
             val descuentoRedondeado = redondear2(descuento.coerceAtLeast(0.0))
             val total = redondear2((subtotal - descuentoRedondeado).coerceAtLeast(0.0))
 
-            // Transacción atómica en Firestore: garantiza casillero único por cajero.
-            // Puerta única: el turno se revalida DENTRO con snapshot fresco (si otro
-            // cerró entre el get previo y el commit, la pausa no nace).
-            val (docIdFinal, notaFinal) = db.runTransaction { tx ->
+            // Transacción atómica: el turno se revalida con snapshot fresco.
+            // La pausa de este intento es un "upsert" que siempre coincide con el
+            // carrito actual. Si el documento-huella ya existe y sigue activo, se
+            // actualiza: nunca se devuelve una copia vieja ni se muestra un error
+            // por contenido distinto. Si esa pausa ya no está disponible porque
+            // otra terminal la está recuperando o ya la consumió, se crea una
+            // pausa nueva determinista (`_n2`, `_n3`...) para conservar el carrito
+            // actual sin pisar el trabajo de la otra terminal.
+            val ventaFinal = db.runTransaction { tx ->
                 val punteroFresco = tx.get(punteroRef)
                 val cajaFresca = CajaRepository.parseEstadoCaja(punteroFresco.data)
                 com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja.exigirTurnoOperativo(
@@ -2264,73 +2354,117 @@ open class VentasRepository(
                     cajeroIdEsperado = SessionManager.idCajera,
                     ahoraMs = ahoraMs
                 )
-                var num = candidato
-                var targetRef = suspendidasRef.document("$docPrefix$num")
-                var targetSnap = tx.get(targetRef)
 
-                while (targetSnap.exists()) {
-                    num++
-                    targetRef = suspendidasRef.document("$docPrefix$num")
-                    targetSnap = tx.get(targetRef)
+                // Primer documento usable de este intento:
+                // - activo (estado vacío): se actualiza con el carrito actual.
+                // - inexistente: se crea con el contador de pausas.
+                // - recuperando/consumido: se salta a `_n2`, `_n3`...
+                var refActiva: DocumentReference? = null
+                var pausaActiva: VentaSuspendida? = null
+                var numeroActivo = 0
+                var refNueva: DocumentReference? = null
+                var intentoDocumento = 0
+                while (intentoDocumento < MAX_DOCUMENTOS_PAUSA_POR_INTENTO) {
+                    val sufijo = if (intentoDocumento == 0) "" else "_n${intentoDocumento + 1}"
+                    val refCandidata = suspendidasRef.document("$docId$sufijo")
+                    val snapCandidata = tx.get(refCandidata)
+                    if (!snapCandidata.exists()) {
+                        refNueva = refCandidata
+                        break
+                    }
+                    val estadoCandidata = snapCandidata.getString("estado").orEmpty()
+                    if (estadoCandidata.isBlank()) {
+                        val parsed = parseVentaSuspendida(snapCandidata.id, snapCandidata.data)
+                            ?: throw IllegalStateException("La pausa ya guardada no se puede leer. Reintenta.")
+                        refActiva = refCandidata
+                        pausaActiva = parsed
+                        numeroActivo = (snapCandidata.get("numero") as? Number)?.toInt() ?: 0
+                        break
+                    }
+                    intentoDocumento++
                 }
 
-                val notaGenerada = if (nota.isNotBlank() && !nota.startsWith("Pausa", ignoreCase = true)) {
-                    if (tieneClienteReal) "Pausa $num · $nombreCliente · ${nota.trim()}" else "Pausa $num · ${nota.trim()}"
-                } else {
-                    if (tieneClienteReal) "Pausa $num · $nombreCliente" else "Pausa $num"
-                }
-
-                val suspData = mapOf(
-                    "id" to targetRef.id,
-                    "items" to items.map { item ->
-                        mapOf(
-                            "productoId" to item.productoId,
-                            "nombreProducto" to item.nombreProducto,
-                            "empaque" to item.empaque,
-                            "presentacionId" to item.presentacionId,
-                            "presentacionNombre" to item.presentacionNombre,
-                            "cantidad" to item.cantidad,
-                            "precioUnitario" to redondear2(item.precioUnitario),
-                            "subtotal" to redondear2(item.subtotal),
-                            "requiereReceta" to item.requiereReceta,
-                            "recetaVerificada" to item.recetaVerificada,
-                            "cantidadDevuelta" to 0,
-                            "lotesConsumidos" to emptyList<Map<String, Any>>()
+                val pausaParaActualizar = pausaActiva
+                if (pausaParaActualizar != null) {
+                    // El contenido de la pausa pasa a ser exactamente el carrito
+                    // actual. Se conservan id, número, creador y fecha originales.
+                    val notaActualizada = when {
+                        numeroActivo > 0 && tieneClienteReal -> "Pausa $numeroActivo · $nombreCliente"
+                        numeroActivo > 0 -> "Pausa $numeroActivo"
+                        pausaParaActualizar.nota.isNotBlank() -> pausaParaActualizar.nota
+                        tieneClienteReal -> "Pausa · $nombreCliente"
+                        else -> "Pausa"
+                    }
+                    val refExistente = refActiva
+                        ?: throw IllegalStateException("No se pudo identificar la pausa a actualizar.")
+                    tx.update(
+                        refExistente,
+                        contenidoPausa(
+                            items = items,
+                            cliente = cliente,
+                            subtotal = subtotal,
+                            descuento = descuentoRedondeado,
+                            total = total,
+                            nota = notaActualizada
                         )
-                    },
-                    "cliente" to mapOf(
-                        "tipoDocumento" to cliente.tipoDocumento,
-                        "numeroDocumento" to cliente.numeroDocumento,
-                        "nombre" to cliente.nombre,
-                        "clienteId" to cliente.clienteId
-                    ),
-                    "subtotal" to subtotal,
-                    "descuento" to descuentoRedondeado,
-                    "total" to total,
-                    "nota" to notaGenerada,
-                    "creadoPorId" to SessionManager.idCajera,
-                    "creadoPorNombre" to SessionManager.nombreUsuario,
-                    "fechaMs" to ahoraMs,
-                    "creadoEl" to FieldValue.serverTimestamp()
-                )
-                tx.set(targetRef, suspData)
-                Pair(targetRef.id, notaGenerada)
-            }.await()
+                    )
+                    return@runTransaction pausaParaActualizar.copy(
+                        items = items,
+                        cliente = cliente,
+                        subtotal = subtotal,
+                        descuento = descuentoRedondeado,
+                        total = total,
+                        nota = notaActualizada
+                    )
+                }
 
-            Result.success(
-                VentaSuspendida(
-                    id = docIdFinal,
+                // Caso extremo: todos los documentos del intento están ocupados.
+                // Se usa un id aleatorio para no perder el carrito actual.
+                val refFinal = refNueva ?: suspendidasRef.document(
+                    "${docId}_r${UUID.randomUUID().toString().replace("-", "").take(8)}"
+                )
+
+                val contadorRef = suspendidasRef.document("contador_$cajeroId")
+                val ultimoContador = (tx.get(contadorRef).get("ultimoNumero") as? Number)?.toInt() ?: 0
+                val num = maxOf(ultimoContador, maximoPrevio) + 1
+                tx.set(contadorRef, mapOf("ultimoNumero" to num))
+
+                val notaGenerada = if (tieneClienteReal) "Pausa $num · $nombreCliente" else "Pausa $num"
+                val contenido = contenidoPausa(
                     items = items,
                     cliente = cliente,
                     subtotal = subtotal,
                     descuento = descuentoRedondeado,
                     total = total,
-                    nota = notaFinal,
-                    creadoPorId = SessionManager.idCajera,
+                    nota = notaGenerada
+                )
+                val suspData = contenido + mapOf(
+                    "id" to refFinal.id,
+                    "numero" to num,
+                    "estado" to "",
+                    "creadoPorId" to cajeroId,
+                    "creadoPorNombre" to SessionManager.nombreUsuario,
+                    "fechaMs" to ahoraMs,
+                    "creadoEl" to FieldValue.serverTimestamp(),
+                    "idempotenciaId" to huella
+                )
+                tx.set(refFinal, suspData)
+
+                VentaSuspendida(
+                    id = refFinal.id,
+                    items = items,
+                    cliente = cliente,
+                    subtotal = subtotal,
+                    descuento = descuentoRedondeado,
+                    total = total,
+                    nota = notaGenerada,
+                    creadoPorId = cajeroId,
                     creadoPorNombre = SessionManager.nombreUsuario,
                     fechaMs = ahoraMs
                 )
-            )
+            }.await()
+
+            Result.success(ventaFinal)
         } catch (e: Exception) {
             Log.e(TAG, "Error suspendiendo venta: ${e.message}", e)
             Result.failure(e)
@@ -2338,14 +2472,66 @@ open class VentasRepository(
     }
 
     /**
-     * Reanuda atómicamente una venta suspendida mediante transacción:
-     * verifica que aún exista en Firestore y pertenezca al cajero en sesión (R1),
-     * la elimina para retirarla de la nube y retorna la venta recuperada.
+     * Contenido mutable de una pausa. Crear y actualizar comparten este mapa
+     * para que el documento siempre coincida con el carrito actual (R25).
      */
-    suspend fun reanudarVentaSuspendida(id: String): Result<VentaSuspendida> {
+    private fun contenidoPausa(
+        items: List<ItemVenta>,
+        cliente: ClienteDeVenta,
+        subtotal: Double,
+        descuento: Double,
+        total: Double,
+        nota: String
+    ): Map<String, Any> = mapOf(
+        "items" to items.map { item -> mapaItemPausa(item) },
+        "cliente" to mapaClientePausa(cliente),
+        "subtotal" to subtotal,
+        "descuento" to descuento,
+        "total" to total,
+        "nota" to nota
+    )
+
+    /**
+     * Mapa canónico de una línea de pausa. Se usa al crear y al actualizar para
+     * que ambos caminos escriban exactamente los mismos campos (R25).
+     */
+    private fun mapaItemPausa(item: ItemVenta): Map<String, Any> = mapOf(
+        "productoId" to item.productoId,
+        "nombreProducto" to item.nombreProducto,
+        "empaque" to item.empaque,
+        "presentacionId" to item.presentacionId,
+        "presentacionNombre" to item.presentacionNombre,
+        "cantidad" to item.cantidad,
+        "precioUnitario" to redondear2(item.precioUnitario),
+        "subtotal" to redondear2(item.subtotal),
+        "requiereReceta" to item.requiereReceta,
+        "recetaVerificada" to item.recetaVerificada,
+        "cantidadDevuelta" to 0,
+        "lotesConsumidos" to emptyList<Map<String, Any>>()
+    )
+
+    /** Mapa canónico del cliente de la pausa, compartido al crear y actualizar. */
+    private fun mapaClientePausa(cliente: ClienteDeVenta): Map<String, Any> = mapOf(
+        "tipoDocumento" to cliente.tipoDocumento,
+        "numeroDocumento" to cliente.numeroDocumento,
+        "nombre" to cliente.nombre,
+        "clienteId" to cliente.clienteId
+    )
+
+    /**
+     * Reclama atómicamente una venta suspendida mediante transacción:
+     * verifica que aún exista en Firestore y pertenezca al cajero en sesión (R1),
+     * la marca "recuperando" con el [claimId] de ESTA terminal para que otra
+     * caja no la entregue dos veces (R9/R26) y retorna la venta recuperada.
+     *
+     * Solo ese [claimId] podrá después consumirla o restaurarla. Si la misma
+     * terminal reintenta con su mismo claim, el reclamo se renueva sin error.
+     */
+    suspend fun reanudarVentaSuspendida(id: String, claimId: String): Result<VentaSuspendida> {
         val (farmaciaId, sucursalId) = ids()
             ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
         if (id.isBlank()) return Result.failure(IllegalArgumentException("ID de venta suspendida no válido."))
+        val reclamo = claimId.trim().ifBlank { "claim_${UUID.randomUUID()}" }
 
         return try {
             val ahoraMs = HoraServidor.ahoraMs()
@@ -2371,15 +2557,175 @@ open class VentasRepository(
                     val titularNombre = snap.getString("creadoPorNombre").orEmpty().ifBlank { "otro cajero" }
                     throw IllegalStateException("AISLAMIENTO DE CAJA: Esta venta pausada pertenece a $titularNombre. Cada cajero opera y reanuda únicamente sus propias ventas.")
                 }
+                val estadoPausa = snap.getString("estado").orEmpty()
+                if (estadoPausa == ESTADO_PAUSA_CONSUMIDA) {
+                    throw IllegalStateException("Esta venta en pausa ya se recuperó en otra terminal.")
+                }
+                // Reclamo atómico: una pausa "recuperando" vigente pertenece a su
+                // claimId. Pasada la ventana, un intento abandonado se puede retomar.
+                val claimGuardado = snap.getString("claimId").orEmpty()
+                val recuperandoEnMs = (snap.get("recuperandoEnMs") as? Number)?.toLong() ?: 0L
+                val reclamadaPorOtraTerminal = estadoPausa == ESTADO_PAUSA_RECUPERANDO &&
+                    recuperandoEnMs > 0L &&
+                    ahoraMs - recuperandoEnMs < VENTANA_RECUPERACION_VENTA_SUSPENDIDA_MS &&
+                    claimGuardado != reclamo
+                if (reclamadaPorOtraTerminal) {
+                    throw IllegalStateException(
+                        "Esta venta pausada ya se está recuperando en otra terminal. Espera un momento y vuelve a intentarlo."
+                    )
+                }
                 val parsed = parseVentaSuspendida(snap.id, snap.data)
                     ?: throw IllegalStateException("Los datos de la venta suspendida están corruptos.")
-                tx.delete(suspRef)
+                tx.update(
+                    suspRef,
+                    mapOf(
+                        "estado" to ESTADO_PAUSA_RECUPERANDO,
+                        "recuperandoEnMs" to ahoraMs,
+                        "claimId" to reclamo
+                    )
+                )
                 parsed
             }.await()
 
             Result.success(susp)
         } catch (e: Exception) {
             Log.e(TAG, "Error reanudando venta suspendida: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Restaura una pausa marcada como "recuperando" a su estado activo (aborto).
+     * Solo puede hacerlo la terminal dueña del [claimId]: si otra ya la tomó,
+     * no se toca y se informa con claridad (R26).
+     */
+    suspend fun restaurarPausa(id: String, claimId: String = ""): Result<Unit> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (id.isBlank()) return Result.failure(IllegalArgumentException("ID no válido."))
+        return try {
+            val docRef = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId).document(id)
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) return@runTransaction
+                val claimGuardado = snap.getString("claimId").orEmpty()
+                if (claimId.isNotBlank() && claimGuardado.isNotBlank() && claimGuardado != claimId) {
+                    throw IllegalStateException("Otra terminal tomó esta venta en pausa. No se tocó nada.")
+                }
+                tx.update(
+                    docRef,
+                    mapOf("estado" to "", "recuperandoEnMs" to 0L, "claimId" to "")
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Renueva el reclamo vivo de una reanudación larga (verificación de stock,
+     * guardado local). Solo renueva si la pausa sigue "recuperando" y el
+     * [claimId] sigue siendo el dueño; si otra terminal la tomó, devuelve false.
+     */
+    suspend fun renovarReclamo(id: String, claimId: String): Result<Boolean> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (id.isBlank() || claimId.isBlank()) return Result.success(false)
+        return try {
+            val docRef = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId).document(id)
+            val vigente = db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) return@runTransaction false
+                val estado = snap.getString("estado").orEmpty()
+                val claimGuardado = snap.getString("claimId").orEmpty()
+                if (estado != ESTADO_PAUSA_RECUPERANDO || claimGuardado != claimId) {
+                    return@runTransaction false
+                }
+                tx.update(docRef, "recuperandoEnMs", HoraServidor.ahoraMs())
+                true
+            }.await()
+            Result.success(vigente)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Marca la pausa como CONSUMIDA (el carrito ya quedó guardado localmente)
+     * y luego intenta borrarla. Si el borrado falla, la pausa queda consumida
+     * y oculta: nunca revive ni se puede reanudar dos veces (R3/R9).
+     *
+     * El [claimId] es obligatorio al reanudar; se deja vacío solo en la
+     * reconciliación al abrir la app, donde el propio borrador local prueba
+     * que esa pausa ya se trajo a esta caja.
+     */
+    suspend fun consumirPausa(id: String, claimId: String = ""): Result<Unit> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (id.isBlank()) return Result.failure(IllegalArgumentException("ID de venta suspendida no válido."))
+        val docRef = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId).document(id)
+        return try {
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) return@runTransaction
+                val titular = snap.getString("creadoPorId").orEmpty().trim()
+                val cajeroActual = SessionManager.idCajera.trim()
+                if (titular.isNotBlank() && cajeroActual.isNotBlank() && titular != cajeroActual) {
+                    val titularNombre = snap.getString("creadoPorNombre").orEmpty().ifBlank { "otro cajero" }
+                    throw IllegalStateException("AISLAMIENTO DE CAJA: Esta venta pausada pertenece a $titularNombre.")
+                }
+                val claimGuardado = snap.getString("claimId").orEmpty()
+                if (claimId.isNotBlank() && claimGuardado.isNotBlank() && claimGuardado != claimId) {
+                    throw IllegalStateException("Otra terminal tomó esta venta en pausa. No se tocó nada.")
+                }
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "estado" to ESTADO_PAUSA_CONSUMIDA,
+                        "consumidaEnMs" to HoraServidor.ahoraMs(),
+                        "claimId" to ""
+                    )
+                )
+            }.await()
+            // Borrado definitivo best-effort: si la red falla aquí, la pausa ya
+            // está consumida (invisible e irreanudable) y la purga la eliminará.
+            try {
+                docRef.delete().await()
+            } catch (e: Exception) {
+                Log.w(TAG, "Pausa $id consumida; se borrará en la próxima purga: ${e.message}")
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error consumiendo pausa $id: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Borra los documentos de pausas ya consumidas del cajero en sesión.
+     * Se llama al abrir la app y al abrir la lista: nunca deja basura visible.
+     */
+    suspend fun purgarPausasConsumidas(): Result<Int> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        val cajeroId = SessionManager.idCajera.trim()
+        if (cajeroId.isBlank()) return Result.success(0)
+        return try {
+            val coleccion = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId)
+            val snap = coleccion.whereEqualTo("creadoPorId", cajeroId).get().await()
+            val ids = snap.documents
+                .filter { it.getString("estado") == ESTADO_PAUSA_CONSUMIDA }
+                .map { it.id }
+            if (ids.isEmpty()) return Result.success(0)
+            for (chunk in ids.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { batch.delete(coleccion.document(it)) }
+                batch.commit().await()
+            }
+            Result.success(ids.size)
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudieron purgar pausas consumidas: ${e.message}")
             Result.failure(e)
         }
     }
@@ -2408,40 +2754,6 @@ open class VentasRepository(
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error eliminando venta suspendida: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * DESCARTE DE PAUSAS DE TURNO VENCIDO (decisión del dueño 2026-09-07):
-     * lo pausado pertenece al turno viejo y no debe manchar el turno nuevo.
-     * Solo descarta las del cajero titular en sesión (R1); las de otro cajero
-     * jamás se tocan. Retorna cuántas se descartaron. Con rastro en log.
-     */
-    suspend fun descartarPausasDelCajero(motivo: String): Result<Int> {
-        val (farmaciaId, sucursalId) = ids()
-            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
-        val cajeroActual = SessionManager.idCajera.trim()
-        if (cajeroActual.isBlank()) return Result.failure(IllegalStateException("No hay cajero en sesión."))
-        return try {
-            val snap = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId)
-                .whereEqualTo("creadoPorId", cajeroActual).get().await()
-            if (snap.isEmpty) return Result.success(0)
-            val idsDocs = snap.documents.map { it.id }
-            db.runTransaction { tx ->
-                for (id in idsDocs) {
-                    val ref = FarmadonPaths.ventasSuspendidas(db, farmaciaId, sucursalId).document(id)
-                    val doc = tx.get(ref)
-                    if (!doc.exists()) continue
-                    val titular = doc.getString("creadoPorId").orEmpty().trim()
-                    if (titular.isNotBlank() && titular != cajeroActual) continue
-                    tx.delete(ref)
-                }
-            }.await()
-            Log.w(TAG, "Pausas descartadas por cierre de turno vencido ($motivo): ${idsDocs.size}")
-            Result.success(idsDocs.size)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error descartando pausas de turno vencido: ${e.message}", e)
             Result.failure(e)
         }
     }

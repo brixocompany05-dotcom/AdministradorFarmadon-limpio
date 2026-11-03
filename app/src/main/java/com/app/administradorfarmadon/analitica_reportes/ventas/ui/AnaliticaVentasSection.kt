@@ -22,6 +22,15 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 /**
  * Submódulo: Ventas (Volumen Comercial, Comportamiento y Auditoría de Comprobantes).
  * Orquesta paneles de KPIs, Canales de Cobro, Horarios Punta, Vendedores, Control de Equipo y Libro Diario.
+ *
+ * @param ventas Lista de comprobantes emitidos en el período.
+ * @param devoluciones Lista de devoluciones y notas de crédito.
+ * @param metricas Métricas comerciales calculadas.
+ * @param periodo Etiqueta legible del período.
+ * @param sedeNombre Sede en visualización.
+ * @param s Medidas adaptativas.
+ * @param onVerDetalleVenta Callback para inspeccionar comprobante en modal.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
  */
 @Composable
 fun AnaliticaVentasSection(
@@ -31,7 +40,8 @@ fun AnaliticaVentasSection(
     periodo: String,
     sedeNombre: String = "Todas las sedes",
     s: MedidaAdaptativa,
-    onVerDetalleVenta: (Venta) -> Unit
+    onVerDetalleVenta: (Venta) -> Unit,
+    monedaSimbolo: String = "S/"
 ) {
     if (ventas.isEmpty() && devoluciones.isEmpty()) {
         EstadoVacioSaaS(
@@ -73,50 +83,49 @@ fun AnaliticaVentasSection(
         // ── 1. KPIS DEL RITMO COMERCIAL (2x2 con aire) ──
         PanelKpisVentas(
             metricas = metricas,
-            cantidadBoletas = boletas.size,
-            cantidadFacturas = facturas.size
+            monedaSimbolo = monedaSimbolo
         )
 
-        // ── 2. COMPORTAMIENTO COMERCIAL EN GRID AIREADO (2 arriba + 1 ancho abajo) ──
-        Column(
+        // ── 2. COMPORTAMIENTO COMERCIAL: MÉTODOS DE COBRO Y HORARIOS (2 columnas) ──
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(260.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PanelMediosDePago(
-                    ventasPorMetodo = metricas.ventasPorMetodo,
-                    ticketsPorMetodo = metricas.ticketsPorMetodo,
-                    totalNeto = metricas.ventasNetas,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-
-                PanelHorariosPunta(
-                    ventasPorHora = ventasAnalytics.ventasPorHoraTurno,
-                    ticketsPorHora = ventasAnalytics.ticketsPorHora,
-                    totalNeto = metricas.ventasNetas,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-            }
-
-            PanelVentasPorVendedor(
-                ventasPorVendedor = ventasAnalytics.ventasPorVendedor,
-                ticketsPorVendedor = ventasAnalytics.ticketsPorVendedor,
+            PanelMediosDePago(
+                ventasPorMetodo = metricas.ventasPorMetodo,
+                ticketsPorMetodo = metricas.ticketsPorMetodo,
                 totalNeto = metricas.ventasNetas,
-                modifier = Modifier.fillMaxWidth().height(220.dp)
+                monedaSimbolo = monedaSimbolo,
+                modifier = Modifier.weight(1f)
+            )
+
+            PanelHorariosPunta(
+                ventasPorHora = ventasAnalytics.ventasPorHoraTurno,
+                ticketsPorHora = ventasAnalytics.ticketsPorHora,
+                totalNeto = metricas.ventasNetas,
+                monedaSimbolo = monedaSimbolo,
+                modifier = Modifier.weight(1f)
             )
         }
 
-        // ── 2B. CONTROL DEL EQUIPO: DESCUENTOS, RECETAS Y DEVOLUCIONES ──
+        // ── 3. RENDIMIENTO POR CAJERO ──
+        PanelVentasPorVendedor(
+            ventasPorVendedor = ventasAnalytics.ventasPorVendedor,
+            ticketsPorVendedor = ventasAnalytics.ticketsPorVendedor,
+            totalNeto = metricas.ventasNetas,
+            monedaSimbolo = monedaSimbolo,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // ── 4. CONTROL DEL EQUIPO: DESCUENTOS, RECETAS Y DEVOLUCIONES ──
         PanelControlEquipo(
             ventas = ventas,
             devoluciones = devoluciones,
-            periodo = periodo
+            periodo = periodo,
+            monedaSimbolo = monedaSimbolo
         )
 
-        // ── 3. AUDITORÍA DE COMPROBANTES: EL LIBRO DIARIO DE VENTAS ──
+        // ── 5. ÚLTIMOS COMPROBANTES EMITIDOS ──
         TablaLibroDiarioVentas(
             ventas = ventas,
             periodo = periodo,
@@ -129,7 +138,8 @@ fun AnaliticaVentasSection(
             facturas = facturas,
             conDevolucion = conDevolucion,
             anulados = anulados,
-            onVerDetalleVenta = onVerDetalleVenta
+            onVerDetalleVenta = onVerDetalleVenta,
+            monedaSimbolo = monedaSimbolo
         )
     }
 }

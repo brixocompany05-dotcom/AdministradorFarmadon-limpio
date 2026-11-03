@@ -4,26 +4,28 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.ventas.compartido.logica.diaLimaDeFechaUtc
-import com.app.administradorfarmadon.ventas.compartido.logica.zonaLima
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
-import com.app.administradorfarmadon.ventas.compartido.ui.FDSearchField
-import com.app.administradorfarmadon.ventas.compartido.ui.POSEmptyState
-import com.app.administradorfarmadon.ventas.compartido.ui.POSSurfacePanel
+import com.app.administradorfarmadon.ventas.compartido.ui.SelectorFechaVentasPadre
 import com.app.administradorfarmadon.ventas.devoluciones.logica.DevolucionesUiState
 import com.app.administradorfarmadon.ventas.devoluciones.logica.ReglaPlazoDevolucion
 import java.text.SimpleDateFormat
@@ -31,21 +33,20 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Panel de búsqueda de tickets y ventas elegibles para devolución (Panel 1).
- * Soporta búsqueda por número flexible y selector de día contable (R1, R8, R12).
+ * Panel Maestro izquierdo para el historial de ventas del turno (R18, R22).
+ * Formato compacto (340dp), sin frases decorativas ni espacios vacíos estirados.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PanelBusquedaDevolucion(
     uiState: DevolucionesUiState,
     simboloMoneda: String,
+    ventaSeleccionadaId: String?,
     onBusquedaChange: (String) -> Unit,
     onSeleccionarVenta: (Venta) -> Unit,
     onDiaChange: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ocupado = uiState.procesandoDevolucion || uiState.procesandoCambio
-    var mostrarDatePicker by remember { mutableStateOf(false) }
 
     val hoyDiaClave = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(HoraServidor.ahoraMs())) }
     val diaActual = uiState.diaSeleccionado.ifBlank { hoyDiaClave }
@@ -55,192 +56,172 @@ fun PanelBusquedaDevolucion(
         try {
             val partes = diaActual.split("-")
             if (partes.size == 3) {
-                val fechaFmt = "${partes[2]}/${partes[1]}/${partes[0]}"
-                if (esHoy) "Hoy ($fechaFmt)" else fechaFmt
+                val fechaFmt = "${partes[2]}/${partes[1]}"
+                if (esHoy) "Hoy · $fechaFmt" else fechaFmt
             } else diaActual
         } catch (_: Exception) {
             diaActual
         }
     }
 
-    POSSurfacePanel(
-        titulo = "Buscar Venta / Ticket",
-        modifier = modifier
+    val listaVentas = if (uiState.busquedaTexto.isNotBlank()) uiState.resultadosBusqueda else uiState.ventasDelDia
+
+    Surface(
+        color = if (FDColors.isDark) Color(0xFF121215) else Color.White,
+        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF24242A) else Color(0xFFE2E2E7)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxHeight()
     ) {
-        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // CABECERA COMPACTA: TÍTULO + FECHA
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FDSearchField(
-                    busqueda = uiState.busquedaTexto,
-                    onBusquedaChange = onBusquedaChange,
-                    placeholder = "N° ticket, DNI o RUC...",
-                    enabled = !ocupado,
-                    modifier = Modifier.weight(1f)
+                Text(
+                    text = "HISTORIAL DE TURNO",
+                    fontFamily = InterPremium,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (FDColors.isDark) Color(0xFF9E9EA7) else Color(0xFF64646E),
+                    letterSpacing = 0.5.sp
                 )
 
-                Surface(
-                    onClick = { mostrarDatePicker = true },
-                    enabled = !ocupado,
-                    color = if (!esHoy) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground,
-                    shape = FDShapes.Small,
-                    border = BorderStroke(
-                        1.dp,
-                        if (!esHoy) FDColors.Primary else FDColors.Border.copy(alpha = 0.4f)
-                    ),
-                    modifier = Modifier.height(44.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.CalendarMonth,
-                            contentDescription = null,
-                            tint = if (!esHoy) FDColors.Primary else FDColors.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = textoFechaBoton,
-                            style = FDType.Label.copy(
-                                fontSize = 12.sp,
-                                fontWeight = if (!esHoy) FontWeight.Black else FontWeight.SemiBold
-                            ),
-                            color = if (!esHoy) FDColors.Primary else FDColors.TextSecondary
-                        )
+                SelectorFechaVentasPadre(
+                    texto = textoFechaBoton,
+                    esFiltrado = !esHoy,
+                    fechaActualIso = diaActual,
+                    habilitado = !ocupado,
+                    soloPasadasOHoy = true,
+                    alinearAlFinal = true,
+                    onFechaConfirmada = { _, _, _, _, fechaIso, _ ->
+                        onDiaChange(fechaIso)
                     }
-                }
-
-                if (!esHoy) {
-                    OutlinedButton(
-                        onClick = { onDiaChange(hoyDiaClave) },
-                        enabled = !ocupado,
-                        shape = FDShapes.Small,
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Text(
-                            "HOY",
-                            style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                            color = FDColors.Primary
-                        )
-                    }
-                }
+                )
             }
 
-            Text(
-                "También puedes devolver o cambiar ventas de otros turnos o de días anteriores.",
-                style = FDType.Caption.copy(fontSize = 10.5.sp),
-                color = FDColors.TextTertiary,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            )
-
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
-
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (uiState.buscando) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = FDColors.Primary, strokeWidth = 2.dp)
-                    }
-                } else {
-                    val listaAMostrar = if (uiState.busquedaTexto.isNotBlank()) {
-                        uiState.resultadosBusqueda
-                    } else {
-                        uiState.ventasDelDia
-                    }
-
-                    if (listaAMostrar.isEmpty()) {
-                        val tituloVacio = if (uiState.busquedaTexto.isNotBlank()) {
-                            "Venta no encontrada"
-                        } else if (esHoy) {
-                            "Sin ventas con stock devolvible"
-                        } else {
-                            "Sin ventas en esta fecha"
+            // BUSCADOR COMPACTO DE ALTA PRECISIÓN
+            Surface(
+                color = if (FDColors.isDark) Color(0xFF1C1C21) else Color(0xFFF0F0F3),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF24242A) else Color(0xFFE2E2E7)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("🔍", fontSize = 12.sp)
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (uiState.busquedaTexto.isEmpty()) {
+                            Text(
+                                text = "Buscar por N° de boleta...",
+                                fontFamily = InterPremium,
+                                fontSize = 12.5.sp,
+                                color = if (FDColors.isDark) Color(0xFF5E5E66) else Color(0xFFA0A0AB)
+                            )
                         }
-
-                        val subtituloVacio = if (uiState.busquedaTexto.isNotBlank()) {
-                            "Verifica el número de comprobante, DNI o RUC."
-                        } else if (esHoy) {
-                            "Las ventas del día aparecerán aquí"
-                        } else {
-                            "No se registraron ventas con stock devolvible el $textoFechaBoton"
-                        }
-
-                        POSEmptyState(
-                            icono = Icons.AutoMirrored.Filled.ReceiptLong,
-                            titulo = tituloVacio,
-                            subtitulo = subtituloVacio
+                        BasicTextField(
+                            value = uiState.busquedaTexto,
+                            onValueChange = onBusquedaChange,
+                            enabled = !ocupado,
+                            textStyle = TextStyle(
+                                fontFamily = InterPremium,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (FDColors.isDark) Color.White else Color(0xFF111113)
+                            ),
+                            singleLine = true,
+                            cursorBrush = SolidColor(Color(0xFF2563EB)),
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                            modifier = Modifier.fillMaxWidth()
                         )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            contentPadding = PaddingValues(vertical = 4.dp)
+                    }
+                    if (uiState.busquedaTexto.isNotEmpty()) {
+                        Surface(
+                            onClick = { onBusquedaChange("") },
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            color = if (FDColors.isDark) Color(0xFF2C2C34) else Color(0xFFE2E2E7),
+                            modifier = Modifier.size(20.dp)
                         ) {
-                            items(listaAMostrar, key = { it.id }) { venta ->
-                                val isSel = uiState.ventaSeleccionada?.id == venta.id
-                                val evalPlazo = remember(venta.id, venta.fechaHoraMs, uiState.plazoDiasDevolucion) {
-                                    ReglaPlazoDevolucion.evaluar(venta, uiState.plazoDiasDevolucion)
-                                }
-                                TarjetaVentaResumen(
-                                    venta = venta,
-                                    seleccionada = isSel,
-                                    simbolo = simboloMoneda,
-                                    habilitada = evalPlazo.dentroDePlazo,
-                                    motivoBloqueo = evalPlazo.mensajeBloqueo,
-                                    onClick = { if (evalPlazo.dentroDePlazo) onSeleccionarVenta(venta) }
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "✕",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (FDColors.isDark) Color(0xFF9E9EA7) else Color(0xFF64646E)
                                 )
                             }
                         }
                     }
                 }
             }
-        }
-    }
 
-    if (mostrarDatePicker) {
-        val datePickerState = rememberDatePickerState()
-        DatePickerDialog(
-            onDismissRequest = { mostrarDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { msUtc ->
-                        val msLima = diaLimaDeFechaUtc(msUtc)
-                        val nuevoDia = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-                            timeZone = zonaLima()
-                        }.format(Date(msLima))
-                        onDiaChange(nuevoDia)
-                    }
-                    mostrarDatePicker = false
-                }) {
-                    Text("SELECCIONAR", style = FDType.Label.copy(fontWeight = FontWeight.Bold), color = FDColors.Primary)
+            // LISTA DE VENTAS COMPACTA
+            if (uiState.buscando) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF3B82F6),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { mostrarDatePicker = false }) {
-                    Text("CANCELAR", color = FDColors.TextSecondary)
+            } else if (listaVentas.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (uiState.busquedaTexto.isNotBlank()) "Sin coincidencias" else "No hay ventas en este turno",
+                        fontFamily = InterPremium,
+                        fontSize = 12.sp,
+                        color = if (FDColors.isDark) Color(0xFF9E9EA7) else Color(0xFF64646E)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(listaVentas, key = { it.id }) { venta ->
+                        val evalPlazo = remember(venta.fechaHoraMs, uiState.plazoDiasDevolucion) {
+                            ReglaPlazoDevolucion.evaluar(venta.fechaHoraMs, uiState.plazoDiasDevolucion)
+                        }
+                        val esVencido = !evalPlazo.dentroDePlazo
+                        val motivoBloqueo = if (esVencido) evalPlazo.mensajeBloqueo else null
+                        val estaSeleccionada = venta.id == ventaSeleccionadaId
+
+                        TarjetaVentaResumen(
+                            venta = venta,
+                            seleccionada = estaSeleccionada,
+                            simbolo = simboloMoneda,
+                            habilitada = !ocupado && !esVencido,
+                            motivoBloqueo = motivoBloqueo,
+                            onClick = { onSeleccionarVenta(venta) }
+                        )
+                    }
                 }
             }
-        ) {
-            DatePicker(
-                state = datePickerState,
-                colors = DatePickerDefaults.colors(
-                    containerColor = FDColors.Surface,
-                    titleContentColor = FDColors.TextPrimary,
-                    headlineContentColor = FDColors.Primary,
-                    weekdayContentColor = FDColors.TextSecondary,
-                    subheadContentColor = FDColors.TextSecondary,
-                    yearContentColor = FDColors.TextPrimary,
-                    currentYearContentColor = FDColors.Primary,
-                    selectedYearContentColor = FDColors.PrimaryText,
-                    selectedYearContainerColor = FDColors.Primary,
-                    dayContentColor = FDColors.TextPrimary,
-                    selectedDayContentColor = FDColors.PrimaryText,
-                    selectedDayContainerColor = FDColors.Primary
-                )
-            )
         }
     }
 }

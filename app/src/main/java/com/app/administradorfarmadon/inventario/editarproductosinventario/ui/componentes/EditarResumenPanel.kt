@@ -2,22 +2,19 @@ package com.app.administradorfarmadon.inventario.editarproductosinventario.ui.co
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,9 +22,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.R
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDLottieFeedback
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
+import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.FilaValorApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.ProgresoCamposObligatoriosApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFichaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.TituloGrupo
+import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CondicionVenta
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.filasResultado
 import com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes.FilaVerificacionItem
 import com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes.PanelVerificacionGuardado
@@ -35,8 +41,11 @@ import com.app.administradorfarmadon.inventario.editarproductosinventario.logica
 import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.EstadoGuardadoEdicion
 
 /**
- * Panel Derecho (40%): Resumen Ejecutivo y Guardado en Vivo con Lottie (Enterprise SaaS).
- * El botón se activa íšNICAMENTE si hubo cambios reales en la ficha.
+ * Panel derecho: resumen en vivo de la ficha en edición y acción principal.
+ *
+ * El botón se activa únicamente si hubo cambios reales y la ficha está
+ * completa. Comparte el mismo botón con la barra inferior de la tablet
+ * chica (dueño único: [BotonGuardarProductoEditarApple]).
  */
 @Composable
 fun EditarResumenPanel(
@@ -50,230 +59,187 @@ fun EditarResumenPanel(
     val esMedicamento = state.esMedicamento
 
     Surface(
-        modifier = modifier
-            .fillMaxSize()
-            .clip(FDShapes.Medium),
+        modifier = modifier.fillMaxWidth(),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
-        color = FDColors.Surface,
-        shape = FDShapes.Medium,
-        border = BorderStroke(1.dp, FDColors.Border)
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(0.5.dp, FDColors.Border)
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp)
+                .fillMaxWidth()
+                .padding(18.dp)
         ) {
             AnimatedContent(
                 targetState = state.estadoGuardado,
                 label = "EstadoGuardadoEdicionTransition",
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxWidth()
             ) { estado ->
                 when (estado) {
                     EstadoGuardadoEdicion.IDLE -> {
+                        val condicionVenta = CondicionVenta.desdeClave(state.clasificacionControl)
                         Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Parte superior: Resumen de Ficha
-                            Column(
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "RESUMEN EN VIVO",
-                                        style = FDType.Label.copy(
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = FDColors.TextSecondary,
-                                            letterSpacing = 1.sp
-                                        )
-                                    )
+                                    TituloGrupo("Resumen en vivo")
 
                                     if (isChanged) {
-                                        Surface(
-                                            color = FDColors.Warning.copy(alpha = 0.18f),
-                                            shape = RoundedCornerShape(6.dp),
-                                            border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.6f))
-                                        ) {
-                                            Text(
-                                                text = "CAMBIOS PENDIENTES",
-                                                style = FDType.Caption.copy(
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = FDColors.Warning
-                                                ),
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                            )
-                                        }
+                                        InsigniaCapsula(
+                                            texto = "CAMBIOS PENDIENTES",
+                                            color = EstiloApple.ambar
+                                        )
                                     } else {
-                                        Surface(
-                                            color = FDColors.Surface,
-                                            shape = RoundedCornerShape(6.dp),
-                                            border = BorderStroke(0.5.dp, FDColors.Border)
-                                        ) {
-                                            Text(
-                                                text = "SIN CAMBIOS",
-                                                style = FDType.Caption.copy(
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = FDColors.TextTertiary
-                                                ),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
+                                        InsigniaCapsula(
+                                            texto = "SIN CAMBIOS",
+                                            color = FDColors.TextTertiary
+                                        )
                                     }
                                 }
 
-                                // Nombre del Producto
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        text = state.nombre.ifBlank { "Nombre del producto..." },
-                                        style = FDType.Heading2.copy(
-                                            fontSize = 18.sp,
+                                        text = state.nombre.ifBlank { "Nombre del producto" },
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 19.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (state.nombre.isBlank()) FDColors.TextTertiary else FDColors.TextPrimary
                                         ),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-
                                     Text(
-                                        text = state.categoriaNombre,
-                                        style = FDType.Caption.copy(
-                                            fontSize = 12.sp,
-                                            color = FDColors.TextSecondary
-                                        ),
+                                        text = state.categoriaNombre.ifBlank { "Sin categoría" },
+                                        style = EstiloApple.cuerpoPequeno.copy(color = FDColors.TextSecondary),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
 
-                                    // Badges sanitarios y comerciales sobrios
                                     val badges = buildList {
-                                        if (state.permiteFraccionar) add("FRACCIONABLE")
-                                        if (state.requiereReceta) add("RECETA MÉDICA")
+                                        if (state.permiteFraccionarFicha && state.permiteFraccionar) add("FRACCIONABLE")
+                                        if (condicionVenta != null && condicionVenta != CondicionVenta.VENTA_LIBRE) {
+                                            add(condicionVenta.etiqueta.uppercase())
+                                        } else if (state.requiereReceta) {
+                                            add("RECETA MÉDICA")
+                                        }
                                         if (state.esRefrigerado) add("REFRIGERADO")
                                     }
                                     if (badges.isNotEmpty()) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             badges.forEach { b ->
-                                                Surface(
-                                                    color = FDColors.Primary.copy(alpha = 0.08f),
-                                                    shape = FDShapes.XSmall,
-                                                    border = BorderStroke(0.8.dp, FDColors.Primary.copy(alpha = 0.3f))
-                                                ) {
-                                                    Text(
-                                                        text = b,
-                                                        style = FDType.Caption.copy(
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = FDColors.Primary
-                                                        ),
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                                    )
-                                                }
+                                                InsigniaCapsula(
+                                                    texto = b,
+                                                    color = EstiloApple.acento
+                                                )
                                             }
                                         }
                                     }
                                 }
 
-                                HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
+                                SeparadorFichaApple()
 
-                                // Especificaciones Técnicas
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    ResumenRowSimetrico(
-                                        icon = Icons.Outlined.Inventory2,
-                                        label = "Presentación",
-                                        value = if (state.medidaConcentracion.isNotBlank()) "${state.empaque} · ${state.medidaConcentracion}" else state.empaque
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    FilaValorApple(
+                                        icono = Icons.Outlined.Inventory2,
+                                        etiqueta = "Presentación",
+                                        valor = if (state.medidaConcentracion.isNotBlank()) {
+                                            "${state.empaque} · ${state.medidaConcentracion}"
+                                        } else {
+                                            state.empaque.ifBlank { "—" }
+                                        }
                                     )
 
-                                    ResumenRowSimetrico(
-                                        icon = Icons.Outlined.LocalShipping,
-                                        label = "Proveedor habitual",
-                                        value = state.proveedorNombre.ifBlank { "Ninguna (opcional)" }
+                                    if (state.laboratorio.isNotBlank()) {
+                                        FilaValorApple(
+                                            icono = Icons.Outlined.Business,
+                                            etiqueta = "Laboratorio",
+                                            valor = state.laboratorio
+                                        )
+                                    }
+
+                                    FilaValorApple(
+                                        icono = Icons.Outlined.LocalShipping,
+                                        etiqueta = "Proveedor habitual",
+                                        valor = state.proveedorNombre.ifBlank { "Ninguna (opcional)" }
                                     )
 
                                     if (esMedicamento && state.principioActivo.isNotBlank()) {
-                                        ResumenRowSimetrico(
-                                            icon = Icons.Outlined.Science,
-                                            label = "Principio Activo",
-                                            value = state.principioActivo
+                                        FilaValorApple(
+                                            icono = Icons.Outlined.Science,
+                                            etiqueta = "Principio activo",
+                                            valor = state.principioActivo
                                         )
                                     }
 
-                                    ResumenRowSimetrico(
-                                        icon = Icons.Outlined.QrCodeScanner,
-                                        label = "Código de Barras",
-                                        value = state.codigoBarras.ifBlank { "—" }
+                                    FilaValorApple(
+                                        icono = Icons.Outlined.QrCodeScanner,
+                                        etiqueta = "Código de barras",
+                                        valor = state.codigoBarras.ifBlank { "—" }
                                     )
 
-                                    if (esMedicamento) {
-                                        ResumenRowSimetrico(
-                                            icon = Icons.Outlined.VerifiedUser,
-                                            label = "Normativa",
-                                            value = if (state.requiereReceta) "Receta" else "Libre"
-                                        )
+                                    val textoNormativa = if (esMedicamento) {
+                                        condicionVenta?.etiqueta ?: if (state.requiereReceta) "Receta médica" else "Venta libre"
+                                    } else {
+                                        "Venta libre"
+                                    }
+                                    FilaValorApple(
+                                        icono = Icons.Outlined.VerifiedUser,
+                                        etiqueta = "Condición de venta",
+                                        valor = textoNormativa
+                                    )
 
-                                        if (state.esRefrigerado) {
-                                            ResumenRowSimetrico(
-                                                icon = Icons.Outlined.AcUnit,
-                                                label = "Conservación",
-                                                value = "Refrigerado"
-                                            )
+                                    if (esMedicamento && state.condicionComercial.isNotBlank()) {
+                                        val condicionNorm = CatalogoFarmaceutico.normalizarCondicionComercial(state.condicionComercial)
+                                        val etiquetaCondicion = when (condicionNorm) {
+                                            "COMERCIAL" -> "Comercial"
+                                            "GENERICO" -> "Genérico"
+                                            else -> state.condicionComercial
                                         }
+                                        FilaValorApple(
+                                            icono = Icons.Outlined.LocalOffer,
+                                            etiqueta = "Condición comercial",
+                                            valor = etiquetaCondicion
+                                        )
                                     }
-                                }
-                            }
 
-                            // Botón Primario Dominante Guiado (52dp) - SOLO ACTIVO SI ESTÁ LISTO PARA GUARDAR
-                            val listoParaGuardar = state.listoParaGuardar
-                            val botonTexto = when {
-                                !isChanged -> "SIN CAMBIOS PENDIENTES"
-                                state.productoExistenteDuplicado != null -> "CÓDIGO DE BARRAS DUPLICADO"
-                                state.avisoCategoriaParecida != null -> "GUARDAR OTRA VEZ: CREAR CATEGORÍA NUEVA"
-                                state.contenidoMenorQuePresentacion -> "CONTENIDO MENOR A PRESENTACIÓN (${state.maxPresentacionSecundaria})"
-                                !state.envaseYUnidadCombinan -> "ENVASE Y UNIDAD NO COMBINAN"
-                                listoParaGuardar -> "GUARDAR CAMBIOS EN FICHA"
-                                else -> "COMPLETA LOS CAMPOS OBLIGATORIOS (*)"
-                            }
-
-                            Button(
-                                onClick = onSave,
-                                enabled = listoParaGuardar,
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FDColors.Primary,
-                                    contentColor = FDColors.PrimaryText,
-                                    disabledContainerColor = FDColors.Surface,
-                                    disabledContentColor = FDColors.TextDisabled
-                                ),
-                                border = if (!listoParaGuardar) BorderStroke(0.5.dp, FDColors.Border) else null,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .let { if (listoParaGuardar) it.bounceClick() else it }
-                            ) {
-                                Icon(
-                                    imageVector = if (listoParaGuardar) Icons.Filled.Check else Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = botonTexto,
-                                    style = FDType.Label.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.5.sp
+                                    FilaValorApple(
+                                        icono = Icons.Outlined.AcUnit,
+                                        etiqueta = "Conservación",
+                                        valor = if (state.esRefrigerado) "Refrigerado" else "Ambiente"
                                     )
+                                }
+
+                                SeparadorFichaApple()
+
+                                ProgresoCamposObligatoriosApple(pendientes = state.camposPendientes)
+
+                            Column(
+                                modifier = Modifier.padding(top = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                BotonGuardarProductoEditarApple(
+                                    state = state,
+                                    onSave = onSave,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = if (isChanged) {
+                                        "Se actualiza al instante en el inventario de la farmacia."
+                                    } else {
+                                        "Toca un campo para empezar a editar."
+                                    },
+                                    style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextTertiary)
                                 )
                             }
                         }
@@ -296,11 +262,11 @@ fun EditarResumenPanel(
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Spacer(modifier = Modifier.height(20.dp))
 
-                                com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDLottieFeedback(
+                                FDLottieFeedback(
                                     resId = R.raw.anim_exito,
                                     isLoop = false,
                                     size = 90.dp
@@ -311,35 +277,34 @@ fun EditarResumenPanel(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "¡FICHA ACTUALIZADA CON ÉXITO!",
-                                        style = FDType.Heading3.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = FDColors.Success),
+                                        text = "¡Ficha actualizada con éxito!",
+                                        style = EstiloApple.tituloSeccion.copy(
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = EstiloApple.verde
+                                        ),
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = "Los datos de \"${state.nombre}\" han sido sincronizados en tu inventario.",
-                                        style = FDType.Body.copy(fontSize = 12.5.sp, color = FDColors.TextSecondary, textAlign = TextAlign.Center),
+                                        text = "Los datos de \"${state.nombre}\" ya están actualizados en tu inventario.",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 14.sp,
+                                            color = FDColors.TextSecondary
+                                        ),
+                                        textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
                             }
 
-                            Button(
+                            BotonPastilla(
+                                texto = "Volver al inventario",
                                 onClick = onSuccessExit,
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FDColors.Success,
-                                    contentColor = FDColors.PrimaryText
-                                ),
+                                principal = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(52.dp)
                                     .bounceClick()
-                            ) {
-                                Text(
-                                    text = "VOLVER AL INVENTARIO",
-                                    style = FDType.Label.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                )
-                            }
+                            )
                         }
                     }
 
@@ -355,11 +320,11 @@ fun EditarResumenPanel(
                                     .weight(1f)
                                     .verticalScroll(rememberScrollState()),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Spacer(modifier = Modifier.height(20.dp))
 
-                                com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDLottieFeedback(
+                                FDLottieFeedback(
                                     resId = R.raw.anim_error,
                                     isLoop = false,
                                     size = 90.dp
@@ -370,13 +335,21 @@ fun EditarResumenPanel(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "NO SE PUDIERON GUARDAR LOS CAMBIOS",
-                                        style = FDType.Heading3.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = FDColors.Error),
+                                        text = if (state.baselineSnapshot == null) "No se pudo cargar la ficha" else "No se pudieron guardar los cambios",
+                                        style = EstiloApple.tituloSeccion.copy(
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = EstiloApple.rojo
+                                        ),
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
                                         text = state.mensajeErrorGuardado ?: "Ocurrió un error inesperado al actualizar la ficha.",
-                                        style = FDType.Body.copy(fontSize = 12.5.sp, color = FDColors.TextSecondary, textAlign = TextAlign.Center),
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 14.sp,
+                                            color = FDColors.TextSecondary
+                                        ),
+                                        textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
@@ -399,73 +372,19 @@ fun EditarResumenPanel(
                                 }
                             }
 
-                            Button(
+                            BotonPastilla(
+                                texto = if (state.baselineSnapshot == null) "Reintentar carga" else "Reintentar actualización",
                                 onClick = onRetry,
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FDColors.Primary,
-                                    contentColor = FDColors.PrimaryText
-                                ),
+                                icono = Icons.Default.Refresh,
+                                principal = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(52.dp)
                                     .bounceClick()
-                            ) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "REINTENTAR ACTUALIZACIÓN",
-                                    style = FDType.Label.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                )
-                            }
+                            )
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ResumenRowSimetrico(
-    icon: ImageVector,
-    label: String,
-    value: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = FDColors.TextTertiary,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = label,
-                style = FDType.Body.copy(
-                    fontSize = 12.sp,
-                    color = FDColors.TextSecondary
-                )
-            )
-        }
-
-        Text(
-            text = value,
-            style = FDType.Body.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = FDColors.TextPrimary
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }

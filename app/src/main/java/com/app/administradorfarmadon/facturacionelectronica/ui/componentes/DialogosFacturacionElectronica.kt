@@ -1,16 +1,20 @@
 package com.app.administradorfarmadon.facturacionelectronica.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,14 +22,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDSpacing
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
 import com.app.administradorfarmadon.facturacion.envio.datos.ReporteEnvioLote
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.DialogoAccionApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.DialogoDetalleApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.TarjetaMetricaApple
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
 import java.util.Locale
 
+/**
+ * Diálogo de confirmación previa para la transmisión individual de un comprobante fiscal a SUNAT.
+ *
+ * Informa con claridad que la acción no duplica ventas ni altera stock, mostrando el monto
+ * formateado según la moneda del contrato (Freno F3).
+ *
+ * @param doc Documento fiscal que se pretende enviar.
+ * @param enviando Booleano que indica si la transmisión está en progreso.
+ * @param onConfirmar Callback invocado al confirmar la transmisión.
+ * @param onCancelar Callback invocado al descartar o cancelar el diálogo.
+ */
 @Composable
 fun DialogoConfirmarEnvioIndividual(
     doc: FacturacionDocumento,
@@ -33,66 +48,40 @@ fun DialogoConfirmarEnvioIndividual(
     onConfirmar: () -> Unit,
     onCancelar: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = { if (!enviando) onCancelar() },
-        title = {
-            Text(
-                text = "Enviar ${doc.numeroCompleto.ifBlank { "${doc.serie}-${doc.correlativo}" }}",
-                style = FDType.Heading2.copy(fontWeight = FontWeight.Bold),
-                color = FDColors.TextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(FDSpacing.sm)) {
-                HorizontalDivider(color = FDColors.Border)
-                Text(
-                    text = "Esto intentará subir el comprobante a SUNAT.",
-                    style = FDType.Body.copy(fontWeight = FontWeight.SemiBold),
-                    color = FDColors.TextPrimary
-                )
-                Text(
-                    text = "• NO crea otra venta.\n• NO toca stock.\n• NO repite números.",
-                    style = FDType.BodySmall,
-                    color = FDColors.TextSecondary
-                )
-                if (doc.total > 0.0) {
-                    Surface(
-                        color = FDColors.PrimarySubtle.copy(alpha = 0.4f),
-                        shape = FDShapes.Small,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Total: S/ ${String.format(Locale.US, "%.2f", doc.total)} | Cliente: ${doc.clienteNombre}",
-                            style = FDType.Caption.copy(fontWeight = FontWeight.Medium),
-                            color = FDColors.Primary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            FDBotonPrimario(
-                texto = if (enviando) "Transmitiendo..." else "Enviar comprobante",
-                onClick = onConfirmar,
-                cargando = enviando,
-                icono = Icons.Default.CloudUpload
-            )
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onCancelar,
-                enabled = !enviando,
-                shape = FDShapes.Medium
-            ) {
-                Text("Cancelar", style = FDType.BodySmall.copy(fontWeight = FontWeight.SemiBold))
-            }
-        },
-        containerColor = FDColors.Surface,
-        shape = FDShapes.Large
+    val simboloDoc = doc.monedaSimbolo.ifBlank { "S/" }
+    val detalle = buildString {
+        append("Esto intenta subir el comprobante a SUNAT. ")
+        append("No crea otra venta, no toca el stock y no repite números.")
+        if (doc.total > 0.0) {
+            append("\n\nTotal: $simboloDoc ${String.format(Locale.US, "%.2f", doc.total)}")
+            append(" · Cliente: ${doc.clienteNombre.ifBlank { "Cliente ocasional" }}")
+        }
+    }
+
+    DialogoAccionApple(
+        icono = Icons.Default.CloudUpload,
+        colorIcono = EstiloApple.acento,
+        titulo = "Enviar ${doc.numeroCompleto.ifBlank { "${doc.serie}-${doc.correlativo}" }} a SUNAT",
+        mensaje = detalle,
+        onCerrar = { if (!enviando) onCancelar() },
+        textoPrincipal = if (enviando) "Transmitiendo…" else "Enviar comprobante",
+        onPrincipal = onConfirmar,
+        textoSecundario = "Cancelar",
+        onSecundario = onCancelar
     )
 }
 
+/**
+ * Diálogo de confirmación para el envío masivo secuencial de comprobantes pendientes a SUNAT.
+ *
+ * Explica las garantías del proceso: no modifica ventas del POS, respeta la correlatividad
+ * y reintenta en cola ante fallos de conexión.
+ *
+ * @param totalPendientes Cantidad de comprobantes pendientes en cola listos para enviar.
+ * @param enviando Booleano que indica si el proceso en lote está en ejecución.
+ * @param onConfirmar Callback invocado para arrancar la transmisión por lotes.
+ * @param onCancelar Callback invocado para cerrar el diálogo sin transmitir.
+ */
 @Composable
 fun DialogoConfirmarEnvioLote(
     totalPendientes: Int,
@@ -100,236 +89,158 @@ fun DialogoConfirmarEnvioLote(
     onConfirmar: () -> Unit,
     onCancelar: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = { if (!enviando) onCancelar() },
-        title = {
-            Text(
-                text = "Enviar $totalPendientes comprobantes en cola",
-                style = FDType.Heading2.copy(fontWeight = FontWeight.Bold),
-                color = FDColors.TextPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(FDSpacing.sm)) {
-                HorizontalDivider(color = FDColors.Border)
-                Text(
-                    text = "Se procesará la transmisión secuencial a SUNAT de los comprobantes pendientes.",
-                    style = FDType.Body.copy(fontWeight = FontWeight.SemiBold),
-                    color = FDColors.TextPrimary
-                )
-                Text(
-                    text = "• NO modifica las ventas registradas en el POS.\n• NO repite numeración fiscal.\n• Los comprobantes con falla de red permanecerán en cola para reintento automático.",
-                    style = FDType.BodySmall,
-                    color = FDColors.TextSecondary
-                )
-            }
-        },
-        confirmButton = {
-            FDBotonPrimario(
-                texto = if (enviando) "Procesando lote..." else "Iniciar envío",
-                onClick = onConfirmar,
-                cargando = enviando,
-                icono = Icons.Default.CloudUpload
-            )
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onCancelar,
-                enabled = !enviando,
-                shape = FDShapes.Medium
-            ) {
-                Text("Cancelar", style = FDType.BodySmall.copy(fontWeight = FontWeight.SemiBold))
-            }
-        },
-        containerColor = FDColors.Surface,
-        shape = FDShapes.Large
+    DialogoAccionApple(
+        icono = Icons.Default.CloudUpload,
+        colorIcono = EstiloApple.acento,
+        titulo = "Enviar $totalPendientes comprobantes en cola",
+        mensaje = "Se procesará el envío secuencial a SUNAT de los comprobantes pendientes.\n\nNo modifica las ventas registradas en el mostrador ni repite la numeración fiscal. Los que fallen por falta de conexión se quedan en cola para reintentarse solos.",
+        onCerrar = { if (!enviando) onCancelar() },
+        textoPrincipal = if (enviando) "Procesando…" else "Iniciar envío",
+        onPrincipal = onConfirmar,
+        textoSecundario = "Cancelar",
+        onSecundario = onCancelar
     )
 }
 
+/**
+ * Diálogo informativo que presenta el resultado consolidado tras la transmisión de un lote a SUNAT.
+ *
+ * Discrimina entre comprobantes aceptados con CDR, comprobantes en trámite y aquellos
+ * que requieren atención por rechazo o fallos de comunicación.
+ *
+ * @param reporte Objeto [ReporteEnvioLote] con el desglose de resultados de cada comprobante.
+ * @param onCerrar Callback invocado al pulsar el botón de confirmación/cierre.
+ */
 @Composable
 fun DialogoResultadoLote(
     reporte: ReporteEnvioLote,
     onCerrar: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onCerrar,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = if (reporte.requierenAtencion.isEmpty()) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
-                    contentDescription = null,
-                    tint = if (reporte.requierenAtencion.isEmpty()) FDColors.Success else FDColors.Warning
-                )
-                Text(
-                    text = "Resultado del envío a SUNAT",
-                    style = FDType.Heading2.copy(fontWeight = FontWeight.Bold),
-                    color = FDColors.TextPrimary
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
-            ) {
-                HorizontalDivider(color = FDColors.Border)
+    val hayAtencion = reporte.requierenAtencion.isNotEmpty()
 
-                // Resumen superior
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(FDSpacing.sm)
-                ) {
-                    Surface(
-                        color = FDColors.Success.copy(alpha = 0.12f),
-                        shape = FDShapes.Medium,
-                        border = BorderStroke(1.dp, FDColors.Success),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(FDSpacing.sm)) {
-                            Text("✓ Aceptados", style = FDType.Label.copy(fontWeight = FontWeight.Bold), color = FDColors.Success)
-                            Text("${reporte.exitosos.size}", style = FDType.Heading1.copy(fontWeight = FontWeight.Black), color = FDColors.Success)
-                        }
-                    }
-
-                    if (reporte.enTramite.isNotEmpty()) {
-                        Surface(
-                            color = FDColors.Info.copy(alpha = 0.12f),
-                            shape = FDShapes.Medium,
-                            border = BorderStroke(1.dp, FDColors.Info),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(FDSpacing.sm)) {
-                                Text("⏳ En trámite", style = FDType.Label.copy(fontWeight = FontWeight.Bold), color = FDColors.Info)
-                                Text("${reporte.enTramite.size}", style = FDType.Heading1.copy(fontWeight = FontWeight.Black), color = FDColors.Info)
-                            }
-                        }
-                    }
-
-                    if (reporte.requierenAtencion.isNotEmpty()) {
-                        Surface(
-                            color = FDColors.Warning.copy(alpha = 0.12f),
-                            shape = FDShapes.Medium,
-                            border = BorderStroke(1.dp, FDColors.Warning),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(FDSpacing.sm)) {
-                                Text("⚠ Requieren atención", style = FDType.Label.copy(fontWeight = FontWeight.Bold), color = FDColors.Warning)
-                                Text("${reporte.requierenAtencion.size}", style = FDType.Heading1.copy(fontWeight = FontWeight.Black), color = FDColors.Warning)
-                            }
-                        }
-                    }
-                }
-
-                // Lista detallada
-                Text("DETALLE POR COMPROBANTE:", style = FDType.Label.copy(fontWeight = FontWeight.Bold), color = FDColors.TextTertiary)
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(FDSpacing.xs)
-                ) {
-                    items(reporte.exitosos) { item ->
-                        Surface(
-                            color = FDColors.Background,
-                            shape = FDShapes.Small,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.CheckCircle, null, tint = FDColors.Success, modifier = Modifier.size(16.dp))
-                                    Text(item.numeroCompleto, style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                                Text(item.motivo.ifBlank { "Aceptado por SUNAT con CDR" }, style = FDType.Caption, color = FDColors.Success)
-                            }
-                        }
-                    }
-
-                    items(reporte.enTramite) { item ->
-                        Surface(
-                            color = FDColors.Info.copy(alpha = 0.08f),
-                            shape = FDShapes.Small,
-                            border = BorderStroke(1.dp, FDColors.Info.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.HourglassTop, null, tint = FDColors.Info, modifier = Modifier.size(16.dp))
-                                    Text(item.numeroCompleto, style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                                Text("En trámite (esperando CDR)", style = FDType.Caption, color = FDColors.Info)
-                            }
-                        }
-                    }
-
-                    items(reporte.requierenAtencion) { item ->
-                        val esErrorRed = item.estado == "FALLA_RED"
-                        val colorItem = if (esErrorRed) FDColors.Warning else FDColors.Error
-                        Surface(
-                            color = colorItem.copy(alpha = 0.08f),
-                            shape = FDShapes.Small,
-                            border = BorderStroke(1.dp, colorItem.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            if (esErrorRed) Icons.Default.HourglassEmpty else Icons.Default.WarningAmber,
-                                            null,
-                                            tint = colorItem,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(item.numeroCompleto, style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold))
-                                    }
-                                    Text(
-                                        text = if (esErrorRed) "En cola (reintento auto)" else "Requiere atención",
-                                        style = FDType.Caption.copy(fontWeight = FontWeight.Bold),
-                                        color = colorItem
-                                    )
-                                }
-                                Text(
-                                    text = item.motivo,
-                                    style = FDType.Caption.copy(fontSize = 11.sp),
-                                    color = FDColors.TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            FDBotonPrimario(
-                texto = "Entendido",
-                onClick = onCerrar
+    DialogoDetalleApple(
+        icono = if (hayAtencion) Icons.Default.WarningAmber else Icons.Default.CheckCircle,
+        colorIcono = if (hayAtencion) EstiloApple.ambar else EstiloApple.verde,
+        titulo = "Resultado del envío a SUNAT",
+        subtitulo = "${reporte.exitosos.size} aceptados · ${reporte.enTramite.size} en trámite · ${reporte.requierenAtencion.size} requieren atención",
+        onCerrar = onCerrar
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TarjetaMetricaApple(
+                titulo = "Aceptados",
+                valor = reporte.exitosos.size.toString(),
+                icono = Icons.Default.CheckCircle,
+                color = EstiloApple.verde,
+                modifier = Modifier.weight(1f)
             )
-        },
-        containerColor = FDColors.Surface,
-        shape = FDShapes.Large
-    )
+            if (reporte.enTramite.isNotEmpty()) {
+                TarjetaMetricaApple(
+                    titulo = "En trámite",
+                    valor = reporte.enTramite.size.toString(),
+                    icono = Icons.Default.HourglassTop,
+                    color = EstiloApple.acento,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (hayAtencion) {
+                TarjetaMetricaApple(
+                    titulo = "Requieren atención",
+                    valor = reporte.requierenAtencion.size.toString(),
+                    icono = Icons.Default.WarningAmber,
+                    color = EstiloApple.ambar,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        LazyColumn(
+            modifier = Modifier.heightIn(max = 260.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(reporte.exitosos) { item ->
+                FilaResultadoLote(
+                    numero = item.numeroCompleto,
+                    detalle = item.motivo.ifBlank { "Aceptado por SUNAT con CDR" },
+                    icono = Icons.Default.CheckCircle,
+                    color = EstiloApple.verde
+                )
+            }
+
+            items(reporte.enTramite) { item ->
+                FilaResultadoLote(
+                    numero = item.numeroCompleto,
+                    detalle = "En trámite (esperando CDR)",
+                    icono = Icons.Default.HourglassTop,
+                    color = EstiloApple.acento
+                )
+            }
+
+            items(reporte.requierenAtencion) { item ->
+                val esErrorRed = item.estado == "FALLA_RED"
+                val color = if (esErrorRed) EstiloApple.ambar else EstiloApple.rojo
+                FilaResultadoLote(
+                    numero = item.numeroCompleto,
+                    detalle = (if (esErrorRed) "En cola (reintento automático)" else "Requiere atención") +
+                        (if (item.motivo.isNotBlank()) " · ${item.motivo}" else ""),
+                    icono = if (esErrorRed) Icons.Default.HourglassEmpty else Icons.Default.WarningAmber,
+                    color = color
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Fila del resultado del envío: el comprobante y su motivo, con el color del
+ * estado.
+ *
+ * @param numero Número del comprobante.
+ * @param detalle Motivo o estado.
+ * @param icono Icono del estado.
+ * @param color Color del estado.
+ */
+@Composable
+private fun FilaResultadoLote(
+    numero: String,
+    detalle: String,
+    icono: androidx.compose.ui.graphics.vector.ImageVector,
+    color: androidx.compose.ui.graphics.Color
+) {
+    Surface(
+        color = EstiloApple.fondoPista,
+        shape = RoundedCornerShape(EstiloApple.radioCampo),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icono,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = numero,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = FDColors.TextPrimary
+            )
+            Text(
+                text = detalle,
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                color = color,
+                maxLines = 2,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
 }

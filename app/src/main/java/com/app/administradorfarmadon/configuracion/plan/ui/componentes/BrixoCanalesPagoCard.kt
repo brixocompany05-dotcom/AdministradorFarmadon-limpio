@@ -3,17 +3,32 @@ package com.app.administradorfarmadon.configuracion.plan.ui.componentes
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -23,11 +38,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.plan.datos.BrixoCanalesPagoInfo
 import com.app.administradorfarmadon.configuracion.plan.datos.MetodoPagoBrixoItem
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
-import java.net.URLEncoder
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.IconoAjusteApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 
+/**
+ * Canales oficiales de renovación de BRIXO, con el aspecto de iOS.
+ *
+ * @param canalesPago Datos reales de los canales de pago.
+ * @param nombreFarmacia Nombre de la farmacia.
+ * @param rucFarmacia RUC de la farmacia.
+ * @param error Error al cargar los canales, si lo hubo.
+ * @param onIniciarAsentamiento Aviso al abrir el envío de la constancia.
+ * @param mostrarBotonVincular true si esta tarjeta debe traer su propio botón de reportar.
+ * @param modifier Modificador del contenedor.
+ */
 @Composable
 fun BrixoCanalesPagoCard(
     canalesPago: BrixoCanalesPagoInfo,
@@ -35,302 +64,267 @@ fun BrixoCanalesPagoCard(
     rucFarmacia: String,
     error: String? = null,
     onIniciarAsentamiento: () -> Unit = {},
+    // Cuando la pantalla ya tiene su propio botón principal para reportar el pago, este
+    // botón de la tarjeta se apaga: dos botones con el mismo destino confunden a la persona.
+    mostrarBotonVincular: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val colores = TokensFarmadon.colores
-    val s = recordarMedidaAdaptativa()
+    var copiado by remember { mutableStateOf<String?>(null) }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = colores.cardElevada,
-        shape = RoundedCornerShape(s.radiusCard),
-        border = androidx.compose.foundation.BorderStroke(s.borderWidth, colores.cardBorde)
+    LaunchedEffect(copiado) {
+        if (copiado != null) {
+            kotlinx.coroutines.delay(2000)
+            copiado = null
+        }
+    }
+
+    androidx.compose.foundation.layout.Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(EstiloApple.fondoPista, RoundedCornerShape(EstiloApple.radioTarjeta))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(s.padCard),
-            verticalArrangement = Arrangement.spacedBy(s.gapMedium)
-        ) {
-            if (error != null) {
-                Surface(
-                    color = colores.alertaSutil,
-                    shape = RoundedCornerShape(s.radiusChip),
-                    border = androidx.compose.foundation.BorderStroke(s.borderWidth, colores.estadoAlerta),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(s.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(s.xs)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.WarningAmber,
-                            contentDescription = null,
-                            tint = colores.estadoAlerta,
-                            modifier = Modifier.size(s.iconSmall)
-                        )
-                        Text(
-                            text = error,
-                            style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp),
-                            color = colores.textoPrincipal
-                        )
-                    }
-                }
-            }
+        if (error != null) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(s.xs)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(EstiloApple.ambar.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(s.iconLarge * 1.35f)
-                        .background(colores.cardElevada, RoundedCornerShape(s.radiusChip))
-                        .border(s.borderWidth, colores.cardBorde, RoundedCornerShape(s.radiusChip)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AccountBalance,
-                        contentDescription = null,
-                        tint = colores.textoPrincipal,
-                        modifier = Modifier.size(s.iconSmall)
-                    )
-                }
-                Column {
-                    Text(
-                        text = "Canales Oficiales de Renovación BRIXO",
-                        style = TokensFarmadon.tipografia.titulo3.copy(fontSize = s.textSubtitle.value.sp * 0.95f),
-                        color = colores.textoPrincipal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (canalesPago.razonSocial.isNotBlank()) {
-                            "${canalesPago.razonSocial}${if (canalesPago.ruc.isNotBlank()) " · RUC: ${canalesPago.ruc}" else ""}"
-                        } else "BRIXO Central de Cobranzas y Suscripciones",
-                        style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp * 0.92f),
-                        color = colores.textoSecundario,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            HorizontalDivider(color = colores.divisor, thickness = s.separatorH)
-
-            if (canalesPago.metodosActivos.isEmpty()) {
-                Text(
-                    text = "Para renovar o consultar métodos de pago, comunícate directamente con tu asesor BRIXO.",
-                    style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp),
-                    color = colores.textoSecundario
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = EstiloApple.ambar,
+                    modifier = Modifier.size(18.dp)
                 )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(s.xs * 0.8f)) {
-                    canalesPago.metodosActivos.forEach { metodo ->
-                        ItemCuentaBancaria(
-                            metodo = metodo,
-                            onCopiar = { texto, label ->
-                                copiarAlPortapapeles(context, texto, label)
-                            }
-                        )
-                    }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = error,
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                    color = FDColors.TextPrimary
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconoAjusteApple(
+                icono = Icons.Default.AccountBalance,
+                color = EstiloApple.acento
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Canales oficiales de renovación BRIXO",
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = FDColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (canalesPago.razonSocial.isNotBlank()) {
+                        "${canalesPago.razonSocial}${if (canalesPago.ruc.isNotBlank()) " · RUC: ${canalesPago.ruc}" else ""}"
+                    } else {
+                        "BRIXO Central de Cobranzas y Suscripciones"
+                    },
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                    color = FDColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        LineaFina()
+
+        if (canalesPago.metodosActivos.isEmpty()) {
+            Text(
+                text = "Para renovar o consultar métodos de pago, comunícate directamente con tu asesor BRIXO.",
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                color = FDColors.TextSecondary
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                canalesPago.metodosActivos.forEach { metodo ->
+                    ItemCuentaBancaria(
+                        metodo = metodo,
+                        copiado = copiado,
+                        onCopiar = { texto, label ->
+                            copiarAlPortapapeles(context, texto, label)
+                            copiado = label
+                        }
+                    )
                 }
             }
+        }
 
-            Surface(
-                color = colores.fondoBase,
-                shape = RoundedCornerShape(s.radiusInput),
-                border = androidx.compose.foundation.BorderStroke(s.borderWidth, colores.cardBorde),
-                modifier = Modifier.fillMaxWidth()
+        if (mostrarBotonVincular) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(EstiloApple.fondoTarjeta, RoundedCornerShape(12.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(s.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "¿Ya realizaste tu transferencia bancaria?",
-                            style = TokensFarmadon.tipografia.titulo3.copy(fontSize = s.textBody.value.sp, fontWeight = FontWeight.Bold),
-                            color = colores.textoPrincipal
-                        )
-                        Text(
-                            text = "Envía tu comprobante para que BRIXO valide tu abono y renueve tu servicio de inmediato.",
-                            style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp * 0.88f),
-                            color = colores.textoSecundario
-                        )
-                    }
-
-                    Button(
-                        onClick = onIniciarAsentamiento,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colores.textoPrincipal
-                        ),
-                        shape = RoundedCornerShape(s.radiusButton),
-                        contentPadding = PaddingValues(horizontal = s.padCard * 0.85f, vertical = s.xs),
-                        modifier = Modifier.bounceClick()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CloudUpload,
-                            contentDescription = null,
-                            modifier = Modifier.size(s.iconSmall),
-                            tint = colores.botonPrimarioTexto
-                        )
-                        Spacer(Modifier.width(s.xs))
-                        Text(
-                            text = "VINCULAR ABONO",
-                            style = TokensFarmadon.tipografia.etiqueta.copy(
-                                fontWeight = FontWeight.Black,
-                                fontSize = s.textLabel.value.sp,
-                                letterSpacing = 0.4.sp
-                            ),
-                            color = colores.botonPrimarioTexto
-                        )
-                    }
-                }
+                Text(
+                    text = "¿Ya realizaste tu transferencia bancaria?",
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = FDColors.TextPrimary
+                )
+                Text(
+                    text = "Envía tu comprobante para que BRIXO valide tu abono y renueve tu servicio de inmediato.",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                    color = FDColors.TextSecondary
+                )
+                BotonPastilla(
+                    texto = "Vincular abono",
+                    onClick = onIniciarAsentamiento,
+                    icono = Icons.Default.CloudUpload,
+                    principal = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
 }
 
+/**
+ * Fila de una cuenta bancaria con sus acciones de copiar, con el aspecto de iOS.
+ *
+ * @param metodo Datos reales del medio de pago.
+ * @param copiado Etiqueta de lo último copiado, si hubo.
+ * @param onCopiar Aviso con el texto a copiar y su etiqueta.
+ */
 @Composable
 private fun ItemCuentaBancaria(
     metodo: MetodoPagoBrixoItem,
+    copiado: String?,
     onCopiar: (String, String) -> Unit
 ) {
-    val colores = TokensFarmadon.colores
-    val s = recordarMedidaAdaptativa()
-
-    Surface(
-        color = colores.fondoBase,
-        shape = RoundedCornerShape(s.radiusInput),
-        border = androidx.compose.foundation.BorderStroke(s.borderWidth, colores.cardBorde),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(EstiloApple.fondoTarjeta, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = s.sm, vertical = s.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(s.sm)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(s.iconLarge * 1.05f)
-                    .background(colores.cardElevada, RoundedCornerShape(s.radiusChip)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (metodo.tipoCuenta == "BILLETERA_DIGITAL") Icons.Default.PhoneAndroid else Icons.Default.AccountBalance,
-                    contentDescription = null,
-                    tint = colores.textoPrincipal,
-                    modifier = Modifier.size(s.iconSmall)
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(s.xs * 0.7f)
-                ) {
-                    Text(
-                        text = "${metodo.bancoNombre} (${if (metodo.moneda == "PEN") "Soles" else "Dólares"})",
-                        style = TokensFarmadon.tipografia.titulo3.copy(fontSize = s.textBody.value.sp, fontWeight = FontWeight.Bold),
-                        color = colores.textoPrincipal
-                    )
-                    Text(
-                        text = " ·  ${metodo.tipoCuenta}",
-                        style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp * 0.95f),
-                        color = colores.textoTerciario
-                    )
-                }
-
+            IconoAjusteApple(
+                icono = if (metodo.tipoCuenta == "BILLETERA_DIGITAL") {
+                    Icons.Default.PhoneAndroid
+                } else {
+                    Icons.Default.AccountBalance
+                },
+                color = EstiloApple.grafito
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Cta: ${metodo.numeroCuenta}",
-                    style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp * 0.95f, fontWeight = FontWeight.SemiBold),
-                    color = colores.textoSecundario
+                    text = "${metodo.bancoNombre} (${if (metodo.moneda == "PEN") "Soles" else "Dólares"})",
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = FDColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    text = metodo.tipoCuenta,
+                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                    color = FDColors.TextTertiary,
+                    maxLines = 1
+                )
+            }
+        }
 
-                if (metodo.numeroCci.isNotBlank()) {
+        Text(
+            text = "Cta: ${metodo.numeroCuenta}",
+            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+            color = FDColors.TextPrimary
+        )
+
+        if (metodo.numeroCci.isNotBlank()) {
+            Text(
+                text = "CCI: ${metodo.numeroCci}",
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                color = FDColors.TextSecondary
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (copiado == "Cuenta ${metodo.bancoNombre}") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = EstiloApple.verde,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "CCI: ${metodo.numeroCci}",
-                        style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp * 0.88f),
-                        color = colores.textoTerciario
+                        text = "Copiado",
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                        color = EstiloApple.verde
                     )
                 }
+            } else {
+                BotonTexto(
+                    texto = "Copiar cuenta",
+                    onClick = { onCopiar(metodo.numeroCuenta, "Cuenta ${metodo.bancoNombre}") }
+                )
             }
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(s.xs * 0.5f),
-                horizontalAlignment = Alignment.End
-            ) {
-                OutlinedButton(
-                    onClick = { onCopiar(metodo.numeroCuenta, "Cuenta ${metodo.bancoNombre}") },
-                    shape = RoundedCornerShape(s.radiusChip * 0.6f),
-                    contentPadding = PaddingValues(horizontal = s.xs, vertical = s.xs * 0.5f),
-                    modifier = Modifier.height(s.btnSmallH * 0.73f),
-                    border = androidx.compose.foundation.BorderStroke(s.borderWidth, colores.cardBorde)
-                ) {
-                    Icon(Icons.Default.ContentCopy, null, tint = colores.textoPrincipal, modifier = Modifier.size(s.iconTiny))
-                    Spacer(Modifier.width(s.xs * 0.5f))
-                    Text("COPIAR CTA", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp * 0.9f), color = colores.textoPrincipal)
-                }
-
-                if (metodo.numeroCci.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = { onCopiar(metodo.numeroCci, "CCI ${metodo.bancoNombre}") },
-                        shape = RoundedCornerShape(s.radiusChip * 0.6f),
-                        contentPadding = PaddingValues(horizontal = s.xs, vertical = s.xs * 0.5f),
-                        modifier = Modifier.height(s.btnSmallH * 0.73f),
-                        border = androidx.compose.foundation.BorderStroke(s.borderWidth, colores.cardBorde)
-                    ) {
-                        Icon(Icons.Default.ContentCopy, null, tint = colores.textoPrincipal, modifier = Modifier.size(s.iconTiny))
-                        Spacer(Modifier.width(s.xs * 0.5f))
-                        Text("COPIAR CCI", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp * 0.9f), color = colores.textoPrincipal)
+            if (metodo.numeroCci.isNotBlank()) {
+                if (copiado == "CCI ${metodo.bancoNombre}") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = EstiloApple.verde,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Copiado",
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                            color = EstiloApple.verde
+                        )
                     }
+                } else {
+                    BotonTexto(
+                        texto = "Copiar CCI",
+                        onClick = { onCopiar(metodo.numeroCci, "CCI ${metodo.bancoNombre}") }
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * Copia el dato al portapapeles del sistema y avisa el motivo si falló.
+ */
 private fun copiarAlPortapapeles(context: Context, texto: String, label: String) {
     try {
         val limpio = texto.replace(" ", "").replace("-", "")
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip = ClipData.newPlainText(label, limpio)
         clipboard?.setPrimaryClip(clip)
-        Toast.makeText(context, " $label copiado al portapapeles", Toast.LENGTH_SHORT).show()
     } catch (_: Exception) {
-        Toast.makeText(context, "No se pudo copiar al portapapeles", Toast.LENGTH_SHORT).show()
-    }
-}
-
-private fun abrirWhatsappCobranzas(
-    context: Context,
-    telefono: String,
-    nombreFarmacia: String,
-    rucFarmacia: String
-) {
-    try {
-        val telLimpio = telefono.replace("+", "").replace(" ", "").replace("-", "")
-        val msj = "Hola BRIXO, adjunto comprobante de pago de mi farmacia:\n" +
-                " ·  *Farmacia:* ${nombreFarmacia.ifBlank { "Mi Farmacia" }}\n" +
-                (if (rucFarmacia.isNotBlank()) " ·  *RUC:* $rucFarmacia\n" else "") +
-                "Por favor confirmar renovación de nuestro plan."
-        val url = "https://wa.me/$telLimpio?text=${URLEncoder.encode(msj, "UTF-8")}"
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(context, "No se pudo abrir WhatsApp", Toast.LENGTH_SHORT).show()
+        // Si el portapapeles falla, la persona sigue viendo el dato en pantalla
+        // y puede copiarlo a mano: no se interrumpe su tarea con un cartel.
     }
 }

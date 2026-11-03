@@ -1,14 +1,21 @@
 package com.app.administradorfarmadon.analitica_reportes.resumen.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.analitica_reportes.comunes.ui.DesgloseLineaFinanciera
@@ -17,46 +24,63 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.DineroYCajaAnalyt
 import com.app.administradorfarmadon.analitica_reportes.modelo.EstadoResultadoNegocio
 import com.app.administradorfarmadon.analitica_reportes.modelo.MetricasVentas
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import java.util.Locale
 import kotlin.math.abs
 
-/** Balance Financiero del Negocio: Estado de Resultados Económico y Flujo de Gaveta. */
+/**
+ * Balance Financiero del Negocio: Estado de Resultados Económico (P&L) y
+ * Flujo de Gaveta, con el aspecto de iOS.
+ *
+ * Es una tarjeta blanca con borde de pelo: el rótulo del bloque en gris, los
+ * conceptos separados por líneas de pelo y la ganancia neta destacada en una
+ * ficha de color (verde si ganó, roja si perdió).
+ *
+ * @param metricas Métricas comerciales de ventas netas.
+ * @param estadoResultado Estado de resultados consolidado (COGS, márgenes, gastos).
+ * @param dineroYCaja Auditoría y conciliación de gavetas de caja.
+ * @param compras Métricas de compras a proveedores.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelEstadoResultados(
     metricas: MetricasVentas,
     estadoResultado: EstadoResultadoNegocio,
     dineroYCaja: DineroYCajaAnalytics,
     compras: ComprasAnalytics,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
+    val gananciaPositiva = estadoResultado.utilidadNeta >= 0.0
+
     Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(0.5.dp, FDColors.Border),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "BALANCE FINANCIERO DEL PERÍODO (P&L REAL)",
-                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextPrimary
-                )
-                Text(
-                    text = "Ingresos netos, costos históricos de mercadería y deducciones reales del negocio",
-                    style = FDType.Caption.copy(fontSize = 10.sp),
-                    color = FDColors.TextSecondary
-                )
-            }
+            // ── Rótulo del bloque ──
+            Text(
+                text = "Balance financiero del período",
+                style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp)
+            )
+            Text(
+                text = "Ingresos netos, costos históricos de mercadería y deducciones reales del negocio.",
+                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                color = FDColors.TextSecondary
+            )
 
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.padding(top = 2.dp))
+            LineaFina()
 
             DesgloseLineaFinanciera("Ventas netas de mostrador", "${sim} %.2f".format(Locale.US, metricas.ventasNetas), FDColors.TextPrimary)
             DesgloseLineaFinanciera("Costo de mercadería vendida (COGS)", "− ${sim} %.2f".format(Locale.US, estadoResultado.costoVentasCogs), FDColors.TextSecondary)
@@ -66,36 +90,43 @@ fun PanelEstadoResultados(
                 DesgloseLineaFinanciera("Gastos operativos y retiros de gaveta", "− ${sim} %.2f".format(Locale.US, estadoResultado.gastosOperativos), FDColors.TextSecondary)
             }
             if (estadoResultado.faltanteCaja > 0.0) {
-                DesgloseLineaFinanciera("Pérdida por faltante de dinero en gaveta", "− ${sim} %.2f".format(Locale.US, estadoResultado.faltanteCaja), FDColors.Error)
+                DesgloseLineaFinanciera("Pérdida por faltante de dinero en gaveta", "− ${sim} %.2f".format(Locale.US, estadoResultado.faltanteCaja), EstiloApple.rojo)
             }
 
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.35f))
+            Spacer(modifier = Modifier.padding(top = 2.dp))
+            LineaFina()
 
-            Surface(
-                color = if (estadoResultado.utilidadNeta >= 0.0) FDColors.Primary.copy(alpha = 0.08f) else FDColors.Error.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
-                    DesgloseLineaFinanciera(
-                        if (estadoResultado.tieneCostosEstimados) "GANANCIA NETA (ESTIMADA)" else "GANANCIA NETA REAL",
-                        "= ${sim} %.2f".format(Locale.US, estadoResultado.utilidadNeta),
-                        if (estadoResultado.utilidadNeta >= 0.0) FDColors.Primary else FDColors.Error,
-                        esDestacada = true
+            // ── Ganancia neta: la cifra que resume el período ──
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(EstiloApple.radioCampo))
+                    .background(
+                        if (gananciaPositiva) {
+                            EstiloApple.verde.copy(alpha = 0.10f)
+                        } else {
+                            EstiloApple.rojo.copy(alpha = 0.10f)
+                        }
                     )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.35f))
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "CONTROL DE FLUJO DE EFECTIVO Y ARQUEOS",
-                    style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextSecondary
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                DesgloseLineaFinanciera(
+                    if (estadoResultado.tieneCostosEstimados) "Ganancia neta (estimada)" else "Ganancia neta real",
+                    "= ${sim} %.2f".format(Locale.US, estadoResultado.utilidadNeta),
+                    if (gananciaPositiva) EstiloApple.verde else EstiloApple.rojo,
+                    esDestacada = true
                 )
             }
+
+            Spacer(modifier = Modifier.padding(top = 4.dp))
+            LineaFina()
+
+            // ── Control de flujo de efectivo ──
+            Text(
+                text = "Control de flujo de efectivo y arqueos",
+                style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp),
+                modifier = Modifier.padding(top = 6.dp)
+            )
 
             DesgloseLineaFinanciera(
                 "Compras de mercadería a proveedores",
@@ -115,7 +146,7 @@ fun PanelEstadoResultados(
             DesgloseLineaFinanciera(
                 "Diferencia neta en arqueos",
                 difTexto,
-                if (dineroYCaja.diferenciaCajaTotal < -0.01) FDColors.Error else FDColors.TextPrimary,
+                if (dineroYCaja.diferenciaCajaTotal < -0.01) EstiloApple.rojo else FDColors.TextPrimary,
                 esDestacada = true
             )
         }

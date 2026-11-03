@@ -87,4 +87,37 @@ object ImpresionEtiquetas {
                 lineaExtra = producto.concentracion
             )
         }
+
+    /**
+     * Tanda de etiquetas que la ficha tiene pendientes de reimprimir HOY.
+     *
+     * Dueña única de la regla (R25/F1): la usan el botón de la ficha y la
+     * impresión de toda la sede desde el panel de alertas, para que el número
+     * que se ve y el papel que sale sean siempre el mismo. Una presentación
+     * eliminada nunca entra (imprimiría nombre y precio muertos); la ficha
+     * vieja con aviso simple cae a su presentación principal.
+     *
+     * @param producto Ficha con sus avisos de etiqueta.
+     * @return Un pedido por etiqueta vigente (vacío = no hay nada que imprimir).
+     */
+    fun pedidosDePendientes(producto: MoldeProductos): List<Pedido> {
+        val items = if (producto.etiquetasPendientesLista.isNotEmpty()) {
+            producto.etiquetasPendientesLista.filter { item ->
+                producto.presentaciones.any { it.presentacionId == item.presentacionId }
+            }
+        } else {
+            val pres = producto.presentaciones.firstOrNull { it.presentacionId == producto.etiquetaPendientePresentacionId }
+                ?: producto.presentaciones.firstOrNull()
+                ?: return emptyList()
+            listOf(
+                EtiquetaPendienteItem(
+                    presentacionId = pres.presentacionId,
+                    nombre = pres.nombre,
+                    precio = if (producto.etiquetaPendientePrecio > 0) producto.etiquetaPendientePrecio else pres.precioventa,
+                    cantidad = pres.cantidad.toInt()
+                )
+            )
+        }
+        return pedidosDesdePendientes(producto, items)
+    }
 }

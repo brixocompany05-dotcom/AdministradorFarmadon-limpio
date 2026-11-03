@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.configuracion.usuarios.logica
 
+import com.app.administradorfarmadon.appconexioninternet.NetworkHealthMonitor
+import com.app.administradorfarmadon.appconexioninternet.NetworkStatus
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.configuracion.usuarios.datos.RolFarmacia
 import com.app.administradorfarmadon.configuracion.usuarios.datos.UsuarioFarmacia
@@ -21,9 +23,17 @@ data class UsuariosUiState(
 
     val cargando: Boolean = true,
     val guardando: Boolean = false,
+    // Red en vivo (precedente: LoginUiState): el candado de guardado la consulta
+    // antes de intentar cualquier escritura, para no crear claves huérfanas.
+    val estadoRed: NetworkStatus = NetworkHealthMonitor.status.value,
+    // Salto sugerido de pestaña (un solo uso): al fallar el guardado, la UI salta
+    // a la primera pestaña con pendiente y luego lo consume. Null = sin sugerencia.
+    val pestanaSugerida: Int? = null,
     val mostrarDialogoSuspender: Boolean = false,
     val mostrarDialogoEliminar: Boolean = false,
     val mostrarDialogoDescartar: Boolean = false,
+    val motivoBaja: String = "",
+    val pestanaActiva: Int = 0,
     val mensajeExito: String? = null,
     val mensajeError: String? = null,
 
@@ -84,6 +94,12 @@ data class UsuariosUiState(
                 (formPermisosModulos.isNotEmpty() && formPermisosModulos.any { it.value == false })
             } else {
                 val u = usuarioSeleccionado ?: return false
+                // Ficha archivada abierta = recontratación pendiente: siempre
+                // hay algo sin guardar (la reactivación misma), aunque no se
+                // haya retocado ningún campo todavía.
+                if (u.dadoDeBaja) return true
+                // El acceso no ensucia el formulario: en fichas existentes se
+                // mueve solo por su puerta con confirmación, nunca al guardar.
                 formNombre.trim() != u.nombre.trim() ||
                 formDni.trim() != u.dni.trim() ||
                 formTelefono.trim() != u.telefono.trim() ||
@@ -91,12 +107,14 @@ data class UsuariosUiState(
                 formPassword.isNotBlank() ||
                 formRolId != u.rolId ||
                 formSucursalId != u.sucursalId ||
-                formAcceso != u.acceso ||
                 formPermisosModulos != u.permisosModulos
             }
         }
 
     // Herramientas visibles para el selector (solo las del plan, ordenadas)
+    /** Candado de conexión: false solo cuando no hay salida real (ver Validador). */
+    val haySalidaParaGuardar: Boolean get() = UsuarioValidador.puedeIntentarGuardado(estadoRed)
+
     val herramientasVisibles: List<ModuloResuelto> get() = herramientasPlan
     val totalHerramientasPlan: Int get() = herramientasPlan.size
     val totalHerramientasHabilitadas: Int get() = if (formPermisosModulos.isEmpty()) {

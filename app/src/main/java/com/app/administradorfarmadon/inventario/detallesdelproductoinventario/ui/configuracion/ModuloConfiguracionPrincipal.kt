@@ -1,40 +1,39 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.configuracion
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimiento
+import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleUnidades
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.CampoConfiguracion
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Configuración —” REDISEÑO TOTAL Enterprise Quiet (2026)
- * Filosofía: no es un dashboard con hero + stepper pesado. Es Ajustes tranquilo:
- * cabecera tipográfica mínima, navegación silenciosa 32% | detalle 68% con aire,
- * un solo scroll padre, sin tarjetas que compiten, sin bordes gruesos, sin semáforos chillones.
+ * Módulo 5: Configuración Operativa y Políticas de Inventario estilo Apple iPadOS.
+ *
+ * Formulario Agrupado Inset Continuo (Apple Settings HIG):
+ * - Elimina la división en dos columnas con paneles vacíos y clics sucesivos.
+ * - Centraliza toda la configuración del producto en un lienzo continuo y ergonómico (760dp máx).
+ * - 4 secciones temáticas agrupadas: Ubicación, Control de Stock, Código de Barras y Operación.
+ * - Autoguardado reactivo en tiempo real con protección de concurrencia y reintentos idempotentes.
  */
 @Composable
 fun ModuloConfiguracionPrincipal(
     product: MoldeProductos,
-    movements: List<com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario> = emptyList(),
+    movements: List<MovimientoInventario> = emptyList(),
     ubicacionesDisponibles: List<String>,
-    onGuardarConfiguracion: (ubicacion: String, stockMinimo: Double, activo: Boolean, diasAlertaVencimiento: Int, nuevoCodigo: String?, ubicacionSecundaria: String, fefoAutomatico: Boolean, onComplete: (Result<Unit>) -> Unit) -> Unit,
+    onGuardarConfiguracion: (campos: Set<CampoConfiguracion>, ubicacion: String, stockMinimo: Double, activo: Boolean, diasAlertaVencimiento: Int, nuevoCodigo: String?, ubicacionSecundaria: String, fefoAutomatico: Boolean, onComplete: (Result<Unit>) -> Unit) -> Unit,
     onGenerarCodigoUnico: suspend () -> String = { "" },
     onVerificarDuplicadoCodigo: suspend (String) -> String? = { null },
     onMarcarEtiquetaImpresa: () -> Unit = {},
@@ -42,213 +41,224 @@ fun ModuloConfiguracionPrincipal(
     onEliminarProducto: (motivo: String, onComplete: (Result<Unit>) -> Unit) -> Unit = { _, _ -> },
     onEliminadoExito: () -> Unit = {}
 ) {
-    val s = recordarMedidaAdaptativa()
     val scope = rememberCoroutineScope()
-    var seccion by remember { mutableStateOf(SeccionConfiguracion.UBICACION) }
 
-    val codigoOriginal = remember(product.codigo) { product.codigo.trim() }
-    var ubicacionState by remember(product.ubicacion) { mutableStateOf(product.ubicacion.trim()) }
-    var ubicacionSecundariaState by remember(product.ubicacionSecundaria) { mutableStateOf(product.ubicacionSecundaria.trim()) }
-    var stockMinimoState by remember(product.stockMinimoBase) { mutableStateOf(product.stockMinimoBase) }
-    var diasState by remember(product.diasAlertaVencimiento) { mutableStateOf(if (product.diasAlertaVencimiento in 15..365) product.diasAlertaVencimiento else 90) }
-    var fefoState by remember(product.fefoAutomatico) { mutableStateOf(product.fefoAutomatico) }
-    var activoState by remember(product.activo) { mutableStateOf(product.activo) }
-    var codigoState by remember(codigoOriginal) { mutableStateOf(codigoOriginal) }
+    // Foto del servidor con la que nacen los borradores de esta ficha. Es la base
+    // para distinguir lo que esta persona escribió de lo que cambió otro equipo.
+    val fichaInicial = remember(product.indice) { FichaConfiguracionServidor.desde(product) }
+
+    // Borrador reactivo por producto (clave = id): lo que la persona escribe no
+    // se borra cuando la escucha emite de nuevo; se resiembra al cambiar de ficha.
+    val codigoOriginal = fichaInicial.codigo
+    var ubicacionState by remember(product.indice) { mutableStateOf(fichaInicial.ubicacion) }
+    var ubicacionSecundariaState by remember(product.indice) { mutableStateOf(fichaInicial.ubicacionSecundaria) }
+    var stockMinimoState by remember(product.indice) { mutableStateOf(fichaInicial.stockMinimo) }
+    var diasState by remember(product.indice) { mutableStateOf(fichaInicial.dias) }
+    var fefoState by remember(product.indice) { mutableStateOf(fichaInicial.fefo) }
+    var activoState by remember(product.indice) { mutableStateOf(fichaInicial.activo) }
+    var codigoState by remember(product.indice) { mutableStateOf(codigoOriginal) }
+
+    var codigoPendiente by remember(product.indice) { mutableStateOf<String?>(null) }
     var estadoAuto by remember { mutableStateOf(EstadoAutoGuardado.REPOSO) }
     var mensajeError by remember { mutableStateOf<String?>(null) }
+    var ultimoCampo by remember(product.indice) { mutableStateOf<CampoConfiguracion?>(null) }
+    var pendientes by remember(product.indice) { mutableStateOf(emptySet<CampoConfiguracion>()) }
+    var baseServidor by remember(product.indice) { mutableStateOf(fichaInicial) }
+
+    // Adopción reactiva de cambios en vivo sin pisar el trabajo escrito
+    LaunchedEffect(product) {
+        val llegada = FichaConfiguracionServidor.desde(product)
+        val previa = baseServidor
+        if (ubicacionState.trim() == previa.ubicacion) ubicacionState = llegada.ubicacion
+        if (ubicacionSecundariaState.trim() == previa.ubicacionSecundaria) ubicacionSecundariaState = llegada.ubicacionSecundaria
+        if (kotlin.math.abs(stockMinimoState - previa.stockMinimo) < 0.0001) stockMinimoState = llegada.stockMinimo
+        if (diasState == previa.dias) diasState = llegada.dias
+        if (fefoState == previa.fefo) fefoState = llegada.fefo
+        if (activoState == previa.activo) activoState = llegada.activo
+        if (codigoState.trim() == previa.codigo) codigoState = llegada.codigo
+        baseServidor = llegada
+    }
 
     fun persistir(
+        campo: CampoConfiguracion? = null,
         nuevaUbicacion: String = ubicacionState,
         nuevaUbicacionSecundaria: String = ubicacionSecundariaState,
         nuevoStockMinimo: Double = stockMinimoState,
         nuevoActivo: Boolean = activoState,
         nuevosDias: Int = diasState,
         nuevoCodigo: String? = null,
-        nuevoFefo: Boolean = fefoState
+        nuevoFefo: Boolean = fefoState,
+        forzar: Boolean = false
     ) {
-        ubicacionState = nuevaUbicacion
-        ubicacionSecundariaState = nuevaUbicacionSecundaria
-        stockMinimoState = nuevoStockMinimo
-        // Candado de coherencia: la secundaria nunca puede igualar ni quedar huérfana sin principal
-        val secFinal = if (nuevaUbicacion.isBlank() || nuevaUbicacionSecundaria.isBlank()) ""
-        else if (nuevaUbicacionSecundaria.equals(nuevaUbicacion, ignoreCase = true)) ""
-        else nuevaUbicacionSecundaria
+        val campoEfectivo = campo ?: ultimoCampo ?: return
+        ultimoCampo = campoEfectivo
+        val codigoAEnviar = nuevoCodigo ?: if (CampoConfiguracion.CODIGO in pendientes) codigoPendiente else null
+        val ubiLimpia = nuevaUbicacion.trim()
+        val secFinal = if (nuevaUbicacionSecundaria.isBlank()) ""
+        else if (nuevaUbicacionSecundaria.trim().equals(ubiLimpia, ignoreCase = true)) ""
+        else nuevaUbicacionSecundaria.trim()
+
+        val cambioCodigo = codigoAEnviar != null && codigoAEnviar.trim() != codigoState
+        val cambioUbicacion = ubiLimpia != ubicacionState.trim()
+        val cambioSecundaria = secFinal != ubicacionSecundariaState.trim()
+        val cambioStock = kotlin.math.abs(nuevoStockMinimo - stockMinimoState) > 0.0001
+        val cambioActivo = nuevoActivo != activoState
+        val cambioDias = nuevosDias != diasState
+        val cambioFefo = nuevoFefo != fefoState
+
+        if (!forzar && estadoAuto != EstadoAutoGuardado.ERROR && !cambioCodigo && !cambioUbicacion && !cambioSecundaria && !cambioStock && !cambioActivo && !cambioDias && !cambioFefo) {
+            return
+        }
+
+        ubicacionState = ubiLimpia
         ubicacionSecundariaState = secFinal
+        stockMinimoState = nuevoStockMinimo
         activoState = nuevoActivo
         diasState = nuevosDias
         fefoState = nuevoFefo
-        if (nuevoCodigo != null) codigoState = nuevoCodigo.trim()
+        if (codigoAEnviar != null) codigoState = codigoAEnviar.trim()
+
+        val camposAEnviar = pendientes + campoEfectivo
         estadoAuto = EstadoAutoGuardado.GUARDANDO
         mensajeError = null
         scope.launch {
-            onGuardarConfiguracion(nuevaUbicacion, nuevoStockMinimo, nuevoActivo, nuevosDias, nuevoCodigo, secFinal, nuevoFefo) { res ->
+            onGuardarConfiguracion(camposAEnviar, ubiLimpia, nuevoStockMinimo, nuevoActivo, nuevosDias, codigoAEnviar, secFinal, nuevoFefo) { res ->
                 if (res.isSuccess) {
-                    estadoAuto = EstadoAutoGuardado.GUARDADO
-                    scope.launch {
-                        delay(2500)
-                        if (estadoAuto == EstadoAutoGuardado.GUARDADO) estadoAuto = EstadoAutoGuardado.REPOSO
+                    pendientes = pendientes - camposAEnviar
+                    if (CampoConfiguracion.CODIGO in camposAEnviar) codigoPendiente = null
+                    if (pendientes.isEmpty()) {
+                        estadoAuto = EstadoAutoGuardado.GUARDADO
+                        scope.launch {
+                            delay(2500)
+                            if (estadoAuto == EstadoAutoGuardado.GUARDADO) estadoAuto = EstadoAutoGuardado.REPOSO
+                        }
                     }
                 } else {
+                    pendientes = pendientes + camposAEnviar
+                    if (codigoAEnviar != null) codigoPendiente = codigoAEnviar
                     estadoAuto = EstadoAutoGuardado.ERROR
-                    mensajeError = res.exceptionOrNull()?.message ?: "Error al sincronizar."
+                    mensajeError = TraductorErroresHumanos.traducir(res.exceptionOrNull(), "guardar la configuración").texto()
                 }
             }
         }
     }
 
     val unidadMenu = product.inventarioPerfilUnidadSingular.ifBlank { product.empaque }.ifBlank { product.unidadBase }.ifBlank { product.inventarioPerfilUnidadContenido }.ifBlank { "Unidad" }
+    val guardando = estadoAuto == EstadoAutoGuardado.GUARDANDO
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(FDColors.Background)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    // ── FORMULARIO CONTINUO CENTRADO ESTILO APPLE SETTINGS ──
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // ── Cabecera quiet —” tipográfica, no card
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 760.dp)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+            // Cabecera sutil con estado de autoguardado a la derecha
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = product.nombre.ifBlank { "Producto" },
-                    style = FDType.Heading3.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium),
-                    color = FDColors.TextPrimary,
-                    maxLines = 1
+                    text = "POLÍTICAS Y AJUSTES DEL PRODUCTO",
+                    style = EstiloApple.tituloGrupo.copy(fontSize = 11.5.sp, letterSpacing = 0.5.sp),
+                    color = EstiloApple.grisGrupo
                 )
-                Text(
-                    text = "${product.categoriaPrincipal.ifBlank { "Sin categoría" }}  ·  ${product.stockDisponibleUnidades.toInt()} ${product.empaque.ifBlank { "unidades" }}  ·  ${if (product.activo) "Activo" else "Pausado"}  ·  ${ubicacionState.ifBlank { "Sin ubicación" }}",
-                    style = FDType.Caption.copy(fontSize = 11.5.sp, fontFamily = InterPremium),
-                    color = FDColors.TextSecondary,
-                    maxLines = 1
+                AutoSaveBadge(
+                    estado = estadoAuto,
+                    mensajeError = mensajeError,
+                    onReintentar = { persistir(forzar = true) }
                 )
             }
-            AutoSaveBadge(estado = estadoAuto, mensajeError = mensajeError, onReintentar = { persistir() })
-        }
 
-        HorizontalDivider(color = FDColors.Border.copy(alpha = 0.35f), thickness = 0.5.dp)
-
-        // ── Cuerpo 32 | 68 —” navegación quiet + detalle con scroll único
-        Row(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            ConfiguracionMenuLateral(
-                seccionSeleccionada = seccion,
-                onSeleccionarSeccion = { seccion = it },
-                ubicacionActual = ubicacionState,
-                stockMinimoActual = stockMinimoState,
-                diasVencimientoActual = diasState,
-                fefoAutomaticoActual = fefoState,
-                unidadStock = unidadMenu,
-                isActivo = activoState,
-                codigoActual = codigoState,
-                modifier = Modifier.widthIn(min = 260.dp, max = 320.dp).weight(0.34f).fillMaxHeight()
+            // ── SECCIÓN 1: UBICACIÓN Y LOGÍSTICA EN TIENDA ──
+            SeccionUbicacionApple(
+                ubicacionPrincipal = ubicacionState,
+                ubicacionSecundaria = ubicacionSecundariaState,
+                ubicacionesDisponibles = ubicacionesDisponibles,
+                onUbicacionPrincipalChange = { persistir(CampoConfiguracion.UBICACION, nuevaUbicacion = it) },
+                onUbicacionSecundariaChange = { persistir(CampoConfiguracion.UBICACION_SECUNDARIA, nuevaUbicacionSecundaria = it) },
+                isGuardando = guardando
             )
 
-            // Panel derecho —” una sola superficie, scroll padre, contenido sin scrolls anidados
-            Column(
-                modifier = Modifier
-                    .weight(0.66f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(s.radiusCard))
-                    .background(FDColors.Surface)
-                    .padding(0.dp)
-            ) {
-                // Header del detalle —” título + subtítulo de la sección, sin pastilla gritona
-                val (tituloSec, descSec) = when (seccion) {
-                    SeccionConfiguracion.UBICACION -> "Ubicación física" to "Pasillo, vitrina o zona donde se encuentra."
-                    SeccionConfiguracion.STOCK_MINIMO -> "Stock mínimo" to "Umbral que dispara la alerta de reposición."
-                    SeccionConfiguracion.ALERTA_VENCIMIENTO -> "Alerta por vencimiento" to "Con cuánta anticipación avisar por canje."
-                    SeccionConfiguracion.CONSUMO_FEFO -> "Consumo de lotes" to "Orden FEFO automático por vencimiento o elección manual."
-                    SeccionConfiguracion.ESTADO_OPERATIVO -> "Estado operativo" to "Si se muestra para vender en mostrador."
-                    SeccionConfiguracion.CODIGO_BARRAS -> "Código y etiquetas" to "Generar, verificar e imprimir."
-                }
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = tituloSec,
-                        style = FDType.Heading3.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium),
-                        color = FDColors.TextPrimary
-                    )
-                    Text(descSec, style = FDType.Caption.copy(fontSize = 11.5.sp, fontFamily = InterPremium), color = FDColors.TextSecondary)
-                }
+            // ── SECCIÓN 2: CONTROL DE STOCK Y REABASTECIMIENTO ──
+            SeccionControlStockApple(
+                stockMinimo = stockMinimoState,
+                stockTotal = product.stockDisponibleUnidades,
+                unidad = unidadMenu,
+                diasVencimiento = diasState,
+                fefoAutomatico = fefoState,
+                lotes = product.lotes,
+                onStockMinimoChange = { persistir(CampoConfiguracion.STOCK_MINIMO, nuevoStockMinimo = it.coerceAtLeast(0.0)) },
+                onDiasVencimientoChange = { persistir(CampoConfiguracion.VENCIMIENTO, nuevosDias = it) },
+                onFefoChange = { persistir(CampoConfiguracion.FEFO, nuevoFefo = it) },
+                isGuardando = guardando
+            )
 
-                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.30f), thickness = 0.5.dp)
+            // ── SECCIÓN 3: CÓDIGO DE BARRAS Y GÓNDOLA ──
+            SeccionCodigoBarrasApple(
+                producto = product.copy(
+                    productoBase = product.productoBase.copy(codigo = codigoState),
+                    loteInfo = product.loteInfo.copy(ubicacion = ubicacionState)
+                ),
+                codigoActual = codigoState,
+                onCodigoChange = { persistir(CampoConfiguracion.CODIGO, nuevoCodigo = it) },
+                onGenerarCodigoUnico = onGenerarCodigoUnico,
+                onVerificarDuplicadoCodigo = onVerificarDuplicadoCodigo,
+                onMarcarEtiquetaImpresa = onMarcarEtiquetaImpresa,
+                isGuardando = guardando
+            )
 
-                // Contenido scrolleable íšNICO —” los Panel* ya no abren su propio scroll
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 16.dp)
-                        .imePadding(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    val guardando = estadoAuto == EstadoAutoGuardado.GUARDANDO
-                    when (seccion) {
-                        SeccionConfiguracion.UBICACION -> PanelUbicacionAlmacen(
-                            ubicacionSeleccionada = ubicacionState,
-                            ubicacionSecundaria = ubicacionSecundariaState,
-                            onUbicacionChange = { persistir(nuevaUbicacion = it) },
-                            onUbicacionSecundariaChange = { persistir(nuevaUbicacionSecundaria = it) },
-                            ubicacionesDisponibles = ubicacionesDisponibles,
-                            isGuardando = guardando
-                        )
-                        SeccionConfiguracion.STOCK_MINIMO -> {
-                            val total = product.stockDisponibleUnidades
-                            PanelStockMinimo(
-                                stockMinimoActual = stockMinimoState,
-                                stockTotalActual = total,
-                                unidadBase = unidadMenu,
-                                onStockMinimoChange = { persistir(nuevoStockMinimo = it.coerceAtLeast(0.0)) },
-                                producto = product,
-                                isGuardando = guardando
-                            )
-                        }
-                        SeccionConfiguracion.ALERTA_VENCIMIENTO -> PanelAlertaVencimiento(
-                            diasVencimientoActual = diasState,
-                            lotes = product.lotes,
-                            onDiasVencimientoChange = { persistir(nuevosDias = it) },
-                            isGuardando = guardando
-                        )
-                        SeccionConfiguracion.CONSUMO_FEFO -> PanelConsumoFefo(
-                            fefoAutomatico = fefoState,
-                            onFefoChange = { persistir(nuevoFefo = it) },
-                            isGuardando = guardando
-                        )
-                        SeccionConfiguracion.ESTADO_OPERATIVO -> {
-                            PanelEstadoOperativo(isActivo = activoState, onActivoChange = { persistir(nuevoActivo = it) }, isGuardando = guardando)
-                            if (seccion == SeccionConfiguracion.ESTADO_OPERATIVO) {
-                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.30f), thickness = 0.5.dp)
-                                PanelEliminarProducto(
-                                    product = product,
-                                    movements = movements,
-                                    isPrivileged = isPrivileged,
-                                    onEliminar = onEliminarProducto,
-                                    onEliminadoExito = onEliminadoExito
-                                )
-                            }
-                        }
-                        SeccionConfiguracion.CODIGO_BARRAS -> PanelCodigoBarrasYEtiquetas(
-                            producto = product.copy(
-                                productoBase = product.productoBase.copy(codigo = codigoState),
-                                loteInfo = product.loteInfo.copy(ubicacion = ubicacionState)
-                            ),
-                            onCodigoChange = { persistir(nuevoCodigo = it) },
-                            onGenerarCodigoUnico = onGenerarCodigoUnico,
-                            onVerificarDuplicadoCodigo = onVerificarDuplicadoCodigo,
-                            onMarcarEtiquetaImpresa = onMarcarEtiquetaImpresa,
-                            isGuardando = guardando
-                        )
-                    }
-                }
-            }
+            // ── SECCIÓN 4: OPERACIÓN EN CATÁLOGO ──
+            SeccionOperacionCatalogoApple(
+                isActivo = activoState,
+                product = product,
+                movements = movements,
+                isPrivileged = isPrivileged,
+                onActivoChange = { persistir(CampoConfiguracion.ACTIVO, nuevoActivo = it) },
+                onEliminarProducto = onEliminarProducto,
+                onEliminadoExito = onEliminadoExito,
+                isGuardando = guardando
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+}
+
+/**
+ * Valores vigentes de la ficha tal como los conoce el servidor.
+ */
+internal data class FichaConfiguracionServidor(
+    val ubicacion: String,
+    val ubicacionSecundaria: String,
+    val stockMinimo: Double,
+    val dias: Int,
+    val fefo: Boolean,
+    val activo: Boolean,
+    val codigo: String
+) {
+    companion object {
+        fun desde(p: MoldeProductos) = FichaConfiguracionServidor(
+            ubicacion = p.ubicacion.trim(),
+            ubicacionSecundaria = p.ubicacionSecundaria.trim(),
+            stockMinimo = p.stockMinimoBase,
+            dias = if (p.diasAlertaVencimiento in AlertaVencimiento.DIAS_AVISO_MINIMO..AlertaVencimiento.DIAS_AVISO_MAXIMO) {
+                p.diasAlertaVencimiento
+            } else {
+                AlertaVencimiento.DIAS_AVISO_DEFECTO
+            },
+            fefo = p.fefoAutomatico,
+            activo = p.activo,
+            codigo = p.codigo.trim()
+        )
     }
 }

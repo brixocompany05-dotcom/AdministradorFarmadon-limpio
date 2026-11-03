@@ -18,6 +18,14 @@ import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 /**
  * Submódulo: Rentabilidad (Auditoría Contable y Verdad Económica de Producto).
  * Orquesta paneles de KPIs de Rentabilidad, Rankings de Margen y Ganancia, y la Tabla Maestra de Productos.
+ *
+ * @param rentabilidad Datos consolidados de rentabilidad de la farmacia.
+ * @param estadoResultado Estado de resultados y P&L.
+ * @param tieneCostosEstimados Banderín de advertencia si existen costos estimados.
+ * @param periodo Etiqueta legible del período.
+ * @param sedeNombre Sede en visualización.
+ * @param s Medidas adaptativas.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
  */
 @Composable
 fun AnaliticaRentabilidadSection(
@@ -26,7 +34,8 @@ fun AnaliticaRentabilidadSection(
     tieneCostosEstimados: Boolean,
     periodo: String,
     sedeNombre: String = "Todas las sedes",
-    s: MedidaAdaptativa
+    s: MedidaAdaptativa,
+    monedaSimbolo: String = "S/"
 ) {
     val listaMaestra = remember(rentabilidad) {
         if (rentabilidad.todosLosProductos.isNotEmpty()) {
@@ -56,7 +65,8 @@ fun AnaliticaRentabilidadSection(
         PanelKpisRentabilidad(
             rentabilidad = rentabilidad,
             tieneCostosEstimados = tieneCostosEstimados,
-            onVerPerdidas = { tabSeleccionado = "PERDIDAS" }
+            onVerPerdidas = { tabSeleccionado = "PERDIDAS" },
+            monedaSimbolo = monedaSimbolo
         )
 
         // ── 2. TABLERO COMPARATIVO EJECUTIVO (3 PANELES RIGUROSOS) ──
@@ -71,6 +81,7 @@ fun AnaliticaRentabilidadSection(
                 colorAcento = FDColors.Success,
                 items = rentabilidad.productosMayorGananciaDinero,
                 criterioEsDinero = true,
+                monedaSimbolo = monedaSimbolo,
                 modifier = Modifier.weight(1f)
             )
 
@@ -81,6 +92,7 @@ fun AnaliticaRentabilidadSection(
                 colorAcento = FDColors.Primary,
                 items = rentabilidad.productosMayorMargen,
                 criterioEsDinero = false,
+                monedaSimbolo = monedaSimbolo,
                 modifier = Modifier.weight(1f)
             )
 
@@ -92,6 +104,7 @@ fun AnaliticaRentabilidadSection(
                 items = rentabilidad.productosMenorMargen,
                 criterioEsDinero = false,
                 colorMargenBajo = true,
+                monedaSimbolo = monedaSimbolo,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -102,7 +115,8 @@ fun AnaliticaRentabilidadSection(
             listaMaestra = listaMaestra,
             periodo = periodo,
             tabSeleccionado = tabSeleccionado,
-            onTabSeleccionadoCambiado = { tabSeleccionado = it }
+            onTabSeleccionadoCambiado = { tabSeleccionado = it },
+            monedaSimbolo = monedaSimbolo
         )
     }
 }

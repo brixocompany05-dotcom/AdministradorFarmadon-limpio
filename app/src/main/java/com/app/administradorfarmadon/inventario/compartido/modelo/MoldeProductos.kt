@@ -2,6 +2,10 @@
 
 package com.app.administradorfarmadon.inventario.compartido.modelo
 
+import com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote
+import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimiento
+import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+
 
 /**
  * MoldeProductos  -  Fachada UNIFICADA con fuente única.
@@ -75,6 +79,16 @@ data class MoldeProductos(
     var requiereReceta: Boolean
         get() = productoBase.requiereReceta
         set(value) { productoBase.requiereReceta = value }
+
+    /** Fabricante; parte de la identidad comercial del producto. */
+    var laboratorio: String
+        get() = productoBase.laboratorio
+        set(value) { productoBase.laboratorio = value }
+
+    /** Principios activos del producto; el primero es el principal. */
+    var principiosActivos: List<PrincipioActivoProducto>
+        get() = productoBase.principiosActivos
+        set(value) { productoBase.principiosActivos = value }
 
     var activo: Boolean
         get() = productoBase.activo
@@ -200,6 +214,18 @@ data class MoldeProductos(
         get() = productoBase.registroSanitario
         set(value) { productoBase.registroSanitario = value }
 
+    var concentracionFarmaceutica: String
+        get() = productoBase.concentracionFarmaceutica
+        set(value) { productoBase.concentracionFarmaceutica = value }
+
+    var formaFarmaceutica: String
+        get() = productoBase.formaFarmaceutica
+        set(value) { productoBase.formaFarmaceutica = value }
+
+    var condicionComercial: String
+        get() = productoBase.condicionComercial
+        set(value) { productoBase.condicionComercial = value }
+
     var presentaciones: MutableList<PresentacionProducto>
         get() = precioStock.presentaciones
         set(value) { precioStock.presentaciones = value }
@@ -309,11 +335,16 @@ data class MoldeProductos(
         sugerenciasEnvase: List<String> = emptyList(),
         sugerenciasPerfil: List<String> = emptyList(),
         principioActivo: String = "",
+        laboratorio: String = "",
+        principiosActivos: List<PrincipioActivoProducto> = emptyList(),
         tipoProducto: String = "",
         registroSanitario: String = "",
+        concentracionFarmaceutica: String = "",
+        formaFarmaceutica: String = "",
+        condicionComercial: String = "",
         presentaciones: MutableList<PresentacionProducto> = mutableListOf(),
         lotes: Map<String, LoteProducto> = emptyMap(),
-        diasAlertaVencimiento: Int = 90,
+        diasAlertaVencimiento: Int = AlertaVencimiento.DIAS_AVISO_DEFECTO,
         codigosSecundarios: List<String> = emptyList(),
         etiquetaPendienteReimpresion: Boolean = false,
         etiquetaPendienteDetalle: String = "",
@@ -366,8 +397,13 @@ data class MoldeProductos(
         this.sugerenciasEnvase = sugerenciasEnvase
         this.sugerenciasPerfil = sugerenciasPerfil
         this.principioActivo = principioActivo
+        this.laboratorio = laboratorio
+        this.principiosActivos = principiosActivos
         this.tipoProducto = tipoProducto
         this.registroSanitario = registroSanitario
+        this.concentracionFarmaceutica = concentracionFarmaceutica
+        this.formaFarmaceutica = formaFarmaceutica
+        this.condicionComercial = condicionComercial
         this.presentaciones = presentaciones
         this.lotes = lotes
         this.diasAlertaVencimiento = diasAlertaVencimiento
@@ -394,7 +430,7 @@ data class PresentacionProducto(
     var presentacionId: String = "",
     var nombre: String = "",
     var empaque: String = "",
-    var cantidad: Int = 0,
+    var cantidad: Double = 0.0,
     var unidadMedida: String = "",
     var precioventa: Double = 0.0,
     var codigoBarras: String = "",
@@ -424,7 +460,7 @@ data class ResolvedProductPresentation(
  */
 fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): ResolvedProductPresentation {
     val codLimpio = codigoEscaneado.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase()
-    val precioBaseUnitario = (presentaciones.firstOrNull { it.cantidad == 1 } ?: presentaciones.firstOrNull())?.let {
+    val precioBaseUnitario = (presentaciones.firstOrNull { it.cantidad == 1.0 } ?: presentaciones.firstOrNull())?.let {
         if (it.cantidad > 0) it.precioventa / it.cantidad else it.precioventa
     } ?: 0.0
 
@@ -436,7 +472,7 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         return ResolvedProductPresentation(
             presentacionId = coincidenciaDirecta.presentacionId,
             nombrePresentacion = coincidenciaDirecta.nombre,
-            cantidadUnidades = coincidenciaDirecta.cantidad.coerceAtLeast(1),
+            cantidadUnidades = coincidenciaDirecta.cantidad.coerceAtLeast(1.0).toInt(),
             precioVenta = coincidenciaDirecta.precioventa
         )
     }
@@ -451,7 +487,7 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         return ResolvedProductPresentation(
             presentacionId = porAlias.presentacionId,
             nombrePresentacion = porAlias.nombre,
-            cantidadUnidades = porAlias.cantidad.coerceAtLeast(1),
+            cantidadUnidades = porAlias.cantidad.coerceAtLeast(1.0).toInt(),
             precioVenta = porAlias.precioventa
         )
     }
@@ -462,7 +498,7 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         val cantidad = matchFraccion.groupValues[2].toIntOrNull() ?: 1
 
         // 2.1 Buscar si existe una presentación activa con esa misma cantidad
-        val presPorCantidad = presentaciones.firstOrNull { it.cantidad == cantidad }
+        val presPorCantidad = presentaciones.firstOrNull { it.cantidad == cantidad.toDouble() }
         if (presPorCantidad != null) {
             return ResolvedProductPresentation(
                 presentacionId = presPorCantidad.presentacionId,
@@ -473,7 +509,7 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         }
 
         // 2.2 Fallback Infalible: La presentación fue eliminada, pero la etiqueta física tiene la cantidad
-        val precioCalculado = Math.round(precioBaseUnitario * cantidad * 100.0) / 100.0
+        val precioCalculado = com.app.administradorfarmadon.base_datos.MonedaHelper.redondearMoneda(precioBaseUnitario * cantidad)
         val nombreGenerico = if (cantidad == 1) "Unidad suelta" else "Fracción x $cantidad unidades"
         return ResolvedProductPresentation(
             presentacionId = "descontinuada_$cantidad",
@@ -489,7 +525,7 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
     return ResolvedProductPresentation(
         presentacionId = presPrincipal?.presentacionId ?: "base",
         nombrePresentacion = presPrincipal?.nombre ?: "Unidad",
-        cantidadUnidades = presPrincipal?.cantidad?.coerceAtLeast(1) ?: 1,
+        cantidadUnidades = (presPrincipal?.cantidad?.coerceAtLeast(1.0) ?: 1.0).toInt(),
         precioVenta = presPrincipal?.precioventa ?: precioBaseUnitario
     )
 }
@@ -513,9 +549,23 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
  */
 val MoldeProductos.stockDisponibleFisico: Double
     get() = lotes.values.filter {
-        val dias = com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper.diasHastaVencer(it.vencimiento)
-        (dias == null || dias > 0)
+        val estado = FechaVencimientoHelper.clasificarLote(it.vencimiento)
+        estado != EstadoVencimientoLote.VENCIDO
     }.sumOf { it.cantidad.coerceAtLeast(0.0) }
+
+val MoldeProductos.stockPorRetirarFisico: Double
+    get() = lotes.values.sumOf { lote ->
+        val cant = (lote.cantidad + lote.cantidadBloqueada).coerceAtLeast(0.0)
+        val estado = FechaVencimientoHelper.clasificarLote(lote.vencimiento)
+        if (estado == EstadoVencimientoLote.VENCIDO) cant else 0.0
+    }
+
+val MoldeProductos.stockBloqueadoFisico: Double
+    get() = lotes.values.sumOf { lote ->
+        val cant = lote.cantidadBloqueada.coerceAtLeast(0.0)
+        val estado = FechaVencimientoHelper.clasificarLote(lote.vencimiento)
+        if (estado != EstadoVencimientoLote.VENCIDO) cant else 0.0
+    }
 
 /** Alias de compatibilidad  -  apunta a stockDisponibleFisico. */
 val MoldeProductos.stockDisponibleUnidades: Double
@@ -534,7 +584,7 @@ val MoldeProductos.stockTotalUnidades: Double
 val MoldeProductos.stockDisponibleEnContenido: Double
     get() {
         val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
-            .factorContenido(contenido, presentaciones)
+            .factorContenido(contenido, presentaciones, contenidoUnidad)
         return stockDisponibleFisico * factor
     }
 
@@ -561,12 +611,12 @@ fun MoldeProductos.calcularStockMaximoPresentacion(presentacionId: String): Int 
             presentacionId = presentacionId,
             nombre = empaque.ifBlank { "Unidad" },
             empaque = empaque.ifBlank { "Unidad" },
-            cantidad = 1,
+            cantidad = 1.0,
             unidadMedida = unidadBase.ifBlank { "unidad" },
             precioventa = precioVenta,
             codigoBarras = codigo
         )
-    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones)
+    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones, contenidoUnidad)
     val unidadProducto = contenidoUnidad.ifBlank { empaque }
     val cantUnidadProd = com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.normalizarA(
         pres.cantidad.toDouble(),
@@ -579,8 +629,7 @@ fun MoldeProductos.calcularStockMaximoPresentacion(presentacionId: String): Int 
     val stockFisicoDisponible = lotes.values
         .filter {
             val dias = com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper.diasHastaVencer(it.vencimiento)
-            val tieneCosto = (it.costoCompraUnitario > 0.0 || it.costoUltimoIngreso > 0.0 || precioCompra > 0.0) && !it.noValorizado
-            (dias == null || dias > 0) && it.cantidad > 0.0 && tieneCosto
+            (dias == null || dias > 0) && it.cantidad > 0.0
         }
         .sumOf { it.cantidad }
 
@@ -596,7 +645,7 @@ fun MoldeProductos.calcularStockMaximoPresentacion(presentacionId: String): Int 
 fun MoldeProductos.fisicoPorUnidadDePresentacion(presentacionId: String): Double {
     val pres = presentaciones.firstOrNull { it.presentacionId == presentacionId }
         ?: return 1.0
-    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones)
+    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones, contenidoUnidad)
     val unidadProducto = contenidoUnidad.ifBlank { empaque }
     val cantUnidadProd = com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.normalizarA(
         pres.cantidad.toDouble(),
@@ -613,11 +662,11 @@ fun MoldeProductos.fisicoPorUnidadDePresentacion(presentacionId: String): Double
  * ese contenido a físico con el factor vigente del producto. Si la presentación
  * vive en el catálogo, delega a [fisicoPorUnidadDePresentacion].
  */
-fun MoldeProductos.fisicoPorUnidadDeResuelto(presentacionId: String, cantidadContenido: Int): Double {
+fun MoldeProductos.fisicoPorUnidadDeResuelto(presentacionId: String, cantidadContenido: Double): Double {
     if (presentaciones.any { it.presentacionId == presentacionId }) {
         return fisicoPorUnidadDePresentacion(presentacionId)
     }
-    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones)
+    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones, contenidoUnidad)
     val unidadProducto = contenidoUnidad.ifBlank { empaque }
     val cantUnidadProd = com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.normalizarA(
         cantidadContenido.toDouble(),

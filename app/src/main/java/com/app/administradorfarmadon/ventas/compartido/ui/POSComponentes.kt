@@ -44,9 +44,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
@@ -56,7 +54,6 @@ import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,63 +89,8 @@ import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import java.util.Locale
 
 /**
- * COMPONENTES COMPARTIDOS POS
- * Estandarización visual para el módulo de Ventas (SaaS Enterprise).
+ * Estado vacío estándar del POS: mismo aviso en todas las pestañas.
  */
-
-@Composable
-fun POSStatusOverlay(
-    loading: Boolean = false,
-    error: String? = null,
-    empty: Boolean = false,
-    emptyIcon: ImageVector = Icons.Default.Inbox,
-    emptyTitle: String = "No hay datos",
-    emptySub: String = "Todavía no se ha registrado información en esta sección.",
-    onRetry: (() -> Unit)? = null,
-    content: @Composable () -> Unit
-) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        content()
-
-        if (loading) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = FDColors.Surface.copy(alpha = 0.6f) // Más traslúcido
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = FDColors.Primary, strokeWidth = 2.dp) // Más fino
-                }
-            }
-        }
-
-        if (error != null) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = FDColors.Surface
-            ) {
-                POSEmptyState(
-                    icono = Icons.Default.ErrorOutline,
-                    titulo = "Hubo un problema",
-                    subtitulo = error
-                )
-                if (onRetry != null) {
-                    Box(modifier = Modifier.fillMaxSize().padding(bottom = 80.dp), contentAlignment = Alignment.BottomCenter) {
-                        Button(onClick = onRetry) { Text("REINTENTAR") }
-                    }
-                }
-            }
-        }
-
-        if (empty && !loading && error == null) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = FDColors.Surface
-            ) {
-                POSEmptyState(icono = emptyIcon, titulo = emptyTitle, subtitulo = emptySub)
-            }
-        }
-    }
-}
 
 @Composable
 fun POSEmptyState(
@@ -195,25 +137,6 @@ fun POSBadge(texto: String, tipo: TipoEstadoFarmadon) {
             style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp),
             color = color
         )
-    }
-}
-
-@Composable
-fun POSShortcutHint(tecla: String, label: String = "") {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Surface(
-            color = FDColors.InputBackground,
-            shape = FDShapes.XSmall,
-            border = BorderStroke(1.dp, FDColors.Border),
-            modifier = Modifier.height(24.dp).widthIn(min = 28.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                Text(text = tecla, style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Black), color = FDColors.TextTertiary)
-            }
-        }
-        if (label.isNotEmpty()) {
-            Text(text = label, style = FDType.Label.copy(fontSize = 11.sp), color = FDColors.TextTertiary)
-        }
     }
 }
 
@@ -284,99 +207,10 @@ fun POSSideSheet(
 }
 
 @Composable
-fun POSSummaryCard(
-    titulo: String,
-    valor: String,
-    modifier: Modifier = Modifier,
-    simbolo: String = "",
-    tipo: TipoEstadoFarmadon = TipoEstadoFarmadon.NEUTRO
-) {
-    POSMetricCard(
-        titulo = titulo,
-        valor = valor,
-        simbolo = simbolo,
-        tipo = tipo,
-        modifier = modifier
-    )
-}
-
-@Composable
-fun POSMetricCard(
-    titulo: String,
-    valor: String,
-    modifier: Modifier = Modifier,
-    simbolo: String = "",
-    subtitulo: String = "",
-    icono: ImageVector? = null,
-    tipo: TipoEstadoFarmadon = TipoEstadoFarmadon.NEUTRO
-) {
-    val colorAcento = when (tipo) {
-        TipoEstadoFarmadon.EXITO -> FDColors.Success
-        TipoEstadoFarmadon.ALERTA -> FDColors.Warning
-        TipoEstadoFarmadon.PELIGRO -> FDColors.Error
-        TipoEstadoFarmadon.NEUTRO -> FDColors.Primary
-    }
-
-    Surface(
-        color = FDColors.Surface,
-        shape = FDShapes.Medium,
-        border = BorderStroke(1.dp, FDColors.Border),
-        modifier = modifier
-    ) {
-        Box(modifier = Modifier.padding(14.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = titulo.uppercase(),
-                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp),
-                    color = FDColors.TextTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (simbolo.isNotEmpty()) {
-                            Text(text = simbolo, style = FDType.Numeric.copy(fontSize = 12.sp, color = colorAcento))
-                        }
-                        Text(
-                            text = valor,
-                            style = FDType.NumericLg.copy(color = colorAcento, fontWeight = FontWeight.Black, fontSize = 20.sp)
-                        )
-                    }
-                    
-                    if (subtitulo.isNotEmpty()) {
-                        Text(
-                            text = subtitulo,
-                            style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                            color = FDColors.TextSecondary
-                        )
-                    }
-                }
-            }
-
-            if (icono != null) {
-                Surface(
-                    color = colorAcento.copy(alpha = 0.1f),
-                    shape = CircleShape,
-                    modifier = Modifier.size(32.dp).align(Alignment.TopEnd)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(icono, null, modifier = Modifier.size(16.dp), tint = colorAcento)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun POSSurfacePanel(
-    titulo: String,
+    titulo: String = "",
     modifier: Modifier = Modifier,
+    accionDerecha: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val s = recordarMedidaAdaptativa()
@@ -387,12 +221,27 @@ fun POSSurfacePanel(
         modifier = modifier.fillMaxHeight()
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = titulo,
-                style = FDType.Heading3.copy(fontWeight = FontWeight.Black, fontSize = 14.5.sp),
-                color = FDColors.TextPrimary
-            )
-            Spacer(Modifier.height(10.dp))
+            if (titulo.isNotBlank() || accionDerecha != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (titulo.isNotBlank()) {
+                        Text(
+                            text = titulo,
+                            style = FDType.Heading3.copy(fontWeight = FontWeight.Black, fontSize = 14.5.sp),
+                            color = FDColors.TextPrimary
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    if (accionDerecha != null) {
+                        accionDerecha()
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
             content()
         }
     }
@@ -724,7 +573,7 @@ fun FDMotivoDropdown(
 @Composable
 fun PanelCajaCerrada(
     descripcion: String,
-    textoBoton: String = "IR A ABRIR TURNO",
+    textoBoton: String = "Ir a abrir turno",
     onAbrirCaja: () -> Unit = {},
     modifier: Modifier = Modifier,
     titulo: String = "Caja cerrada",

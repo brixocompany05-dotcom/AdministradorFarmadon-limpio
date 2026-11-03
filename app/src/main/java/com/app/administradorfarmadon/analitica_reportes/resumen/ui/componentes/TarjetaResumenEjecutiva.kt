@@ -1,7 +1,12 @@
 package com.app.administradorfarmadon.analitica_reportes.resumen.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -9,16 +14,31 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
-/** Tarjeta ejecutiva sobria para los indicadores superiores del resumen general. */
+/**
+ * Tarjeta ejecutiva con el aspecto de iOS: tarjeta blanca con borde de pelo,
+ * el nombre del indicador en gris y la cifra protagonista debajo.
+ *
+ * La etiqueta (el "tag") es una línea de texto, no una pastilla: informa sin
+ * gritar y solo se pinta de rojo cuando el dato es un problema real.
+ *
+ * @param titulo Nombre del indicador.
+ * @param monto Cifra del indicador.
+ * @param subtitulo Explicación corta bajo la cifra.
+ * @param tag Etiqueta del indicador (informativa o de riesgo).
+ * @param icono Icono del indicador.
+ * @param destacado true si la cifra es la protagonista de la pantalla.
+ * @param esNegativo true si el dato es una mala señal.
+ * @param modifier Modificador del contenedor.
+ */
 @Composable
 fun TarjetaResumenEjecutiva(
     titulo: String,
@@ -30,78 +50,79 @@ fun TarjetaResumenEjecutiva(
     esNegativo: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val colorTitulo = when {
+        esNegativo -> EstiloApple.rojo
+        destacado -> EstiloApple.acento
+        else -> EstiloApple.grisIcono
+    }
+
     Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
         border = BorderStroke(
-            1.dp,
-            if (esNegativo) FDColors.Error.copy(alpha = 0.6f)
-            else if (destacado) FDColors.Primary.copy(alpha = 0.4f)
-            else FDColors.Border
+            0.5.dp,
+            if (esNegativo) EstiloApple.rojo.copy(alpha = 0.35f) else FDColors.Border
         ),
-        modifier = modifier
+        modifier = modifier.shadow(
+            elevation = 6.dp,
+            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+            ambientColor = EstiloApple.sombraSuave,
+            spotColor = EstiloApple.sombraSuave
+        )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    Icon(
-                        imageVector = icono,
-                        contentDescription = null,
-                        tint = if (esNegativo) FDColors.Error else if (destacado) FDColors.Primary else FDColors.TextSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = titulo,
-                        style = FDType.Label.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(
-                    color = if (esNegativo) FDColors.ErrorSubtle else if (destacado) FDColors.Primary.copy(alpha = 0.12f) else FDColors.SurfaceElevated,
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(
-                        text = tag,
-                        style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                        color = if (esNegativo) FDColors.Error else if (destacado) FDColors.Primary else FDColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Icon(
+                    imageVector = icono,
+                    contentDescription = null,
+                    tint = colorTitulo,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = titulo.uppercase(),
+                    style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+
             Text(
                 text = monto,
-                style = FDType.Heading2.copy(
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = InterPremium,
-                    letterSpacing = (-0.3).sp
+                style = EstiloApple.cifra.copy(
+                    fontSize = 30.sp,
+                    letterSpacing = (-0.9).sp
                 ),
-                color = if (esNegativo) FDColors.Error else FDColors.TextPrimary,
+                color = if (esNegativo) EstiloApple.rojo else FDColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = subtitulo,
-                style = FDType.Caption.copy(fontSize = 11.sp),
-                color = if (esNegativo) FDColors.Error else FDColors.TextTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+
+            if (subtitulo.isNotBlank()) {
+                Text(
+                    text = subtitulo,
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = if (esNegativo) EstiloApple.rojo else FDColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (tag.isNotBlank()) {
+                Text(
+                    text = tag,
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = if (esNegativo) EstiloApple.rojo else FDColors.TextTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

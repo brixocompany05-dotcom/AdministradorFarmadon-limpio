@@ -1,8 +1,12 @@
 package com.app.administradorfarmadon.autenticacion.registro.paso1_datos.logica
-import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 
 import com.app.administradorfarmadon.autenticacion.datos.AuthPaths
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.ConflictoVersionException
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.LectorPlanRegistro
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.PlanNoDisponibleException
 import com.app.administradorfarmadon.autenticacion.registro.paso1_datos.datos.Paso1UiState
+import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
+import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.GeoPoint
@@ -11,29 +15,47 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 interface EnviarCorreccionUseCase {
+    /**
+     * Envía la corrección del expediente dentro de una transacción.
+     *
+     * @param uid             auth uid del postulante (para dar con el expediente).
+     * @param state           datos ya validados del formulario corregido.
+     * @param requestId       identificador de este envío (reserva de trazabilidad).
+     * @param versionOriginal versión del expediente que el postulante tenía a la vista.
+     * @param originalRuc     RUC del expediente; nunca se cambia en corrección.
+     * @param nuevoPlanId     plan elegido si la central pidió cambiar de plan.
+     * @throws ConflictoVersionException   la central editó el expediente mientras tanto.
+     * @throws PlanNoDisponibleException   el plan nuevo ya no existe o fue apagado.
+     */
     suspend fun ejecutar(
         uid: String,
         state: Paso1UiState,
         requestId: String,
         versionOriginal: Long,
         originalRuc: String,
-        nuevoPlanId: String = "",
-        nuevoPlanNombre: String = ""
+        nuevoPlanId: String = ""
     )
 }
 
 class EnviarCorreccionUseCaseImpl(private val db: FirebaseFirestore = FarmadonFirestore.db) : EnviarCorreccionUseCase {
+    /**
+     * Guarda la corrección en una sola transacción atómica (R9, R25): con la versión vigente del
+     * expediente, respetando la identidad inmutable previa (RUC y correo sin mutar para evitar huérfanos),
+     * con el plan nuevo comprobado y tasado dentro de la misma operación, y sellando la línea de tiempo.
+     *
+     * @throws ConflictoVersionException la central editó el expediente mientras tanto.
+     * @throws PlanNoDisponibleException el plan nuevo ya no existe o fue apagado.
+     */
+
     override suspend fun ejecutar(
         uid: String,
         state: Paso1UiState,
         requestId: String,
         versionOriginal: Long,
         originalRuc: String,
-        nuevoPlanId: String,
-        nuevoPlanNombre: String
+        nuevoPlanId: String
     ) {
         db.runTransaction { tx ->
-            val rucLimpio = state.ruc.trim()
             val targetRuc = if (originalRuc.isNotBlank()) originalRuc else uid
             val solicitudesCol = AuthPaths.solicitudes(db)
             val solicitudRef = solicitudesCol.document(targetRuc)
@@ -57,7 +79,7 @@ class EnviarCorreccionUseCaseImpl(private val db: FirebaseFirestore = FarmadonFi
 
             val versionActual = doc.getLong("version") ?: 1L
             if (versionOriginal > 0 && versionActual != versionOriginal) {
-                throw com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.ConflictoVersionException(
+                throw ConflictoVersionException(
                     "El expediente fue modificado por BRIXO mientras editabas. Recarga para ver los cambios."
                 )
             }
@@ -108,15 +130,22 @@ class EnviarCorreccionUseCaseImpl(private val db: FirebaseFirestore = FarmadonFi
             // Persistir cambio de plan si el cliente eligió uno distinto al observado.
             // Sin esto, la corrección de plan se perdía silenciosamente: el doc
             // seguía con el planId viejo y BrixoPanel aprobaría el plan equivocado.
+            // El plan se relee AQUÍ dentro, con la verdad del momento: si murió,
+            // no se guarda nada (PlanNoDisponible) y si vive, nombre y precio se
+            // toman de él — jamás queda un precio viejo pegado a un plan nuevo.
             val planNuevo = nuevoPlanId.trim()
             val planOriginalDoc = doc.getString("planId") ?: ""
             if (planNuevo.isNotBlank() && planNuevo != planOriginalDoc) {
-                updates["planId"] = planNuevo
-                // Solo sobrescribir el nombre si llegó uno real: un "" borraría
-                // el dato existente (fallo silencioso).
-                if (nuevoPlanNombre.isNotBlank()) {
-                    updates["planNombre"] = nuevoPlanNombre
+                val planDoc = tx.get(EcosistemaPaths.planes(db).document(planNuevo))
+                val precioPlan = planDoc.getDouble("precioMensual")
+                if (!LectorPlanRegistro.estaVivo(planDoc) || precioPlan == null) {
+                    throw PlanNoDisponibleException()
                 }
+                updates["planId"] = planNuevo
+                updates["precioOfrecido"] = precioPlan
+                // Solo sobrescribir el nombre si el plan lo trae: un "" borraría
+                // el dato existente (fallo silencioso).
+                planDoc.getString("nombre")?.let { updates["planNombre"] = it }
             }
 
             // Persistir país elegido/corregido + sus monedas derivadas del catálogo.

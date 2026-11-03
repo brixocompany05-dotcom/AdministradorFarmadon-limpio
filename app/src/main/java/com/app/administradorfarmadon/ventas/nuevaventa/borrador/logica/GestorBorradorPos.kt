@@ -12,6 +12,7 @@ import com.app.administradorfarmadon.ventas.compartido.logica.esDiaAnterior
 import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
+import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.DisponibilidadStockPos
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.DisponibilidadItemCarrito
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaUiState
@@ -44,6 +45,7 @@ sealed interface ResultadoRecuperacionBorrador {
         val cliente: ClienteDeVenta,
         val descuento: Double,
         val idempotenciaId: String,
+        val pausaOrigenId: String,
         val mapaDisponibilidad: Map<String, DisponibilidadItemCarrito>,
         val mensajeExito: String?,
         val error: String?
@@ -61,20 +63,24 @@ object GestorBorradorPos {
     /**
      * Guarda el borrador del carrito actual si el turno es operativo y hay productos;
      * de lo contrario, limpia el borrador existente.
+     *
+     * @return true solo si el carrito quedó realmente escrito en esta tablet
+     *   o si el borrador quedó realmente limpio; false si no se pudo guardar
+     *   ni limpiar (el carrito anterior podría revivir al reiniciar).
      */
     fun persistirBorradorActual(
         farmaciaId: String,
         sucursalId: String,
         cajeroId: String,
         state: NuevaVentaUiState
-    ) {
-        if (farmaciaId.isBlank() || sucursalId.isBlank() || cajeroId.isBlank()) return
+    ): Boolean {
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || cajeroId.isBlank()) return false
 
         if (!ReglaBloqueoTurnoCaja.esOperativo(state.estadoCaja, cajeroId)) {
-            return
+            return false
         }
 
-        if (state.carrito.isNotEmpty()) {
+        return if (state.carrito.isNotEmpty()) {
             val idActual = state.idempotenciaIdActual.ifBlank { "v_${UUID.randomUUID()}" }
             // Misma regla nacional que el cobro real (ConfigNacional): EMPRESA → FACTURA.
             val tipoComp = com.app.administradorfarmadon.compartido.logica.ConfigNacional.tipoComprobanteVenta(
@@ -92,7 +98,8 @@ object GestorBorradorPos {
                     tipoComprobante = tipoComp,
                     descuento = state.descuento,
                     confirmoReceta = state.recetaTodoVerificado,
-                    timestamp = System.currentTimeMillis()
+                    timestamp = System.currentTimeMillis(),
+                    pausaOrigenId = state.pausaOrigenId
                 )
             )
         } else {
@@ -101,15 +108,16 @@ object GestorBorradorPos {
     }
 
     /**
-     * Elimina el archivo de borrador local de la sesión.
+     * Elimina el archivo de borrador local de la sesión y confirma si el
+     * cambio quedó realmente en disco.
      */
     fun limpiarBorrador(
         farmaciaId: String,
         sucursalId: String,
         cajeroId: String
-    ) {
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
-        try {
+    ): Boolean {
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return false
+        return try {
             VentaBorradorLocalStore.limpiarBorrador(
                 farmaciaId = farmaciaId,
                 sucursalId = sucursalId,
@@ -117,6 +125,7 @@ object GestorBorradorPos {
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error limpiando borrador: ${e.message}", e)
+            false
         }
     }
 
@@ -151,16 +160,33 @@ object GestorBorradorPos {
         val esTurnoNoOperativo = !ReglaBloqueoTurnoCaja.esOperativo(estadoCaja, cajeroId)
         val esBorradorDeOtroDia = esDiaAnterior(borrador.timestamp)
 
-        if (esTurnoNoOperativo || esBorradorDeOtroDia) {
-            limpiarBorrador(farmaciaId, sucursalId, cajeroId)
+        // No se borra en silencio: un borrador pendiente se conserva hasta que se
+        // recupere o se descarte explícitamente (Punto 1). La regla para un
+        // borrador de otro día se consulta con el dueño, no se borra aquí.
+        if (esTurnoNoOperativo) {
+            return ResultadoRecuperacionBorrador.SinBorrador
+        }
+        if (esBorradorDeOtroDia) {
             return ResultadoRecuperacionBorrador.Descartado(
-                if (esBorradorDeOtroDia) "El borrador de una jornada anterior fue limpiado." else "Turno no operativo."
+                "Borrador de una jornada anterior conservado; confirma con el dueño si se descarta."
             )
         }
 
-        val ventaExistente = if (borrador.idempotenciaId.isNotBlank()) {
-            ventasRepository.consultarVentaPorIdempotencia(borrador.idempotenciaId)
-        } else null
+        // La consulta distingue "no existe" de "no se pudo leer": jamás se restaura
+        // una canasta que pudo haberse vendido por un fallo de red (R3/R19).
+        val resVenta: Result<Venta?> =
+            if (borrador.idempotenciaId.isNotBlank()) {
+                ventasRepository.consultarVentaPorIdempotencia(borrador.idempotenciaId)
+            } else {
+                Result.success(null)
+            }
+        val causaVenta = resVenta.exceptionOrNull()
+        if (causaVenta != null) {
+            return ResultadoRecuperacionBorrador.FalloLectura(
+                "No se pudo verificar si la venta anterior ya se registró (${causaVenta.message ?: "sin conexión"}). Se conserva tu canasta; vuelve a abrir Nueva Venta cuando recuperes señal."
+            )
+        }
+        val ventaExistente = resVenta.getOrNull()
 
         if (ventaExistente != null) {
             limpiarBorrador(farmaciaId, sucursalId, cajeroId)
@@ -173,7 +199,7 @@ object GestorBorradorPos {
         val causa = resFrescos.exceptionOrNull()
         if (causa != null) {
             return ResultadoRecuperacionBorrador.FalloLectura(
-                "No se pudo verificar tu canasta anterior (${causa.message ?: "sin conexión"}). Se conserva; reintenta al recuperar señal."
+                "No se pudo verificar tu canasta anterior (${causa.message ?: "sin conexión"}). Se conserva intacta; vuelve a abrir Nueva Venta cuando recuperes señal."
             )
         }
         val frescos = resFrescos.getOrThrow()
@@ -226,6 +252,7 @@ object GestorBorradorPos {
             cliente = borrador.cliente,
             descuento = descRestaurado,
             idempotenciaId = idRestaurado,
+            pausaOrigenId = borrador.pausaOrigenId,
             mapaDisponibilidad = mapaInicial,
             mensajeExito = mensajeExito,
             error = errorAviso

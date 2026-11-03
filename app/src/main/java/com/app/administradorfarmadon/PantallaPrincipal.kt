@@ -11,6 +11,7 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +19,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,21 +40,27 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.datos.ImpresionPrefs
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.app.administradorfarmadon.autenticacion.navegacion.AuthNavGraph
 import com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel
+import com.app.administradorfarmadon.autenticacion.login.logica.LoginScreenState
+import com.app.administradorfarmadon.autenticacion.login.modelo.CausaVerificacion
+import com.app.administradorfarmadon.autenticacion.login.modelo.EstadoVigilanciaAcceso
+import com.app.administradorfarmadon.autenticacion.login.modelo.VerificacionInicial
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.appconexioninternet.NetworkHealthMonitor
 import com.app.administradorfarmadon.appconexioninternet.NetworkStatus
 import com.app.administradorfarmadon.autenticacion.datos.AuthPaths
-import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
-import com.app.administradorfarmadon.navegacion.ContenedorAplicacion
-import com.app.administradorfarmadon.navegacion.sidebar.SidebarTheme
+import com.app.administradorfarmadon.navegacion.ui.ContenedorAplicacion
+import com.app.administradorfarmadon.navegacion.sidebar.ui.SidebarTheme
 import com.app.administradorfarmadon.disenotemaapp.ui.ThemeViewModel
 import com.app.administradorfarmadon.disenotemaapp.ui.FarmadonAppTheme
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
@@ -57,8 +69,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import com.google.firebase.FirebaseNetworkException
 import androidx.camera.core.ExperimentalGetImage
-import com.app.administradorfarmadon.suscripcion.ReportarPagoManager
-import com.app.administradorfarmadon.suscripcion.ui.ReportarPagoDialog
+import com.app.administradorfarmadon.suscripcion.reportepago.logica.ReportarPagoManager
+import com.app.administradorfarmadon.suscripcion.reportepago.ui.ReportarPagoDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 
@@ -73,6 +85,8 @@ sealed class EstadoApp {
     data object SinConexion : EstadoApp()
     /** La cuenta fue aprobada pero sus datos aún no terminan de sincronizar en Firestore. */
     data object Sincronizando : EstadoApp()
+    /** No se pudo completar la verificación: se muestra la causa real y se reintenta. */
+    data class VerificacionCaida(val causa: CausaVerificacion) : EstadoApp()
 
     companion object {
         /**
@@ -82,11 +96,7 @@ sealed class EstadoApp {
          * R11: Firebase decide la conectividad, la app no se rinde antes de tiempo).
          */
         fun desdeEstadoRed(status: NetworkStatus): EstadoApp? =
-            when (status) {
-                NetworkStatus.DESCONECTADO -> SinConexion
-                NetworkStatus.SIN_SALIDA -> SinConexion
-                else -> null
-            }
+            if (status.sinConexionReal) SinConexion else null
     }
 }
 
@@ -111,6 +121,7 @@ class PantallaPrincipal : AppCompatActivity() {
     private val themeViewModel: ThemeViewModel by viewModels()
     private val loginViewModel: LoginViewModel by viewModels()
 
+    @androidx.camera.core.ExperimentalGetImage
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
@@ -118,7 +129,7 @@ class PantallaPrincipal : AppCompatActivity() {
         ReportarPagoManager.capturarIntent(intent)
 
         setContent {
-            @OptIn(ExperimentalGetImage::class)
+            @androidx.camera.core.ExperimentalGetImage
             @Composable
             fun RootContent() {
                 val esTemaOscuro by themeViewModel.esTemaOscuro.collectAsState()
@@ -144,9 +155,7 @@ class PantallaPrincipal : AppCompatActivity() {
                 LaunchedEffect(esTemaOscuro) {
                     val color = if (esTemaOscuro) Color.BLACK else Color.rgb(242, 242, 247)
                     window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
-                    window.statusBarColor = Color.TRANSPARENT
-                    window.navigationBarColor = Color.TRANSPARENT
-                    
+                    // Las barras del sistema ya son transparentes por enableEdgeToEdge().
                     WindowCompat.getInsetsController(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !esTemaOscuro
                         isAppearanceLightNavigationBars = !esTemaOscuro
@@ -161,170 +170,101 @@ class PantallaPrincipal : AppCompatActivity() {
                     }
                 }
 
-                // Validación rápida al entrar: misma puerta que el login (una regla, un solo lugar).
+                // Verificación al abrir la app: UNA sola puerta (LoginViewModel).
+                // Esta pantalla ya no decide nada: pide verificar y dibuja el
+                // resultado. Ninguna sesión se destruye por una duda.
                 LaunchedEffect(reintentoTrigger) {
-                    val auth = FirebaseAuth.getInstance()
-                    val currentUser = auth.currentUser
-
-                    if (currentUser != null) {
-                        try {
-                            val db = FarmadonFirestore.db
-                            val userDoc = AuthPaths.usuariosFarmacia(db).document(currentUser.uid).get().await()
-
-                            if (userDoc.exists()) {
-                                when (val resultado = loginViewModel.verificarAccesoPostLogin(currentUser.uid, userDoc, currentUser.email ?: "")) {
-                                    is com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel.ResultadoVerificacionPostLogin.Ok -> {
-                                        SessionManager.guardarSesion(
-                                            context = this@PantallaPrincipal,
-                                            id = currentUser.uid,
-                                            nombre = resultado.nombre,
-                                            rolUsuario = resultado.rol,
-                                            tenantId = resultado.clienteId,
-                                            sedeId = resultado.sucursalId,
-                                            sedeNombre = resultado.sucursalNombre
-                                        )
-                                        SessionManager.email = resultado.email
-                                        reiniciarSincronizacion()
-                                        estadoApp = EstadoApp.Autenticado
-                                    }
-                                    is com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel.ResultadoVerificacionPostLogin.AccesoRevocado -> {
-                                        auth.signOut()
-                                        SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                        loginViewModel.mostrarAccesoSuspendido(
-                                            if (userDoc.getBoolean("dadoDeBaja") == true)
-                                                "Tu ficha fue dada de baja por la administración de la farmacia."
-                                            else
-                                                "Tu acceso fue suspendido por la administración de la farmacia. Contacta a la administración para reactivarlo."
-                                        )
-                                        reiniciarSincronizacion()
-                                        estadoApp = EstadoApp.NoAutenticado
-                                    }
-                                    is com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel.ResultadoVerificacionPostLogin.PerfilEnProceso -> {
-                                        estadoApp = EstadoApp.Sincronizando
-                                        if (intentosSincronizacion < MAX_INTENTOS_SINCRONIZACION) {
-                                            intentosSincronizacion++
-                                            delay(ESPERA_SINCRONIZACION_MS)
-                                            reintentoTrigger++
-                                        } else {
-                                            mostrarSalidaSincronizacion = true
-                                        }
-                                    }
-                                    is com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel.ResultadoVerificacionPostLogin.FallaComunicada -> {
-                                        auth.signOut()
-                                        SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                        reiniciarSincronizacion()
-                                        estadoApp = EstadoApp.NoAutenticado
-                                    }
-                                }
-                            } else {
-                                auth.signOut()
-                                SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                reiniciarSincronizacion()
-                                estadoApp = EstadoApp.NoAutenticado
-                            }
-                        } catch (e: Exception) {
-                            Log.w(TAG, "[AUTH] Verificación fallida por red: ${e.message}")
-                            val pendientePorRed = EstadoApp.desdeEstadoRed(
-                                NetworkHealthMonitor.status.value
-                            ) == EstadoApp.SinConexion
-                            reiniciarSincronizacion()
-                            estadoApp = if (pendientePorRed) EstadoApp.SinConexion else EstadoApp.NoAutenticado
-                        }
+                    if (FirebaseAuth.getInstance().currentUser != null) {
+                        loginViewModel.verificarSesionInicial()
                     } else {
                         reiniciarSincronizacion()
                         estadoApp = EstadoApp.NoAutenticado
                     }
                 }
 
-                // Vigía de reconexión: si la verificación quedó pendiente por red y el
-                // monitor reporta salida real a internet, se relanza sola. El usuario
-                // no toca nada — la app misma completa lo que quedó a medias.
+                // El resultado se dibuja tal cual llegó de la puerta canónica.
+                LaunchedEffect(uiLoginState.verificacionInicial) {
+                    when (val verificacion = uiLoginState.verificacionInicial) {
+                        is VerificacionInicial.Ok -> {
+                            reiniciarSincronizacion()
+                            if (FirebaseAuth.getInstance().currentUser != null) {
+                                estadoApp = EstadoApp.Autenticado
+                            } else {
+                                estadoApp = EstadoApp.NoAutenticado
+                            }
+                        }
+                        is VerificacionInicial.Denegada -> {
+                            // Denegación definitiva: la sesión ya se cerró con su motivo.
+                            reiniciarSincronizacion()
+                            estadoApp = EstadoApp.NoAutenticado
+                        }
+                        is VerificacionInicial.NoVerificable -> {
+                            // No se pudo verificar: la sesión SIGUE EN PIE.
+                            reiniciarSincronizacion()
+                            if (EstadoApp.desdeEstadoRed(NetworkHealthMonitor.status.value) != null) {
+                                estadoApp = EstadoApp.SinConexion
+                            } else {
+                                estadoApp = EstadoApp.VerificacionCaida(verificacion.causa)
+                            }
+                        }
+                        is VerificacionInicial.PerfilEnProceso -> {
+                            estadoApp = EstadoApp.Sincronizando
+                            if (intentosSincronizacion < MAX_INTENTOS_SINCRONIZACION) {
+                                intentosSincronizacion++
+                                delay(ESPERA_SINCRONIZACION_MS)
+                                reintentoTrigger++
+                            } else {
+                                mostrarSalidaSincronizacion = true
+                            }
+                        }
+                        is VerificacionInicial.SolicitudEnProceso -> {
+                            // Todavía no hay ficha utilizable, pero sí una
+                            // solicitud Brixo: la sesión se conserva y la
+                            // pantalla de acceso muestra su estado real.
+                            reiniciarSincronizacion()
+                            estadoApp = EstadoApp.NoAutenticado
+                        }
+                        else -> Unit
+                    }
+                }
+
+                // Vigía de reconexión: si la verificación quedó pendiente por red o no se
+                // pudo completar, y el monitor reporta salida real a internet, se relanza
+                // sola. El usuario no toca nada — la app misma completa lo que quedó a medias.
                 LaunchedEffect(Unit) {
                     NetworkHealthMonitor.status.collect { status ->
                         if (EstadoApp.desdeEstadoRed(status) == null &&
-                            estadoApp == EstadoApp.SinConexion
+                            (estadoApp == EstadoApp.SinConexion ||
+                                estadoApp is EstadoApp.VerificacionCaida)
                         ) {
                             reintentoTrigger++
                         }
                     }
                 }
 
-                // Vigilante en tiempo real del estado de acceso y suspensión inmediata
-                DisposableEffect(estadoApp) {
-                    if (estadoApp != EstadoApp.Autenticado) {
-                        return@DisposableEffect onDispose { }
+                // Vigilancia en vivo del acceso: una sola puerta (LoginViewModel).
+                // La pantalla pide iniciar/detener y dibuja el resultado; ninguna
+                // lectura de Firebase vive aquí.
+                LaunchedEffect(estadoApp == EstadoApp.Autenticado) {
+                    if (estadoApp == EstadoApp.Autenticado) {
+                        val uid = FirebaseAuth.getInstance().currentUser?.uid
+                        if (uid.isNullOrBlank()) {
+                            loginViewModel.detenerVigilanciaAcceso()
+                        } else {
+                            loginViewModel.iniciarVigilanciaAcceso(uid)
+                        }
+                    } else {
+                        loginViewModel.detenerVigilanciaAcceso()
                     }
+                }
 
-                    val auth = FirebaseAuth.getInstance()
-                    val currentUser = auth.currentUser
-                    val uid = currentUser?.uid
-
-                    if (uid == null) {
+                // Si la verificación en vivo revoca el acceso o no puede hacerlo,
+                // la app vuelve al inicio: el login muestra la causa real.
+                LaunchedEffect(uiLoginState.estadoPantalla) {
+                    if (uiLoginState.estadoPantalla == LoginScreenState.ACCESO_RESTRINGIDO &&
+                        estadoApp != EstadoApp.NoAutenticado
+                    ) {
                         estadoApp = EstadoApp.NoAutenticado
-                        return@DisposableEffect onDispose { }
-                    }
-
-                    val db = FarmadonFirestore.db
-                    val userRef = AuthPaths.usuariosFarmacia(db).document(uid)
-                    val farmaciaCol = FarmadonPaths.farmacias(db)
-
-                    var farmaciaListener: com.google.firebase.firestore.ListenerRegistration? = null
-
-                    fun escucharFarmacia(clienteId: String) {
-                        farmaciaListener?.remove()
-                        if (clienteId.isBlank()) return
-                        farmaciaListener = farmaciaCol.document(clienteId).addSnapshotListener { fSnap, error ->
-                            if (error != null) return@addSnapshotListener
-                            if (fSnap != null && fSnap.exists()) {
-                                if (fSnap.getString("estado") == "suspendido") {
-                                    Log.w(TAG, "[VIGILANTE] Farmacia $clienteId suspendida en tiempo real por BRIXO")
-                                    auth.signOut()
-                                    SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                    loginViewModel.mostrarAccesoSuspendido("La suscripción de la farmacia fue suspendida. Contacta a soporte para reactivarla.")
-                                    estadoApp = EstadoApp.NoAutenticado
-                                }
-                            }
-                        }
-                    }
-
-                    val initialClienteId = SessionManager.clienteId
-                    if (initialClienteId.isNotBlank()) {
-                        escucharFarmacia(initialClienteId)
-                    }
-
-                    val userListener = userRef.addSnapshotListener { userSnap, error ->
-                        if (error != null) return@addSnapshotListener
-                        if (userSnap != null && userSnap.exists()) {
-                            val acceso = userSnap.getBoolean("acceso") ?: true
-                            val clienteId = userSnap.getString("clienteId") ?: ""
-
-                            if (!acceso) {
-                                Log.w(TAG, "[VIGILANTE] Acceso revocado en tiempo real para $uid")
-                                auth.signOut()
-                                SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                if (clienteId.isNotBlank()) {
-                                    loginViewModel.mostrarAccesoSuspendido(
-                                        if (userSnap.getBoolean("dadoDeBaja") == true)
-                                            "Tu ficha fue dada de baja por la administración de la farmacia."
-                                        else
-                                            "Tu acceso fue suspendido por la administración de la farmacia. Contacta a la administración para reactivarlo."
-                                    )
-                                } else {
-                                    loginViewModel.volverALogin()
-                                }
-                                estadoApp = EstadoApp.NoAutenticado
-                                return@addSnapshotListener
-                            }
-
-                            if (clienteId.isNotBlank()) {
-                                escucharFarmacia(clienteId)
-                            }
-                        }
-                    }
-
-                    onDispose {
-                        userListener.remove()
-                        farmaciaListener?.remove()
                     }
                 }
 
@@ -395,74 +335,62 @@ class PantallaPrincipal : AppCompatActivity() {
                                 themeViewModel = themeViewModel
                             )
                         }
+                        is EstadoApp.VerificacionCaida -> {
+                            // No se pudo verificar: la sesión sigue viva. Se muestra la
+                            // causa real y la persona decide reintentar o cerrar sesión.
+                            val caida = estadoApp as EstadoApp.VerificacionCaida
+                            PanelVerificacionCaida(
+                                causa = caida.causa,
+                                onReintentar = { reintentoTrigger++ },
+                                onCerrarSesion = {
+                                    FirebaseAuth.getInstance().signOut()
+                                    SessionManager.limpiarSesion(this@PantallaPrincipal)
+                                    loginViewModel.detenerVigilanciaAcceso()
+                                    loginViewModel.volverALogin()
+                                    estadoApp = EstadoApp.NoAutenticado
+                                }
+                            )
+                        }
                         EstadoApp.NoAutenticado -> {
                             AuthNavGraph(
                                 loginViewModel = loginViewModel,
-                                themeViewModel = themeViewModel,
                                 onRegistroExitoso = {
                                     loginViewModel.volverALogin()
                                 }
                             )
                         }
                         EstadoApp.Autenticado -> {
-                            // Diálogo de calibración para primera ejecución
-                            val context = LocalContext.current
-                            val prefs = remember { context.getSharedPreferences("FarmadonPrefs", Context.MODE_PRIVATE) }
-                            var showConfirmation by remember { 
-                                mutableStateOf(!prefs.getBoolean("scale_confirmation_shown", false)) 
-                            }
-
-                            if (showConfirmation) {
-                                AlertDialog(
-                                    onDismissRequest = { },
-                                    containerColor = TokensFarmadon.colores.superficieElevada,
-                                    titleContentColor = TokensFarmadon.colores.textoPrincipal,
-                                    textContentColor = TokensFarmadon.colores.textoSecundario,
-                                    title = { Text("Optimización de Interfaz", style = TokensFarmadon.tipografia.titulo3) },
-                                    text = {
-                                        Text(
-                                            "Hemos calibrado la densidad visual para tu tablet. " +
-                                            "Esto garantiza mayor velocidad y legibilidad en el mostrador.",
-                                            style = TokensFarmadon.tipografia.cuerpo
-                                        )
-                                    },
-                                    confirmButton = {
-                                        Button(
-                                            onClick = {
-                                                prefs.edit().putBoolean("scale_confirmation_shown", true).apply()
-                                                showConfirmation = false
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = TokensFarmadon.colores.estadoExito,
-                                                contentColor = ComposeColor.Black
-                                            )
-                                        ) {
-                                            Text("ENTENDIDO", style = TokensFarmadon.tipografia.etiqueta)
-                                        }
-                                    },
-                                    dismissButton = {
-                                        TextButton(
-                                            onClick = {
-                                                prefs.edit().putBoolean("scale_confirmation_shown", true).apply()
-                                                showConfirmation = false
-                                            }
-                                        ) {
-                                            Text("CONFIGURAR LUEGO", style = TokensFarmadon.tipografia.etiqueta, color = TokensFarmadon.colores.textoTerciario)
-                                        }
-                                    }
-                                )
-                            }
-
-                            ContenedorAplicacion(
+                            VistaAutenticada(
                                 themeViewModel = themeViewModel,
                                 onLogout = {
                                     FirebaseAuth.getInstance().signOut()
                                     SessionManager.limpiarSesion(this@PantallaPrincipal)
+                                    loginViewModel.detenerVigilanciaAcceso()
                                     loginViewModel.volverALogin()
+                                    reiniciarSincronizacion()
                                     estadoApp = EstadoApp.NoAutenticado
                                 }
                             )
                         }
+                    }
+
+                    // Verificación en vivo caída: se ve la CAUSA REAL que entregó
+                    // Firebase y se actúa según ella. Nunca se sigue como si nada.
+                    val vigilancia = uiLoginState.vigilanciaAcceso
+                    if (vigilancia is EstadoVigilanciaAcceso.FallaVerificacion &&
+                        estadoApp == EstadoApp.Autenticado
+                    ) {
+                        PanelVerificacionCaida(
+                            causa = vigilancia.causa,
+                            onReintentar = { loginViewModel.reintentarVigilanciaAcceso() },
+                            onCerrarSesion = {
+                                FirebaseAuth.getInstance().signOut()
+                                SessionManager.limpiarSesion(this@PantallaPrincipal)
+                                loginViewModel.detenerVigilanciaAcceso()
+                                loginViewModel.volverALogin()
+                                estadoApp = EstadoApp.NoAutenticado
+                            }
+                        )
                     }
 
                     // Diálogo de Reportar Pago (Nativo o Compartido desde Yape/Banca Móvil)
@@ -481,6 +409,18 @@ class PantallaPrincipal : AppCompatActivity() {
             }
             RootContent()
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        NetworkHealthMonitor.notificarPrimerPlano(true)
+        ImpresionPrefs.notificarAppEnPrimerPlano(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        NetworkHealthMonitor.notificarPrimerPlano(false)
+        ImpresionPrefs.notificarAppEnPrimerPlano(false)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -505,28 +445,12 @@ class PantallaPrincipal : AppCompatActivity() {
 private fun PantallaSinConexionVerdad(
     themeViewModel: ThemeViewModel
 ) {
-    val esTemaOscuro by themeViewModel.esTemaOscuro.collectAsState()
-    val status by NetworkHealthMonitor.status.collectAsState()
+    val estadoRed by NetworkHealthMonitor.estadoFlow.collectAsState()
 
-    // La causa mostrada SIEMPRE viene del estado vivo del monitor: si el usuario
-    // apaga el wifi mientras mira la pantalla, el texto cambia con la verdad.
-    val (titulo, mensaje) = when (status) {
-        NetworkStatus.SIN_SALIDA ->
-            "Sin internet en tu tablet" to
-                    "Tu tablet está conectada a una red, pero la red no tiene salida a internet. " +
-                    "Revisa los datos de tu plan o el router. Farmadon continuará automáticamente " +
-                    "cuando la conexión vuelva."
-        else ->
-            "Sin conexión a internet" to
-                    "Tu tablet no tiene conexión a internet en este momento. Farmadon continuará " +
-                    "automáticamente cuando la conexión vuelva."
-    }
-
-    FarmadonAppTheme(darkTheme = esTemaOscuro) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = TokensFarmadon.colores.fondoBase
-        ) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = TokensFarmadon.colores.fondoBase
+    ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -548,7 +472,7 @@ private fun PantallaSinConexionVerdad(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (status == NetworkStatus.SIN_SALIDA)
+                            imageVector = if (estadoRed.status == NetworkStatus.SIN_SALIDA)
                                 Icons.Default.CloudOff else Icons.Default.WifiOff,
                             contentDescription = null,
                             tint = FDColors.Error,
@@ -556,13 +480,13 @@ private fun PantallaSinConexionVerdad(
                         )
                     }
                     Text(
-                        text = titulo,
+                        text = estadoRed.tituloPantallaSinConexion,
                         style = TokensFarmadon.tipografia.titulo1,
                         color = TokensFarmadon.colores.textoPrincipal,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = mensaje,
+                        text = estadoRed.mensajePantallaSinConexion,
                         style = TokensFarmadon.tipografia.cuerpo,
                         color = TokensFarmadon.colores.textoSecundario,
                         textAlign = TextAlign.Center
@@ -591,7 +515,128 @@ private fun PantallaSinConexionVerdad(
                 }
             }
         }
+}
+
+/**
+ * VERIFICACIÓN EN VIVO CAÍDA (causa real, manejo según la causa).
+ *
+ * Aparece cuando el vigía del acceso no pudo completar la verificación. Muestra
+ * la causa exacta que entregó Firebase (con su código) y actúa en consecuencia:
+ * - causa temporal (servicio/red): se reintenta la verificación;
+ * - causa que impide verificar (permiso rechazado): se invita a cerrar sesión.
+ * No se finge que todo sigue bien y ningún error se traga en silencio.
+ */
+@Composable
+private fun PanelVerificacionCaida(
+    causa: CausaVerificacion,
+    onReintentar: () -> Unit,
+    onCerrarSesion: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FDColors.Overlay),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = FDColors.SurfaceElevated,
+            border = BorderStroke(1.dp, FDColors.Border),
+            tonalElevation = 12.dp,
+            shadowElevation = 20.dp,
+            modifier = Modifier
+                .padding(24.dp)
+                .widthIn(max = 520.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .background(
+                            color = FDColors.Error.copy(alpha = 0.12f),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.GppMaybe,
+                        contentDescription = null,
+                        tint = FDColors.Error,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+
+                Text(
+                    text = "No pudimos verificar tu acceso",
+                    style = TokensFarmadon.tipografia.titulo1,
+                    color = TokensFarmadon.colores.textoPrincipal,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = causa.detalle,
+                    style = TokensFarmadon.tipografia.cuerpo,
+                    color = TokensFarmadon.colores.textoSecundario,
+                    textAlign = TextAlign.Center
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = TokensFarmadon.colores.fondoBase
+                ) {
+                    Text(
+                        text = "Causa informada por Firebase: ${causa.codigo}",
+                        style = TokensFarmadon.tipografia.etiqueta,
+                        color = TokensFarmadon.colores.textoTerciario,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+
+                if (causa.reintentable) {
+                    Button(
+                        onClick = onReintentar,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FDColors.Primary,
+                            contentColor = FDColors.PrimaryText
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = "REINTENTAR VERIFICACIÓN",
+                            style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
+
+                TextButton(onClick = onCerrarSesion) {
+                    Text(
+                        text = "CERRAR SESIÓN",
+                        style = TokensFarmadon.tipografia.etiqueta,
+                        color = TokensFarmadon.colores.textoTerciario
+                    )
+                }
+            }
+        }
     }
+}
+
+@androidx.camera.core.ExperimentalGetImage
+@Composable
+private fun VistaAutenticada(
+    themeViewModel: ThemeViewModel,
+    onLogout: () -> Unit
+) {
+    ContenedorAplicacion(
+        themeViewModel = themeViewModel,
+        onLogout = onLogout
+    )
 }
 
 

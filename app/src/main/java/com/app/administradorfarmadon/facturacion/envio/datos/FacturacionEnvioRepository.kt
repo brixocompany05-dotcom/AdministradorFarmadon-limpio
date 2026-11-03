@@ -3,51 +3,18 @@ package com.app.administradorfarmadon.facturacion.envio.datos
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.facturacion.configuracion.datos.EmisorFiscal
 import com.app.administradorfarmadon.facturacion.configuracion.datos.FacturacionConfigRepository
+import com.app.administradorfarmadon.facturacion.datos.FacturacionContrato
 import com.app.administradorfarmadon.facturacion.documentos.datos.FacturacionDocumentosRepository
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
-import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-
-/**
- * Resultado estructurado del envío fiscal (F4-B).
- */
-sealed class ResultadoEnvioFiscal {
-    data class Aceptado(val docId: String, val cdrUrl: String, val pdfUrl: String) : ResultadoEnvioFiscal()
-    data class Rechazado(val docId: String, val motivo: String, val numeroQuemado: Boolean = true) : ResultadoEnvioFiscal()
-    data class Excepcion(val docId: String, val motivo: String) : ResultadoEnvioFiscal()
-    data class Enviado(val docId: String, val docIdProveedor: String) : ResultadoEnvioFiscal()
-    data class FallaRed(val docId: String, val error: String) : ResultadoEnvioFiscal()
-    data class Invalido(val docId: String, val motivo: String) : ResultadoEnvioFiscal()
-}
-
-/**
- * Detalle individual de un comprobante procesado en un envío por lote (F5-C).
- */
-data class ItemResultadoLote(
-    val docId: String,
-    val numeroCompleto: String,
-    val exito: Boolean,
-    val estado: String,
-    val motivo: String
-)
-
-/**
- * Reporte consolidado de un envío por lote con lista individual de comprobantes (F5-C).
- * R12/Auditoría: exitosos contiene ÚNICAMENTE comprobantes ACEPTADOS con constancia.
- */
-data class ReporteEnvioLote(
-    val totalProcesados: Int = 0,
-    val exitosos: List<ItemResultadoLote> = emptyList(),
-    val enTramite: List<ItemResultadoLote> = emptyList(),
-    val requierenAtencion: List<ItemResultadoLote> = emptyList()
-)
 
 class FacturacionEnvioRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db,
@@ -59,16 +26,26 @@ class FacturacionEnvioRepository(
         private const val TAG = "FacturacionEnvioRepo"
     }
 
+    private val bajaHandler = FacturacionBajaFiscalHandler(db, apisunatClient)
+    private val loteHandler = FacturacionLoteHandler(db)
+
     /**
      * Procesa el envío o consulta de un documento fiscal a APISUNAT/SUNAT
      * ejecutando la máquina de estados estricta sin pérdida ni invención.
      */
     suspend fun enviarDocumento(farmaciaId: String, documentoId: String): ResultadoEnvioFiscal = withContext(Dispatchers.IO) {
-        val inicioMs = System.currentTimeMillis()
+        val inicioMs = HoraServidor.ahoraMs()
 
         // 1. Obtener emisor fiscal de la farmacia
         val emisor = configRepo.obtenerEmisor(farmaciaId)
         if (emisor == null || !emisor.estaCompleta) {
+            escribirEstadoFiscal(
+                farmaciaId = farmaciaId,
+                estadoTexto = "SIN_CONFIGURAR",
+                conectado = false,
+                ultimoError = "El emisor fiscal no está configurado o verificado.",
+                ultimoDocumento = null
+            )
             return@withContext ResultadoEnvioFiscal.Invalido(
                 documentoId,
                 "El emisor fiscal no está configurado o verificado. Configúralo en Sede Principal."
@@ -148,8 +125,36 @@ class FacturacionEnvioRepository(
                 )
             }
             val consulta = apisunatClient.consultarDocumento(docIdProvGuardado, emisor.personaId, emisor.personaToken)
-            val duracionMs = System.currentTimeMillis() - inicioMs
-            return@withContext procesarResultadoEnvio(farmaciaId, docModelo, consulta, emisor, duracionMs, documentoId)
+            when (consulta) {
+                is ApisunatResultado.Exito -> escribirEstadoFiscal(
+                    farmaciaId = farmaciaId,
+                    estadoTexto = "ESTABLE",
+                    conectado = true,
+                    ultimoError = null,
+                    ultimoDocumento = consulta.documentId.ifBlank { docIdProvGuardado }
+                )
+                is ApisunatResultado.ErrorProveedor -> escribirEstadoFiscal(
+                    farmaciaId = farmaciaId,
+                    estadoTexto = "ERROR",
+                    conectado = false,
+                    ultimoError = consulta.mensaje,
+                    ultimoDocumento = null
+                )
+                is ApisunatResultado.FallaRed -> escribirEstadoFiscal(
+                    farmaciaId = farmaciaId,
+                    estadoTexto = "ERROR_RED",
+                    conectado = false,
+                    ultimoError = consulta.mensaje,
+                    ultimoDocumento = null
+                )
+            }
+            val duracionMs = (HoraServidor.ahoraMs() - inicioMs).coerceAtLeast(0L)
+            return@withContext try {
+                procesarResultadoEnvio(farmaciaId, docModelo, consulta, emisor, duracionMs, documentoId)
+            } catch (e: Exception) {
+                Log.e(TAG, "Falla crítica al persistir consulta fiscal del documento $documentoId: ${e.message}", e)
+                ResultadoEnvioFiscal.FallaRed(documentoId, "Error al persistir estado fiscal atómico: ${e.message}")
+            }
         }
 
         // 3. Ramificación según tipo de documento fiscal:
@@ -173,38 +178,7 @@ class FacturacionEnvioRepository(
         // Anulación total de FACTURA (doc anul_* sin devolución): construir NC sintética desde la venta completa
         // para no dejar un comprobante imposible de enviar a SUNAT (pérdida fiscal).
         if (devolucionVinculada == null && docModelo.tipo.equals("NOTA_CREDITO", ignoreCase = true) && ventaVinculada != null) {
-            val v = ventaVinculada
-            val factorDesc = if (v.subtotal > 0.0) (v.total / v.subtotal).coerceAtLeast(0.0) else 1.0
-            fun red2(x: Double) = kotlin.math.round(x * 100.0) / 100.0
-            val itemsSint = v.items.map { it ->
-                val precioNeto = red2(it.precioUnitario * factorDesc)
-                val montoLinea = red2(precioNeto * it.cantidad)
-                val costoU = if (it.cantidad > 0) red2(it.costoTotalReal / it.cantidad.toDouble()) else 0.0
-                com.app.administradorfarmadon.ventas.compartido.modelo.ItemDevolucion(
-                    productoId = it.productoId,
-                    nombreProducto = it.nombreProducto,
-                    presentacionNombre = it.presentacionNombre,
-                    cantidad = it.cantidad,
-                    precioUnitario = precioNeto,
-                    monto = montoLinea,
-                    costoUnitarioReal = costoU,
-                    montoCosto = red2(it.costoTotalReal)
-                )
-            }
-            devolucionVinculada = com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta(
-                id = docModelo.devolucionId.ifBlank { "sint_${docModelo.id}" },
-                ventaId = v.id,
-                numeroVenta = v.numeroCompleto,
-                serie = docModelo.serie,
-                correlativo = docModelo.correlativo,
-                numeroCompleto = docModelo.numeroCompleto,
-                items = itemsSint,
-                montoReembolso = docModelo.total,
-                metodoReembolso = "EFECTIVO",
-                motivo = docModelo.motivo.ifBlank { "ANULACIÓN TOTAL DE ${v.numeroCompleto}" },
-                cajaSesionId = v.cajaSesionId,
-                fechaMs = docModelo.fechaMs
-            )
+            devolucionVinculada = construirDevolucionSintetica(docModelo, ventaVinculada)
         }
 
         // 4. Construir payload oficial APISUNAT (sendBill)
@@ -222,9 +196,37 @@ class FacturacionEnvioRepository(
 
         // 5. Emitir llamada HTTP a APISUNAT
         val resultadoHttp = apisunatClient.emitirDocumento(payload)
-        val duracionMs = System.currentTimeMillis() - inicioMs
+        when (resultadoHttp) {
+            is ApisunatResultado.Exito -> escribirEstadoFiscal(
+                farmaciaId = farmaciaId,
+                estadoTexto = "ESTABLE",
+                conectado = true,
+                ultimoError = null,
+                ultimoDocumento = resultadoHttp.documentId
+            )
+            is ApisunatResultado.ErrorProveedor -> escribirEstadoFiscal(
+                farmaciaId = farmaciaId,
+                estadoTexto = "ERROR",
+                conectado = false,
+                ultimoError = resultadoHttp.mensaje,
+                ultimoDocumento = null
+            )
+            is ApisunatResultado.FallaRed -> escribirEstadoFiscal(
+                farmaciaId = farmaciaId,
+                estadoTexto = "ERROR_RED",
+                conectado = false,
+                ultimoError = resultadoHttp.mensaje,
+                ultimoDocumento = null
+            )
+        }
+        val duracionMs = (HoraServidor.ahoraMs() - inicioMs).coerceAtLeast(0L)
 
-        return@withContext procesarResultadoEnvio(farmaciaId, docModelo, resultadoHttp, emisor, duracionMs, documentoId)
+        return@withContext try {
+            procesarResultadoEnvio(farmaciaId, docModelo, resultadoHttp, emisor, duracionMs, documentoId)
+        } catch (e: Exception) {
+            Log.e(TAG, "Falla crítica al persistir resultado fiscal del documento $documentoId: ${e.message}", e)
+            ResultadoEnvioFiscal.FallaRed(documentoId, "Error al persistir estado fiscal atómico: ${e.message}")
+        }
     }
 
     private suspend fun procesarResultadoEnvio(
@@ -439,188 +441,12 @@ class FacturacionEnvioRepository(
         emisor: EmisorFiscal,
         docModelo: FacturacionDocumento,
         inicioMs: Long
-    ): ResultadoEnvioFiscal {
-        // 1. Buscar el comprobante original (BOLETA o FACTURA) emitido para esta venta
-        val snapOriginal = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
-            .whereEqualTo("ventaId", docModelo.ventaId)
-            .get()
-            .await()
+    ): ResultadoEnvioFiscal = bajaHandler.procesarComunicacionBaja(farmaciaId, emisor, docModelo, inicioMs)
 
-        val docOriginalSnap = snapOriginal.documents.firstOrNull { doc ->
-            val tipo = (doc.getString("tipo") ?: "").uppercase()
-            tipo == "BOLETA" || tipo == "FACTURA"
-        }
-
-        if (docOriginalSnap == null) {
-            return ResultadoEnvioFiscal.Invalido(
-                docModelo.id,
-                "No se encontró comprobante original (BOLETA/FACTURA) vinculado a la venta ${docModelo.ventaId}"
-            )
-        }
-
-        val originalId = docOriginalSnap.id
-        val docIdProveedorOriginal = docOriginalSnap.getString("documentIdProveedor").orEmpty()
-        val estadoEnvioOriginal = docOriginalSnap.getString("estadoEnvio").orEmpty()
-
-        // 2. CASO A: Si el documento original nunca fue transmitido a APISUNAT/SUNAT
-        // (no tiene documentIdProveedor o no está ACEPTADO), no se puede hacer voidBill.
-        // Se marca como ANULADO localmente (jamás ACEPTADO sin papel SUNAT).
-        if (docIdProveedorOriginal.isBlank() || estadoEnvioOriginal != FacturacionDocumento.ESTADO_ACEPTADO) {
-            val batch = db.batch()
-            val bajaRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(docModelo.id)
-            val originalRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(originalId)
-
-            val motivoBajaLocal = "Anulación local: comprobante original no transmitido previamente a SUNAT."
-            batch.set(
-                bajaRef,
-                mapOf(
-                    "estadoEnvio" to FacturacionDocumento.ESTADO_ANULADO,
-                    "numeroQuemado" to false,
-                    "motivo" to motivoBajaLocal,
-                    "actualizadoEl" to FieldValue.serverTimestamp()
-                ),
-                SetOptions.merge()
-            )
-            batch.set(
-                originalRef,
-                mapOf(
-                    "estadoEnvio" to FacturacionDocumento.ESTADO_ANULADO,
-                    "motivo" to "Anulado localmente antes de transmisión SUNAT",
-                    "actualizadoEl" to FieldValue.serverTimestamp()
-                ),
-                SetOptions.merge()
-            )
-            batch.commit().await()
-            return ResultadoEnvioFiscal.Aceptado(docModelo.id, "", "")
-        }
-
-        // 3. CASO B: El comprobante original SÍ nació en APISUNAT/SUNAT. Se envía voidBill oficial.
-        val payloadVoid = mapOf(
-            "personaId" to emisor.personaId.trim(),
-            "personaToken" to emisor.personaToken.trim(),
-            "documentId" to docIdProveedorOriginal,
-            "motivo" to docModelo.motivo.ifBlank { "ANULACIÓN DE LA OPERACIÓN" }
-        )
-
-        val resultadoHttp = apisunatClient.anularDocumento(payloadVoid)
-        val duracionMs = System.currentTimeMillis() - inicioMs
-
-        return when (resultadoHttp) {
-            is ApisunatResultado.Exito -> {
-                val batch = db.batch()
-                val bajaRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(docModelo.id)
-                val originalRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(originalId)
-
-                when (resultadoHttp.estadoSunat) {
-                    "ACEPTADO" -> {
-                        batch.set(
-                            bajaRef,
-                            mapOf(
-                                "estadoEnvio" to FacturacionDocumento.ESTADO_ACEPTADO,
-                                "documentIdProveedor" to resultadoHttp.documentId,
-                                "motivo" to resultadoHttp.mensajeRespuesta.ifBlank { "Comunicación de baja aceptada por SUNAT" },
-                                "xmlUrl" to resultadoHttp.xmlUrl,
-                                "cdrUrl" to resultadoHttp.cdrUrl,
-                                "pdfUrl" to resultadoHttp.pdfUrl,
-                                "responseTimeMs" to duracionMs,
-                                "actualizadoEl" to FieldValue.serverTimestamp()
-                            ),
-                            SetOptions.merge()
-                        )
-                        batch.set(
-                            originalRef,
-                            mapOf(
-                                "estadoEnvio" to FacturacionDocumento.ESTADO_ANULADO,
-                                "motivo" to "Anulado oficialmente en SUNAT mediante Comunicación de Baja",
-                                "actualizadoEl" to FieldValue.serverTimestamp()
-                            ),
-                            SetOptions.merge()
-                        )
-                        batch.commit().await()
-                        ResultadoEnvioFiscal.Aceptado(docModelo.id, resultadoHttp.cdrUrl, resultadoHttp.pdfUrl)
-                    }
-                    "RECHAZADO" -> {
-                        batch.set(
-                            bajaRef,
-                            mapOf(
-                                "estadoEnvio" to FacturacionDocumento.ESTADO_RECHAZADO,
-                                "numeroQuemado" to true,
-                                "documentIdProveedor" to resultadoHttp.documentId,
-                                "motivo" to resultadoHttp.mensajeRespuesta.ifBlank { "Comunicación de baja rechazada por SUNAT" },
-                                "ultimoError" to resultadoHttp.mensajeRespuesta,
-                                "responseTimeMs" to duracionMs,
-                                "actualizadoEl" to FieldValue.serverTimestamp()
-                            ),
-                            SetOptions.merge()
-                        )
-                        batch.commit().await()
-                        ResultadoEnvioFiscal.Rechazado(docModelo.id, resultadoHttp.mensajeRespuesta, numeroQuemado = true)
-                    }
-                    "EXCEPCION" -> {
-                        batch.set(
-                            bajaRef,
-                            mapOf(
-                                "estadoEnvio" to FacturacionDocumento.ESTADO_PENDIENTE,
-                                "numeroQuemado" to false,
-                                "documentIdProveedor" to resultadoHttp.documentId,
-                                "ultimoError" to "Excepción técnica en baja: ${resultadoHttp.mensajeRespuesta}",
-                                "responseTimeMs" to duracionMs,
-                                "actualizadoEl" to FieldValue.serverTimestamp()
-                            ),
-                            SetOptions.merge()
-                        )
-                        batch.commit().await()
-                        ResultadoEnvioFiscal.Excepcion(docModelo.id, resultadoHttp.mensajeRespuesta)
-                    }
-                    else -> {
-                        // ENVIADO: La baja quedó en trámite ante SUNAT
-                        batch.set(
-                            bajaRef,
-                            mapOf(
-                                "estadoEnvio" to FacturacionDocumento.ESTADO_ENVIADO,
-                                "documentIdProveedor" to resultadoHttp.documentId,
-                                "motivo" to resultadoHttp.mensajeRespuesta.ifBlank { "Comunicación de baja en trámite ante SUNAT" },
-                                "responseTimeMs" to duracionMs,
-                                "actualizadoEl" to FieldValue.serverTimestamp()
-                            ),
-                            SetOptions.merge()
-                        )
-                        batch.commit().await()
-                        ResultadoEnvioFiscal.Enviado(docModelo.id, resultadoHttp.documentId)
-                    }
-                }
-            }
-
-            is ApisunatResultado.ErrorProveedor -> {
-                val bajaRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(docModelo.id)
-                bajaRef.set(
-                    mapOf(
-                        "estadoEnvio" to FacturacionDocumento.ESTADO_PENDIENTE,
-                        "ultimoError" to "Falla al tramitar baja en APISUNAT: ${resultadoHttp.mensaje}",
-                        "responseTimeMs" to duracionMs,
-                        "actualizadoEl" to FieldValue.serverTimestamp()
-                    ),
-                    SetOptions.merge()
-                ).await()
-                ResultadoEnvioFiscal.Excepcion(docModelo.id, resultadoHttp.mensaje)
-            }
-
-            is ApisunatResultado.FallaRed -> {
-                val bajaRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(docModelo.id)
-                bajaRef.set(
-                    mapOf(
-                        "estadoEnvio" to FacturacionDocumento.ESTADO_PENDIENTE,
-                        "ultimoError" to "Falla de red en baja: ${resultadoHttp.mensaje}. Queda en cola.",
-                        "responseTimeMs" to duracionMs,
-                        "actualizadoEl" to FieldValue.serverTimestamp()
-                    ),
-                    SetOptions.merge()
-                ).await()
-                ResultadoEnvioFiscal.FallaRed(docModelo.id, resultadoHttp.mensaje)
-            }
-        }
-    }
-
+    /**
+     * Persiste atómicamente la actualización del documento fiscal y la venta vinculada (R9 y R25).
+     * Si la mutación multirrama falla, se reporta honestamente el error sin cometer escrituras parciales.
+     */
     private suspend fun actualizarDocumentoYVenta(
         farmaciaId: String,
         sucursalId: String,
@@ -637,30 +463,17 @@ class FacturacionEnvioRepository(
         ultimoError: String = "",
         responseTimeMs: Long = 0L
     ) {
-        val updatesDoc = mutableMapOf<String, Any?>(
-            "estadoEnvio" to nuevoEstado,
-            "numeroQuemado" to numeroQuemado,
-            "responseTimeMs" to responseTimeMs,
-            "actualizadoEl" to FieldValue.serverTimestamp(),
-            "reintentos" to FieldValue.increment(1)
+        val updatesDoc = FacturacionContrato.actualizacionEnvio(
+            nuevoEstado = nuevoEstado,
+            numeroQuemado = numeroQuemado,
+            motivo = motivo,
+            ultimoError = ultimoError,
+            documentIdProveedor = documentIdProv,
+            xmlUrl = xmlUrl,
+            cdrUrl = cdrUrl,
+            pdfUrl = pdfUrl,
+            responseTimeMs = responseTimeMs
         )
-
-        if (documentIdProv.isNotBlank()) updatesDoc["documentIdProveedor"] = documentIdProv
-        if (xmlUrl.isNotBlank()) updatesDoc["xmlUrl"] = xmlUrl
-        if (cdrUrl.isNotBlank()) updatesDoc["cdrUrl"] = cdrUrl
-        if (pdfUrl.isNotBlank()) updatesDoc["pdfUrl"] = pdfUrl
-        if (motivo.isNotBlank()) updatesDoc["motivo"] = motivo
-        updatesDoc["ultimoError"] = ultimoError
-
-        // Registrar entrada en el historial de intentos
-        val intentoEntrada = mapOf(
-            "fechaMs" to System.currentTimeMillis(),
-            "estado" to nuevoEstado,
-            "error" to ultimoError,
-            "motivo" to motivo,
-            "duracionMs" to responseTimeMs
-        )
-        updatesDoc["historialIntentos"] = FieldValue.arrayUnion(intentoEntrada)
 
         val docRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(docId)
         val batch = db.batch()
@@ -672,14 +485,18 @@ class FacturacionEnvioRepository(
 
         if (esComprobanteDirectoDeVenta && ventaId.isNotBlank() && sucursalId.isNotBlank()) {
             val ventaRef = FarmadonPaths.ventas(db, farmaciaId, sucursalId).document(ventaId)
-            batch.set(ventaRef, mapOf("estadoFiscal" to nuevoEstado), SetOptions.merge())
+            batch.set(
+                ventaRef,
+                FacturacionContrato.actualizacionVentaEstadoFiscal(nuevoEstado),
+                SetOptions.merge()
+            )
         }
 
         try {
             batch.commit().await()
         } catch (e: Exception) {
             Log.e(TAG, "Error comiteando batch atómico fiscal doc $docId / venta $ventaId: ${e.message}", e)
-            docRef.set(updatesDoc, SetOptions.merge()).await()
+            throw e
         }
     }
 
@@ -688,118 +505,69 @@ class FacturacionEnvioRepository(
      * R12/Auditoría: exitosos contiene SOLO comprobantes ACEPTADOS con constancia.
      * Comprobantes ENVIADO van a enTramite; rechazados van a requierenAtencion.
      */
-    suspend fun enviarLotePendientes(farmaciaId: String): ReporteEnvioLote = withContext(Dispatchers.IO) {
-        val snapPendientes = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
-            .whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_PENDIENTE)
-            .get()
-            .await()
+    suspend fun enviarLotePendientes(farmaciaId: String): ReporteEnvioLote =
+        loteHandler.enviarLotePendientes(farmaciaId) { fid, did -> enviarDocumento(fid, did) }
 
-        val snapEnviados = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
-            .whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_ENVIADO)
-            .get()
-            .await()
-
-        val todosLosDocs = (snapPendientes.documents + snapEnviados.documents).distinctBy { it.id }
-            // Oportunidad fiscal (R3): lo más antiguo se declara primero. Sin
-            // orden de servidor aquí: orden en memoria por fecha del documento.
-            .sortedBy { (it.get("fechaMs") as? Number)?.toLong() ?: Long.MAX_VALUE }
-
-        val listaExitosos = mutableListOf<ItemResultadoLote>()
-        val listaEnTramite = mutableListOf<ItemResultadoLote>()
-        val listaRequierenAtencion = mutableListOf<ItemResultadoLote>()
-
-        for (doc in todosLosDocs) {
-            val quemado = doc.getBoolean("numeroQuemado") == true
-            val numero = doc.getString("numeroCompleto") ?: doc.id
-            if (quemado) {
-                listaRequierenAtencion.add(
-                    ItemResultadoLote(
-                        docId = doc.id,
-                        numeroCompleto = numero,
-                        exito = false,
-                        estado = "RECHAZADO",
-                        motivo = "Número quemado por SUNAT previamente. Requiere emitir nuevo comprobante."
-                    )
-                )
-                continue
-            }
-
-            val res = enviarDocumento(farmaciaId, doc.id)
-            when (res) {
-                is ResultadoEnvioFiscal.Aceptado -> {
-                    listaExitosos.add(
-                        ItemResultadoLote(
-                            docId = doc.id,
-                            numeroCompleto = numero,
-                            exito = true,
-                            estado = "ACEPTADO",
-                            motivo = "Aceptado oficialmente por SUNAT con CDR firmado"
-                        )
-                    )
-                }
-                is ResultadoEnvioFiscal.Enviado -> {
-                    listaEnTramite.add(
-                        ItemResultadoLote(
-                            docId = doc.id,
-                            numeroCompleto = numero,
-                            exito = false,
-                            estado = "ENVIADO",
-                            motivo = "En trámite ante SUNAT (ID: ${res.docIdProveedor}). Esperando CDR final."
-                        )
-                    )
-                }
-                is ResultadoEnvioFiscal.Rechazado -> {
-                    listaRequierenAtencion.add(
-                        ItemResultadoLote(
-                            docId = doc.id,
-                            numeroCompleto = numero,
-                            exito = false,
-                            estado = "RECHAZADO",
-                            motivo = res.motivo
-                        )
-                    )
-                }
-                is ResultadoEnvioFiscal.Excepcion -> {
-                    listaRequierenAtencion.add(
-                        ItemResultadoLote(
-                            docId = doc.id,
-                            numeroCompleto = numero,
-                            exito = false,
-                            estado = "EXCEPCIÓN",
-                            motivo = res.motivo
-                        )
-                    )
-                }
-                is ResultadoEnvioFiscal.FallaRed -> {
-                    listaRequierenAtencion.add(
-                        ItemResultadoLote(
-                            docId = doc.id,
-                            numeroCompleto = numero,
-                            exito = false,
-                            estado = "FALLA_RED",
-                            motivo = "Error de conexión: ${res.error}. Quedó en cola de contingencia."
-                        )
-                    )
-                }
-                is ResultadoEnvioFiscal.Invalido -> {
-                    listaRequierenAtencion.add(
-                        ItemResultadoLote(
-                            docId = doc.id,
-                            numeroCompleto = numero,
-                            exito = false,
-                            estado = "INVÁLIDO",
-                            motivo = res.motivo
-                        )
-                    )
-                }
-            }
+    private fun construirDevolucionSintetica(
+        docModelo: FacturacionDocumento,
+        v: com.app.administradorfarmadon.ventas.compartido.modelo.Venta
+    ): com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta {
+        val factorDesc = if (v.subtotal > 0.0) (v.total / v.subtotal).coerceAtLeast(0.0) else 1.0
+        fun red2(x: Double) = kotlin.math.round(x * 100.0) / 100.0
+        val itemsSint = v.items.map {
+            val precioNeto = red2(it.precioUnitario * factorDesc)
+            val montoLinea = red2(precioNeto * it.cantidad)
+            val costoU = if (it.cantidad > 0) red2(it.costoTotalReal / it.cantidad.toDouble()) else 0.0
+            com.app.administradorfarmadon.ventas.compartido.modelo.ItemDevolucion(
+                productoId = it.productoId,
+                nombreProducto = it.nombreProducto,
+                presentacionNombre = it.presentacionNombre,
+                cantidad = it.cantidad,
+                precioUnitario = precioNeto,
+                monto = montoLinea,
+                costoUnitarioReal = costoU,
+                montoCosto = red2(it.costoTotalReal)
+            )
         }
-
-        ReporteEnvioLote(
-            totalProcesados = todosLosDocs.size,
-            exitosos = listaExitosos,
-            enTramite = listaEnTramite,
-            requierenAtencion = listaRequierenAtencion
+        return com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta(
+            id = docModelo.devolucionId.ifBlank { "sint_${docModelo.id}" },
+            ventaId = v.id,
+            numeroVenta = v.numeroCompleto,
+            serie = docModelo.serie,
+            correlativo = docModelo.correlativo,
+            numeroCompleto = docModelo.numeroCompleto,
+            items = itemsSint,
+            montoReembolso = docModelo.total,
+            metodoReembolso = "EFECTIVO",
+            motivo = docModelo.motivo.ifBlank { "ANULACIÓN TOTAL DE ${v.numeroCompleto}" },
+            cajaSesionId = v.cajaSesionId,
+            fechaMs = docModelo.fechaMs
         )
+    }
+
+    /**
+     * Actualiza el estado fiscal de la farmacia en `facturacion_config/estado_actual` usando el contrato padre.
+     */
+    private suspend fun escribirEstadoFiscal(
+        farmaciaId: String,
+        estadoTexto: String,
+        conectado: Boolean,
+        ultimoError: String? = null,
+        ultimoDocumento: String? = null
+    ) {
+        if (farmaciaId.isBlank()) return
+        try {
+            val docRef = FarmadonPaths.facturacionConfig(db, farmaciaId).document(FacturacionContrato.DOC_ESTADO_ACTUAL)
+            val datos = FacturacionContrato.estadoFiscal(
+                conectado = conectado,
+                estadoTexto = estadoTexto,
+                ultimoError = ultimoError,
+                ultimoDocumento = ultimoDocumento,
+                actualizadoAt = HoraServidor.ahoraMs()
+            )
+            docRef.set(datos, SetOptions.merge()).await()
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo actualizar estado_actual fiscal: ${e.message}", e)
+        }
     }
 }

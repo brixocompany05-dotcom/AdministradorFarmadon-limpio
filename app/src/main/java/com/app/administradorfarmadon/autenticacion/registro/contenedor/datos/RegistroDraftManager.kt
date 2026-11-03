@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.autenticacion.registro.contenedor.datos
 
 import android.content.Context
+import android.util.Log
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 
@@ -45,7 +46,7 @@ object RegistroDraftManager {
         return try {
             adapter.fromJson(json)
         } catch (e: Exception) {
-            android.util.Log.d("FARMADON_PARSE", "Parse opcional falló (fallback null): ${e.message}")
+            Log.d("FARMADON_PARSE", "Parse opcional falló (fallback null): ${e.message}")
             null
         }
     }

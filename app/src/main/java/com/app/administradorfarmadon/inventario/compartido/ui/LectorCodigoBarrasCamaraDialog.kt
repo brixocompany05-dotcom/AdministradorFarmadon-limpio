@@ -2,6 +2,9 @@ package com.app.administradorfarmadon.inventario.compartido.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.VibrationEffect
@@ -61,6 +64,139 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 
 /**
+ * Explica para qué necesita la cámara el lector de códigos.
+ *
+ * @return Mensaje en lenguaje de persona.
+ */
+internal fun mensajePermisoCamaraParaQue(): String =
+    "La cámara sirve para leer el código de barras del producto sin escribirlo a mano."
+
+/**
+ * Explica cómo activar el permiso de cámara denegado.
+ *
+ * @return Pasos en lenguaje de persona.
+ */
+internal fun mensajePermisoCamaraComoActivar(): String =
+    "Actívala en Ajustes del teléfono > Aplicaciones > Farmadon > Permisos > Cámara."
+
+/**
+ * Decide si corresponde mostrar la explicación del permiso denegado.
+ *
+ * @param tienePermiso Verdadero si la cámara está permitida.
+ * @param denegado Verdadero si la persona negó el permiso.
+ * @return Verdadero cuando hay que explicar en vez de cerrar en silencio.
+ */
+internal fun debeMostrarExplicacionPermiso(tienePermiso: Boolean, denegado: Boolean): Boolean =
+    !tienePermiso && denegado
+
+/**
+ * Aviso cuando la cámara no se pudo abrir.
+ *
+ * @return Mensaje en lenguaje de persona con el siguiente paso.
+ */
+internal fun mensajeErrorCamara(): String =
+    "No se pudo abrir la cámara. Revisa que ninguna otra aplicación la esté usando y vuelve a intentar."
+
+/**
+ * Aviso que explica por qué se necesita la cámara y cómo activarla.
+ *
+ * Se muestra cuando la persona negó el permiso, en vez de cerrar en silencio.
+ * Ofrece abrir los ajustes, reintentar o volver.
+ *
+ * @param onReintentar Vuelve a pedir el permiso de cámara.
+ * @param onDismiss Cierra el lector.
+ */
+@Composable
+private fun ExplicacionPermisoCamara(
+    onReintentar: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = FDColors.Surface,
+            border = BorderStroke(1.dp, FDColors.Border)
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "Se necesita la cámara",
+                    style = FDType.Heading3.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    color = FDColors.TextPrimary
+                )
+                Text(
+                    mensajePermisoCamaraParaQue(),
+                    style = FDType.Body.copy(fontSize = 13.5.sp),
+                    color = FDColors.TextSecondary
+                )
+                Text(
+                    mensajePermisoCamaraComoActivar(),
+                    style = FDType.BodySmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = FDColors.TextPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Volver") }
+                    TextButton(onClick = onReintentar) { Text("Reintentar") }
+                    Button(
+                        onClick = {
+                            val destino = Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null)
+                            )
+                            destino.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(destino)
+                        }
+                    ) { Text("Abrir ajustes") }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Aviso a pantalla completa cuando la cámara falla al abrir.
+ *
+ * Reemplaza el negro mudo: explica qué pasó y ofrece volver.
+ *
+ * @param mensaje Causa en lenguaje de persona.
+ * @param onVolver Cierra el lector.
+ */
+@Composable
+private fun AvisoErrorCamara(
+    mensaje: String,
+    onVolver: () -> Unit
+) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                "No se pudo abrir la cámara",
+                style = FDType.Heading3.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                color = Color.White
+            )
+            Text(
+                mensaje,
+                style = FDType.Body.copy(fontSize = 13.5.sp, textAlign = TextAlign.Center),
+                color = Color.White.copy(alpha = 0.8f)
+            )
+            Button(onClick = onVolver) { Text("Volver") }
+        }
+    }
+}
+
+/**
  * Escáner de Código de Barras de Alta Velocidad (Google ML Kit Vision).
  * Optimizado para:
  * - Manos temblorosas (30 frames/segundo con descarte de latencia).
@@ -79,12 +215,15 @@ fun LectorCodigoBarrasCamaraDialog(
         )
     }
 
+    var permisoDenegado by remember { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         hasCameraPermission = isGranted
+        if (isGranted) permisoDenegado = false
         if (!isGranted) {
-            onDismiss()
+            permisoDenegado = true
         }
     }
 
@@ -94,7 +233,15 @@ fun LectorCodigoBarrasCamaraDialog(
         }
     }
 
-    if (!hasCameraPermission) return
+    if (!hasCameraPermission && !permisoDenegado) return
+
+    if (debeMostrarExplicacionPermiso(hasCameraPermission, permisoDenegado)) {
+        ExplicacionPermisoCamara(
+            onReintentar = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+            onDismiss = onDismiss
+        )
+        return
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -110,6 +257,7 @@ fun LectorCodigoBarrasCamaraDialog(
                 .background(Color.Black)
         ) {
             CameraPreviewScanner(
+                onVolver = onDismiss,
                 onScanned = { rawCode ->
                     emitirVibracionExito(context)
                     onCodigoDetectado(rawCode.trim())
@@ -128,8 +276,18 @@ fun LectorCodigoBarrasCamaraDialog(
 }
 
 @Composable
+/**
+ * Vista previa de la cámara con lectura de códigos de barras.
+ *
+ * Si la cámara falla al abrir, muestra un aviso en vez de negro mudo.
+ *
+ * @param onScanned Avisa el código leído.
+ * @param onVolver Cierra el lector (usado por el aviso de falla).
+ * @param modifier Modificador externo.
+ */
 private fun CameraPreviewScanner(
     onScanned: (String) -> Unit,
+    onVolver: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -141,6 +299,7 @@ private fun CameraPreviewScanner(
     var cameraProviderInstance by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var cameraInstance by remember { mutableStateOf<Camera?>(null) }
     var isTorchOn by remember { mutableStateOf(false) }
+    var errorCamara by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -211,6 +370,7 @@ private fun CameraPreviewScanner(
                         cameraInstance = cam
                     } catch (exc: Exception) {
                         Log.e("BarcodeScanner", "Error al iniciar cámara: ${exc.message}", exc)
+                        errorCamara = mensajeErrorCamara()
                     }
                 }, ContextCompat.getMainExecutor(ctx))
 
@@ -218,6 +378,11 @@ private fun CameraPreviewScanner(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        val falloCamara = errorCamara
+        if (falloCamara != null) {
+            AvisoErrorCamara(mensaje = falloCamara, onVolver = onVolver)
+        }
 
         // Botón de Linterna / Flash
         if (cameraInstance?.cameraInfo?.hasFlashUnit() == true) {

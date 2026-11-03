@@ -50,12 +50,4 @@ data class CierreCajaUiState(
 
     val estaAbierta: Boolean
         get() = estadoCaja.estado == CajaSesion.ESTADO_ABIERTA
-
-    /** Modalidad Entrega Ciega: oculta el saldo teórico y la diferencia durante el arqueo. */
-    val esCierreCiego: Boolean
-        get() = if (!posConfig.estaVigente) true else posConfig.caja.entregaCiegaTurno
-
-    /** La config no se pudo leer: se mantiene ciego por seguridad y se avisa en UI. */
-    val configPosNoLeida: Boolean
-        get() = !posConfig.estaVigente
 }

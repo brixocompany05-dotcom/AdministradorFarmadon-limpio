@@ -1,6 +1,8 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica
 
+import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.RotacionStockHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleFisico
@@ -71,11 +73,14 @@ enum class EstadoProyeccionLote {
 
 data class ResumenAnaliticaProducto(
     val totalVendidoUltimos30Dias: Double,
+    val totalConsumoFisico30Dias: Double = totalVendidoUltimos30Dias,
     val promedioVentaDiaria: Double,
     val diasStockAutonomia: Int?,
     val tieneHistorialSuficiente: Boolean,
     val lotesAnalizados: List<ProyeccionLote>,
     val totalDineroEnRiesgo: Double,
+    val totalDineroRiesgoInmediato: Double = 0.0,
+    val totalDineroRiesgoProyectado: Double = 0.0,
     val totalUnidadesEnRiesgo: Double,
     val totalUnidadesRiesgoVencimiento: Double,
     val totalUnidadesBloqueadas: Double,
@@ -95,10 +100,15 @@ data class VentaConsolidadaLinea(
     val formatoComercial: String,
     val clavePresentacion: String,
     val cantidadBruta: Double,
-    var cantidadRetornada: Double = 0.0
+    var cantidadRetornada: Double = 0.0,
+    val consumoFisicoBruto: Double = cantidadBruta,
+    var consumoFisicoRetornado: Double = 0.0
 ) {
     val cantidadNeta: Double
         get() = (cantidadBruta - cantidadRetornada).coerceAtLeast(0.0)
+
+    val consumoFisicoNeto: Double
+        get() = (consumoFisicoBruto - consumoFisicoRetornado).coerceAtLeast(0.0)
 }
 
 /**
@@ -117,39 +127,43 @@ object AnaliticaRotacionHelper {
         ahoraMs: Long = com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs()
     ): ResumenAnaliticaProducto {
         val diaMs = 86_400_000L
-        val ventana30DiasMs = 30L * diaMs
-        val limiteInferior30Dias = ahoraMs - ventana30DiasMs
+        // El mes móvil se define en un solo lugar (R25/F1): la consulta del
+        // Kardex por fecha y este cálculo miran exactamente la misma ventana.
+        val limiteInferior30Dias = RotacionStockHelper.inicioVentanaMs(ahoraMs)
 
         // 1. Consolidación de línea concreta: Vinculación exacta Venta ↔ Devolución/Anulación
         val lineasConsolidadas = consolidarLineasVenta(movimientos, producto, limiteInferior30Dias, ahoraMs)
         val ventas30Dias = lineasConsolidadas.filter { it.fechaMs in limiteInferior30Dias..ahoraMs }
 
-        val totalVendido30Dias = ventas30Dias.sumOf { it.cantidadNeta }
-        val promedioDiario = totalVendido30Dias / 30.0
+        // Consumo físico verdadero (cajas, frascos, unidades de inventario de almacén)
+        val totalConsumoFisico30Dias = ventas30Dias.sumOf { it.consumoFisicoNeto }
+        // Despachos comerciales brutos (empaques, tabletas, blísteres)
+        val totalVendidoComercial30Dias = ventas30Dias.sumOf { it.cantidadNeta }
+        val promedioFisicoDiario = totalConsumoFisico30Dias / 30.0
 
-        val stockActual = producto.stockDisponibleFisico
-        val diasAutonomia = if (promedioDiario > 0.001) {
-            (stockActual / promedioDiario).roundToInt()
-        } else {
-            null
+        val stockActualFisico = producto.stockDisponibleFisico
+        val diasAutonomia = when {
+            stockActualFisico <= 0.001 && promedioFisicoDiario > 0.0001 -> 0
+            promedioFisicoDiario > 0.0001 -> (stockActualFisico / promedioFisicoDiario).roundToInt()
+            else -> null
         }
 
-        // 2. Desglose en 4 Semanas Reales (Ventas Netas por ventana semanal)
+        // 2. Desglose en 4 Semanas Reales (Consumo físico neto por ventana semanal)
         val sem4Ms = ahoraMs - (7L * diaMs)
         val sem3Ms = ahoraMs - (14L * diaMs)
         val sem2Ms = ahoraMs - (21L * diaMs)
         val sem1Ms = ahoraMs - (28L * diaMs)
 
-        fun unidadesNetasEnRango(desde: Long, hasta: Long): Double = ventas30Dias
+        fun consumoFisicoEnRango(desde: Long, hasta: Long): Double = ventas30Dias
             .filter { it.fechaMs in desde until hasta }
-            .sumOf { it.cantidadNeta }
+            .sumOf { it.consumoFisicoNeto }
 
-        val uSem1 = unidadesNetasEnRango(sem1Ms, sem2Ms)
-        val uSem2 = unidadesNetasEnRango(sem2Ms, sem3Ms)
-        val uSem3 = unidadesNetasEnRango(sem3Ms, sem4Ms)
-        val uSem4 = unidadesNetasEnRango(sem4Ms, ahoraMs + 1000L)
+        val uSem1 = consumoFisicoEnRango(sem1Ms, sem2Ms)
+        val uSem2 = consumoFisicoEnRango(sem2Ms, sem3Ms)
+        val uSem3 = consumoFisicoEnRango(sem3Ms, sem4Ms)
+        val uSem4 = consumoFisicoEnRango(sem4Ms, ahoraMs + 1000L)
 
-        val maxSemanal = maxOf(uSem1, uSem2, uSem3, uSem4, 1.0)
+        val maxSemanal = maxOf(uSem1, uSem2, uSem3, uSem4, 0.001)
 
         val tendenciaSemanas = listOf(
             VentaSemanal("Hace 3 sem", "${sdfDiaMes.format(Date(sem1Ms))} - ${sdfDiaMes.format(Date(sem2Ms))}", uSem1, (uSem1 / maxSemanal).toFloat()),
@@ -159,9 +173,9 @@ object AnaliticaRotacionHelper {
         )
 
         val tendenciaGeneral = when {
-            totalVendido30Dias <= 0.001 -> "Sin ventas registradas en el mes"
-            uSem4 > (uSem3 * 1.3) && uSem4 >= 2.0 -> "Demanda en aumento (+${((uSem4 - uSem3) / maxOf(uSem3, 1.0) * 100).roundToInt()}%)"
-            uSem4 < (uSem3 * 0.7) && uSem3 >= 2.0 -> "Demanda a la baja (-${((uSem3 - uSem4) / uSem3 * 100).roundToInt()}%)"
+            totalConsumoFisico30Dias <= 0.001 -> "Sin ventas registradas en el mes"
+            uSem4 > (uSem3 * 1.3) && uSem4 >= 1.0 -> "Demanda en aumento (+${((uSem4 - uSem3) / maxOf(uSem3, 1.0) * 100).roundToInt()}%)"
+            uSem4 < (uSem3 * 0.7) && uSem3 >= 1.0 -> "Demanda a la baja (-${((uSem3 - uSem4) / uSem3 * 100).roundToInt()}%)"
             else -> "Rotación comercial estable"
         }
 
@@ -171,19 +185,39 @@ object AnaliticaRotacionHelper {
             .map { (_, lineas) ->
                 val primerFormato = lineas.first().formatoComercial
                 val cant = lineas.sumOf { it.cantidadNeta }
-                val pct = if (totalVendido30Dias > 0.001) (cant / totalVendido30Dias) * 100.0 else 0.0
+                val pct = if (totalVendidoComercial30Dias > 0.001) (cant / totalVendidoComercial30Dias) * 100.0 else 0.0
                 VentaPorPresentacion(primerFormato, cant, pct)
             }
             .filter { it.unidadesVendidas > 0.001 }
             .sortedByDescending { it.unidadesVendidas }
 
-        // 4. Métricas Financieras y Rentabilidad
-        val precioCompra = if (producto.precioCompra > 0.0) producto.precioCompra else (producto.lotes.values.map { it.costoCompraUnitario }.filter { it > 0.0 }.average().takeIf { !it.isNaN() } ?: 0.0)
+        // 4. Métricas Financieras y Rentabilidad (solo mercancía comprada aporta al costo)
+        val costoLotesComprados = CostoRealLote.calcularCostoReferenciaProducto(producto.lotes.values)
+        val precioCompra = when {
+            costoLotesComprados > 0.0 -> costoLotesComprados
+            producto.lotes.isNotEmpty() -> 0.0 // Si hay lotes pero ninguno comprado (ej. muestras o bonificados), costo real es 0.0
+            producto.precioCompra > 0.0 -> producto.precioCompra
+            else -> 0.0
+        }
         val precioVenta = producto.precioVenta
-        val margenUnitario = (precioVenta - precioCompra).coerceAtLeast(0.0)
-        val margenPct = if (precioVenta > 0.0) (margenUnitario / precioVenta) * 100.0 else 0.0
-        val ganancia30Dias = totalVendido30Dias * margenUnitario
-        val capitalInmovilizado = stockActual * precioCompra
+        val esBonificadoOCostoCero = precioCompra <= 0.0 && producto.lotes.isNotEmpty()
+
+        val margenUnitario = when {
+            precioCompra > 0.0 -> (precioVenta - precioCompra).coerceAtLeast(0.0)
+            esBonificadoOCostoCero && precioVenta > 0.0 -> precioVenta
+            else -> 0.0
+        }
+        val margenPct = when {
+            precioCompra > 0.0 && precioVenta > 0.0 -> (margenUnitario / precioVenta) * 100.0
+            esBonificadoOCostoCero && precioVenta > 0.0 -> 100.0
+            else -> 0.0
+        }
+        val ganancia30Dias = totalConsumoFisico30Dias * margenUnitario
+        val capitalInmovilizado = producto.lotes.values.sumOf { lote ->
+            val cantTotal = (lote.cantidad + lote.cantidadBloqueada).coerceAtLeast(0.0)
+            val costoUnitario = CostoRealLote.costoUnitario(lote)
+            cantTotal * costoUnitario
+        }
 
         val metricasFinancieras = MetricasFinancierasProducto(
             precioCompra = precioCompra,
@@ -194,19 +228,19 @@ object AnaliticaRotacionHelper {
             capitalInmovilizadoStock = capitalInmovilizado
         )
 
-        // 5. Ritmo y Frecuencia Real de Demanda (Matemáticamente exacto, sin supuestos, sin invenciones y sin jerga)
+        // 5. Ritmo y Frecuencia Real de Demanda (Matemáticamente exacto en unidades físicas)
         val (frecuenciaDemanda, ritmoDetalle) = when {
-            totalVendido30Dias <= 0.001 -> {
+            totalConsumoFisico30Dias <= 0.001 -> {
                 FrecuenciaDemanda.SIN_SALIDAS to "Sin salidas registradas en los últimos 30 días"
             }
-            totalVendido30Dias >= 30.0 -> {
-                val uDia = String.format(Locale.US, "%.1f", promedioDiario)
+            totalConsumoFisico30Dias >= 30.0 -> {
+                val uDia = String.format(Locale.US, "%.1f", promedioFisicoDiario)
                 FrecuenciaDemanda.VENTA_DIARIA to "$uDia unid/día · Salida diaria en mostrador"
             }
-            totalVendido30Dias >= 4.0 -> {
+            totalConsumoFisico30Dias >= 4.0 -> {
                 val semanasEnMes = 30.0 / 7.0 // ~4.28 semanas
-                val uSem = totalVendido30Dias / semanasEnMes
-                val diasEntreVentas = (30.0 / totalVendido30Dias).roundToInt()
+                val uSem = totalConsumoFisico30Dias / semanasEnMes
+                val diasEntreVentas = (30.0 / totalConsumoFisico30Dias).roundToInt()
                 val uSemStr = if (abs(uSem - uSem.roundToInt()) < 0.25) {
                     "${uSem.roundToInt()}"
                 } else {
@@ -216,8 +250,8 @@ object AnaliticaRotacionHelper {
                 FrecuenciaDemanda.VENTA_SEMANAL to "~$uSemStr unid/semana (aprox. 1 $intervaloTxt)"
             }
             else -> {
-                val cantInt = totalVendido30Dias.roundToInt()
-                val diasEntreVentas = (30.0 / totalVendido30Dias).roundToInt()
+                val cantInt = totalConsumoFisico30Dias.roundToInt()
+                val diasEntreVentas = (30.0 / totalConsumoFisico30Dias).roundToInt()
                 val textoVentas = if (cantInt == 1) "1 unidad en el mes" else "$cantInt unidades en el mes"
                 FrecuenciaDemanda.BAJA_DEMANDA to "$textoVentas (cada ~$diasEntreVentas días)"
             }
@@ -226,21 +260,23 @@ object AnaliticaRotacionHelper {
         // 6. Proyección Secuencial de Lotes por FEFO (Event-Driven Timeline)
         val lotesActivos = producto.lotes.values
             .filter { it.cantidad > 0.001 || it.cantidadBloqueada > 0.001 }
-            .sortedWith(
-                compareBy<LoteProducto> {
-                    FechaVencimientoHelper.diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE
-                }.thenBy { it.numero }.thenBy { it.loteId }
-            )
 
         val proyeccionesLote = proyectarLotesSecuencialFefo(
             lotesActivos = lotesActivos,
-            producto = producto,
-            promedioDiario = promedioDiario,
-            totalVendido30Dias = totalVendido30Dias,
+            diasAlertaVencimiento = producto.diasAlertaVencimiento,
+            promedioDiario = promedioFisicoDiario,
+            totalVendido30Dias = totalConsumoFisico30Dias,
             ahoraMs = ahoraMs
         )
 
         val totalDineroEnRiesgo = proyeccionesLote.sumOf { it.dineroEnRiesgo }
+        val totalDineroRiesgoInmediato = proyeccionesLote
+            .filter { it.estado == EstadoProyeccionLote.VENCE_HOY_O_VENCIDO || it.estado == EstadoProyeccionLote.STOCK_EN_CUARENTENA }
+            .sumOf { it.dineroEnRiesgo }
+        val totalDineroRiesgoProyectado = proyeccionesLote
+            .filter { it.estado == EstadoProyeccionLote.RIESGO_SOBRANTE || it.estado == EstadoProyeccionLote.SIN_ROTACION_ESTANCADO }
+            .sumOf { it.dineroEnRiesgo }
+
         val totalUnidadesEnRiesgo = proyeccionesLote.sumOf { it.unidadesSobrantesEstimadas }
         val totalUnidadesRiesgoVencimiento = proyeccionesLote.sumOf { it.unidadesSobrantesPorVencimiento }
         val totalUnidadesBloqueadas = proyeccionesLote.sumOf { it.unidadesBloqueadas }
@@ -252,12 +288,15 @@ object AnaliticaRotacionHelper {
         }
 
         return ResumenAnaliticaProducto(
-            totalVendidoUltimos30Dias = totalVendido30Dias,
-            promedioVentaDiaria = promedioDiario,
+            totalVendidoUltimos30Dias = totalConsumoFisico30Dias,
+            totalConsumoFisico30Dias = totalConsumoFisico30Dias,
+            promedioVentaDiaria = promedioFisicoDiario,
             diasStockAutonomia = diasAutonomia,
             tieneHistorialSuficiente = movimientos.isNotEmpty(),
             lotesAnalizados = proyeccionesLote,
             totalDineroEnRiesgo = totalDineroEnRiesgo,
+            totalDineroRiesgoInmediato = totalDineroRiesgoInmediato,
+            totalDineroRiesgoProyectado = totalDineroRiesgoProyectado,
             totalUnidadesEnRiesgo = totalUnidadesEnRiesgo,
             totalUnidadesRiesgoVencimiento = totalUnidadesRiesgoVencimiento,
             totalUnidadesBloqueadas = totalUnidadesBloqueadas,
@@ -295,23 +334,55 @@ object AnaliticaRotacionHelper {
             tipoUpper.contains("DEVOLUCION") || tipoUpper.contains("ANULACION")
         }
 
+        val factorContenido = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+            .factorContenido(producto.contenido, producto.presentaciones)
+
+        fun calcularConsumoFisico(cantComercial: Double, cantTotalFisica: Double, presId: String): Double {
+            val cantComAbs = abs(cantComercial)
+            val cantTotAbs = abs(cantTotalFisica)
+            return when {
+                cantTotAbs > 0.000001 && abs(cantTotAbs - cantComAbs) > 0.000001 -> cantTotAbs
+                presId.isNotBlank() && factorContenido > 1.0 -> {
+                    val pres = producto.presentaciones.firstOrNull { it.presentacionId == presId }
+                    if (pres != null && pres.cantidad > 0) {
+                        val cantInterna = cantComAbs * pres.cantidad
+                        com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.stockFisicoParaVender(cantInterna, factorContenido)
+                    } else if (cantTotAbs > 0.000001) cantTotAbs else cantComAbs
+                }
+                cantTotAbs > 0.000001 -> cantTotAbs
+                else -> cantComAbs
+            }
+        }
+
         val lineasVenta = salidasVenta.map { mov ->
             val ms = if (mov.fechaMs > 0L) mov.fechaMs else parseFechaOEpoch(mov.fecha)
             val (clavePres, nomPres) = resolverIdentidadFormatoComercial(mov, producto)
             val idVenta = extraerIdVenta(mov)
+            val cantBruta = abs(mov.cantidad)
+            val consumoFisico = calcularConsumoFisico(mov.cantidad, mov.cantidadTotal, mov.presentacionId)
+
             VentaConsolidadaLinea(
                 ventaId = idVenta,
                 fechaMs = ms,
                 presentacionId = mov.presentacionId,
                 formatoComercial = nomPres,
                 clavePresentacion = clavePres,
-                cantidadBruta = abs(mov.cantidad)
+                cantidadBruta = cantBruta,
+                consumoFisicoBruto = consumoFisico
             )
+        }
+
+        fun aplicarRetorno(linea: VentaConsolidadaLinea, cantComercial: Double, consumoFisico: Double) {
+            val dispCom = linea.cantidadBruta - linea.cantidadRetornada
+            val dispFis = linea.consumoFisicoBruto - linea.consumoFisicoRetornado
+            linea.cantidadRetornada += minOf(cantComercial, dispCom)
+            linea.consumoFisicoRetornado += minOf(consumoFisico, dispFis)
         }
 
         for (ret in retornos) {
             val cantRetorno = abs(ret.cantidad)
             if (cantRetorno <= 0.0001) continue
+            val consumoFisicoRet = calcularConsumoFisico(ret.cantidad, ret.cantidadTotal, ret.presentacionId)
 
             val idVentaRef = extraerIdVenta(ret)
             val (clavePresRet, nomPresRet) = resolverIdentidadFormatoComercial(ret, producto)
@@ -327,8 +398,7 @@ object AnaliticaRotacionHelper {
             }
 
             if (lineaExacta != null) {
-                val disponible = lineaExacta.cantidadBruta - lineaExacta.cantidadRetornada
-                lineaExacta.cantidadRetornada += minOf(cantRetorno, disponible)
+                aplicarRetorno(lineaExacta, cantRetorno, consumoFisicoRet)
                 continue
             }
 
@@ -341,13 +411,11 @@ object AnaliticaRotacionHelper {
             }
 
             if (lineaPorRef != null) {
-                val disponible = lineaPorRef.cantidadBruta - lineaPorRef.cantidadRetornada
-                lineaPorRef.cantidadRetornada += minOf(cantRetorno, disponible)
+                aplicarRetorno(lineaPorRef, cantRetorno, consumoFisicoRet)
                 continue
             }
 
             // 3. Fallback solo si el retorno ocurrió en los últimos 30 días y no tiene venta vinculada explícita:
-            // Descuenta de las salidas de la misma presentación en los 30 días
             val retMs = if (ret.fechaMs > 0L) ret.fechaMs else parseFechaOEpoch(ret.fecha)
             if (retMs in limiteInferior30Dias..ahoraMs) {
                 val candidata = lineasVenta.filter {
@@ -357,8 +425,7 @@ object AnaliticaRotacionHelper {
                 }.maxByOrNull { it.fechaMs }
 
                 if (candidata != null) {
-                    val disponible = candidata.cantidadBruta - candidata.cantidadRetornada
-                    candidata.cantidadRetornada += minOf(cantRetorno, disponible)
+                    aplicarRetorno(candidata, cantRetorno, consumoFisicoRet)
                 }
             }
         }
@@ -386,6 +453,13 @@ object AnaliticaRotacionHelper {
      * Modela una línea de tiempo continua para evitar multiplicación artificial de demanda
      * cuando coexisten múltiples lotes con vencimientos similares.
      * Separa estrictamente el riesgo por vencimiento del stock bloqueado en cuarentena.
+     *
+     * @param lotesActivos Lotes que participan en la proyección.
+     * @param producto Ficha cuya ventana de aviso se aplica.
+     * @param promedioDiario Consumo físico diario.
+     * @param totalVendido30Dias Consumo físico de los últimos 30 días.
+     * @param ahoraMs Hora vigente de la proyección.
+     * @return Proyección FEFO de cada lote.
      */
     fun proyectarLotesSecuencialFefo(
         lotesActivos: List<LoteProducto>,
@@ -393,18 +467,51 @@ object AnaliticaRotacionHelper {
         promedioDiario: Double,
         totalVendido30Dias: Double,
         ahoraMs: Long
+    ): List<ProyeccionLote> = proyectarLotesSecuencialFefo(
+        lotesActivos = lotesActivos,
+        diasAlertaVencimiento = producto.diasAlertaVencimiento,
+        promedioDiario = promedioDiario,
+        totalVendido30Dias = totalVendido30Dias,
+        ahoraMs = ahoraMs
+    )
+
+    /**
+     * Proyecta el riesgo de vencimiento siguiendo el mismo consumo FEFO que la analítica.
+     *
+     * El orden se resuelve aquí para que la alerta y la ficha de analítica asignen
+     * la demanda a los lotes en la misma secuencia, sin contar las mismas ventas
+     * varias veces.
+     *
+     * @param lotesActivos Lotes con stock vendible o bloqueado.
+     * @param diasAlertaVencimiento Plazo de aviso definido en la ficha.
+     * @param promedioDiario Consumo físico diario derivado de los últimos 30 días.
+     * @param totalVendido30Dias Consumo físico registrado en los últimos 30 días.
+     * @param ahoraMs Hora vigente para estimar la ventana y el canje.
+     * @return Proyección de venta y sobrante por lote.
+     */
+    fun proyectarLotesSecuencialFefo(
+        lotesActivos: List<LoteProducto>,
+        diasAlertaVencimiento: Int,
+        promedioDiario: Double,
+        totalVendido30Dias: Double,
+        ahoraMs: Long
     ): List<ProyeccionLote> {
-        val diasAlerta = if (producto.diasAlertaVencimiento > 0) producto.diasAlertaVencimiento else 60
+        val diasAlerta = if (diasAlertaVencimiento > 0) diasAlertaVencimiento else 60
         val diasVidaUtilTotal = 720f
         val proyecciones = mutableListOf<ProyeccionLote>()
         var tiempoAcumuladoDias = 0.0
+        val lotesOrdenados = lotesActivos.sortedWith(
+            compareBy<LoteProducto> {
+                FechaVencimientoHelper.diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE
+            }.thenBy { it.numero }.thenBy { it.loteId }
+        )
 
-        for (lote in lotesActivos) {
+        for (lote in lotesOrdenados) {
             val dias = FechaVencimientoHelper.diasHastaVencer(lote.vencimiento)
             val stockVendible = lote.cantidad.coerceAtLeast(0.0)
             val stockBloqueado = lote.cantidadBloqueada.coerceAtLeast(0.0)
             val stockTotalLote = stockVendible + stockBloqueado
-            val costo = if (lote.costoCompraUnitario > 0.0) lote.costoCompraUnitario else (if (producto.precioCompra > 0.0) producto.precioCompra else 0.0)
+            val costo = CostoRealLote.costoUnitario(lote)
             val pctVidaRestante = if (dias != null && dias > 0) (dias.toFloat() / diasVidaUtilTotal).coerceIn(0f, 1f) else 0f
 
             val fechaCanjeLimite = if (dias != null && dias > diasAlerta) {
@@ -618,7 +725,13 @@ object AnaliticaRotacionHelper {
         return proyecciones
     }
 
-    private fun formatearDecimal(valor: Double): String {
+    /**
+     * Formatea unidades proyectadas con un decimal y sin ceros innecesarios.
+     *
+     * @param valor Cantidad de unidades que se mostrará.
+     * @return Cantidad formateada para lectura breve.
+     */
+    fun formatearDecimal(valor: Double): String {
         return if (abs(valor - valor.roundToInt()) < 0.01) {
             valor.roundToInt().toString()
         } else {

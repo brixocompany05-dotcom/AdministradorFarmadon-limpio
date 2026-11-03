@@ -3,19 +3,42 @@ package com.app.administradorfarmadon.configuracion.plan.ui.componentes
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -25,10 +48,30 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.app.administradorfarmadon.configuracion.plan.datos.PlanCatalogoItem
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.IconoAjusteApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import java.net.URLEncoder
 import java.util.Locale
 
+/**
+ * Catálogo de planes comerciales de BRIXO, con el aspecto de iOS.
+ *
+ * Hoja ancha flotante con una tarjeta por plan. El plan en uso se marca con
+ * una cápsula verde y su botón queda apagado: nunca se ofrece lo que ya se
+ * tiene.
+ *
+ * @param planes Planes del catálogo oficial.
+ * @param planActualNombre Nombre del plan contratado.
+ * @param whatsappCobranzas Teléfono publicado por la central BRIXO.
+ * @param nombreFarmacia Nombre de la farmacia.
+ * @param rucFarmacia RUC de la farmacia.
+ * @param catalogoError Error al cargar el catálogo, si lo hubo.
+ * @param onDismiss Aviso al cerrar la hoja.
+ */
 @Composable
 fun CatalogoPlanesModal(
     planes: List<PlanCatalogoItem>,
@@ -40,137 +83,182 @@ fun CatalogoPlanesModal(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val colores = TokensFarmadon.colores
+    var avisoUpgrade by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .widthIn(max = 840.dp)
-                .fillMaxWidth(0.92f)
-                .padding(16.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = colores.cardBase,
-            border = androidx.compose.foundation.BorderStroke(1.dp, colores.cardBorde)
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.70f else 0.45f)),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
-                    .padding(24.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                    .widthIn(max = 840.dp)
+                    .fillMaxWidth(0.92f)
+                    .padding(24.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = EstiloApple.fondoTarjeta,
+                border = BorderStroke(0.5.dp, FDColors.Border),
+                shadowElevation = 16.dp
             ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .padding(20.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
+                    // Cabecera
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(colores.cardElevada, RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.RocketLaunch, null, tint = colores.botonPrimarioFondo, modifier = Modifier.size(20.dp))
-                        }
-                        Column {
+                        IconoAjusteApple(
+                            icono = Icons.Default.RocketLaunch,
+                            color = EstiloApple.purpura
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Catálogo de Planes Comerciales BRIXO",
-                                style = TokensFarmadon.tipografia.titulo1.copy(fontSize = 18.sp),
-                                color = colores.textoPrincipal
+                                text = "Catálogo de planes BRIXO",
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = FDColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Elige el plan ideal para escalar la cantidad de locales y herramientas de tu farmacia",
-                                style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = 12.5.sp),
-                                color = colores.textoSecundario
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                                color = FDColors.TextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(EstiloApple.fondoPista)
+                                .clickable { onDismiss() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = FDColors.TextSecondary,
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
 
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, "Cerrar", tint = colores.textoTerciario)
-                    }
-                }
+                    LineaFina()
 
-                HorizontalDivider(color = colores.divisor, thickness = 0.5.dp)
-
-                // Grid de Planes (3 Columnas o Lista Responsive)
-                if (planes.isEmpty()) {
-                    if (catalogoError != null) {
-                        // Verdad: el catálogo falló de verdad, no se queda en "cargando".
-                        Column(
+                    if (!avisoUpgrade.isNullOrBlank()) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .background(EstiloApple.ambar.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.WarningAmber, null, tint = colores.estadoAlerta, modifier = Modifier.size(28.dp))
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = EstiloApple.ambar,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = catalogoError,
-                                style = TokensFarmadon.tipografia.cuerpo,
-                                color = colores.textoSecundario,
-                                textAlign = TextAlign.Center
+                                text = avisoUpgrade.orEmpty(),
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                                color = FDColors.TextPrimary
+                            )
+                        }
+                    }
+
+                    // Planes del catálogo
+                    if (planes.isEmpty()) {
+                        if (catalogoError != null) {
+                            // Verdad: el catálogo falló de verdad, no se queda en "cargando".
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WarningAmber,
+                                    contentDescription = null,
+                                    tint = EstiloApple.ambar,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = catalogoError,
+                                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                                    color = FDColors.TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Cargando catálogo oficial de planes desde la central BRIXO...",
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                                color = FDColors.TextSecondary,
+                                modifier = Modifier.padding(vertical = 24.dp)
                             )
                         }
                     } else {
-                        Text(
-                            text = "Cargando catálogo oficial de planes desde la central BRIXO...",
-                            style = TokensFarmadon.tipografia.cuerpo,
-                            color = colores.textoSecundario,
-                            modifier = Modifier.padding(vertical = 24.dp)
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        planes.forEach { plan ->
-                            val esPlanActual = plan.nombre.equals(planActualNombre, ignoreCase = true)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            planes.forEach { plan ->
+                                val esPlanActual = plan.nombre.equals(planActualNombre, ignoreCase = true)
 
-                            TarjetaPlanCatalogo(
-                                plan = plan,
-                                esPlanActual = esPlanActual,
-                                onSolicitarUpgrade = {
-                                    solicitarUpgradeWhatsapp(
-                                        context = context,
-                                        telefono = whatsappCobranzas,
-                                        nombreFarmacia = nombreFarmacia,
-                                        rucFarmacia = rucFarmacia,
-                                        planActual = planActualNombre,
-                                        planDestino = plan.nombre
-                                    )
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                                TarjetaPlanCatalogo(
+                                    plan = plan,
+                                    esPlanActual = esPlanActual,
+                                    onSolicitarUpgrade = {
+                                        avisoUpgrade = solicitarUpgradeWhatsapp(
+                                            context = context,
+                                            telefono = whatsappCobranzas,
+                                            nombreFarmacia = nombreFarmacia,
+                                            rucFarmacia = rucFarmacia,
+                                            planActual = planActualNombre,
+                                            planDestino = plan.nombre
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
-                }
 
-                // Footer de Garantía BRIXO
-                Surface(
-                    color = colores.fondoBase,
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colores.cardBorde),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                    // Garantía BRIXO
                     Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Shield, null, tint = colores.estadoExito, modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = EstiloApple.verde,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = "Las ampliaciones de plan o sucursales se activan en tiempo real sin reiniciar ni perder datos.",
-                            style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = 12.sp),
-                            color = colores.textoSecundario
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                            color = FDColors.TextSecondary
                         )
                     }
                 }
@@ -179,6 +267,14 @@ fun CatalogoPlanesModal(
     }
 }
 
+/**
+ * Tarjeta de un plan del catálogo, con el aspecto de iOS.
+ *
+ * @param plan Plan real del catálogo.
+ * @param esPlanActual true si es el plan que ya usa la farmacia.
+ * @param onSolicitarUpgrade Aviso al pedir el cambio de plan.
+ * @param modifier Modificador del contenedor.
+ */
 @Composable
 private fun TarjetaPlanCatalogo(
     plan: PlanCatalogoItem,
@@ -186,148 +282,118 @@ private fun TarjetaPlanCatalogo(
     onSolicitarUpgrade: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colores = TokensFarmadon.colores
-
-    Surface(
-        modifier = modifier.fillMaxHeight(),
-        color = if (esPlanActual) colores.cardElevada else colores.fondoBase,
-        shape = RoundedCornerShape(14.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            if (plan.esRecomendado || esPlanActual) 1.5.dp else 1.dp,
-            if (esPlanActual) colores.estadoExito else if (plan.esRecomendado) colores.botonPrimarioFondo else colores.cardBorde
-        )
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                if (esPlanActual) EstiloApple.fondoPista else EstiloApple.fondoPista.copy(alpha = 0.55f),
+                RoundedCornerShape(14.dp)
+            )
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Header Tarjeta Plan
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = plan.nombre.uppercase(),
-                    style = TokensFarmadon.tipografia.titulo3.copy(fontSize = 14.sp, fontWeight = FontWeight.Black),
-                    color = colores.textoPrincipal
-                )
+            Text(
+                text = plan.nombre,
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = FDColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
 
-                if (esPlanActual) {
-                    Surface(
-                        color = colores.estadoExito.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = "ACTUAL",
-                            style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Black),
-                            color = colores.estadoExito,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                } else if (plan.esRecomendado) {
-                    Surface(
-                        color = colores.botonPrimarioFondo.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = "POPULAR",
-                            style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Black),
-                            color = colores.botonPrimarioFondo,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-
-            // Precio
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = "S/ ${String.format(Locale.US, "%.2f", plan.precioMensual)}",
-                    style = TokensFarmadon.tipografia.titulo1.copy(fontSize = 20.sp, fontWeight = FontWeight.Black),
-                    color = colores.textoPrincipal
-                )
-                Text(
-                    text = " / mes",
-                    style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = 11.5.sp),
-                    color = colores.textoTerciario,
-                    modifier = Modifier.padding(bottom = 2.dp)
-                )
-            }
-
-            HorizontalDivider(color = colores.divisor, thickness = 0.5.dp)
-
-            // Características Clave
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ItemBeneficioPlan(texto = "Hasta ${plan.maxSucursales} ${if (plan.maxSucursales == 1) "sucursal incluida" else "sucursales incluidas"}")
-                ItemBeneficioPlan(texto = if (plan.diasPrueba > 0) "${plan.diasPrueba} días de bienvenida" else "Activación comercial inmediata")
-                ItemBeneficioPlan(texto = "Facturación SUNAT en vivo")
-                ItemBeneficioPlan(texto = "Lotes y Vencimientos DIGEMID")
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            // Botón de Acción
             if (esPlanActual) {
-                Surface(
-                    color = colores.cardBase,
-                    shape = RoundedCornerShape(8.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colores.cardBorde),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "PLAN EN USO",
-                        style = TokensFarmadon.tipografia.etiqueta.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        ),
-                        color = colores.textoTerciario,
-                        modifier = Modifier.padding(vertical = 10.dp)
-                    )
-                }
-            } else {
-                Button(
-                    onClick = onSolicitarUpgrade,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (plan.esRecomendado) colores.botonPrimarioFondo else colores.cardElevada
-                    ),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colores.botonPrimarioFondo.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                            text = "SOLICITAR UPGRADE",
-                            style = TokensFarmadon.tipografia.etiqueta.copy(
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (plan.esRecomendado) com.app.administradorfarmadon.disenotemaapp.ui.FDColors.PrimaryText else colores.textoPrincipal
-                            )
-                        )
-                }
+                InsigniaCapsula(texto = "En uso", color = EstiloApple.verde)
+            } else if (plan.esRecomendado) {
+                InsigniaCapsula(texto = "Popular", color = EstiloApple.acento)
             }
+        }
+
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                // El símbolo de moneda sale del plan (país real), nunca escrito a mano.
+                text = "${plan.monedaSimbolo} ${String.format(Locale.US, "%.2f", plan.precioMensual)}",
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = FDColors.TextPrimary
+            )
+            Text(
+                text = " / mes",
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                color = FDColors.TextTertiary,
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+        }
+
+        LineaFina()
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ItemBeneficioPlan("Hasta ${plan.maxSucursales} ${if (plan.maxSucursales == 1) "sucursal incluida" else "sucursales incluidas"}")
+            ItemBeneficioPlan(if (plan.diasPrueba > 0) "${plan.diasPrueba} días de bienvenida" else "Activación comercial inmediata")
+            ItemBeneficioPlan("Facturación SUNAT en vivo")
+            ItemBeneficioPlan("Lotes y Vencimientos DIGEMID")
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        if (esPlanActual) {
+            BotonPastilla(
+                texto = "Plan en uso",
+                onClick = {},
+                habilitado = false,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            BotonPastilla(
+                texto = "Solicitar upgrade",
+                onClick = onSolicitarUpgrade,
+                principal = plan.esRecomendado,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
 
+/**
+ * Una ventaja del plan, con el visto bueno verde de iOS.
+ *
+ * @param texto Texto de la ventaja.
+ */
 @Composable
 private fun ItemBeneficioPlan(texto: String) {
-    val colores = TokensFarmadon.colores
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(Icons.Default.Check, null, tint = colores.estadoExito, modifier = Modifier.size(14.dp))
+        Icon(
+            imageVector = Icons.Default.Check,
+            contentDescription = null,
+            tint = EstiloApple.verde,
+            modifier = Modifier.size(14.dp)
+        )
         Text(
             text = texto,
-            style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = 11.5.sp),
-            color = colores.textoSecundario,
+            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+            color = FDColors.TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+/**
+ * Abre el chat con la central BRIXO para pedir la ampliación.
+ *
+ * @return Motivo del fallo, o null si el chat se abrió bien.
+ */
 private fun solicitarUpgradeWhatsapp(
     context: Context,
     telefono: String,
@@ -335,19 +401,23 @@ private fun solicitarUpgradeWhatsapp(
     rucFarmacia: String,
     planActual: String,
     planDestino: String
-) {
-    try {
-        val telLimpio = telefono.replace("+", "").replace(" ", "").replace("-", "")
+): String? {
+    val telLimpio = telefono.replace("+", "").replace(" ", "").replace("-", "")
+    if (telLimpio.isBlank()) {
+        return "BRIXO aún no publica su canal de contacto"
+    }
+    return try {
         val msj = "Hola BRIXO, mi farmacia *${nombreFarmacia.ifBlank { "Mi Farmacia" }}* " +
-                (if (rucFarmacia.isNotBlank()) "(RUC: *${rucFarmacia}*) " else "") +
-                "cuenta con el plan *${planActual}* y deseamos solicitar una actualización al *${planDestino}*. " +
-                "Por favor coordinar condiciones y habilitación."
+            (if (rucFarmacia.isNotBlank()) "(RUC: *${rucFarmacia}*) " else "") +
+            "cuenta con el plan *${planActual}* y deseamos solicitar una actualización al *${planDestino}*. " +
+            "Por favor coordinar condiciones y habilitación."
         val url = "https://wa.me/$telLimpio?text=${URLEncoder.encode(msj, "UTF-8")}"
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         context.startActivity(intent)
+        null
     } catch (_: Exception) {
-        Toast.makeText(context, "No se pudo abrir WhatsApp", Toast.LENGTH_SHORT).show()
+        "No se pudo abrir WhatsApp en este dispositivo"
     }
 }

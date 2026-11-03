@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
@@ -48,6 +49,11 @@ fun FilaProductoBusqueda(
 ) {
     val stockMaximo = remember(producto, presentacion.presentacionId) {
         producto.calcularStockMaximoPresentacion(presentacion.presentacionId)
+    }
+    val esMedicamento = remember(producto) {
+        producto.principioActivo.isNotBlank() ||
+            producto.requiereReceta ||
+            producto.productoBase.tipoProducto.equals("MEDICAMENTO", ignoreCase = true)
     }
     val stockFisicoTotal = producto.stockFisicoTotalUnidades
     val estaActivo = producto.activo
@@ -95,12 +101,13 @@ fun FilaProductoBusqueda(
         else -> Triple(Icons.Default.Add, "", null)
     }
 
-    val nombreCompleto = remember(producto.nombre, presentacion.nombre) {
-        if (presentacion.nombre.isNotBlank() && !producto.nombre.contains(presentacion.nombre, ignoreCase = true)) {
+    val nombreCompleto = remember(producto.nombre, presentacion.nombre, producto.laboratorio) {
+        val base = if (presentacion.nombre.isNotBlank() && !producto.nombre.contains(presentacion.nombre, ignoreCase = true)) {
             "${producto.nombre} · ${presentacion.nombre}"
         } else {
             producto.nombre
         }
+        listOf(base, producto.laboratorio.trim()).filter { it.isNotBlank() }.joinToString(" · ")
     }
 
     val (stockTexto, stockColor) = when {
@@ -122,13 +129,11 @@ fun FilaProductoBusqueda(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Columna Izquierda: Icono + Nombre Completo + Subtítulo (Categoría y Stock)
-            // Si no está apto para vender se ve apagado desde antes de tocarlo (R15):
-            // nada parece disponible para después rechazarlo. El toque solo explica el porqué.
+            // Columna Izquierda: Avatar Apple + Nombre + Badges (Presentación, Categoría, Stock)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -150,25 +155,25 @@ fun FilaProductoBusqueda(
                     .padding(vertical = 4.dp, horizontal = 2.dp)
             ) {
                 Surface(
-                    color = if (cantEnCarrito > 0) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground.copy(alpha = 0.5f),
-                    shape = CircleShape,
-                    modifier = Modifier.size(34.dp)
+                    color = if (esMedicamento) Color(0xFFEFF6FF) else Color(0xFFF2F2F7),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Default.Sell,
+                            imageVector = if (esMedicamento) Icons.Default.Medication else Icons.Default.Inventory2,
                             contentDescription = null,
-                            tint = if (cantEnCarrito > 0) FDColors.Primary else FDColors.TextSecondary,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (esMedicamento) EstiloApple.acento else EstiloApple.grafito,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = nombreCompleto,
-                        style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.5.sp),
-                        color = FDColors.TextPrimary,
+                        style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
+                        color = EstiloApple.textoTitulo,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -176,123 +181,101 @@ fun FilaProductoBusqueda(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (presentacion.nombre.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = EstiloApple.acento.copy(alpha = 0.08f)
+                            ) {
+                                Text(
+                                    text = presentacion.nombre,
+                                    style = EstiloApple.auxiliar.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                    color = EstiloApple.acento,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         if (producto.categoriaNombre.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = EstiloApple.fondoPista
+                            ) {
+                                Text(
+                                    text = producto.categoriaNombre,
+                                    style = EstiloApple.auxiliar.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                    color = EstiloApple.textoSecundario,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = if (stockMaximo > 0) EstiloApple.verde.copy(alpha = 0.12f) else EstiloApple.rojo.copy(alpha = 0.1f)
+                        ) {
                             Text(
-                                text = producto.categoriaNombre,
-                                style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextSecondary)
-                            )
-                            Text(
-                                text = "·",
-                                style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextTertiary)
+                                text = "🟢 $stockTexto",
+                                style = EstiloApple.auxiliar.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                                color = if (stockMaximo > 0) EstiloApple.verde else EstiloApple.rojo,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
-                        Text(
-                            text = stockTexto,
-                            style = FDType.Caption.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
-                            color = stockColor
-                        )
                     }
                 }
             }
 
-            // Columna Derecha: Precio y Stepper (+ / -)
+            // Columna Derecha: Precio y Acción Apple (+ Agregar / Stepper)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = "$simboloMoneda ${String.format(Locale.US, "%.2f", presentacion.precioventa)}",
-                    style = FDType.Numeric.copy(
-                        fontSize = 14.sp,
-                        color = if (habilitadoParaAgregar) FDColors.Primary else FDColors.TextTertiary,
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 15.sp,
+                        color = if (habilitadoParaAgregar) EstiloApple.textoTitulo else EstiloApple.textoMuted,
                         fontWeight = FontWeight.Black
                     ),
                     modifier = Modifier.alpha(if (habilitadoParaAgregar) 1f else 0.55f)
                 )
 
                 if (habilitadoParaAgregar) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    // Botón Apple de Alta Velocidad [+ Agregar]
+                    Surface(
+                        onClick = {
+                            if (puedeSumar) {
+                                onSumar()
+                            } else {
+                                onBloqueoClick("Solo quedan $stockMaximo ${presentacion.nombre} disponibles en inventario.")
+                            }
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        color = EstiloApple.acento,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.height(32.dp)
                     ) {
-                        // Botón Menos [ − ]
-                        Surface(
-                            onClick = onRestar,
-                            enabled = cantEnCarrito > 0,
-                            shape = CircleShape,
-                            color = if (cantEnCarrito > 0) FDColors.SurfaceElevated else FDColors.InputBackground.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, if (cantEnCarrito > 0) FDColors.Border else FDColors.Border.copy(alpha = 0.25f)),
-                            modifier = Modifier.size(32.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.Remove,
-                                    contentDescription = "Disminuir",
-                                    tint = if (cantEnCarrito > 0) FDColors.TextPrimary else FDColors.TextTertiary.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-
-                        // Cantidad numérica (clic para escribir directo)
-                        Surface(
-                            onClick = onClickCantidad,
-                            shape = RoundedCornerShape(8.dp),
-                            color = FDColors.InputBackground.copy(alpha = 0.5f),
-                            border = BorderStroke(1.dp, if (cantEnCarrito > 0) FDColors.Primary.copy(alpha = 0.6f) else FDColors.Border.copy(alpha = 0.5f)),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .widthIn(min = 36.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            ) {
-                                Text(
-                                    text = "$cantEnCarrito",
-                                    style = FDType.Numeric.copy(
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = if (cantEnCarrito > 0) FDColors.Primary else FDColors.TextSecondary
-                                    )
-                                )
-                            }
-                        }
-
-                        // Botón Más [ + ]
-                        Surface(
-                            onClick = {
-                                if (puedeSumar) {
-                                    onSumar()
-                                } else {
-                                    onBloqueoClick("Solo quedan $stockMaximo ${presentacion.nombre} disponibles en inventario.")
-                                }
-                            },
-                            enabled = puedeSumar,
-                            shape = CircleShape,
-                            color = if (puedeSumar) FDColors.Primary else FDColors.InputBackground.copy(alpha = 0.5f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (puedeSumar) FDColors.Primary else FDColors.Border.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.Add,
-                                    contentDescription = "Aumentar",
-                                    tint = if (puedeSumar) Color.White else FDColors.TextTertiary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (cantEnCarrito > 0) "Agregar ($cantEnCarrito)" else "Agregar",
+                                style = EstiloApple.cuerpo.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
                         }
                     }
                 } else {
                     Surface(
                         onClick = { onBloqueoClick(motivoBloqueo ?: "No disponible para la venta") },
-                        color = FDColors.Border.copy(alpha = 0.5f),
+                        color = EstiloApple.fondoPista,
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(30.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp),
@@ -302,13 +285,13 @@ fun FilaProductoBusqueda(
                             Icon(
                                 iconoBtn,
                                 contentDescription = null,
-                                tint = FDColors.TextSecondary,
+                                tint = EstiloApple.grafito,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = textoBtn,
                                 style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                                color = FDColors.TextSecondary
+                                color = EstiloApple.grafito
                             )
                         }
                     }

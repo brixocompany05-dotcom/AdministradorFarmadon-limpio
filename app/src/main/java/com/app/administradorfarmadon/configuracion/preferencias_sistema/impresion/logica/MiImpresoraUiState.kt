@@ -5,12 +5,14 @@ import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresio
 
 /**
  * Estado de la ÚNICA puerta de impresora (una por tablet: tickets Y etiquetas).
- * Lo pinta la UI; lo decide [MiImpresoraViewModel]. Nada mezclado.
+ * Lo pinta la UI; se alimenta en vivo del Padre [com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.datos.ImpresionPrefs.estadoFlow].
  */
 data class MiImpresoraUiState(
     val nombreMio: String = "",
     val macMia: String = "",
     val anchoMm: Int = 80,
+    val estadoConexion: EstadoConexionImpresora = EstadoConexionImpresora.SIN_IMPRESORA,
+    val detalleEstado: String = "",
     val buscando: Boolean = false,
     val procesandoMac: String? = null,
     val probando: Boolean = false,

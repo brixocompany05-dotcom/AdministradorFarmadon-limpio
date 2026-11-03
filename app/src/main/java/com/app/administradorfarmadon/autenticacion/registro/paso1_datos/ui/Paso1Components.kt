@@ -1,26 +1,24 @@
 package com.app.administradorfarmadon.autenticacion.registro.paso1_datos.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.view.MotionEvent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,35 +27,29 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
-import com.google.android.gms.location.LocationServices
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.views.MapView
-import org.osmdroid.util.GeoPoint as OsmGeoPoint
-import org.osmdroid.events.MapListener
-import org.osmdroid.events.ScrollEvent
-import org.osmdroid.events.ZoomEvent
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.shape.RoundedCornerShape
 
+/**
+ * Campo de selección con el aspecto de Ajustes de iOS.
+ *
+ * Es una fila de lista agrupada: el nombre a la izquierda, el valor a la
+ * derecha y el chevron que dice "esto se abre". Sin recuadro: el contenedor
+ * blanco de la tarjeta y la línea de pelo ya separan las filas.
+ */
 @Composable
 fun RegistroSelectorField(
     modifier: Modifier = Modifier,
@@ -74,87 +66,89 @@ fun RegistroSelectorField(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(s.gapTiny)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = label.uppercase(),
-                style = TokensFarmadon.tipografia.leyenda.copy(letterSpacing = 0.8.sp, fontWeight = FontWeight.SemiBold),
-                color = if (enabled) TokensFarmadon.colores.textoSecundario else TokensFarmadon.colores.textoTerciario
+                text = label,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp
+                ),
+                color = if (enabled) FDColors.TextSecondary else FDColors.TextTertiary
             )
             if (!enabled && isWarning.not()) {
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "Bloqueado",
-                    tint = TokensFarmadon.colores.textoTerciario,
+                    tint = FDColors.TextTertiary,
                     modifier = Modifier.size(12.dp)
                 )
             }
         }
-        
-        Surface(
-            onClick = if (enabled) onClick else { {} },
-            enabled = enabled,
+
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = s.inputMinH)
-                .then(if (enabled) Modifier.bounceClick() else Modifier),
-            color = if (enabled) TokensFarmadon.colores.inputFondo else TokensFarmadon.colores.superficieDefecto.copy(alpha = 0.4f),
-            shape = TokensFarmadon.formas.mediana,
-            border = androidx.compose.foundation.BorderStroke(
-                0.5.dp,
-                when {
-                    error != null -> TokensFarmadon.colores.estadoPeligro
-                    isWarning -> TokensFarmadon.colores.estadoAlerta
-                    !enabled -> TokensFarmadon.colores.bordeSutil.copy(alpha = 0.3f)
-                    else -> TokensFarmadon.colores.inputBorde.copy(alpha = 0.5f)
-                }
-            )
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(EstiloApple.radioCampo))
+                .background(EstiloApple.fondoCampo)
+                .clickable(enabled = enabled) { onClick() }
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled && value.isNotBlank()) EstiloApple.acento else EstiloApple.grisIcono,
+                modifier = Modifier.size(18.dp)
+            )
+
+            Text(
+                text = value.ifBlank { placeholder ?: "" },
+                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                color = if (enabled && value.isNotBlank()) FDColors.TextPrimary else FDColors.TextTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            if (enabled) {
                 Icon(
-                    imageVector = icon,
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = if (enabled && value.isNotBlank()) TokensFarmadon.colores.textoPrincipal else TokensFarmadon.colores.textoTerciario,
-                    modifier = Modifier.size(20.dp)
+                    tint = EstiloApple.grisGrupo,
+                    modifier = Modifier.size(18.dp)
                 )
-                
-                Text(
-                    text = value.ifBlank { placeholder ?: "" },
-                    style = TokensFarmadon.tipografia.cuerpo,
-                    color = if (enabled && value.isNotBlank()) TokensFarmadon.colores.textoPrincipal else TokensFarmadon.colores.textoTerciario,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                
-                if (enabled) {
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = TokensFarmadon.colores.textoTerciario,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
             }
         }
-        
+
         if (error != null) {
-            Text(text = error, color = TokensFarmadon.colores.estadoPeligro, style = TokensFarmadon.tipografia.cuerpoPequeno)
+            Text(
+                text = error,
+                color = EstiloApple.rojo,
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+            )
         } else if (warningMessage != null) {
-            Text(text = warningMessage, color = TokensFarmadon.colores.estadoAlerta, style = TokensFarmadon.tipografia.cuerpoPequeno)
+            Text(
+                text = warningMessage,
+                color = EstiloApple.ambar,
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+            )
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Campo de texto del registro con el aspecto de iOS.
+ *
+ * La etiqueta va arriba, en caja normal y en gris (nunca en mayúsculas), y el
+ * campo es una caja gris "inset" sin contorno: en iOS los campos se
+ * reconocen por su fondo, no por un borde. El error se escribe en rojo debajo.
+ */
 @Composable
 fun RegistroTextField(
     modifier: Modifier = Modifier,
@@ -192,7 +186,7 @@ fun RegistroTextField(
                 .collectLatest { bottomInset ->
                     if (bottomInset > 0) {
                         isProgrammaticScroll?.value = true
-                        val offset = with(density) { 90.dp.toPx() }
+                        val offset = with(density) { 24.dp.toPx() }
                         bringIntoViewRequester.bringIntoView(
                             Rect(0f, 0f, fieldSize.width.toFloat(), fieldSize.height.toFloat() + offset)
                         )
@@ -204,7 +198,7 @@ fun RegistroTextField(
 
     var passwordVisible by remember { mutableStateOf(false) }
     val isPassword = keyboardType == KeyboardType.Password
-    
+
     val actualVisualTransformation = if (isPassword && !passwordVisible) {
         PasswordVisualTransformation()
     } else {
@@ -213,13 +207,14 @@ fun RegistroTextField(
 
     val finalTrailingIcon = if (isPassword && showPasswordToggle) {
         {
-            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                Icon(
-                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    contentDescription = if (passwordVisible) "Ocultar" else "Mostrar",
-                    tint = TokensFarmadon.colores.textoTerciario
-                )
-            }
+            Icon(
+                imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                contentDescription = if (passwordVisible) "Ocultar" else "Mostrar",
+                tint = EstiloApple.grisIcono,
+                modifier = Modifier
+                    .size(20.dp)
+                    .clickable { passwordVisible = !passwordVisible }
+            )
         }
     } else {
         trailingIcon
@@ -229,361 +224,176 @@ fun RegistroTextField(
         modifier = modifier
             .bringIntoViewRequester(bringIntoViewRequester)
             .onGloballyPositioned { fieldSize = it.size },
-        verticalArrangement = Arrangement.spacedBy(s.gapTiny)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = label.uppercase(),
-                style = TokensFarmadon.tipografia.leyenda.copy(letterSpacing = 0.8.sp, fontWeight = FontWeight.SemiBold),
-                color = if (readOnly && !isWarning) TokensFarmadon.colores.textoTerciario else TokensFarmadon.colores.textoSecundario
+                text = label,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                // Con el foco puesto, la etiqueta se tiñe de azul: se ve de un
+                // vistazo en qué campo se está escribiendo.
+                color = when {
+                    isFocused -> EstiloApple.acento
+                    readOnly && !isWarning -> FDColors.TextTertiary
+                    else -> FDColors.TextSecondary
+                }
             )
             if (readOnly && !isWarning) {
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "Bloqueado",
-                    tint = TokensFarmadon.colores.textoTerciario,
+                    tint = FDColors.TextTertiary,
                     modifier = Modifier.size(12.dp)
                 )
             }
         }
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
+
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = s.inputMinH)
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .onFocusChanged { focusState ->
-                    isFocused = focusState.isFocused
-                    if (focusState.isFocused) {
-                        onFocus?.invoke()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(EstiloApple.radioCampo))
+                .background(EstiloApple.fondoCampo)
+                .then(
+                    if (error != null) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = EstiloApple.rojo.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(EstiloApple.radioCampo)
+                        )
+                    } else if (isFocused) {
+                        Modifier.border(
+                            width = 1.5.dp,
+                            color = EstiloApple.acento,
+                            shape = RoundedCornerShape(EstiloApple.radioCampo)
+                        )
+                    } else {
+                        Modifier
                     }
-                },
-            textStyle = TokensFarmadon.tipografia.cuerpo.copy(
-                color = if (readOnly && !isWarning) TokensFarmadon.colores.textoTerciario else TokensFarmadon.colores.textoPrincipal
-            ),
-            placeholder = placeholder?.let { { Text(it, color = TokensFarmadon.colores.textoTerciario, style = TokensFarmadon.tipografia.cuerpoPequeno) } },
-            leadingIcon = prefixText?.let { prefijo -> { Text(prefijo, color = TokensFarmadon.colores.textoSecundario, style = TokensFarmadon.tipografia.cuerpoPequeno) } },
-            isError = error != null,
-            readOnly = readOnly,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = if (isPassword) KeyboardType.Text else keyboardType,
-                capitalization = if (isPassword) KeyboardCapitalization.None else if (keyboardType == KeyboardType.Text) KeyboardCapitalization.Words else KeyboardCapitalization.None,
-                imeAction = imeAction,
-                autoCorrect = false
-            ),
-            keyboardActions = KeyboardActions(onAny = { onImeAction?.invoke() }),
-            visualTransformation = actualVisualTransformation,
-            trailingIcon = finalTrailingIcon,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = TokensFarmadon.colores.textoPrincipal,
-                unfocusedTextColor = if (readOnly && !isWarning) TokensFarmadon.colores.textoTerciario else TokensFarmadon.colores.textoPrincipal,
-                disabledTextColor = TokensFarmadon.colores.textoTerciario,
-                focusedContainerColor = TokensFarmadon.colores.inputFondoFoco,
-                unfocusedContainerColor = if (readOnly && !isWarning) TokensFarmadon.colores.inputFondo.copy(alpha = 0.4f) else TokensFarmadon.colores.inputFondo,
-                disabledContainerColor = TokensFarmadon.colores.inputFondo.copy(alpha = 0.4f),
-                focusedBorderColor = if (isWarning && error == null) TokensFarmadon.colores.estadoAlerta else TokensFarmadon.colores.bordeEnfoque,
-                unfocusedBorderColor = if (isWarning && error == null) TokensFarmadon.colores.estadoAlerta else if (readOnly) TokensFarmadon.colores.inputBorde.copy(alpha = 0.3f) else TokensFarmadon.colores.inputBorde.copy(alpha = 0.7f),
-                disabledBorderColor = if (isWarning && error == null) TokensFarmadon.colores.estadoAlerta else TokensFarmadon.colores.inputBorde.copy(alpha = 0.3f),
-                focusedPlaceholderColor = TokensFarmadon.colores.inputPlaceholder,
-                unfocusedPlaceholderColor = TokensFarmadon.colores.inputPlaceholder
-            ),
-            shape = TokensFarmadon.formas.mediana
-        )
+                )
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (prefixText != null) {
+                Text(
+                    text = prefixText,
+                    color = FDColors.TextSecondary,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+
+            Box(modifier = Modifier.weight(1f)) {
+                if (value.isEmpty() && !placeholder.isNullOrBlank()) {
+                    Text(
+                        text = placeholder,
+                        color = FDColors.TextTertiary,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp)
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    readOnly = readOnly,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                        .onFocusChanged { focusState ->
+                            isFocused = focusState.isFocused
+                            if (focusState.isFocused) {
+                                onFocus?.invoke()
+                            }
+                        },
+                    textStyle = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.sp,
+                        color = if (readOnly && !isWarning) FDColors.TextTertiary else FDColors.TextPrimary
+                    ),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (isPassword) KeyboardType.Text else keyboardType,
+                        capitalization = if (isPassword) {
+                            KeyboardCapitalization.None
+                        } else if (keyboardType == KeyboardType.Text) {
+                            KeyboardCapitalization.Words
+                        } else {
+                            KeyboardCapitalization.None
+                        },
+                        imeAction = imeAction,
+                        autoCorrectEnabled = false
+                    ),
+                    keyboardActions = KeyboardActions(onAny = { onImeAction?.invoke() }),
+                    visualTransformation = actualVisualTransformation,
+                    cursorBrush = SolidColor(EstiloApple.acento)
+                )
+            }
+
+            finalTrailingIcon?.invoke()
+        }
+
         if (error != null) {
-            Text(text = error, color = TokensFarmadon.colores.estadoPeligro, style = TokensFarmadon.tipografia.cuerpoPequeno)
+            Text(
+                text = error,
+                color = EstiloApple.rojo,
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+            )
         } else if (warningMessage != null) {
-            Text(text = warningMessage, color = TokensFarmadon.colores.estadoAlerta, style = TokensFarmadon.tipografia.cuerpoPequeno)
+            Text(
+                text = warningMessage,
+                color = EstiloApple.ambar,
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+            )
         }
     }
 }
 
+/**
+ * Lista de requisitos de la contraseña, con el aspecto de iOS: cada regla se
+ * marca con un check verde o con un punto gris.
+ */
 @Composable
 fun ChecklistContrasena(pass: String, s: MedidaAdaptativa) {
-    val rules = listOf(
+    val reglas = listOf(
         "Mínimo 8 caracteres" to (pass.length >= 8),
         "Al menos 1 mayúscula" to pass.any { it.isUpperCase() },
         "Al menos 1 número" to pass.any { it.isDigit() }
     )
 
     Column(
-        modifier = Modifier.padding(start = s.gapSmall, top = s.gapTiny),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        rules.forEach { (label, met) ->
+        reglas.forEach { (label, met) ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(s.gapSmall)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = if (met) Icons.Default.CheckCircle else Icons.Default.Circle,
-                    contentDescription = null,
-                    modifier = Modifier.size(12.dp),
-                    tint = if (met) TokensFarmadon.colores.estadoExito else TokensFarmadon.colores.textoTerciario.copy(alpha = 0.4f)
-                )
-                Text(
-                    text = label,
-                    style = TokensFarmadon.tipografia.leyenda,
-                    color = if (met) TokensFarmadon.colores.estadoExito else TokensFarmadon.colores.textoTerciario
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun MiniMapaConfirmacion(
-    lat: Double,
-    lng: Double,
-    direccion: String,
-    onLocationManual: (Double, Double) -> Unit
-) {
-    var isUserInteracting by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val locationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
-    var isLocating by remember { mutableStateOf(false) }
-
-    fun irAUbicacionActual() {
-        val hasPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasPermission) {
-            // Se asume que el launcher está definido más abajo o lo definimos aquí arriba
-            return
-        }
-
-        isLocating = true
-        scope.launch {
-            try {
-                val location = locationClient.lastLocation.await()
-                if (location != null) {
-                    onLocationManual(location.latitude, location.longitude)
-                } else {
-                    android.widget.Toast.makeText(context, "No se pudo detectar el GPS. Actívalo e intenta de nuevo.", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("FARMADON_UI", "Error GPS: ${e.message}")
-            } finally {
-                isLocating = false
-            }
-        }
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            irAUbicacionActual()
-        }
-    }
-
-    // Re-definimos la función para que use el launcher que ahora sí conoce
-    val irAUbicacionActualWithPermission = {
-        val hasPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasPermission) {
-            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-        } else {
-            irAUbicacionActual()
-        }
-    }
-
-    AnimatedVisibility(
-        visible = true,
-        enter = expandVertically(animationSpec = tween(220)) + fadeIn(),
-        exit = shrinkVertically(animationSpec = tween(220)) + fadeOut()
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = TokensFarmadon.colores.superficieElevada,
-            shape = TokensFarmadon.formas.grande,
-            border = androidx.compose.foundation.BorderStroke(1.dp, TokensFarmadon.colores.bordeSutil)
-        ) {
-            Column {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .clip(TokensFarmadon.formas.grande)
+                        .size(16.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (met) EstiloApple.verde.copy(alpha = 0.16f) else EstiloApple.fondoPista
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    AndroidView(
-                        factory = { context ->
-                            Configuration.getInstance().userAgentValue = context.packageName
-                            MapView(context).apply {
-                                setTileSource(TileSourceFactory.MAPNIK)
-                                setMultiTouchControls(true)
-                                controller.setZoom(17.5)
-                                
-                                setOnTouchListener { v, event ->
-                                    when (event.action) {
-                                        MotionEvent.ACTION_DOWN -> {
-                                            isUserInteracting = true
-                                            v.parent.requestDisallowInterceptTouchEvent(true)
-                                        }
-                                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                            isUserInteracting = false
-                                            v.parent.requestDisallowInterceptTouchEvent(false)
-                                            val center = this.mapCenter
-                                            onLocationManual(center.latitude, center.longitude)
-                                            v.performClick()
-                                        }
-                                    }
-                                    false
-                                }
-
-                                addMapListener(object : MapListener {
-                                    override fun onScroll(event: ScrollEvent?): Boolean = true
-                                    override fun onZoom(event: ZoomEvent?): Boolean {
-                                        if (isUserInteracting) {
-                                            val center = mapCenter
-                                            onLocationManual(center.latitude, center.longitude)
-                                        }
-                                        return true
-                                    }
-                                })
-                            }
-                        },
-                        update = { view ->
-                            if (!isUserInteracting) {
-                                val currentCenter = view.mapCenter
-                                val targetPoint = OsmGeoPoint(lat, lng)
-                                val latDiff = Math.abs(currentCenter.latitude - lat)
-                                val lngDiff = Math.abs(currentCenter.longitude - lng)
-                                if (latDiff > 0.00001 || lngDiff > 0.00001) {
-                                    view.controller.animateTo(targetPoint)
-                                }
-                            }
-                            view.onResume()
-                        },
-                        onRelease = { view -> view.onPause() },
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = 32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp, 4.dp)
-                                    .background(TokensFarmadon.colores.textoPrincipal.copy(alpha = 0.3f), CircleShape)
-                            )
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = "Punto central",
-                                tint = TokensFarmadon.colores.estadoExito,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .graphicsLayer {
-                                        val scale = if (isUserInteracting) 1.2f else 1.0f
-                                        scaleX = scale
-                                        scaleY = scale
-                                        translationY = if (isUserInteracting) -10f else 0f
-                                    }
-                            )
-                        }
-                    }
-
-                    // Botón de mi ubicación actual flotante
-                    SmallFloatingActionButton(
-                        onClick = { irAUbicacionActualWithPermission() },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp),
-                        containerColor = TokensFarmadon.colores.superficieElevada,
-                        contentColor = TokensFarmadon.colores.textoPrincipal,
-                        shape = CircleShape
-                    ) {
-                        if (isLocating) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = TokensFarmadon.colores.textoPrincipal)
-                        } else {
-                            Icon(Icons.Default.MyLocation, contentDescription = "Mi ubicación", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-                
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Surface(
-                        color = TokensFarmadon.colores.estadoExito.copy(alpha = 0.1f),
-                        shape = TokensFarmadon.formas.completa
-                    ) {
-                        Text(
-                            "UBICACIÓN CONFIRMADA",
-                            style = TokensFarmadon.tipografia.leyenda.copy(fontWeight = FontWeight.Bold),
-                            color = TokensFarmadon.colores.estadoExito,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    if (met) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = EstiloApple.verde,
+                            modifier = Modifier.size(11.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        direccion,
-                        style = TokensFarmadon.tipografia.cuerpoPequeno,
-                        color = TokensFarmadon.colores.textoPrincipal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
+                Text(
+                    text = label,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = if (met) EstiloApple.verde else FDColors.TextTertiary
+                )
             }
         }
-    }
-}
-
-class PhoneNumberVisualTransformation : VisualTransformation {
-    override fun filter(text: androidx.compose.ui.text.AnnotatedString): TransformedText {
-        val digits = text.text
-        val sb = StringBuilder()
-        val startIdx = if (digits.startsWith("+51")) {
-            sb.append("+51 ")
-            3
-        } else if (digits.startsWith("+")) {
-            sb.append("+")
-            1
-        } else 0
-
-        var digitCount = 0
-        for (i in startIdx until digits.length) {
-            if (digitCount > 0 && digitCount % 3 == 0) sb.append(" ")
-            sb.append(digits[i])
-            digitCount++
-        }
-
-        val out = sb.toString()
-        val offsetMapping = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int): Int {
-                if (offset <= 0) return 0
-                var transformedOffset = offset
-                if (digits.startsWith("+51") && offset > 3) transformedOffset += 1
-                val digitsAfterPrefix = if (offset > startIdx) offset - startIdx else 0
-                if (digitsAfterPrefix > 0) transformedOffset += (digitsAfterPrefix - 1) / 3
-                return transformedOffset.coerceAtMost(out.length)
-            }
-            override fun transformedToOriginal(offset: Int): Int {
-                if (offset <= 0) return 0
-                var originalOffset = offset
-                if (out.startsWith("+51 ")) {
-                    if (offset > 4) originalOffset -= 1
-                    else if (offset > 3) return 3
-                }
-                var spacesCount = 0
-                for (i in 0 until offset.coerceAtMost(out.length)) {
-                    if (out[i] == ' ') spacesCount++
-                }
-                originalOffset -= spacesCount
-                return originalOffset.coerceAtMost(digits.length)
-            }
-        }
-        return TransformedText(androidx.compose.ui.text.AnnotatedString(out), offsetMapping)
     }
 }

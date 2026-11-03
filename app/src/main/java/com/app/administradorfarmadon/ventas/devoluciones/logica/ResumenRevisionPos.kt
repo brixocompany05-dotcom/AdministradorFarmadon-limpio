@@ -64,7 +64,7 @@ object ResumenRevisionPos {
             titulo = "Descartar venta del cambio",
             modo = ModoRevision.DESCARTE,
             lineas = lineas,
-            textoBotonSi = "SÍ, DESCARTAR CAMBIO"
+            textoBotonSi = "Sí, descartar cambio"
         )
     }
 
@@ -116,7 +116,7 @@ object ResumenRevisionPos {
                 titulo = "Revisa antes de completar el cambio",
                 modo = ModoRevision.PENDIENTE,
                 lineas = lineas,
-                textoBotonSi = "SÍ, COMPLETAR CAMBIO"
+                textoBotonSi = "Sí, completar cambio"
             )
         }
 
@@ -176,7 +176,7 @@ object ResumenRevisionPos {
             titulo = if (esCambio) "Revisa antes de confirmar el cambio" else "Revisa antes de devolver",
             modo = if (esCambio) ModoRevision.CAMBIO else ModoRevision.DEVOLUCION,
             lineas = lineas,
-            textoBotonSi = if (esCambio) "SÍ, CONFIRMAR CAMBIO" else "SÍ, DEVOLVER"
+            textoBotonSi = if (esCambio) "Sí, confirmar cambio" else "Sí, devolver"
         )
     }
 }

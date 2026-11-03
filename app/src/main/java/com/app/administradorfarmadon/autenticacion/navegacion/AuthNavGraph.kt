@@ -15,12 +15,17 @@ import com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel
 import com.app.administradorfarmadon.autenticacion.login.ui.LoginScreen
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.logica.RegistroFarmaciaViewModel
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.ui.RegistroFarmaciaScreen
-import com.app.administradorfarmadon.disenotemaapp.ui.ThemeViewModel
 
+/**
+ * Navegación del acceso (login, registro, consulta de expediente). Cada
+ * navegación usa `launchSingleTop`: dos toques rápidos no apilan dos pantallas.
+ *
+ * @param loginViewModel     estado y acciones del login.
+ * @param onRegistroExitoso  avisa cuando un registro terminó bien.
+ */
 @Composable
 fun AuthNavGraph(
     loginViewModel: LoginViewModel,
-    themeViewModel: ThemeViewModel,
     onRegistroExitoso: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -42,13 +47,16 @@ fun AuthNavGraph(
             val emailPrellenado = backStackEntry.arguments?.getString("email")
             LoginScreen(
                 viewModel = loginViewModel,
-                themeViewModel = themeViewModel,
                 emailPrellenado = emailPrellenado,
-                onNavigateToRegistro = { navController.navigate("registro") },
-                onNavigateToRegistroCorrection = { uid ->
-                    navController.navigate("registro?uid=$uid")
+                onNavigateToRegistro = {
+                    navController.navigate("registro") { launchSingleTop = true }
                 },
-                onNavigateToExpediente = { navController.navigate("consultar_expediente") }
+                onNavigateToRegistroCorrection = { uid ->
+                    navController.navigate("registro?uid=$uid") { launchSingleTop = true }
+                },
+                onNavigateToExpediente = {
+                    navController.navigate("consultar_expediente") { launchSingleTop = true }
+                }
             )
         }
 
@@ -91,7 +99,7 @@ fun AuthNavGraph(
                 viewModel = expedienteViewModel,
                 onBack = { navController.popBackStack() },
                 onNavigateToCorregir = { uid ->
-                    navController.navigate("registro?uid=$uid")
+                    navController.navigate("registro?uid=$uid") { launchSingleTop = true }
                 }
             )
         }

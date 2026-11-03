@@ -3,9 +3,6 @@ package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.UnfoldMore
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,19 +13,24 @@ import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioSortColumn
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioSortDirection
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.comunes.SaaSBackground
 
 /**
- * Encabezado de la tabla de inventario: NOMBRE | CONTENIDO | STOCK ACTUAL | STOCK MÍNIMO
- * Con sangría horizontal interna para alineación limpia con el contenido.
- * Sigue la regla R6: UI modular con responsabilidad única.
+ * Encabezado de la tabla de inventario: NOMBRE | CÓDIGO | EMPAQUE | STOCK | MÍNIMO | VENCE
+ *
+ * Con tipografía pura de iOS: etiquetas en mayúsculas grises y chevron de texto en la
+ * columna por la que se está ordenando (Cero íconos pesados de Material).
  */
 @Composable
 fun InventarioTableHeader(
     cols: InventoryColumns,
     s: MedidaAdaptativa,
     onToggleSort: (InventarioSortColumn) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    columnaOrden: InventarioSortColumn? = null,
+    direccionOrden: InventarioSortDirection? = null
 ) {
     val horizontalPad = s.padScreenH + 16.dp
 
@@ -40,70 +42,33 @@ fun InventarioTableHeader(
                 .padding(horizontal = horizontalPad, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
+            EncabezadoColumna(
+                titulo = "Nombre",
                 modifier = Modifier
                     .weight(1f)
                     .clickable { onToggleSort(InventarioSortColumn.PRODUCTO) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    "Nombre",
-                    color = FDColors.TextSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.5.sp
-                )
-                Icon(
-                    Icons.Default.UnfoldMore,
-                    contentDescription = "Ordenar por nombre",
-                    tint = FDColors.TextSecondary.copy(alpha = 0.5f),
-                    modifier = Modifier.size(14.dp)
-                )
+                esColumnaOrden = columnaOrden == InventarioSortColumn.PRODUCTO,
+                direccion = direccionOrden
+            )
+            if (cols.mostrarCodigo) {
+                ColumnaFija(titulo = "Código", ancho = cols.codigo)
             }
-            Box(
-                modifier = Modifier.width(110.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "Código",
-                    color = FDColors.TextSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.5.sp
-                )
+            if (cols.mostrarEmpaque) {
+                ColumnaFija(titulo = "Empaque", ancho = cols.content)
             }
-            Box(
-                modifier = Modifier.width(cols.content),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "Empaque",
-                    color = FDColors.TextSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.5.sp
-                )
+            ColumnaFija(titulo = "Stock", ancho = cols.stock)
+            if (cols.mostrarMinimo) {
+                ColumnaFija(titulo = "Mínimo", ancho = cols.min)
             }
-            Box(
-                modifier = Modifier.width(cols.stock),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "Stock",
-                    color = FDColors.TextSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.5.sp
-                )
-            }
-            Box(
-                modifier = Modifier.width(cols.min),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "Mínimo",
-                    color = FDColors.TextSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.5.sp
-                )
-            }
+            EncabezadoColumna(
+                titulo = "Vence",
+                modifier = Modifier
+                    .width(cols.vence)
+                    .clickable { onToggleSort(InventarioSortColumn.VENCE) },
+                esColumnaOrden = columnaOrden == InventarioSortColumn.VENCE,
+                direccion = direccionOrden,
+                centrado = true
+            )
         }
         Box(
             modifier = Modifier
@@ -111,6 +76,67 @@ fun InventarioTableHeader(
                 .padding(horizontal = horizontalPad)
                 .height(s.separatorH)
                 .background(FDColors.Border.copy(alpha = 0.6f))
+        )
+    }
+}
+
+/**
+ * Etiqueta de columna de la tabla, con el chevron de texto cuando es la que
+ * está ordenando.
+ *
+ * @param titulo Texto de la columna.
+ * @param modifier Modificador del contenedor.
+ * @param esColumnaOrden true si es la columna por la que se ordena.
+ * @param direccion Sentido del orden vigente.
+ * @param centrado true si el texto va centrado.
+ */
+@Composable
+private fun EncabezadoColumna(
+    titulo: String,
+    modifier: Modifier = Modifier,
+    esColumnaOrden: Boolean = false,
+    direccion: InventarioSortDirection? = null,
+    centrado: Boolean = false
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (centrado) Arrangement.Center else Arrangement.Start
+    ) {
+        Text(
+            text = titulo.uppercase(),
+            style = EstiloApple.tituloColumna,
+            maxLines = 1
+        )
+        if (esColumnaOrden) {
+            Text(
+                text = if (direccion == InventarioSortDirection.DESC) " ↓" else " ↑",
+                style = EstiloApple.tituloColumna.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = EstiloApple.acento
+                ),
+                modifier = Modifier.padding(start = 2.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Etiqueta de columna de ancho fijo (sin orden).
+ *
+ * @param titulo Texto de la columna.
+ * @param ancho Ancho fijo de la columna.
+ */
+@Composable
+private fun ColumnaFija(titulo: String, ancho: androidx.compose.ui.unit.Dp) {
+    Box(
+        modifier = Modifier.width(ancho),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = titulo.uppercase(),
+            style = EstiloApple.tituloColumna,
+            maxLines = 1
         )
     }
 }

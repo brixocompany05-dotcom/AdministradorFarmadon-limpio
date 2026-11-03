@@ -48,13 +48,43 @@ class MiImpresoraViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         ImpresionPrefs.init(ctx)
-        _ui.update {
-            it.copy(
-                nombreMio = ImpresionPrefs.impresoraNombre,
-                macMia = ImpresionPrefs.impresoraMac,
-                anchoMm = ImpresionPrefs.anchoPapelMm,
-                esAdmin = PuertaDueno.esDueno(rolNombre = SessionManager.rol)
-            )
+        viewModelScope.launch {
+            ImpresionPrefs.estadoFlow.collect { estadoPadre ->
+                _ui.update { actual ->
+                    val bluetoothSeApago =
+                        estadoPadre.estadoConexion == EstadoConexionImpresora.BLUETOOTH_APAGADO
+                    val pasoAConectada =
+                        actual.estadoConexion != estadoPadre.estadoConexion && estadoPadre.estaConectada
+                    val mensajeActualizado = when {
+                        bluetoothSeApago && actual.buscando ->
+                            "El Bluetooth de la tablet se apagó. Enciéndelo para buscar impresoras."
+                        estadoPadre.tieneProblemaConexion && !actual.esError && !actual.buscando ->
+                            null
+                        pasoAConectada && actual.esError ->
+                            null
+                        else -> actual.mensaje
+                    }
+                    val esErrorActualizado = when {
+                        bluetoothSeApago && actual.buscando -> true
+                        pasoAConectada && actual.esError -> false
+                        mensajeActualizado == null -> false
+                        else -> actual.esError
+                    }
+                    actual.copy(
+                        nombreMio = estadoPadre.nombre,
+                        macMia = estadoPadre.mac,
+                        anchoMm = estadoPadre.anchoPapelMm,
+                        estadoConexion = estadoPadre.estadoConexion,
+                        detalleEstado = estadoPadre.detalleEstado,
+                        esAdmin = PuertaDueno.esDueno(rolNombre = SessionManager.rol),
+                        buscando = if (bluetoothSeApago || pasoAConectada) false else actual.buscando,
+                        vinculados = if (bluetoothSeApago || pasoAConectada) emptyList() else actual.vinculados,
+                        encontrados = if (bluetoothSeApago || pasoAConectada) emptyList() else actual.encontrados,
+                        mensaje = mensajeActualizado,
+                        esError = esErrorActualizado
+                    )
+                }
+            }
         }
         // Marca "en otra caja" cada vez que cambia la lista visible.
         viewModelScope.launch {
@@ -229,15 +259,44 @@ class MiImpresoraViewModel(application: Application) : AndroidViewModel(applicat
 
     fun detenerBusqueda() {
         try { BluetoothImpresoraManager.adaptador(ctx)?.cancelDiscovery() } catch (_: Exception) {}
-        _ui.update { it.copy(buscando = false) }
+        _ui.update { actual ->
+            if (actual.configurada) {
+                actual.copy(
+                    buscando = false,
+                    vinculados = emptyList(),
+                    encontrados = emptyList(),
+                    mensaje = null,
+                    esError = false
+                )
+            } else {
+                actual.copy(buscando = false)
+            }
+        }
     }
 
     fun onEquipoEncontrado(mac: String, nombre: String) {
         _ui.update { actual ->
-            if (actual.encontrados.any { it.mac == mac }) return@update actual
+            if (actual.encontrados.any { it.mac.equals(mac, ignoreCase = true) }) return@update actual
             actual.copy(
                 encontrados = (actual.encontrados + DispositivoBt(nombre, mac, false))
                     .sortedBy { it.nombre.lowercase() }
+            )
+        }
+    }
+
+    /**
+     * Si una impresora se apaga o desconecta durante la búsqueda, actualiza la lista al instante.
+     */
+    fun onEquipoDesconectado(mac: String) {
+        val vinculadosActuales = try {
+            BluetoothImpresoraManager.vinculados(ctx)
+        } catch (_: Exception) {
+            _ui.value.vinculados
+        }
+        _ui.update { actual ->
+            actual.copy(
+                vinculados = vinculadosActuales,
+                encontrados = actual.encontrados.filterNot { it.mac.equals(mac, ignoreCase = true) }
             )
         }
     }
@@ -286,6 +345,8 @@ class MiImpresoraViewModel(application: Application) : AndroidViewModel(applicat
                                 nombreMio = ImpresionPrefs.impresoraNombre,
                                 macMia = ImpresionPrefs.impresoraMac,
                                 buscando = false,
+                                vinculados = emptyList(),
+                                encontrados = emptyList(),
                                 pendiente = null
                             )
                         }

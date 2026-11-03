@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.analitica_reportes.resumen.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -24,14 +25,26 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.MetricasVentas
 import com.app.administradorfarmadon.analitica_reportes.resumen.ui.componentes.PanelEstadoResultados
 import com.app.administradorfarmadon.analitica_reportes.resumen.ui.componentes.TarjetaResumenEjecutiva
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import java.util.Locale
 import kotlin.math.abs
 
 /**
  * Submódulo: Resumen General Ejecutivo (Balance Financiero, P&L y Control de Caja).
  * Orquesta encabezado, alertas del negocio, tarjetas ejecutivas y balance de resultados.
+ *
+ * @param metricas Métricas comerciales de ventas netas.
+ * @param estadoResultado Estado de resultados consolidado.
+ * @param dineroYCaja Datos de arqueos y gavetas de caja.
+ * @param alertasVerdad Alertas honestas sobre inconsistencias en datos.
+ * @param compras Métricas del módulo de compras.
+ * @param periodo Etiqueta legible del período.
+ * @param sedeNombre Sede en visualización.
+ * @param s Medidas adaptativas.
+ * @param esVacio Indica si no hay movimientos en el período.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param onNavegarSubSeccion Callback para navegación interna entre submódulos.
  */
 @Composable
 fun AnaliticaResumenSection(
@@ -44,68 +57,55 @@ fun AnaliticaResumenSection(
     sedeNombre: String = "Todas las sedes",
     s: MedidaAdaptativa,
     esVacio: Boolean,
+    monedaSimbolo: String = "S/",
     onNavegarSubSeccion: (String) -> Unit = {}
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // ── ENCABEZADO EJECUTIVO ──────────────────────────────────────────────
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Resumen General",
-                    style = FDType.Heading1.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextPrimary
-                )
-                Text(
-                    text = "Período: $periodo · Sede: $sedeNombre",
-                    style = FDType.Caption.copy(fontSize = 11.5.sp),
-                    color = FDColors.TextSecondary
-                )
-            }
-        }
-
-        // ── BANNER DE ALERTAS SOBRIAS DE LA VERDAD ────────────────────────────
+        // ── AVISOS DE LA VERDAD (iOS: banda con tinte, sin recuadro) ──────────────
         if (alertasVerdad.isNotEmpty()) {
-            Surface(
-                color = FDColors.Surface,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    alertasVerdad.forEach { alerta ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (alerta.severidad == "ERROR") Icons.Default.ErrorOutline else Icons.Default.WarningAmber,
-                                contentDescription = null,
-                                tint = if (alerta.severidad == "ERROR") FDColors.Error else FDColors.Warning,
-                                modifier = Modifier.size(16.dp)
-                            )
+                alertasVerdad.forEach { alerta ->
+                    val colorAlerta = if (alerta.severidad == "ERROR") EstiloApple.rojo else EstiloApple.ambar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colorAlerta.copy(alpha = 0.10f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (alerta.severidad == "ERROR") Icons.Default.ErrorOutline else Icons.Default.WarningAmber,
+                            contentDescription = null,
+                            tint = colorAlerta,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${alerta.titulo}:",
-                                style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                                color = if (alerta.severidad == "ERROR") FDColors.Error else FDColors.TextPrimary
+                                text = alerta.titulo,
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FDColors.TextPrimary
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = alerta.descripcion,
-                                style = FDType.Caption.copy(fontSize = 11.sp),
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
                                 color = FDColors.TextSecondary,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -190,7 +190,8 @@ fun AnaliticaResumenSection(
                 metricas = metricas,
                 estadoResultado = estadoResultado,
                 dineroYCaja = dineroYCaja,
-                compras = compras
+                compras = compras,
+                monedaSimbolo = monedaSimbolo
             )
         }
     }

@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.analitica_reportes.logica
+package com.app.administradorfarmadon.analitica_reportes.logica
 
 import com.app.administradorfarmadon.analitica_reportes.datos.AnaliticaRepository
 import com.app.administradorfarmadon.analitica_reportes.modelo.*
@@ -13,7 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlin.math.roundToInt
 
 /**
- * Motor de consolidaciÃ³n y procesamiento de datos para AnalÃ­tica y Reportes (R1, R3, R8, R12).
+ * Motor de consolidación y procesamiento de datos para Analítica y Reportes (R1, R3, R8, R12).
  *
  * Responsabilidad exclusiva: Ensamblar los datos de Firestore desde [AnaliticaRepository],
  * ejecutar las calculadoras por subdominio y construir el [AnaliticaUiState.Exito] inmutable.
@@ -32,19 +32,19 @@ object AnaliticaConsolidador {
         periodoActivo: PeriodoAnalitica,
         periodoEtiqueta: String,
         sucursalesDisponibles: List<SucursalInfo>,
-        // Ventas ya leÃ­das para velocidad de rotaciÃ³n: si vienen, no se releen.
+        // Ventas ya leídas para velocidad de rotación: si vienen, no se releen.
         ventas30d: List<Venta>? = null
     ): AnaliticaUiState.Exito {
         return coroutineScope {
         val fuentesOK = mutableSetOf(FuenteDatos.VENTAS)
         val fuentesFallidas = mutableMapOf<FuenteDatos, String>()
 
-        // 1-3. CÃ¡lculos puros inmediatos (sin red).
+        // 1-3. Cálculos puros inmediatos (sin red).
         val metricas = AnaliticaCalculadora.calcular(ventas, devoluciones)
         val rentabilidad = AnaliticaCalculadora.calcularRentabilidad(ventas, devoluciones)
         val clientes = AnaliticaCalculadora.calcularClientes(ventas, devoluciones)
 
-        // 4-9. Lecturas independientes EN PARALELO (misma verdad, tiempo del mÃ¡s
+        // 4-9. Lecturas independientes EN PARALELO (misma verdad, tiempo del más
         // lento). Cada una falla por su cuenta como antes (fuentesFallidas).
         val cantidadDiasPeriodo = ((finMs - inicioMs) / (24 * 3600 * 1000.0)).roundToInt()
         val necesitaLeer30d = ventas30d == null && cantidadDiasPeriodo < 30
@@ -69,8 +69,8 @@ object AnaliticaConsolidador {
         }
         val fiscalesDef = async { runCatching { repository.obtenerFacturacionDocumentos(farmaciaId, sucursalId, inicioMs, finMs) } }
 
-        // 4. MÃ³dulo Inventario (sede efectiva). Si falla CUALQUIERA de sus dos
-        // lecturas, el mÃ³dulo queda vacÃ­o declarado (igual que antes, sin medias verdades).
+        // 4. Módulo Inventario (sede efectiva). Si falla CUALQUIERA de sus dos
+        // lecturas, el módulo queda vacío declarado (igual que antes, sin medias verdades).
         val resV30 = ventas30dDef.await()
         val resInv = inventarioDef.await()
         val inventario = if (resV30.isSuccess && resInv.isSuccess) {
@@ -85,7 +85,7 @@ object AnaliticaConsolidador {
             InventarioAnalytics()
         }
 
-        // 5. MÃ³dulo Compras (sede efectiva)
+        // 5. Módulo Compras (sede efectiva)
         val compras = comprasDef.await().fold(
             onSuccess = { facturasCompra ->
                 fuentesOK.add(FuenteDatos.COMPRAS)
@@ -100,7 +100,7 @@ object AnaliticaConsolidador {
         var cajaLegible = true
 
         val metodosConfig = metodosDef.await().getOrElse { e ->
-            fuentesFallidas[FuenteDatos.CAJA] = e.message ?: "No se pudo sincronizar los mÃ©todos de pago"
+            fuentesFallidas[FuenteDatos.CAJA] = e.message ?: "No se pudo sincronizar los métodos de pago"
             emptyList()
         }
 
@@ -152,7 +152,7 @@ object AnaliticaConsolidador {
         var docsLegibles = true
         val docsFiscales = fiscalesDef.await().getOrElse { e ->
             docsLegibles = false
-            fuentesFallidas[FuenteDatos.FACTURACION] = e.message ?: "No se pudo sincronizar la facturaciÃ³n electrÃ³nica"
+            fuentesFallidas[FuenteDatos.FACTURACION] = e.message ?: "No se pudo sincronizar la facturación electrónica"
             emptyList()
         }
 

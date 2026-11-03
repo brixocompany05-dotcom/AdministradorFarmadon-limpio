@@ -10,21 +10,110 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Enterprise Network Lifecycle Monitor (v2026 - Senior Edition).
+ * Estados reales de conectividad de la terminal (Modelo Padre-Hijos R25).
+ *
+ * Centraliza en un solo lugar qué significa tener salida real a internet, estar sin
+ * conexión o tener conexión lenta, para que ninguna pantalla o validador invente reglas sueltas.
  */
 enum class NetworkStatus {
     /** Hardware conectado, internet validado y servidor de datos (Firebase) operativo. */
     CONECTADO,
+
     /** Hay internet general, pero el túnel hacia Firebase está cerrado o bloqueado. */
     ESTADO_DEGRADADO,
+
     /** Latencia > 500ms: Operación lenta, pero conectado y operativo (R11). */
     CONEXION_LENTA,
+
     /** El dispositivo está conectado a una red (WiFi/LTE) pero no tiene salida al exterior. */
     SIN_SALIDA,
+
     /** Sin hardware de red activo. */
-    DESCONECTADO
+    DESCONECTADO;
+
+    /**
+     * `true` si existe salida real a internet (incluso si la red está lenta o degradada).
+     * Con conexión lenta o degradada se intenta la operación y Firebase decide (R11).
+     */
+    val tieneSalidaInternet: Boolean
+        get() = this == CONECTADO || this == CONEXION_LENTA || this == ESTADO_DEGRADADO
+
+    /** `true` únicamente cuando está confirmado que no hay salida a internet (`DESCONECTADO` o `SIN_SALIDA`). */
+    val sinConexionReal: Boolean
+        get() = !tieneSalidaInternet
+
+    /** `true` cuando hay conexión operativa pero con alta latencia (> 500 ms). */
+    val esConexionLenta: Boolean
+        get() = this == CONEXION_LENTA
+}
+
+/**
+ * Contrato inmutable Padre (SSOT R25) del estado de conexión a internet de la terminal.
+ *
+ * Todas las pantallas, banners y validadores de Farmadon leen esta única verdad desde
+ * [NetworkHealthMonitor.estadoFlow], sin formatear horas ni redactar mensajes por separado.
+ */
+data class EstadoConexionInternet(
+    val status: NetworkStatus = NetworkStatus.DESCONECTADO,
+    val ultimaConexionMs: Long = System.currentTimeMillis(),
+    val latenciaMs: Long = -1L
+) {
+    /** `true` si la terminal cuenta con salida real a internet. */
+    val tieneSalidaInternet: Boolean
+        get() = status.tieneSalidaInternet
+
+    /** `true` si la terminal no tiene internet (`DESCONECTADO` o `SIN_SALIDA`). */
+    val sinConexionReal: Boolean
+        get() = status.sinConexionReal
+
+    /** `true` si la conexión está operativa pero responde con lentitud. */
+    val esConexionLenta: Boolean
+        get() = status.esConexionLenta
+
+    /** El banner superior global solo se muestra cuando realmente no hay conexión a internet. */
+    val mostrarBannerGlobal: Boolean
+        get() = sinConexionReal
+
+    /** Hora legible ("HH:mm") de la última conexión confirmada. */
+    val horaUltimaConexion: String
+        get() {
+            val ms = if (ultimaConexionMs > 0L) ultimaConexionMs else System.currentTimeMillis()
+            return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+        }
+
+    /** Texto canónico del banner superior global cuando se pierde la conexión. */
+    val textoBannerGlobal: String
+        get() = when (status) {
+            NetworkStatus.DESCONECTADO ->
+                "Sin conexión — datos de $horaUltimaConexion, no son actuales"
+            NetworkStatus.SIN_SALIDA ->
+                "Con wifi pero sin megas — datos de $horaUltimaConexion"
+            else -> ""
+        }
+
+    /** Título canónico para la pantalla de espera de conexión al iniciar la aplicación. */
+    val tituloPantallaSinConexion: String
+        get() = when (status) {
+            NetworkStatus.SIN_SALIDA -> "Sin internet en tu tablet"
+            else -> "Sin conexión a internet"
+        }
+
+    /** Mensaje canónico para la pantalla de espera de conexión al iniciar la aplicación. */
+    val mensajePantallaSinConexion: String
+        get() = when (status) {
+            NetworkStatus.SIN_SALIDA ->
+                "Tu tablet está conectada a una red, pero la red no tiene salida a internet. " +
+                    "Revisa los datos de tu plan o el router. Farmadon continuará automáticamente " +
+                    "cuando la conexión vuelva."
+            else ->
+                "Tu tablet no tiene conexión a internet en este momento. Farmadon continuará " +
+                    "automáticamente cuando la conexión vuelva."
+        }
 }
 
 private data class ReachabilityResult(
@@ -32,21 +121,73 @@ private data class ReachabilityResult(
     val latencyMs: Long
 )
 
+/**
+ * Única Clase Padre (SSOT R25) de conexión a internet para toda la aplicación Farmadon.
+ *
+ * Responsabilidades centralizadas:
+ * 1. Monitorear el hardware Wi-Fi/datos y validar salida real por HTTPS (puerto 443).
+ * 2. Pausar sondeos cuando la tablet bloquea la pantalla o pasa a segundo plano (`notificarPrimerPlano`),
+ *    evitando falsas alertas de "Sin conexión" al volver a encender la pantalla.
+ * 3. Emitir el contrato único [EstadoConexionInternet] en [estadoFlow] y proveer los mensajes
+ *    oficiales de conectividad para ventas, personal y pantallas globales.
+ */
 object NetworkHealthMonitor {
 
+    // ── Textos canónicos de conectividad (antes dispersos en MensajesConexion) ──
+    const val TITULO_SIN_CONEXION = "Sin conexión"
+    const val COLA_VENTAS = "Las nuevas ventas estarán disponibles cuando se restablezca la conexión"
+    const val TITULO_LENTA = "Conexión lenta"
+    const val MENSAJE_LENTA =
+        "La conexión está tardando más de lo habitual. Espera un momento antes de intentar nuevamente."
+    const val AVISO_CONEXION_LENTA_COMPLETO = "$TITULO_LENTA. $MENSAJE_LENTA"
+
+    /** Guía para el intento de guardado de personal bloqueado por falta de conexión. */
+    fun mensajePersonalSinConexion(): String =
+        "$TITULO_SIN_CONEXION. No se hizo ningún cambio: revisa el wifi e inténtalo de nuevo. Nada se perdió."
+
+    /** Guía preventiva en vivo para el formulario de personal mientras no hay conexión. */
+    fun mensajePersonalEnVivoSinConexion(): String =
+        "$TITULO_SIN_CONEXION. Revisa el wifi para guardar: lo que escribas está a salvo."
+
+    /** Regla canónica: indica si con el [estadoRed] dado se puede intentar una operación en red. */
+    fun tieneSalidaInternet(estadoRed: NetworkStatus = _status.value): Boolean =
+        estadoRed.tieneSalidaInternet
+
     // Sin medir no se declara conectado (verdad real): se nace DESCONECTADO
-    // y la primera medición corrige. Nacer CONECTADO mostraba "en línea"
-    // en modo avión hasta el primer sondeo.
+    // y la primera medición corrige.
     private val _status = MutableStateFlow(NetworkStatus.DESCONECTADO)
     val status: StateFlow<NetworkStatus> = _status.asStateFlow()
 
-    private val _ultimaConexionMs = MutableStateFlow(System.currentTimeMillis())
-    val ultimaConexionMs: StateFlow<Long> = _ultimaConexionMs.asStateFlow()
+    private val _estadoFlow = MutableStateFlow(
+        EstadoConexionInternet(
+            status = NetworkStatus.DESCONECTADO,
+            ultimaConexionMs = System.currentTimeMillis(),
+            latenciaMs = -1L
+        )
+    )
+
+    /** Flujo Padre único (R25) observado por el banner global y las pantallas de la app. */
+    val estadoFlow: StateFlow<EstadoConexionInternet> = _estadoFlow.asStateFlow()
+
+    /** Instantánea actual del estado Padre de conexión a internet. */
+    val estadoActual: EstadoConexionInternet
+        get() = _estadoFlow.value
 
     private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var hardwareConnected = false
     private var lastLatency = -1L
     private var connectivityManager: ConnectivityManager? = null
+
+    @Volatile
+    private var enPrimerPlano = true
+
+    @Volatile
+    private var despertarTimestampMs = 0L
+
+    @Volatile
+    private var fallosConsecutivosSondeo = 0
+
+    private const val GRACIA_DESPERTAR_TABLET_MS = 3_000L
 
     /**
      * Puertos 443 (HTTPS) estándar: Cloudflare (1.1.1.1), Google (8.8.8.8) y OpenDNS (208.67.222.222).
@@ -59,33 +200,129 @@ object NetworkHealthMonitor {
     )
 
     /**
-     * Inicializa el monitor. Lógica reactiva basada en flows y validación activa concurrente.
+     * Punto único de mutación del estado Padre: sincroniza [_status] y [_estadoFlow] al unísono.
+     */
+    private fun emitirEstadoPadre(
+        nuevoStatus: NetworkStatus,
+        latenciaMs: Long = lastLatency,
+        actualizarHoraConexion: Boolean = nuevoStatus.tieneSalidaInternet
+    ) {
+        val ahora = System.currentTimeMillis()
+        val ultimaMs = if (actualizarHoraConexion) ahora else _estadoFlow.value.ultimaConexionMs
+        _status.value = nuevoStatus
+        _estadoFlow.value = EstadoConexionInternet(
+            status = nuevoStatus,
+            ultimaConexionMs = ultimaMs,
+            latenciaMs = latenciaMs
+        )
+    }
+
+    /**
+     * Inicializa el monitor Padre de red.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun init(context: Context) {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         connectivityManager = cm
 
+        if (tieneRedValidadaPorSistema(cm)) {
+            hardwareConnected = true
+            emitirEstadoPadre(NetworkStatus.CONECTADO, latenciaMs = 50L, actualizarHoraConexion = true)
+        }
+
         monitorScope.launch {
             observeHardwareChanges(cm)
                 .collectLatest { hasHardware ->
                     hardwareConnected = hasHardware
+                    if (!enPrimerPlano) {
+                        // Mientras la tablet tiene la pantalla cerrada o la app está en segundo plano,
+                        // Android suspende sockets y ahorra energía en Wi-Fi: no degradamos el estado
+                        // ni hacemos sondeos TCP en segundo plano.
+                        if (hasHardware && tieneRedValidadaPorSistema(cm)) {
+                            fallosConsecutivosSondeo = 0
+                            updateGlobalStatus(hasInternet = true, latencyMs = 50L)
+                        }
+                        return@collectLatest
+                    }
+
                     if (hasHardware) {
-                        // Al detectar hardware, validación reactiva inmediata (<100ms)
                         val immediate = checkReachabilityFast()
                         updateGlobalStatus(immediate.reachable, immediate.latencyMs)
 
-                        // Sondeo continuo mientras haya hardware
+                        // Sondeo continuo únicamente mientras la pantalla esté activa en primer plano
                         while (isActive && hardwareConnected) {
                             delay(10_000L)
+                            if (!enPrimerPlano) continue
                             val periodic = checkReachabilityFast()
                             updateGlobalStatus(periodic.reachable, periodic.latencyMs)
                         }
                     } else {
+                        // Si acaba de despertar la tablet, damos margen a que el chip Wi-Fi despierte
+                        val msDesdeDespertar = System.currentTimeMillis() - despertarTimestampMs
+                        if (msDesdeDespertar in 0..GRACIA_DESPERTAR_TABLET_MS) {
+                            delay(GRACIA_DESPERTAR_TABLET_MS - msDesdeDespertar + 200L)
+                            if (tieneHardwareRedActivo(cm)) {
+                                hardwareConnected = true
+                                val check = checkReachabilityFast()
+                                updateGlobalStatus(check.reachable, check.latencyMs)
+                                return@collectLatest
+                            }
+                        }
                         updateGlobalStatus(hasInternet = false, latencyMs = -1L)
                     }
                 }
         }
+    }
+
+    /**
+     * Notifica al monitor cuando la aplicación entra o sale de primer plano
+     * (por ejemplo, al cerrar/abrir la tapa de la tablet o cambiar de aplicación).
+     *
+     * Evita que las restricciones de red en segundo plano o el ahorro de energía de Android
+     * disparen un falso cartel de "Sin conexión" al volver a mirar la pantalla.
+     */
+    fun notificarPrimerPlano(activo: Boolean) {
+        enPrimerPlano = activo
+        if (!activo) {
+            fallosConsecutivosSondeo = 0
+            return
+        }
+        despertarTimestampMs = System.currentTimeMillis()
+        fallosConsecutivosSondeo = 0
+        val cm = connectivityManager ?: return
+        if (tieneRedValidadaPorSistema(cm)) {
+            hardwareConnected = true
+            emitirEstadoPadre(NetworkStatus.CONECTADO, latenciaMs = 50L, actualizarHoraConexion = true)
+            return
+        }
+        monitorScope.launch {
+            delay(1_200L)
+            if (!enPrimerPlano) return@launch
+            if (tieneRedValidadaPorSistema(cm)) {
+                hardwareConnected = true
+                emitirEstadoPadre(NetworkStatus.CONECTADO, latenciaMs = 50L, actualizarHoraConexion = true)
+            } else {
+                val res = checkReachabilityFast()
+                if (res.reachable) {
+                    updateGlobalStatus(true, res.latencyMs)
+                }
+            }
+        }
+    }
+
+    private fun tieneHardwareRedActivo(cm: ConnectivityManager? = connectivityManager): Boolean {
+        val manager = cm ?: return false
+        val active = manager.activeNetwork ?: return false
+        val caps = manager.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun tieneRedValidadaPorSistema(cm: ConnectivityManager? = connectivityManager): Boolean {
+        val manager = cm ?: return false
+        val active = manager.activeNetwork ?: return false
+        val caps = manager.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private fun observeHardwareChanges(cm: ConnectivityManager) = callbackFlow<Boolean> {
@@ -95,16 +332,25 @@ object NetworkHealthMonitor {
             }
 
             override fun onLost(network: Network) {
-                val active = cm.activeNetwork
-                val caps = cm.getNetworkCapabilities(active)
-                val stillHasNet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-                trySend(stillHasNet)
+                if (!enPrimerPlano) return
+                monitorScope.launch {
+                    // Breve margen para cambios de antena Wi-Fi o despertar de reposo
+                    delay(1_500L)
+                    if (!enPrimerPlano) return@launch
+                    val stillHasNet = tieneHardwareRedActivo(cm)
+                    trySend(stillHasNet)
+                }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 val isValidated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 if (hasInternet && isValidated) {
+                    hardwareConnected = true
+                    fallosConsecutivosSondeo = 0
+                    if (_status.value.sinConexionReal) {
+                        emitirEstadoPadre(NetworkStatus.CONECTADO, actualizarHoraConexion = true)
+                    }
                     trySend(true)
                 }
             }
@@ -116,9 +362,7 @@ object NetworkHealthMonitor {
 
         cm.registerNetworkCallback(request, callback)
 
-        val activeNetwork = cm.activeNetwork
-        val caps = cm.getNetworkCapabilities(activeNetwork)
-        val initialHasNet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val initialHasNet = tieneHardwareRedActivo(cm)
         trySend(initialHasNet)
 
         awaitClose { cm.unregisterNetworkCallback(callback) }
@@ -155,23 +399,40 @@ object NetworkHealthMonitor {
     }
 
     private fun updateGlobalStatus(hasInternet: Boolean, latencyMs: Long = lastLatency) {
+        if (!enPrimerPlano && !hasInternet) {
+            return
+        }
         if (hasInternet) {
             hardwareConnected = true
             lastLatency = latencyMs
-        }
-        _status.update {
-            val newStatus = when {
-                !hasInternet && !hardwareConnected -> NetworkStatus.DESCONECTADO
-                !hasInternet -> NetworkStatus.SIN_SALIDA
-                latencyMs in 1L..500L -> NetworkStatus.CONECTADO
-                latencyMs > 500L -> NetworkStatus.CONEXION_LENTA
-                else -> NetworkStatus.CONECTADO
+            fallosConsecutivosSondeo = 0
+        } else if (tieneRedValidadaPorSistema()) {
+            // Si el propio sistema Android confirma que la red activa tiene salida validada a internet,
+            // no acusamos falso "sin megas" por un bloqueo puntual de socket tras despertar la tablet.
+            hardwareConnected = true
+            fallosConsecutivosSondeo = 0
+            emitirEstadoPadre(NetworkStatus.CONECTADO, latenciaMs = lastLatency, actualizarHoraConexion = true)
+            return
+        } else if (hardwareConnected) {
+            fallosConsecutivosSondeo++
+            if (fallosConsecutivosSondeo < 2 && _status.value == NetworkStatus.CONECTADO) {
+                // Evita parpadeos por un único timeout aislado de 1.5 s
+                return
             }
-            if (newStatus == NetworkStatus.CONECTADO || newStatus == NetworkStatus.CONEXION_LENTA) {
-                _ultimaConexionMs.value = System.currentTimeMillis()
-            }
-            newStatus
         }
+
+        val newStatus = when {
+            !hasInternet && !hardwareConnected -> NetworkStatus.DESCONECTADO
+            !hasInternet -> NetworkStatus.SIN_SALIDA
+            latencyMs in 1L..500L -> NetworkStatus.CONECTADO
+            latencyMs > 500L -> NetworkStatus.CONEXION_LENTA
+            else -> NetworkStatus.CONECTADO
+        }
+        emitirEstadoPadre(
+            nuevoStatus = newStatus,
+            latenciaMs = latencyMs,
+            actualizarHoraConexion = newStatus.tieneSalidaInternet
+        )
     }
 
     /**
@@ -179,6 +440,10 @@ object NetworkHealthMonitor {
      */
     fun reevaluarInmediato() {
         monitorScope.launch {
+            if (tieneRedValidadaPorSistema()) {
+                updateGlobalStatus(true, 50L)
+                return@launch
+            }
             val result = checkReachabilityFast()
             updateGlobalStatus(result.reachable, result.latencyMs)
         }
@@ -191,19 +456,12 @@ object NetworkHealthMonitor {
      * para reaccionar en milisegundos cuando la conexión acaba de volver.
      */
     fun isOnline(): Boolean {
-        val current = _status.value
-        if (current == NetworkStatus.CONECTADO || current == NetworkStatus.CONEXION_LENTA || current == NetworkStatus.ESTADO_DEGRADADO) {
+        if (_status.value.tieneSalidaInternet) {
             return true
         }
-        val cm = connectivityManager ?: return false
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
-        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        if (hasInternet && isValidated) {
-            if (_status.value == NetworkStatus.DESCONECTADO || _status.value == NetworkStatus.SIN_SALIDA) {
-                _status.value = NetworkStatus.CONECTADO
-                _ultimaConexionMs.value = System.currentTimeMillis()
+        if (tieneRedValidadaPorSistema()) {
+            if (_status.value.sinConexionReal) {
+                emitirEstadoPadre(NetworkStatus.CONECTADO, actualizarHoraConexion = true)
             }
             return true
         }
@@ -214,6 +472,6 @@ object NetworkHealthMonitor {
      * Permite a las pruebas unitarias simular estados de red específicos (CONECTADO, DESCONECTADO, etc.).
      */
     fun setEstadoParaPruebas(status: NetworkStatus) {
-        _status.value = status
+        emitirEstadoPadre(status, actualizarHoraConexion = status.tieneSalidaInternet)
     }
 }

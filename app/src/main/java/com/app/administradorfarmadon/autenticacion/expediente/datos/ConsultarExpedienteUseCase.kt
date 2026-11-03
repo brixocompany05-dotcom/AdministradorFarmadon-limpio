@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.autenticacion.expediente.datos
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 
+import com.app.administradorfarmadon.compartido.normalizarDocumento
 import com.app.administradorfarmadon.autenticacion.datos.AuthPaths
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.google.firebase.firestore.FirebaseFirestore
@@ -33,7 +34,7 @@ interface ConsultarExpedienteUseCase {
 class ConsultarExpedienteUseCaseImpl : ConsultarExpedienteUseCase {
     override fun observar(ruc: String): Flow<ResultadoExpediente> = callbackFlow {
         val db = FarmadonFirestore.db
-        val rucTrim = ruc.trim()
+        val rucTrim = ruc.normalizarDocumento()
         if (rucTrim.isEmpty()) {
             trySend(ResultadoExpediente.NoEncontrado)
             close()

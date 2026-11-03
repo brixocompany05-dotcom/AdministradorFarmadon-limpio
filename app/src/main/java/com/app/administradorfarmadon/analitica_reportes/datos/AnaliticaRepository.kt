@@ -3,15 +3,14 @@ package com.app.administradorfarmadon.analitica_reportes.datos
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.compartido.logica.PuertaMultisede
 import com.app.administradorfarmadon.analitica_reportes.logica.AnaliticaCalculadora
 import com.app.administradorfarmadon.analitica_reportes.modelo.SucursalInfo
-import com.app.administradorfarmadon.facturacion.documentos.datos.FacturacionDocumentosRepository
 import com.app.administradorfarmadon.ventas.compartido.datos.CajaRepository
 import com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository
 import com.app.administradorfarmadon.inventario.compartido.datos.FacturaCompraRepository
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
-import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos.InventarioFirestoreRepository
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
@@ -29,31 +28,35 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 
 /**
- * Repositorio exclusivo de lectura para el mÃ³dulo AnalÃ­tica (R1/R4/R8).
+ * Repositorio exclusivo de lectura para el módulo Analítica (R1/R4/R8/R19/R25).
  *
  * R1: Consulta estrictamente dentro de farmaciaId (tenant) y sucursalId.
- * R8: Verdad vigente vÃ­a listeners (callbackFlow) para datos vivos (hoy, caja activa)
- *     y consultas puntuales (.get()) en rangos histÃ³ricos.
- * R10/R11: Cero serverTimestamp en arrays, Firebase gestiona reconexiÃ³n.
+ * R8: Verdad vigente vía listeners (callbackFlow) para datos vivos (hoy, caja activa)
+ *     y consultas puntuales (.get()) en rangos históricos.
+ * R10/R11: Cero serverTimestamp en arrays, Firebase gestiona reconexión.
+ * R19/F6: Cero fallos mudos; las excepciones de Firestore se propagan para honestidad del consolidado.
+ * R25: Consolidación gobernada por modelos inmutables y fuente única de verdad.
  */
 class AnaliticaRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db,
     private val ventasRepo: VentasRepository = VentasRepository(),
-    private val cajaRepo: CajaRepository = CajaRepository(),
-    private val factDocsRepo: FacturacionDocumentosRepository = FacturacionDocumentosRepository()
+    private val cajaRepo: CajaRepository = CajaRepository()
 ) {
     companion object {
         private const val TAG = "AnaliticaRepository"
     }
 
     /**
-     * Escucha en vivo de las ventas del dÃ­a de hoy para la sede seleccionada (R8).
+     * Escucha en vivo de las ventas del día de hoy para la sede seleccionada (R8).
      * Usa query de 1 solo campo ("diaClave").
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param diaHoy Clave del día en formato YYYY-MM-DD.
+     * @return [Flow] reactivo con la lista de [Venta] registradas hoy.
      */
     fun observarVentasHoy(farmaciaId: String, sucursalId: String, diaHoy: String): Flow<List<Venta>> = callbackFlow {
         if (farmaciaId.isBlank() || sucursalId.isBlank() || diaHoy.isBlank()) {
@@ -87,7 +90,7 @@ class AnaliticaRepository(
 
     /**
      * Helper para paginar consultas de Firestore en lotes de 500 hasta agotar resultados (R8/R13).
-     * Previene recortes silenciosos de datos cuando una colecciÃ³n tiene miles de registros.
+     * Previene recortes silenciosos de datos cuando una colección tiene miles de registros.
      */
     private suspend fun agotarConsultaPaginada(
         queryBase: Query,
@@ -118,9 +121,15 @@ class AnaliticaRepository(
     }
 
     /**
-     * Consulta histÃ³rica de ventas para un perÃ­odo (R8/R13).
-     * Los dÃ­as se leen EN PARALELO (misma verdad, tiempo del mÃ¡s lento, no la suma).
-     * Falla rÃ¡pido como antes: si un dÃ­a falla, todo falla (cero verdades a medias).
+     * Consulta histórica de ventas para un período (R8/R13).
+     * Los días se leen EN PARALELO (misma verdad, tiempo del más lento, no la suma).
+     * Falla rápido como antes: si un día falla, todo falla (cero verdades a medias).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param dias Lista de claves de días a consultar en formato YYYY-MM-DD.
+     * @return Lista consolidada de [Venta] para los días especificados.
+     * @throws Exception Si la consulta de algún día falla.
      */
     suspend fun obtenerVentasPeriodo(
         farmaciaId: String,
@@ -139,7 +148,7 @@ class AnaliticaRepository(
                             ventasRepo.parseVenta(doc.id, doc.data)
                         }
                     } catch (e: Exception) {
-                        Log.e(TAG, "Error consultando ventas del dÃ­a $dia: ${e.message}", e)
+                        Log.e(TAG, "Error consultando ventas del día $dia: ${e.message}", e)
                         throw e
                     }
                 }
@@ -148,7 +157,12 @@ class AnaliticaRepository(
     }
 
     /**
-     * Escucha en vivo de las devoluciones de hoy (R8).
+     * Escucha en vivo de las devoluciones de hoy para la sede seleccionada (R8).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param diaHoy Clave del día en formato YYYY-MM-DD.
+     * @return [Flow] reactivo con la lista de [DevolucionVenta] registradas hoy.
      */
     fun observarDevolucionesHoy(farmaciaId: String, sucursalId: String, diaHoy: String): Flow<List<DevolucionVenta>> = callbackFlow {
         if (farmaciaId.isBlank() || sucursalId.isBlank() || diaHoy.isBlank()) {
@@ -181,7 +195,15 @@ class AnaliticaRepository(
     }
 
     /**
-     * Consulta histÃ³rica de devoluciones en un perÃ­odo (R8).
+     * Consulta histórica de devoluciones en un período (R8).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param dias Lista de claves de días a consultar.
+     * @param inicioMs Timestamp inicial en milisegundos.
+     * @param finMs Timestamp final en milisegundos.
+     * @return Lista consolidada de [DevolucionVenta] sin duplicados.
+     * @throws Exception Si la lectura en Firestore falla.
      */
     suspend fun obtenerDevolucionesPeriodo(
         farmaciaId: String,
@@ -194,7 +216,7 @@ class AnaliticaRepository(
 
         val coleccion = FarmadonPaths.devoluciones(db, farmaciaId, sucursalId)
 
-        // DÃ­a Ã— dÃ­a + rango fechaMs EN PARALELO (misma uniÃ³n por id, mismo fallo rÃ¡pido).
+        // Día × día + rango fechaMs EN PARALELO (misma unión por id, mismo fallo rápido).
         return coroutineScope {
             val porDia = if (dias.isNotEmpty()) {
                 dias.map { dia ->
@@ -213,7 +235,7 @@ class AnaliticaRepository(
             } else emptyList()
 
             val porRango = if (inicioMs > 0 && finMs >= inicioMs) {
-                // Complementaria por rango fechaMs: no pierde histÃ³ricas sin diaClave.
+                // Complementaria por rango fechaMs: no pierde históricas sin diaClave.
                 listOf(
                     async {
                         try {
@@ -240,11 +262,15 @@ class AnaliticaRepository(
     /**
      * Escucha en vivo de TODOS los punteros de turno vigentes de la sede (R1/R8/R13).
      *
-     * PunterÃ­a corregida: el POS escribe el puntero del turno por cajero (`actual_<cajeroId>`,
-     * o `actual` si el cajero no tiene ID). Leer el documento genÃ©rico `actual` dejaba a
-     * AnalÃ­tica ciega ante los turnos abiertos reales. Se escucha el rango de documentos
+     * Puntería corregida: el POS escribe el puntero del turno por cajero (`actual_<cajeroId>`,
+     * o `actual` si el cajero no tiene ID). Leer el documento genérico `actual` dejaba a
+     * Analítica ciega ante los turnos abiertos reales. Se escucha el rango de documentos
      * [actual .. actual\uFFFF] dentro de caja_sesiones (misma sede, R1) y se devuelven solo
-     * los punteros ABIERTOS; el ViewModel los combina en un Ãºnico estado de la sede.
+     * los punteros ABIERTOS; el ViewModel los combina en un único estado de la sede.
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @return [Flow] reactivo con los [EstadoCaja] abiertos de la sede.
      */
     fun observarEstadoCaja(farmaciaId: String, sucursalId: String): Flow<List<EstadoCaja>> = callbackFlow {
         if (farmaciaId.isBlank() || sucursalId.isBlank()) {
@@ -277,9 +303,14 @@ class AnaliticaRepository(
     }
 
     /**
-     * Consulta puntual de los punteros de turno vigentes de la sede, combinados en un Ãºnico
-     * EstadoCaja agregado (R1/R13). Lanza la excepciÃ³n real para que el ViewModel la declare
-     * como fuente fallida (R3/R9: nunca devolver "caja cerrada" fingiendo que fue leÃ­do).
+     * Consulta puntual de los punteros de turno vigentes de la sede, combinados en un único
+     * EstadoCaja agregado (R1/R13). Lanza la excepción real para que el ViewModel la declare
+     * como fuente fallida (R3/R9: nunca devolver "caja cerrada" fingiendo que fue leído).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @return [EstadoCaja] combinado de los turnos abiertos de la sede.
+     * @throws Exception Si la lectura en Firestore falla.
      */
     suspend fun obtenerEstadoCajaPuntual(farmaciaId: String, sucursalId: String): EstadoCaja {
         if (farmaciaId.isBlank() || sucursalId.isBlank()) return EstadoCaja()
@@ -301,8 +332,13 @@ class AnaliticaRepository(
     }
 
     /**
-     * Escucha en vivo de los movimientos de la sesiÃ³n de caja actual.
+     * Escucha en vivo de los movimientos de la sesión de caja actual (R8).
      * Query de 1 solo campo: "cajaSesionId".
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param sesionId Identificador de la sesión de caja.
+     * @return [Flow] reactivo con la lista de [MovimientoCaja].
      */
     fun observarCajaMovimientos(
         farmaciaId: String,
@@ -336,7 +372,13 @@ class AnaliticaRepository(
     }
 
     /**
-     * Consulta histÃ³rica de movimientos de una sesiÃ³n de caja.
+     * Consulta histórica de movimientos de una sesión de caja específica (R8).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param sesionId Identificador de la sesión de caja.
+     * @return Lista de [MovimientoCaja] de la sesión.
+     * @throws Exception Si la lectura en Firestore falla.
      */
     suspend fun obtenerCajaMovimientos(
         farmaciaId: String,
@@ -357,15 +399,26 @@ class AnaliticaRepository(
     }
 
     /**
-     * Escucha en vivo el historial de turnos de caja para arqueos y auditorÃ­a financiera.
+     * Escucha en vivo el historial de turnos de caja para arqueos y auditoría financiera.
+     *
+     * @param limite Cantidad máxima de sesiones a escuchar en el stream.
+     * @return [Flow] reactivo con la lista de [CajaSesion] más recientes.
      */
     fun observarHistorialSesionesCaja(limite: Int = 50): Flow<List<CajaSesion>> {
         return cajaRepo.observarHistorialSesiones(limite)
     }
 
     /**
-     * Obtiene el historial de turnos de caja para reportes y auditorÃ­a contable.
-     * Consulta acotada en servidor por fecha descendente (R8/R13).
+     * Obtiene el historial de turnos de caja para reportes y auditoría contable (R8/R13/R19).
+     * Consulta acotada en servidor por fecha descendente.
+     * Si ocurre un error de Firestore o conectividad, re-lanza la excepción (R19 / F6)
+     * para que la capa de consolidación declare la fuente como fallida honestamente.
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param limite Cantidad máxima de sesiones a recuperar.
+     * @return Lista de [CajaSesion] registradas.
+     * @throws Exception Si la lectura en Firestore falla.
      */
     suspend fun obtenerHistorialSesionesCaja(farmaciaId: String, sucursalId: String, limite: Int = 50): List<CajaSesion> {
         if (farmaciaId.isBlank() || sucursalId.isBlank()) return emptyList()
@@ -376,19 +429,27 @@ class AnaliticaRepository(
                 .get().await()
             snap.documents.mapNotNull { doc ->
                 // Excluir TODOS los punteros (doc 'actual' legacy y 'actual_<cajeroId>'):
-                // el turno abierto entra una sola vez por su documento de sesiÃ³n real;
-                // el estado vivo del puntero se lee por la vÃ­a exclusiva de observarEstadoCaja (R13: cero doble conteo).
+                // el turno abierto entra una sola vez por su documento de sesión real;
+                // el estado vivo del puntero se lee por la vía exclusiva de observarEstadoCaja (R13: cero doble conteo).
                 if (doc.id.startsWith("actual")) null else cajaRepo.parseSesion(doc.id, doc.data)
             }.take(limite)
         } catch (e: Exception) {
             Log.e(TAG, "Error obteniendo historial de sesiones de caja: ${e.message}", e)
-            emptyList()
+            throw e
         }
     }
 
     /**
-     * Obtiene todas las sesiones de caja del perÃ­odo indicado para conciliaciÃ³n y estado financiero.
-     * Utiliza paginaciÃ³n por lotes en Firestore para soportar miles de turnos sin trabas ni pÃ©rdida de datos (R8/R13).
+     * Obtiene todas las sesiones de caja del período indicado para conciliación y estado financiero (R8/R13/R19).
+     * Utiliza paginación por lotes en Firestore para soportar miles de turnos sin trabas ni pérdida de datos.
+     * Re-lanza cualquier falla de lectura para evitar fallos mudos (R19 / F6).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param inicioMs Timestamp inicial en milisegundos.
+     * @param finMs Timestamp final en milisegundos.
+     * @return Lista de [CajaSesion] comprendidas en el rango temporal.
+     * @throws Exception Si la consulta en Firestore falla.
      */
     suspend fun obtenerSesionesCajaPeriodo(
         farmaciaId: String,
@@ -400,7 +461,7 @@ class AnaliticaRepository(
         return try {
             val coleccion = FarmadonPaths.cajaSesiones(db, farmaciaId, sucursalId)
             val docs = if (inicioMs > 0L) {
-                // Margen de 24 horas para capturar turnos nocturnos abiertos el dÃ­a anterior que cerraron en el perÃ­odo
+                // Margen de 24 horas para capturar turnos nocturnos abiertos el día anterior que cerraron en el período
                 val margenApertura = maxOf(0L, inicioMs - 86_400_000L)
                 val q = coleccion
                     .whereGreaterThanOrEqualTo("aperturaMs", margenApertura)
@@ -411,22 +472,29 @@ class AnaliticaRepository(
             }
             docs.mapNotNull { doc ->
                 // Excluir TODOS los punteros ('actual' y 'actual_<cajeroId>'): si entraran, el turno
-                // abierto se contarÃ­a DOS veces (documento de sesiÃ³n + puntero) en el historial y en
-                // el puntero de conciliaciÃ³n. El estado vivo se lee solo por observarEstadoCaja (R13).
+                // abierto se contaría DOS veces (documento de sesión + puntero) en el historial y en
+                // el puntero de conciliación. El estado vivo se lee solo por observarEstadoCaja (R13).
                 if (doc.id.startsWith("actual")) null else cajaRepo.parseSesion(doc.id, doc.data)
             }.filter { s ->
                 val tiempoCorte = if (s.cierreMs > 0L) s.cierreMs else s.aperturaMs
                 tiempoCorte in inicioMs..finMs
             }.sortedByDescending { it.aperturaMs }
         } catch (e: Exception) {
-            Log.e(TAG, "Error obteniendo sesiones de caja del perÃ­odo: ${e.message}", e)
-            emptyList()
+            Log.e(TAG, "Error obteniendo sesiones de caja del período: ${e.message}", e)
+            throw e
         }
     }
 
     /**
-     * Obtiene los movimientos de caja (ingresos, retiros) dentro del perÃ­odo indicado.
-     * Paginado en servidor por fecha (R8/R13).
+     * Obtiene los movimientos de caja (ingresos, retiros) dentro del período indicado (R8/R13/R19).
+     * Paginado en servidor por fecha. Re-lanza excepciones para honestidad del consolidado (R19 / F6).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param inicioMs Timestamp inicial en milisegundos.
+     * @param finMs Timestamp final en milisegundos.
+     * @return Lista de [MovimientoCaja] registrados en el rango temporal.
+     * @throws Exception Si la lectura en Firestore falla.
      */
     suspend fun obtenerMovimientosCajaPeriodo(
         farmaciaId: String,
@@ -451,13 +519,22 @@ class AnaliticaRepository(
                 m.fechaMs in inicioMs..finMs
             }.sortedByDescending { it.fechaMs }
         } catch (e: Exception) {
-            Log.e(TAG, "Error obteniendo movimientos de caja del perÃ­odo: ${e.message}", e)
-            emptyList()
+            Log.e(TAG, "Error obteniendo movimientos de caja del período: ${e.message}", e)
+            throw e
         }
     }
 
     /**
-     * Consulta de documentos fiscales emitidos en la farmacia con filtro en memoria por sucursal y fechas.
+     * Consulta de documentos fiscales emitidos en la farmacia (R1/R8/F2).
+     * Aplica filtro por rango de fechas [inicioMs..finMs] directamente en Firestore para evitar
+     * escanear comprobantes históricos innecesarios, y filtra en memoria por la sucursal activa.
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal (o vacío si se procesan todas).
+     * @param inicioMs Timestamp inicial en milisegundos.
+     * @param finMs Timestamp final en milisegundos.
+     * @return Lista de [FacturacionDocumento] emitidos en el período.
+     * @throws Exception Si la lectura en Firestore falla.
      */
     suspend fun obtenerFacturacionDocumentos(
         farmaciaId: String,
@@ -467,8 +544,15 @@ class AnaliticaRepository(
     ): List<FacturacionDocumento> {
         if (farmaciaId.isBlank()) return emptyList()
         return try {
-            val q = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
-                .orderBy("fechaMs", Query.Direction.DESCENDING)
+            val coleccion = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
+            val q = if (inicioMs > 0L && finMs >= inicioMs) {
+                coleccion
+                    .whereGreaterThanOrEqualTo("fechaMs", inicioMs)
+                    .whereLessThanOrEqualTo("fechaMs", finMs)
+                    .orderBy("fechaMs", Query.Direction.DESCENDING)
+            } else {
+                coleccion.orderBy("fechaMs", Query.Direction.DESCENDING)
+            }
             val docs = agotarConsultaPaginada(q)
 
             docs.mapNotNull { doc ->
@@ -496,7 +580,7 @@ class AnaliticaRepository(
                 )
             }.filter { doc ->
                 (doc.sucursalId.isBlank() || doc.sucursalId == sucursalId) &&
-                    doc.fechaMs in inicioMs..finMs
+                    (inicioMs <= 0L || doc.fechaMs in inicioMs..finMs)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error consultando facturacion_documentos: ${e.message}", e)
@@ -505,14 +589,100 @@ class AnaliticaRepository(
     }
 
     /**
-     * Busca ventas por nÃºmero visible (ej: B001-000042) para drill-down.
+     * Consulta si el plan comercial activo del negocio autoriza la consolidación multi-sede (R5/R5.1).
+     * Centraliza el llamado a [PuertaMultisede] para que la capa de presentación (ViewModel)
+     * no dependa directamente de [FirebaseFirestore].
+     *
+     * @param farmaciaId Identificador canónico del negocio.
+     * @return `true` si el plan permite multi-sede; `false` si es mono-sede o no autorizado.
      */
+    suspend fun planPermiteMultiSede(farmaciaId: String): Boolean {
+        return PuertaMultisede.planPermiteMultiSede(db, farmaciaId)
+    }
+
+    /**
+     * Busca ventas por número visible (ej: B001-000042) para drill-down dentro de la sede seleccionada (R1).
+     * Consulta directamente en la colección de la sede en vista (FarmadonPaths.ventas) garantizando
+     * aislamiento total sin depender de la sesión activa en SessionManager.
+     *
+     * @param farmaciaId Identificador canónico del negocio.
+     * @param sucursalId Identificador de la sucursal o sede consultada.
+     * @param texto Correlativo, serie o número completo del comprobante buscado.
+     * @return [Result] con el listado de ventas encontradas ordenadas cronológicamente descendente.
+     */
+    suspend fun buscarVentaPorNumero(
+        farmaciaId: String,
+        sucursalId: String,
+        texto: String
+    ): Result<List<Venta>> {
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) {
+            return Result.failure(IllegalArgumentException("farmaciaId y sucursalId son obligatorios."))
+        }
+        val queryLimpia = texto.trim().uppercase()
+        if (queryLimpia.isBlank()) return Result.success(emptyList())
+
+        return try {
+            val col = FarmadonPaths.ventas(db, farmaciaId, sucursalId)
+            val resultados = mutableMapOf<String, Venta>()
+
+            // 1. Búsqueda exacta por numeroCompleto
+            val porNumeroCompleto = col.whereEqualTo("numeroCompleto", queryLimpia).get().await()
+            for (doc in porNumeroCompleto.documents) {
+                ventasRepo.parseVenta(doc.id, doc.data)?.let { resultados[it.id] = it }
+            }
+
+            // 2. Búsqueda flexible formato SERIE-CORRELATIVO (ej: B001-121, b001-000121, B001-000042)
+            val matchSerieCorr = Regex("^([A-Z0-9]+)-0*(\\d+)$").matchEntire(queryLimpia)
+            if (matchSerieCorr != null) {
+                val serieBuscada = matchSerieCorr.groupValues[1]
+                val corrLong = matchSerieCorr.groupValues[2].toLongOrNull()
+                if (corrLong != null) {
+                    val porCorrelativo = col.whereEqualTo("correlativo", corrLong).get().await()
+                    for (doc in porCorrelativo.documents) {
+                        val serieDoc = doc.getString("serie")?.trim()?.uppercase() ?: ""
+                        if (serieDoc == serieBuscada) {
+                            ventasRepo.parseVenta(doc.id, doc.data)?.let { resultados[it.id] = it }
+                        }
+                    }
+                }
+            }
+
+            // 3. Si son solo dígitos (con o sin ceros a la izquierda: 121, 000121, #121)
+            val correlativoLong = queryLimpia.removePrefix("#").trim().toLongOrNull()
+            if (correlativoLong != null) {
+                val porCorrelativo = col.whereEqualTo("correlativo", correlativoLong).get().await()
+                for (doc in porCorrelativo.documents) {
+                    ventasRepo.parseVenta(doc.id, doc.data)?.let { resultados[it.id] = it }
+                }
+            }
+
+            val lista = resultados.values.sortedByDescending { it.fechaHoraMs }
+            Result.success(lista)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error buscando venta en sede $sucursalId: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Sobrecarga de transición para retrocompatibilidad mientras la capa de presentación
+     * adopta los identificadores de sede explícitos (R1).
+     *
+     * @param texto Correlativo, serie o número de comprobante.
+     * @return [Result] con las ventas encontradas.
+     */
+    @Deprecated("Usar buscarVentaPorNumero(farmaciaId, sucursalId, texto) para garantizar aislamiento R1.")
     suspend fun buscarVentaPorNumero(texto: String): Result<List<Venta>> {
         return ventasRepo.buscarVentaPorNumero(texto)
     }
 
     /**
-     * Lee una venta puntual vinculada para drill-down.
+     * Lee una venta puntual vinculada para drill-down e inspección detallada (R1/R8).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param ventaId Identificador de documento de la venta.
+     * @return [Venta] encontrada o `null` si no existe o hubo error de lectura.
      */
     suspend fun obtenerVentaVinculada(farmaciaId: String, sucursalId: String, ventaId: String): Venta? {
         if (farmaciaId.isBlank() || sucursalId.isBlank() || ventaId.isBlank()) return null
@@ -526,7 +696,12 @@ class AnaliticaRepository(
     }
 
     /**
-     * Lee una devoluciÃ³n puntual vinculada para drill-down.
+     * Lee una devolución puntual vinculada para drill-down e inspección detallada (R1/R8).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param devolucionId Identificador de documento de la devolución.
+     * @return [DevolucionVenta] encontrada o `null` si no existe o hubo error de lectura.
      */
     suspend fun obtenerDevolucionVinculada(farmaciaId: String, sucursalId: String, devolucionId: String): DevolucionVenta? {
         if (farmaciaId.isBlank() || sucursalId.isBlank() || devolucionId.isBlank()) return null
@@ -540,7 +715,12 @@ class AnaliticaRepository(
     }
 
     /**
-     * Obtiene el catÃ¡logo de inventario de la sede para mÃ©tricas de quiebres e inmovilizados (R1).
+     * Obtiene el catálogo de inventario de la sede para métricas de quiebres e inmovilizados (R1).
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @return Lista de productos [MoldeProductos] activos en la sede.
+     * @throws Exception Si la lectura de inventario falla.
      */
     suspend fun obtenerInventarioSede(farmaciaId: String, sucursalId: String): List<MoldeProductos> {
         if (farmaciaId.isBlank() || sucursalId.isBlank()) return emptyList()
@@ -548,13 +728,14 @@ class AnaliticaRepository(
             val docs = agotarConsultaPaginada(FarmadonPaths.inventario(db, farmaciaId, sucursalId))
             docs.mapNotNull { com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser.parseToMolde(it) }
         } catch (e: Exception) {
-            Log.e(TAG, "Error consultando inventario para analÃ­tica: ${e.message}", e)
+            Log.e(TAG, "Error consultando inventario para analítica: ${e.message}", e)
             throw e
         }
     }
 
     /**
-     * Obtiene las facturas de compra de la sede (R1) filtradas por el perÃ­odo solicitado.
+     * Filtra y mapea un documento de compra verificando validez comercial y coherencia temporal (R3/F2).
+     * Descarta compras sin fecha comprobable (fechaDocMs <= 0L) para evitar filtraciones silenciosas.
      */
     private fun filtrarYMapearFactura(
         doc: com.google.firebase.firestore.DocumentSnapshot,
@@ -581,7 +762,12 @@ class AnaliticaRepository(
         val tsCreado = doc.getTimestamp("creadoEl")?.toDate()?.time
         val fechaDocMs: Long = d1 ?: d2 ?: tsCreado ?: 0L
 
-        if (inicioMs > 0L && finMs >= inicioMs && fechaDocMs > 0L) {
+        // Tratamiento robusto: descartar compras sin fecha válida (R3/F2: cero facturas huérfanas en cualquier período)
+        if (fechaDocMs <= 0L) {
+            return null
+        }
+
+        if (inicioMs > 0L && finMs >= inicioMs) {
             if (fechaDocMs !in inicioMs..finMs) {
                 return null
             }
@@ -590,6 +776,16 @@ class AnaliticaRepository(
         return FacturaCompraRepository.mapear(doc)
     }
 
+    /**
+     * Obtiene las facturas de compra de la sede (R1) filtradas por el período solicitado.
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param inicioMs Timestamp inicial en milisegundos (0L para no limitar inicio).
+     * @param finMs Timestamp final en milisegundos (0L para no limitar fin).
+     * @return Lista de [FacturaCompra] válidas del período.
+     * @throws Exception Si la lectura en Firestore falla.
+     */
     suspend fun obtenerComprasPeriodo(
         farmaciaId: String,
         sucursalId: String,
@@ -606,14 +802,20 @@ class AnaliticaRepository(
                 filtrarYMapearFactura(doc, inicioMs, finMs, sdf1, sdf2)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error consultando compras para analÃ­tica: ${e.message}", e)
+            Log.e(TAG, "Error consultando compras para analítica: ${e.message}", e)
             throw e
         }
     }
 
     /**
-     * Escucha viva en tiempo real de compras del perÃ­odo seleccionado (R8 Verdad Vigente).
-     * Toda inserciÃ³n, ediciÃ³n, abono o anulaciÃ³n en Firestore se emite de inmediato.
+     * Escucha viva en tiempo real de compras del período seleccionado (R8 Verdad Vigente).
+     * Toda inserción, edición, abono o anulación en Firestore se emite de inmediato.
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @param inicioMs Timestamp inicial en milisegundos.
+     * @param finMs Timestamp final en milisegundos.
+     * @return [Flow] reactivo con las facturas [FacturaCompra] del período.
      */
     fun observarComprasPeriodo(
         farmaciaId: String,
@@ -649,7 +851,11 @@ class AnaliticaRepository(
     }
 
     /**
-     * Obtiene el listado de todas las sucursales de la farmacia (R1).
+     * Obtiene el listado de todas las sucursales de la farmacia para selectores y consolidación (R1).
+     *
+     * @param farmaciaId Identificador canónico del negocio.
+     * @return Lista de [SucursalInfo] con metadatos de las sucursales registradas.
+     * @throws Exception Si la consulta en Firestore falla.
      */
     suspend fun obtenerSucursales(farmaciaId: String): List<SucursalInfo> {
         if (farmaciaId.isBlank()) return emptyList()
@@ -664,17 +870,19 @@ class AnaliticaRepository(
                 )
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error obteniendo sucursales para analÃ­tica: ${e.message}", e)
+            Log.e(TAG, "Error obteniendo sucursales para analítica: ${e.message}", e)
             throw e
         }
     }
 
-
-
-
     /**
-     * Obtiene el contrato activo de mÃ©todos de pago configurados para la sede (R1).
+     * Obtiene el contrato activo de métodos de pago configurados para la sede (R1).
      * Documento: catalogos/metodosPago -> instancias: { id: { farmaciaId, sucursalId, tipoId, activa, datos } }
+     *
+     * @param farmaciaId Identificador del negocio.
+     * @param sucursalId Identificador de la sucursal.
+     * @return Lista de [InstanciaPago] configuradas en la sede.
+     * @throws Exception Si la lectura en Firestore falla.
      */
     suspend fun obtenerMetodosPagoConfigurados(
         farmaciaId: String,

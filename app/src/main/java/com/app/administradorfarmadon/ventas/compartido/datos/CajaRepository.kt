@@ -5,8 +5,12 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.compartido.logica.ZonaComercial
+import com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja
+import com.app.administradorfarmadon.ventas.compartido.logica.estadoOperativoDe
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
+import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoOperativoTurno
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import com.app.administradorfarmadon.configuracion.pos.datos.PosConfigRepository
 import com.google.firebase.firestore.FirebaseFirestore
@@ -42,7 +46,9 @@ class CajaRepository(
 
     companion object {
         private const val TAG = "CajaRepository"
-        private val fmtLegible = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+        // Nuevo en cada uso: el formateador compartido se corrompe si dos
+        // transacciones lo usan a la vez en hilos distintos.
+        private fun fmtLegible() = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
 
         fun esAperturaYaResuelta(e: Throwable): Boolean =
             e.message.orEmpty().contains("Ya tienes un turno de caja abierto")
@@ -50,11 +56,17 @@ class CajaRepository(
         fun esCierreYaResuelto(e: Throwable): Boolean =
             e.message.orEmpty().contains("ya está cerrada")
 
+        /** Lee el acumulado por método (una sola forma en caja y ventas). */
+        fun mapaVentasPorMetodo(data: Map<String, Any>?): MutableMap<String, Double> {
+            @Suppress("UNCHECKED_CAST")
+            return (data?.get("ventasPorMetodo") as? Map<String, Any>)
+                ?.mapValues { (_, v) -> (v as? Number)?.toDouble() ?: 0.0 }
+                ?.toMutableMap() ?: mutableMapOf()
+        }
+
         fun parseEstadoCaja(data: Map<String, Any>?): EstadoCaja {
             if (data == null) return EstadoCaja()
-            @Suppress("UNCHECKED_CAST")
-            val ventasPorMetodo = (data["ventasPorMetodo"] as? Map<String, Any>)
-                ?.mapValues { (_, v) -> (v as? Number)?.toDouble() ?: 0.0 } ?: emptyMap()
+            val ventasPorMetodo = mapaVentasPorMetodo(data)
             val abiertoPorId = data["abiertoPorId"] as? String ?: ""
             val cajeroId = data["cajeroId"] as? String ?: abiertoPorId
             val cajaId = data["cajaId"] as? String ?: (if (cajeroId.isNotBlank()) "caja_$cajeroId" else "")
@@ -187,7 +199,7 @@ class CajaRepository(
                 val estadoActual = puntero.getString("estado") ?: CajaSesion.ESTADO_CERRADA
                 if (estadoActual == CajaSesion.ESTADO_ABIERTA) {
                     val estadoCajaObj = parseEstadoCaja(puntero.data)
-                    val mensaje = if (com.app.administradorfarmadon.ventas.compartido.logica.estadoOperativoDe(estadoCajaObj, ahoraMs) == com.app.administradorfarmadon.ventas.compartido.modelo.EstadoOperativoTurno.TURNO_VENCIDO) {
+                    val mensaje = if (estadoOperativoDe(estadoCajaObj, ahoraMs) == EstadoOperativoTurno.TURNO_VENCIDO) {
                         "BLOQUEO OPERATIVO: Tu turno de caja anterior (${estadoCajaObj.fechaAperturaLegible()}) sigue pendiente de cierre. Debes resolver el cierre formal antes de abrir el turno actual."
                     } else {
                         "Ya tienes un turno de caja abierto en tu caja ($cajaId). Debes cerrarlo para volver a abrir."
@@ -202,7 +214,7 @@ class CajaRepository(
                     "estado" to CajaSesion.ESTADO_ABIERTA,
                     "fondoInicial" to fondoInicial,
                     "aperturaMs" to ahoraMs,
-                    "aperturaLegible" to fmtLegible.format(Date(ahoraMs)),
+                    "aperturaLegible" to fmtLegible().format(Date(ahoraMs)),
                     "abiertoPorId" to cIdLimpio,
                     "abiertoPorNombre" to cNomLimpio
                 )
@@ -234,7 +246,7 @@ class CajaRepository(
                     cajaId = cajaId,
                     fondoInicial = fondoInicial,
                     aperturaMs = ahoraMs,
-                    aperturaLegible = fmtLegible.format(Date(ahoraMs)),
+                    aperturaLegible = fmtLegible().format(Date(ahoraMs)),
                     abiertoPorId = cIdLimpio,
                     abiertoPorNombre = cNomLimpio
                 )
@@ -287,7 +299,16 @@ class CajaRepository(
 
         val esSalida = tipo == MovimientoCaja.TIPO_RETIRO ||
             (esAjuste && direccion == MovimientoCaja.AJUSTE_RESTA)
-        val posConfig = posConfigRepo.obtener(sucursalId)
+        // R19/F6: si no se puede LEER la configuración de la sede (red/permiso), no se
+        // aplican topes ficticios ni se asume "sin topes": se informa la causa real y se
+        // detiene. Un movimiento de dinero exige conocer el tope vigente de la sede.
+        val posConfig = try {
+            posConfigRepo.obtener(sucursalId)
+        } catch (e: Exception) {
+            return Result.failure(
+                IllegalStateException("No se pudo leer la configuración de la sede para validar el movimiento: ${e.message}", e)
+            )
+        }
 
         // Topes configurables (botica simple: techos altos que no estorban).
         fun soles(x: Double) = String.format(Locale.US, "%.2f", x)
@@ -335,6 +356,7 @@ class CajaRepository(
             val movId = if (rawIdem.startsWith("mov_")) rawIdem else "mov_$rawIdem"
             val movRef = FarmadonPaths.cajaMovimientos(db, farmaciaId, sucursalId).document(movId)
             var movimientoExistente: MovimientoCaja? = null
+            var sesionIdTx = ""
             db.runTransaction { tx ->
                 val previo = tx.get(movRef)
                 if (previo.exists()) {
@@ -345,7 +367,7 @@ class CajaRepository(
                 val puntero = tx.get(pointerRef)
                 val estadoCajaObj = parseEstadoCaja(puntero.data)
                 if (esAjuste) {
-                    val validacion = com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja.validarOperacionMutante(
+                    val validacion = ReglaBloqueoTurnoCaja.validarOperacionMutante(
                         estadoCaja = estadoCajaObj,
                         accion = "registrar ajustes de cierre",
                         cajeroIdEsperado = cIdLimpio,
@@ -356,7 +378,7 @@ class CajaRepository(
                         throw validacion.exceptionOrNull() ?: IllegalStateException("Turno de caja no disponible para ajustes.")
                     }
                 } else {
-                    val validacion = com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja.validarOperacionMutante(
+                    val validacion = ReglaBloqueoTurnoCaja.validarOperacionMutante(
                         estadoCaja = estadoCajaObj,
                         accion = "registrar ingresos o retiros de caja",
                         cajeroIdEsperado = cIdLimpio,
@@ -367,6 +389,7 @@ class CajaRepository(
                     }
                 }
                 val sesionId = puntero.getString("sesionId").orEmpty()
+                sesionIdTx = sesionId
                 val campo = if (esSalida) "retiros" else "ingresos"
                 val actual = (puntero.get(campo) as? Number)?.toDouble() ?: 0.0
 
@@ -381,13 +404,9 @@ class CajaRepository(
                 }
 
                 if (esSalida) {
-                    val fondoInicial = (puntero.get("fondoInicial") as? Number)?.toDouble() ?: 0.0
-                    @Suppress("UNCHECKED_CAST")
-                    val ventasPorMetodo = (puntero.get("ventasPorMetodo") as? Map<String, Any>)
-                        ?.mapValues { (_, v) -> (v as? Number)?.toDouble() ?: 0.0 } ?: emptyMap()
-                    val ventasEfectivo = ventasPorMetodo["EFECTIVO"] ?: 0.0
-                    val ingresos = (puntero.get("ingresos") as? Number)?.toDouble() ?: 0.0
-                    val saldoFinalEfectivo = fondoInicial + ventasEfectivo + ingresos - (actual + monto)
+                    // Lo esperado sale del modelo (misma foto del puntero): fondo +
+                    // efectivo + ingresos − retiros, menos esta salida.
+                    val saldoFinalEfectivo = estadoCajaObj.efectivoEsperado - monto
                     if (saldoFinalEfectivo < 0.0) {
                         throw IllegalStateException(
                             "Esta salida dejaría la caja con saldo negativo en efectivo ($sim ${String.format(Locale.US, "%.2f", saldoFinalEfectivo)}). Operación denegada."
@@ -427,7 +446,7 @@ class CajaRepository(
                     observacion = observacion.trim(),
                     metodoTipo = "EFECTIVO", metodoNombre = "Efectivo",
                     monto = if (esSalida) -monto else monto,
-                    motivo = motivo.trim(), cajaSesionId = "", cajaId = cajaId,
+                    motivo = motivo.trim(), cajaSesionId = sesionIdTx, cajaId = cajaId,
                     usuarioId = cIdLimpio.ifBlank { SessionManager.idCajera },
                     usuarioNombre = SessionManager.nombreUsuario,
                     fechaMs = ahoraMs
@@ -486,15 +505,12 @@ class CajaRepository(
                 val sesionRef = FarmadonPaths.cajaSesiones(db, farmaciaId, sucursalId).document(sesionId)
                 val sesionSnap = tx.get(sesionRef)
 
-                @Suppress("UNCHECKED_CAST")
-                val ventasPorMetodo = (puntero.get("ventasPorMetodo") as? Map<String, Any>)
-                    ?.mapValues { (_, v) -> (v as? Number)?.toDouble() ?: 0.0 } ?: emptyMap()
+                val ventasPorMetodo = mapaVentasPorMetodo(puntero.data)
                 val ingresos = (puntero.get("ingresos") as? Number)?.toDouble() ?: 0.0
                 val retiros = (puntero.get("retiros") as? Number)?.toDouble() ?: 0.0
                 val devolucionesEfectivo = (puntero.get("devolucionesEfectivo") as? Number)?.toDouble() ?: 0.0
                 val fondoInicial = (puntero.get("fondoInicial") as? Number)?.toDouble() ?: 0.0
-                val ventasEfectivo = ventasPorMetodo["EFECTIVO"] ?: 0.0
-                val esperado = fondoInicial + ventasEfectivo + ingresos - retiros
+                val esperado = estadoCajaObj.efectivoEsperado
                 val diferencia = efectivoContado - esperado
 
                 // Gaveta declarada vacía con dinero esperado: o no se contó, o voló.
@@ -512,7 +528,7 @@ class CajaRepository(
                     ?: (puntero.get("aperturaMs") as? Number)?.toLong()
                     ?: ahoraMs
 
-                val tzLima = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
+                val tzLima = ZonaComercial.horaria()
                 val calApertura = Calendar.getInstance(tzLima).apply { timeInMillis = aperturaMs }
                 val calAhora = Calendar.getInstance(tzLima).apply { timeInMillis = ahoraMs }
 
@@ -532,14 +548,14 @@ class CajaRepository(
                         set(Calendar.MILLISECOND, 999)
                     }
                     val finMs = calFinalJornada.timeInMillis
-                    finMs to fmtLegible.format(Date(finMs))
+                    finMs to fmtLegible().format(Date(finMs))
                 } else {
-                    ahoraMs to fmtLegible.format(Date(ahoraMs))
+                    ahoraMs to fmtLegible().format(Date(ahoraMs))
                 }
 
                 val observacionesFinales = if (esCierreDeOtroDia) {
-                    val fechaAbreStr = fmtLegible.format(Date(aperturaMs))
-                    val fechaRealStr = fmtLegible.format(Date(ahoraMs))
+                    val fechaAbreStr = fmtLegible().format(Date(aperturaMs))
+                    val fechaRealStr = fmtLegible().format(Date(ahoraMs))
                     val notaExtemporanea = "[Cierre de jornada anterior: abierto $fechaAbreStr, liquidado físicamente el $fechaRealStr]"
                     if (observaciones.isNotBlank()) "$notaExtemporanea ${observaciones.trim()}" else notaExtemporanea
                 } else {
@@ -553,7 +569,7 @@ class CajaRepository(
                     "cierreLegible" to cierreLegibleContable,
                     "cierreExtemporaneo" to esCierreDeOtroDia,
                     "cierreFisicoRealMs" to ahoraMs,
-                    "cierreFisicoRealLegible" to fmtLegible.format(Date(ahoraMs)),
+                    "cierreFisicoRealLegible" to fmtLegible().format(Date(ahoraMs)),
                     "cerradoPorId" to cIdLimpio.ifBlank { SessionManager.idCajera },
                     "cerradoPorNombre" to SessionManager.nombreUsuario,
                     "efectivoContado" to efectivoContado,
@@ -607,7 +623,7 @@ class CajaRepository(
                     cierreLegible = cierreLegibleContable,
                     cierreExtemporaneo = esCierreDeOtroDia,
                     cierreFisicoRealMs = ahoraMs,
-                    cierreFisicoRealLegible = fmtLegible.format(Date(ahoraMs)),
+                    cierreFisicoRealLegible = fmtLegible().format(Date(ahoraMs)),
                     cerradoPorId = cIdLimpio.ifBlank { SessionManager.idCajera },
                     cerradoPorNombre = SessionManager.nombreUsuario,
                     efectivoContado = efectivoContado,
@@ -662,9 +678,7 @@ class CajaRepository(
 
     fun parseSesion(id: String, data: Map<String, Any>?): CajaSesion? {
         if (data == null || id.startsWith("actual")) return null
-        @Suppress("UNCHECKED_CAST")
-        val ventasPorMetodo = (data["ventasPorMetodo"] as? Map<String, Any>)
-            ?.mapValues { (_, v) -> (v as? Number)?.toDouble() ?: 0.0 } ?: emptyMap()
+        val ventasPorMetodo = mapaVentasPorMetodo(data)
         return CajaSesion(
             id = id,
             estado = data["estado"] as? String ?: CajaSesion.ESTADO_CERRADA,
@@ -710,8 +724,7 @@ class CajaRepository(
      */
     fun observarHistorialSesiones(limite: Int = 50, cajeroId: String? = null): Flow<List<CajaSesion>> = callbackFlow {
         val (farmaciaId, sucursalId) = ids() ?: run {
-            trySend(emptyList())
-            close()
+            close(IllegalStateException("No hay sesión de farmacia activa."))
             return@callbackFlow
         }
         val ref = FarmadonPaths.cajaSesiones(db, farmaciaId, sucursalId)

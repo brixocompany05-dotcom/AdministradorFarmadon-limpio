@@ -64,7 +64,7 @@ data class SoporteUiState(
         }
 }
 
-class SoporteViewModel(
+class SoporteViewModel @JvmOverloads constructor(
     private val soporteRepository: SoporteRepository = SoporteRepository()
 ) : ViewModel() {
 

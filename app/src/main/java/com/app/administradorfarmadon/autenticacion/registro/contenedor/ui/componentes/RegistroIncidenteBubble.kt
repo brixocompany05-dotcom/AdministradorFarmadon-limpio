@@ -27,6 +27,17 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/**
+ * Aviso del registro que se puede apartar con la mano: título, mensaje con la
+ * causa real, cierre con un toque y hasta dos salidas rotuladas según la
+ * acción (reintentar, recargar, login, soporte, corregir o elegir plan).
+ *
+ * @param incidente         aviso con su texto, icono y salidas.
+ * @param onAccionPrincipal ejecuta la salida principal del aviso.
+ * @param onAccionSecundaria ejecuta la salida secundaria o el cierre.
+ * @param onDismiss         quita el aviso cuando se aparta con la mano.
+ * @param modifier          ajustes de posición y tamaño del contenedor.
+ */
 @Composable
 fun RegistroIncidenteBubble(
     incidente: RegistroIncidenteUi,
@@ -180,6 +191,7 @@ fun RegistroIncidenteBubble(
                                 RegistroIncidenteAccion.ContactarSoporte -> "CONTACTAR SOPORTE"
                                 RegistroIncidenteAccion.IrALogin -> "IR A LOGIN"
                                 RegistroIncidenteAccion.Reintentar -> "REINTENTAR"
+                                RegistroIncidenteAccion.RecargarSolicitud -> "RECARGAR"
                                 RegistroIncidenteAccion.ElegirOtroPlan -> "ELEGIR OTRO PLAN"
                                 RegistroIncidenteAccion.VolverYCorregir -> "CORREGIR"
                                 else -> "ACEPTAR"

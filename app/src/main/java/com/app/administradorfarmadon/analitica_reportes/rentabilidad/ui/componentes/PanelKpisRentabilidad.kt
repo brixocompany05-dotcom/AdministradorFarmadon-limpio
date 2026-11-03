@@ -23,14 +23,24 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import java.util.Locale
 
+/**
+ * Panel de KPIs ejecutivos de rentabilidad, márgenes brutos y productos a pérdida (Enterprise SaaS 2026).
+ *
+ * @param rentabilidad Métricas consolidadas de rentabilidad y costos de venta.
+ * @param tieneCostosEstimados Banderín de advertencia si existen ventas con costo estimado.
+ * @param onVerPerdidas Callback para filtrar la tabla por productos con pérdida.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelKpisRentabilidad(
     rentabilidad: RentabilidadAnalytics,
     tieneCostosEstimados: Boolean,
     onVerPerdidas: () -> Unit,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)

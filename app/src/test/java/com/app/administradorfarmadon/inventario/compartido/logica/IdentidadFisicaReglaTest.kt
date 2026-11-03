@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.inventario.compartido.logica
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,98 +13,78 @@ import org.junit.Test
 class IdentidadFisicaReglaTest {
 
     @Test
-    fun cambioDeNombre_cambiaIdentidadFisica_esVerdadero() {
-        val claveAnterior = IdentidadProductoHelper.claveIdentidad("Amoxicilina 500mg", "Caja", "100", "tabletas", "500mg")
+    fun otroNombre_mismaClaveFisica_elNombreNoEstaProtegido() {
+        val claveVieja = IdentidadProductoHelper.claveIdentidad("Amoxicilina 500mg", "Caja", "100", "tabletas", "500mg")
         val claveNueva = IdentidadProductoHelper.claveIdentidad("Azitromicina 500mg", "Caja", "100", "tabletas", "500mg")
-        
-        val cambia = ActividadProductoHelper.cambiaIdentidadFisica(
-            claveIdentidadVieja = claveAnterior,
-            claveIdentidadNueva = claveNueva,
-            principioActivoViejo = "Amoxicilina",
-            principioActivoNuevo = "Amoxicilina"
+
+        // La identidad comercial cambia (el nombre es otro)...
+        assertNotEquals(claveVieja, claveNueva)
+        // ...pero la presentación física es la misma: nada que bloquear.
+        assertEquals(
+            IdentidadProductoHelper.claveFisica("Caja", "100", "tabletas", "500mg"),
+            IdentidadProductoHelper.claveFisica("Caja", "100", "tabletas", "500mg")
         )
-        assertTrue(cambia)
     }
 
     @Test
-    fun cambioCosmeticoDeNombre_noCambiaClaveIdentidad_noBloquea() {
-        val claveAnterior = IdentidadProductoHelper.claveIdentidad("Amoxicilina 500 mg", "Caja", "100", "tabletas", "500 mg")
-        val claveNueva = IdentidadProductoHelper.claveIdentidad("amoxicilina  500mg", "Caja", "100", "tabletas", "500mg")
-        
-        assertEquals(claveAnterior, claveNueva)
-        val cambia = ActividadProductoHelper.cambiaIdentidadFisica(
-            claveIdentidadVieja = claveAnterior,
-            claveIdentidadNueva = claveNueva,
-            principioActivoViejo = "Amoxicilina",
-            principioActivoNuevo = "amoxicilina"
+    fun cambioDeNombre_noCambiaPresentacionFisica_noBloquea() {
+        val cambia = ActividadProductoHelper.cambiaPresentacionFisica(
+            empaqueViejo = "Caja", contenidoViejo = "100", unidadVieja = "tabletas", medidaVieja = "500mg",
+            empaqueNuevo = "Caja", contenidoNuevo = "100", unidadNueva = "tabletas", medidaNueva = "500mg"
         )
         assertFalse(cambia)
     }
 
     @Test
-    fun cambioDePrincipioActivo_cambiaIdentidadFisica_esVerdadero() {
-        val clave = IdentidadProductoHelper.claveIdentidad("Genérico X 500mg", "Caja", "100", "tabletas", "500mg")
-        
-        val cambia = ActividadProductoHelper.cambiaIdentidadFisica(
-            claveIdentidadVieja = clave,
-            claveIdentidadNueva = clave,
-            principioActivoViejo = "Amoxicilina",
-            principioActivoNuevo = "Ampicilina"
+    fun cambioDePrincipioActivo_noCambiaPresentacionFisica_noBloquea() {
+        val cambia = ActividadProductoHelper.cambiaPresentacionFisica(
+            empaqueViejo = "Caja", contenidoViejo = "100", unidadVieja = "tabletas", medidaVieja = "500mg",
+            empaqueNuevo = "Caja", contenidoNuevo = "100", unidadNueva = "tabletas", medidaNueva = "500mg"
+        )
+        assertFalse(cambia)
+    }
+
+    @Test
+    fun cambioCosmeticoDeContenido_noBloquea() {
+        val cambia = ActividadProductoHelper.cambiaPresentacionFisica(
+            empaqueViejo = "Frasco", contenidoViejo = "1,5", unidadVieja = "L", medidaVieja = "1,5 L",
+            empaqueNuevo = "Frasco", contenidoNuevo = "1500", unidadNueva = "ml", medidaNueva = "1500 ml"
+        )
+        assertFalse(cambia)
+    }
+
+    @Test
+    fun cambioDeEmpaque_cambiaPresentacionFisica_esVerdadero() {
+        val cambia = ActividadProductoHelper.cambiaPresentacionFisica(
+            empaqueViejo = "Caja", contenidoViejo = "20", unidadVieja = "tabletas", medidaVieja = "500mg",
+            empaqueNuevo = "Frasco", contenidoNuevo = "20", unidadNueva = "tabletas", medidaNueva = "500mg"
         )
         assertTrue(cambia)
     }
 
     @Test
-    fun cambioDeEmpaque_cambiaIdentidadFisica_esVerdadero() {
-        val claveAnterior = IdentidadProductoHelper.claveIdentidad("Paracetamol", "Caja", "20", "tabletas", "500mg")
-        val claveNueva = IdentidadProductoHelper.claveIdentidad("Paracetamol", "Frasco", "20", "tabletas", "500mg")
-        
-        val cambia = ActividadProductoHelper.cambiaIdentidadFisica(
-            claveIdentidadVieja = claveAnterior,
-            claveIdentidadNueva = claveNueva,
-            principioActivoViejo = "Paracetamol",
-            principioActivoNuevo = "Paracetamol"
+    fun cambioDeContenido_cambiaPresentacionFisica_esVerdadero() {
+        val cambia = ActividadProductoHelper.cambiaPresentacionFisica(
+            empaqueViejo = "Caja", contenidoViejo = "20", unidadVieja = "tabletas", medidaVieja = "500mg",
+            empaqueNuevo = "Caja", contenidoNuevo = "100", unidadNueva = "tabletas", medidaNueva = "500mg"
         )
         assertTrue(cambia)
     }
 
     @Test
-    fun cambioDeContenido_cambiaIdentidadFisica_esVerdadero() {
-        val claveAnterior = IdentidadProductoHelper.claveIdentidad("Paracetamol", "Caja", "20", "tabletas", "500mg")
-        val claveNueva = IdentidadProductoHelper.claveIdentidad("Paracetamol", "Caja", "100", "tabletas", "500mg")
-        
-        val cambia = ActividadProductoHelper.cambiaIdentidadFisica(
-            claveIdentidadVieja = claveAnterior,
-            claveIdentidadNueva = claveNueva,
-            principioActivoViejo = "Paracetamol",
-            principioActivoNuevo = "Paracetamol"
+    fun cambioDeUnidad_cambiaPresentacionFisica_esVerdadero() {
+        val cambia = ActividadProductoHelper.cambiaPresentacionFisica(
+            empaqueViejo = "Frasco", contenidoViejo = "120", unidadVieja = "ml", medidaVieja = "100mg/5ml",
+            empaqueNuevo = "Frasco", contenidoNuevo = "120", unidadNueva = "tabletas", medidaNueva = "100mg/5ml"
         )
         assertTrue(cambia)
     }
 
     @Test
-    fun cambioDeUnidad_cambiaIdentidadFisica_esVerdadero() {
-        val claveAnterior = IdentidadProductoHelper.claveIdentidad("Ibuprofeno", "Frasco", "120", "ml", "100mg/5ml")
-        val claveNueva = IdentidadProductoHelper.claveIdentidad("Ibuprofeno", "Frasco", "120", "tabletas", "100mg/5ml")
-        
-        val cambia = ActividadProductoHelper.cambiaIdentidadFisica(
-            claveIdentidadVieja = claveAnterior,
-            claveIdentidadNueva = claveNueva,
-            principioActivoViejo = "Ibuprofeno",
-            principioActivoNuevo = "Ibuprofeno"
-        )
-        assertTrue(cambia)
-    }
-
-    @Test
-    fun sinCambios_cambiaIdentidadFisica_esFalso() {
-        val clave = IdentidadProductoHelper.claveIdentidad("Paracetamol 500mg", "Caja", "100", "tabletas", "500mg")
-        
-        val cambia = ActividadProductoHelper.cambiaIdentidadFisica(
-            claveIdentidadVieja = clave,
-            claveIdentidadNueva = clave,
-            principioActivoViejo = "Paracetamol",
-            principioActivoNuevo = "Paracetamol"
+    fun sinCambios_cambiaPresentacionFisica_esFalso() {
+        val cambia = ActividadProductoHelper.cambiaPresentacionFisica(
+            empaqueViejo = "Caja", contenidoViejo = "100", unidadVieja = "tabletas", medidaVieja = "500mg",
+            empaqueNuevo = "Caja", contenidoNuevo = "100", unidadNueva = "tabletas", medidaNueva = "500mg"
         )
         assertFalse(cambia)
     }

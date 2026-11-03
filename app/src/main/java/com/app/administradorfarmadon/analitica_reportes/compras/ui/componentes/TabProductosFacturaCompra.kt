@@ -22,13 +22,18 @@ import java.util.Locale
 
 /**
  * Pestaña de lista de productos / ítems facturados en el detalle de compra (Enterprise SaaS 2026).
+ *
+ * @param factura Factura de compra inspeccionada.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
  */
 @Composable
 fun TabProductosFacturaCompra(
     factura: FacturaCompra,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     if (factura.items.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(

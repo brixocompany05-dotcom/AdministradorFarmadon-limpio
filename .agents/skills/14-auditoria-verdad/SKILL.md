@@ -1,9 +1,9 @@
 ---
-name: auditoria-verdad
+name: 14-auditoria-verdad
 description: Audita una funcionalidad o módulo de extremo a extremo para descubrir huecos, datos falsos, pérdidas, consecuencias cruzadas y caminos no cubiertos. Úsala cuando el cambio tenga impacto real o se solicite una auditoría profunda.
 ---
 
-# AUDITORÍA DE VERDAD E IMPACTO
+# 14 - Auditoría de verdad e impacto
 
 ## Propósito
 
@@ -70,6 +70,38 @@ Antes de aprobar, asumir que la propuesta puede estar incompleta. Buscar huecos 
 trabajo manual escondido, estados imposibles, decisiones a ciegas, información perdida,
 contradicciones y dependencias no declaradas. Si aparece una solución más simple que
 protege mejor el resultado, proponerla.
+
+## Auditoría del mecanismo real (R20)
+
+Auditar es demostrar en código, no discutir nombres ni escenarios en la cabeza.
+
+- **Cero suposiciones.** No se acepta que algo funciona porque el método existe, porque el
+  nombre lo sugiere, porque la interfaz dibuja un componente o porque un comentario lo dice.
+  Cada afirmación nace de una lectura concreta de línea.
+- **Mecanismo de servidor comprobado.** Se rastrea la llamada exacta a la base de datos. Si
+  una función dice proteger contra concurrencia, se verifica la línea física que lo impide
+  (transacción atómica, lectura dentro de la transacción) y no un `.update()` plano.
+- **Predicados con valores límite.** Toda comparación que decide una verdad de negocio se
+  audita también con ceros, negativos, cadenas vacías y formatos mezclados, no solo con el
+  caso esperado.
+- **Simulación con dos actores.** En operaciones de datos compartidos (pedidos, stock,
+  inventario, facturas, caja) se simula la secuencia de dos personas en dos terminales:
+  T=0 s, T=5 s, T=60 s, esperas agotadas, reconexiones y heartbeats. El caso feliz solo no
+  es evidencia.
+- **Sin cabos sueltos.** Si el flujo tiene estados intermedios, se determina qué ve y qué
+  puede tocar la persona en cada uno de ellos, sin parpadeos ni trabajo destruido.
+
+## Cierre obligatorio
+
+Toda auditoría termina con cuatro partes, sin excepción:
+
+1. `ruta:línea` del mecanismo auditado;
+2. caso y condición auditada;
+3. resultado esperado frente al observado en el código;
+4. qué no se pudo verificar.
+
+Nada se declara "todo bien" sin las cuatro partes. No se reporta un camino no revisado como
+revisado: la ausencia de evidencia se declara como ausencia de evidencia.
 
 ## Evidencia y salida
 

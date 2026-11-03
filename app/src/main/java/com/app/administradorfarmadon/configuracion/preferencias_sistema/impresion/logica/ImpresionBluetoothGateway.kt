@@ -30,9 +30,15 @@ object ImpresionBluetoothGateway {
         data object Sistema : Destino
     }
 
+    private fun resolverMacActiva(context: Context): String {
+        ImpresionPrefs.init(context)
+        ImpresionPrefs.sincronizarEstadoConSistema()
+        return ImpresionPrefs.estadoFlow.value.mac.ifBlank { ImpresionPrefs.impresoraMac }.trim().uppercase()
+    }
+
     /**
-     * Intenta la boleta por Bluetooth. Si no hay impresora configurada,
-     * devuelve [Destino.Sistema] para aviso visible (nada de PDF).
+     * Intenta la boleta por la única conexión Bluetooth del Padre.
+     * Si no hay impresora conectada, devuelve [Destino.Sistema] para aviso visible.
      */
     suspend fun imprimirTicket(
         context: Context,
@@ -42,8 +48,7 @@ object ImpresionBluetoothGateway {
         pie: String = "",
         pulsoCajon: Boolean = false
     ): Destino {
-        ImpresionPrefs.init(context)
-        val mac = ImpresionPrefs.impresoraMac
+        val mac = resolverMacActiva(context)
         if (mac.isBlank()) return Destino.Sistema
 
         // Dueña vigente: si otra caja la tomó, no se manda ni un byte.
@@ -64,12 +69,11 @@ object ImpresionBluetoothGateway {
             Log.w(TAG, "Ticket no armable: ${e.message}")
             return Destino.Bluetooth(false, "No se pudo armar el ticket: ${e.message}")
         }
-        return enviarConTurnos(context, mac, trabajo, "Ticket ${venta.numeroCompleto}")
+        return enviarConTurnos(mac, trabajo, "Ticket ${venta.numeroCompleto}")
     }
 
     /**
-     * Intenta la impresión térmica de Nota de Crédito por Bluetooth.
-     * Mismo patrón: dueño de impresora, turnos, mensajes humanos.
+     * Intenta la impresión térmica de Nota de Crédito por la única conexión Bluetooth del Padre.
      */
     suspend fun imprimirNotaCredito(
         context: Context,
@@ -80,8 +84,7 @@ object ImpresionBluetoothGateway {
         simboloMoneda: String = "S/",
         pie: String = ""
     ): Destino {
-        ImpresionPrefs.init(context)
-        val mac = ImpresionPrefs.impresoraMac
+        val mac = resolverMacActiva(context)
         if (mac.isBlank()) return Destino.Sistema
 
         PuertaImpresora.verificar(context, mac)?.let { motivo ->
@@ -102,7 +105,7 @@ object ImpresionBluetoothGateway {
             Log.w(TAG, "Nota de crédito no armable: ${e.message}")
             return Destino.Bluetooth(false, "No se pudo armar la nota de crédito: ${e.message}")
         }
-        return enviarConTurnos(context, mac, trabajo, "NotaCredito ${devolucion.numeroCompleto}")
+        return enviarConTurnos(mac, trabajo, "NotaCredito ${devolucion.numeroCompleto}")
     }
 
     suspend fun imprimirEtiqueta(
@@ -112,8 +115,7 @@ object ImpresionBluetoothGateway {
         precioVenta: Double,
         lineaExtra: String = ""
     ): Destino {
-        ImpresionPrefs.init(context)
-        val mac = ImpresionPrefs.impresoraMac
+        val mac = resolverMacActiva(context)
         if (mac.isBlank()) return Destino.Sistema
 
         PuertaImpresora.verificar(context, mac)?.let { motivo ->
@@ -128,7 +130,7 @@ object ImpresionBluetoothGateway {
         } catch (e: Exception) {
             return Destino.Bluetooth(false, "No se pudo armar la etiqueta: ${e.message}")
         }
-        return enviarConTurnos(context, mac, trabajo, "Etiqueta $codigo")
+        return enviarConTurnos(mac, trabajo, "Etiqueta $codigo")
     }
 
     suspend fun imprimirReporteCierre(
@@ -136,8 +138,7 @@ object ImpresionBluetoothGateway {
         sesion: CajaSesion,
         emisor: EmisorComprobante
     ): Destino {
-        ImpresionPrefs.init(context)
-        val mac = ImpresionPrefs.impresoraMac
+        val mac = resolverMacActiva(context)
         if (mac.isBlank()) return Destino.Sistema
 
         PuertaImpresora.verificar(context, mac)?.let { motivo ->
@@ -155,29 +156,26 @@ object ImpresionBluetoothGateway {
             Log.w(TAG, "Reporte cierre no armable: ${e.message}")
             return Destino.Bluetooth(false, "No se pudo armar el reporte: ${e.message}")
         }
-        return enviarConTurnos(context, mac, trabajo, "Reporte Cierre ${sesion.id}", tipoOperacion = "cierre")
+        return enviarConTurnos(mac, trabajo, "Reporte Cierre ${sesion.id}", tipoOperacion = "cierre")
     }
 
     /**
-     * Turnos: si está ocupada por otra caja, espera y reintenta 2 veces.
-     * Luego se rinde con salida clara (sin bucles).
+     * Envía el trabajo únicamente por la conexión Padre ([BluetoothImpresoraManager]).
      */
     private suspend fun enviarConTurnos(
-        context: Context,
         mac: String,
         trabajo: ByteArray,
         etiquetaLog: String,
         tipoOperacion: String = "venta"
     ): Destino {
-        val nombre = ImpresionPrefs.impresoraNombre.ifBlank { "tu impresora" }
+        val nombre = ImpresionPrefs.estadoFlow.value.nombre.ifBlank {
+            ImpresionPrefs.impresoraNombre.ifBlank { "tu impresora" }
+        }
         var ultimo = ""
         repeat(3) { intento ->
             when (val r = BluetoothImpresoraManager.imprimir(mac, trabajo)) {
                 is BluetoothImpresoraManager.ResultadoImpresion.Ok -> {
                     Log.i(TAG, "$etiquetaLog OK en $mac")
-                    // Verdad del papel (VerdadPapel): el Bluetooth solo aceptó
-                    // los bytes. Se declara ENVIADO con confirmación pendiente
-                    // en mano, jamás "impreso".
                     return Destino.Bluetooth(true, VerdadPapel.textoEnviado(nombre))
                 }
                 is BluetoothImpresoraManager.ResultadoImpresion.Ocupada -> {
@@ -193,7 +191,7 @@ object ImpresionBluetoothGateway {
         return Destino.Bluetooth(
             false,
             if (ultimo.isNotBlank()) "$ultimo $sufijoGuardado, reintenta en unos segundos."
-            else "No responde. Revisa luz y papel. $sufijoGuardado."
+            else "Se perdió la conexión con $nombre. Revisa que esté encendida y con papel. $sufijoGuardado."
         )
     }
 }

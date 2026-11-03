@@ -148,42 +148,40 @@ object SospechaIdentidad {
     }
 
     /**
-     * Analiza dos productos según la red de 2 capas:
+     * Analiza dos productos según la red de 2 capas recibiendo [DatosIdentidad].
      * 1. Clave canónica exacta -> IDENTICA (BLOQUEO)
      * 2. Evidencia acumulada -> SOSPECHA_LEVE / SOSPECHA_FUERTE (AVISO)
      * 3. Sin evidencia suficiente -> NINGUNA (PERMITIR)
      */
-    fun analizar(
-        nombreA: String, empaqueA: String, contenidoA: String, unidadA: String, medidaA: String = "",
-        nombreB: String, empaqueB: String, contenidoB: String, unidadB: String, medidaB: String = ""
-    ): Nivel {
+    fun analizar(a: DatosIdentidad, b: DatosIdentidad): Nivel {
         // 1. claveIdentidad(a) == claveIdentidad(b) -> BLOQUEO
-        val claveA = IdentidadProductoHelper.claveIdentidad(nombreA, empaqueA, contenidoA, unidadA, medidaA)
-        val claveB = IdentidadProductoHelper.claveIdentidad(nombreB, empaqueB, contenidoB, unidadB, medidaB)
+        val claveA = IdentidadProductoHelper.claveIdentidad(a)
+        val claveB = IdentidadProductoHelper.claveIdentidad(b)
         if (claveA == claveB) {
             return Nivel.IDENTICA
         }
 
-        val nombreNormA = IdentidadProductoHelper.normalizarNombre(nombreA)
-        val nombreNormB = IdentidadProductoHelper.normalizarNombre(nombreB)
+        val nombreNormA = IdentidadProductoHelper.normalizarNombre(a.nombre)
+        val nombreNormB = IdentidadProductoHelper.normalizarNombre(b.nombre)
         if (nombreNormA.isBlank() || nombreNormB.isBlank()) {
             return Nivel.NINGUNA
         }
 
-        val tokensA = tokens(nombreA)
-        val tokensB = tokens(nombreB)
+        val tokensA = tokens(a.nombre)
+        val tokensB = tokens(b.nombre)
         if (tokensA.isEmpty() || tokensB.isEmpty()) {
             return Nivel.NINGUNA
         }
 
-        val (cA, uA) = IdentidadProductoHelper.contenidoYUnidad(contenidoA, unidadA, medidaA)
-        val (cB, uB) = IdentidadProductoHelper.contenidoYUnidad(contenidoB, unidadB, medidaB)
-        val empA = IdentidadProductoHelper.normalizarEmpaque(empaqueA)
-        val empB = IdentidadProductoHelper.normalizarEmpaque(empaqueB)
-        val contA = IdentidadProductoHelper.normalizarContenido(cA)
-        val contB = IdentidadProductoHelper.normalizarContenido(cB)
-        val uniA = IdentidadProductoHelper.normalizarUnidad(uA)
-        val uniB = IdentidadProductoHelper.normalizarUnidad(uB)
+        val (cA, uA) = IdentidadProductoHelper.contenidoYUnidad(a.contenido, a.unidad, a.medida)
+        val (cB, uB) = IdentidadProductoHelper.contenidoYUnidad(b.contenido, b.unidad, b.medida)
+        val empA = IdentidadProductoHelper.normalizarEmpaque(a.empaque)
+        val empB = IdentidadProductoHelper.normalizarEmpaque(b.empaque)
+        // Llevar contenido+unidad a la unidad base del perfil (ml/g) para que
+        // "1 L" y "1000 ml" (o "500 mg" y "0.5 g") se consideren la misma
+        // presentación en la red de sospecha.
+        val (contA, uniA) = IdentidadProductoHelper.normalizarPresentacionABase(cA, uA)
+        val (contB, uniB) = IdentidadProductoHelper.normalizarPresentacionABase(cB, uB)
 
         val e1 = empA == empB && contA == contB && uniA == uniB
         val e2 = mismosTokensLetras(tokensA, tokensB)
@@ -248,4 +246,25 @@ object SospechaIdentidad {
         // 8. Cualquier otro caso -> PERMITIR
         return Nivel.NINGUNA
     }
+
+    /** Sobrecarga de compatibilidad posicional hacia [DatosIdentidad]. */
+    fun analizar(
+        nombreA: String, empaqueA: String, contenidoA: String, unidadA: String, medidaA: String = "",
+        nombreB: String, empaqueB: String, contenidoB: String, unidadB: String, medidaB: String = "",
+        laboratorioA: String = "", laboratorioB: String = "",
+        dosisA: String = "", dosisUnidadA: String = "", formaA: String = "", tipoA: String = "",
+        dosisB: String = "", dosisUnidadB: String = "", formaB: String = "", tipoB: String = "",
+        condicionComercialA: String = "", condicionComercialB: String = ""
+    ): Nivel = analizar(
+        DatosIdentidad(
+            nombre = nombreA, empaque = empaqueA, contenido = contenidoA, unidad = unidadA,
+            medida = medidaA, laboratorio = laboratorioA, dosis = dosisA, dosisUnidad = dosisUnidadA,
+            formaFarmaceutica = formaA, tipoProducto = tipoA, condicionComercial = condicionComercialA
+        ),
+        DatosIdentidad(
+            nombre = nombreB, empaque = empaqueB, contenido = contenidoB, unidad = unidadB,
+            medida = medidaB, laboratorio = laboratorioB, dosis = dosisB, dosisUnidad = dosisUnidadB,
+            formaFarmaceutica = formaB, tipoProducto = tipoB, condicionComercial = condicionComercialB
+        )
+    )
 }

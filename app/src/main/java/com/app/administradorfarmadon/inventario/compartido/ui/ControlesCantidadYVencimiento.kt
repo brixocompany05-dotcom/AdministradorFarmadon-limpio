@@ -7,8 +7,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.CalendarMonth
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -17,11 +26,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
+import com.app.administradorfarmadon.compartido.logica.ZonaComercial
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SelectorMesFlotanteApple
 import java.util.Calendar
 
 /**
@@ -30,12 +45,78 @@ import java.util.Calendar
  * - SelectorVencimiento: selector de MES/AÑO con el formato estándar MM/AAAA.
  */
 
+/**
+ * Muestra la cantidad exacta con sus decimales, sin recortar nada.
+ *
+ * Redondea a dos decimales para limpiar el ruido del cálculo y quita los
+ * ceros sobrantes: 3.0 se ve "3" y 2.50 se ve "2.5".
+ *
+ * @param cantidad Cantidad a mostrar.
+ * @return Texto exacto listo para la persona.
+ */
+internal fun formatearCantidadDecimal(cantidad: Double): String {
+    if (!cantidad.isFinite()) return "0"
+    val redondeada = kotlin.math.round(cantidad * 100.0) / 100.0
+    if (redondeada == kotlin.math.floor(redondeada)) return redondeada.toLong().toString()
+    return String.format(java.util.Locale.US, "%.2f", redondeada).trimEnd('0').trimEnd('.')
+}
+
+/**
+ * Aplica un paso del stepper (+/-) respetando el mínimo y el máximo.
+ *
+ * @param actual Cantidad actual.
+ * @param paso Salto por toque (1 conserva fracciones como 2.5 -> 1.5).
+ * @param subir Verdadero para sumar, falso para restar.
+ * @param minimo Cantidad mínima permitida.
+ * @param techo Cantidad máxima permitida.
+ * @return Nueva cantidad dentro de los límites.
+ */
+internal fun aplicarPasoCantidad(
+    actual: Double,
+    paso: Double,
+    subir: Boolean,
+    minimo: Double,
+    techo: Double
+): Double {
+    val limite = techo.coerceAtLeast(minimo)
+    val base = actual.coerceIn(minimo, limite)
+    val siguiente = if (subir) base + paso else base - paso
+    return siguiente.coerceIn(minimo, limite)
+}
+
+/**
+ * Cantidad mínima que acepta el stepper decimal.
+ *
+ * Normalmente 1; si lo disponible no llega a 1 (ej. 0.5), el mínimo es lo
+ * disponible para no bloquear el lote fraccionado.
+ *
+ * @param maxPermitido Lo máximo que se puede mover.
+ * @return Mínimo operativo del stepper.
+ */
+internal fun minimoStepperDecimal(maxPermitido: Double): Double =
+    if (maxPermitido < 1.0) maxPermitido.coerceAtLeast(0.01) else 1.0
+
+/**
+ * Stepper de cantidad con decimales: [ − ] [ N ] [ + ].
+ *
+ * Acepta fracciones (2.5 opera 2.5) y conserva la fracción al sumar o restar
+ * de a 1. Dueño único del diseño del stepper.
+ *
+ * @param cantidad Cantidad actual (puede traer decimales).
+ * @param onCantidadChange Avisa la nueva cantidad exacta.
+ * @param minimo Cantidad mínima permitida.
+ * @param maximo Cantidad máxima permitida.
+ * @param paso Salto por toque.
+ * @param unidad Presentación (caja, und) o vacío.
+ * @param modifier Modificador externo.
+ */
 @Composable
-internal fun StepperCantidad(
-    cantidad: Int,
-    onCantidadChange: (Int) -> Unit,
-    minimo: Int = 1,
-    maximo: Int = Int.MAX_VALUE,
+internal fun StepperCantidadDecimal(
+    cantidad: Double,
+    onCantidadChange: (Double) -> Unit,
+    minimo: Double = 1.0,
+    maximo: Double = Double.MAX_VALUE,
+    paso: Double = 1.0,
     unidad: String = "",
     modifier: Modifier = Modifier
 ) {
@@ -46,7 +127,11 @@ internal fun StepperCantidad(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        BotonStepper(icono = Icons.Default.Remove, habilitado = actual > minimo, onClick = { onCantidadChange(actual - 1) })
+        BotonStepper(
+            icono = Icons.Default.Remove,
+            habilitado = actual > minimo,
+            onClick = { onCantidadChange(aplicarPasoCantidad(actual, paso, false, minimo, techo)) }
+        )
         Surface(
             color = FDColors.SurfaceElevated,
             shape = RoundedCornerShape(10.dp),
@@ -54,15 +139,53 @@ internal fun StepperCantidad(
             modifier = Modifier.weight(1f).height(52.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
+                val texto = formatearCantidadDecimal(actual)
                 Text(
-                    if (unidad.isBlank()) "$actual" else "$actual $unidad",
+                    if (unidad.isBlank()) texto else "$texto $unidad",
                     style = FDType.Numeric.copy(fontSize = 22.sp, fontWeight = FontWeight.Black),
                     color = FDColors.TextPrimary
                 )
             }
         }
-        BotonStepper(icono = Icons.Default.Add, habilitado = actual < techo, onClick = { onCantidadChange(actual + 1) })
+        BotonStepper(
+            icono = Icons.Default.Add,
+            habilitado = actual < techo,
+            onClick = { onCantidadChange(aplicarPasoCantidad(actual, paso, true, minimo, techo)) }
+        )
     }
+}
+
+/**
+ * Stepper de cantidad en enteros.
+ *
+ * Mantiene la firma histórica y delega al [StepperCantidadDecimal] con paso 1,
+ * para que todos los steppers se vean y se comporten igual.
+ *
+ * @param cantidad Cantidad actual entera.
+ * @param onCantidadChange Avisa la nueva cantidad entera.
+ * @param minimo Cantidad mínima permitida.
+ * @param maximo Cantidad máxima permitida.
+ * @param unidad Presentación (caja, und) o vacío.
+ * @param modifier Modificador externo.
+ */
+@Composable
+internal fun StepperCantidad(
+    cantidad: Int,
+    onCantidadChange: (Int) -> Unit,
+    minimo: Int = 1,
+    maximo: Int = Int.MAX_VALUE,
+    unidad: String = "",
+    modifier: Modifier = Modifier
+) {
+    StepperCantidadDecimal(
+        cantidad = cantidad.toDouble(),
+        onCantidadChange = { onCantidadChange(Math.round(it).toInt()) },
+        minimo = minimo.toDouble(),
+        maximo = maximo.toDouble(),
+        paso = 1.0,
+        unidad = unidad,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -73,7 +196,9 @@ private fun BotonStepper(icono: ImageVector, habilitado: Boolean, onClick: () ->
         color = FDColors.SurfaceElevated,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, if (habilitado) FDColors.BorderStrong else FDColors.Border.copy(alpha = 0.4f)),
-        modifier = Modifier.size(52.dp)
+        modifier = Modifier
+            .size(52.dp)
+            .bounceClick()
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -86,6 +211,236 @@ private fun BotonStepper(icono: ImageVector, habilitado: Boolean, onClick: () ->
     }
 }
 
+/**
+ * Lee el mes (1-12) de un vencimiento "MM/AAAA".
+ *
+ * @param texto Vencimiento escrito o vacío.
+ * @return Mes válido o nulo si falta o no es válido.
+ */
+internal fun parsearMesVencimiento(texto: String): Int? =
+    texto.split("/").firstOrNull()?.toIntOrNull()?.takeIf { it in 1..12 }
+
+/**
+ * Lee el año de un vencimiento "MM/AAAA".
+ *
+ * @param texto Vencimiento escrito o vacío.
+ * @return Año o nulo si falta o no es número.
+ */
+internal fun parsearAnioVencimiento(texto: String): Int? =
+    texto.split("/").lastOrNull()?.toIntOrNull()
+
+/**
+ * Etiqueta del selector de mes: número o "Elige" si falta elegir.
+ *
+ * @param mes Mes elegido o nulo.
+ * @return Texto para mostrar en el selector.
+ */
+internal fun etiquetaMesVencimiento(mes: Int?): String =
+    mes?.let { "%02d".format(it) } ?: "Elige"
+
+/**
+ * Etiqueta del selector de año: número o "Elige" si falta elegir.
+ *
+ * @param anio Año elegido o nulo.
+ * @return Texto para mostrar en el selector.
+ */
+internal fun etiquetaAnioVencimiento(anio: Int?): String =
+    anio?.toString() ?: "Elige"
+
+/**
+ * Arma el vencimiento "MM/AAAA" solo cuando mes y año están elegidos.
+ *
+ * @param mes Mes elegido o nulo.
+ * @param anio Año elegido o nulo.
+ * @return Vencimiento listo o nulo si falta elegir algo.
+ */
+internal fun armarVencimientoSiCompleto(mes: Int?, anio: Int?): String? =
+    if (mes != null && anio != null) FechaVencimientoHelper.formatear(mes, anio) else null
+
+/**
+ * Selector de fecha de vencimiento unificado estilo Apple HIG (R25).
+ *
+ * Fuente Única de Verdad (SSOT) para toda la selección de fechas en el módulo de Inventario.
+ * Diseño minimalista, cómodo y directo para personas de cualquier edad:
+ * 1. Campo táctil elegante (46dp, radio 10dp) con formato estándar "MM / AAAA" y badge en vivo.
+ * 2. Al tocarlo, abre un diálogo limpio con navegador de año (‹ Año ›) y 12 botones claros de mes.
+ * 3. Tocar el mes deseado confirma la fecha y cierra el diálogo en 1 solo toque.
+ *
+ * @param vencimiento Fecha en formato "MM/AAAA" o vacía.
+ * @param onVencimientoChange Callback al seleccionar la fecha completa.
+ * @param label Etiqueta superior del campo (opcional).
+ * @param modifier Modificador externo.
+ */
+@Composable
+internal fun SelectorVencimientoPadre(
+    vencimiento: String,
+    onVencimientoChange: (String) -> Unit,
+    label: String? = null,
+    modifier: Modifier = Modifier
+) {
+    var mostrarModal by remember { mutableStateOf(false) }
+
+    val ahora = remember { Calendar.getInstance(ZonaComercial.horaria()) }
+    val anioActual = ahora.get(Calendar.YEAR)
+    val mesActual = ahora.get(Calendar.MONTH) + 1
+
+    val mesGuardado = remember(vencimiento) { parsearMesVencimiento(vencimiento) }
+    val anioGuardado = remember(vencimiento) { parsearAnioVencimiento(vencimiento) }
+
+    var anioSeleccionado by remember(vencimiento, mostrarModal) {
+        mutableStateOf(anioGuardado ?: anioActual)
+    }
+
+    val diasRestantes = remember(vencimiento) {
+        if (vencimiento.isNotBlank()) FechaVencimientoHelper.diasHastaVencer(vencimiento) else null
+    }
+
+    val estadoVencimiento = remember(diasRestantes, vencimiento) {
+        when {
+            vencimiento.isBlank() -> null
+            diasRestantes == null || diasRestantes < 0 -> "Vencido"
+            diasRestantes <= 180 -> "Por vencer"
+            else -> "Vigente"
+        }
+    }
+
+    val colorEstado = when (estadoVencimiento) {
+        "Vencido" -> FDColors.Error
+        "Por vencer" -> Color(0xFFF59E0B)
+        "Vigente" -> Color(0xFF10B981)
+        else -> Color.Transparent
+    }
+
+    val nombresMeses = remember {
+        listOf(
+            "Ene", "Feb", "Mar", "Abr",
+            "May", "Jun", "Jul", "Ago",
+            "Sep", "Oct", "Nov", "Dic"
+        )
+    }
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                color = FDColors.TextPrimary
+            )
+        }
+
+        // El calendario se ancla al campo (popover de iPadOS): aparece justo
+        // debajo del campo y el resto de la pantalla sigue a la vista.
+        Box(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            color = EstiloApple.fondoCampo,
+            shape = RoundedCornerShape(EstiloApple.radioCampo),
+            border = BorderStroke(
+                1.dp,
+                if (vencimiento.isNotBlank()) EstiloApple.acento.copy(alpha = 0.45f) else FDColors.BorderStrong
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(RoundedCornerShape(EstiloApple.radioCampo))
+                .clickable { mostrarModal = true }
+                .bounceClick()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CalendarMonth,
+                        contentDescription = null,
+                        tint = if (vencimiento.isNotBlank()) EstiloApple.acento else FDColors.TextTertiary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (vencimiento.isNotBlank()) vencimiento else "MM / AAAA",
+                        style = if (vencimiento.isNotBlank()) {
+                            EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold)
+                        } else {
+                            EstiloApple.cuerpo.copy()
+                        },
+                        color = if (vencimiento.isNotBlank()) FDColors.TextPrimary else FDColors.TextTertiary
+                    )
+                }
+
+                if (estadoVencimiento != null) {
+                    Surface(
+                        color = colorEstado.copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, colorEstado.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = estadoVencimiento,
+                            style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = colorEstado,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        tint = FDColors.TextTertiary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        if (mostrarModal) {
+            // El calendario se ancla al campo (popover de iPadOS): aparece
+            // justo debajo y el resto de la pantalla sigue a la vista.
+            Popup(
+                alignment = Alignment.TopStart,
+                offset = IntOffset(x = 0, y = with(LocalDensity.current) { 50.dp.roundToPx() }),
+                onDismissRequest = { mostrarModal = false },
+                properties = PopupProperties(
+                    focusable = true,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = true
+                )
+            ) {
+                SelectorMesFlotanteApple(
+                    anioInicial = anioSeleccionado,
+                    mesInicial = mesGuardado ?: mesActual,
+                    permitirMesesPasados = false,
+                    permitirMesesFuturos = true,
+                    anioMinimo = anioActual,
+                    anioMaximo = anioActual + 15,
+                    onMesSeleccionado = { anio, mes ->
+                        val nueva = FechaVencimientoHelper.formatear(mes, anio)
+                        onVencimientoChange(nueva)
+                        mostrarModal = false
+                    }
+                )
+            }
+        }
+        }
+    }
+}
+
+/**
+ * Selector de MES/AÑO estándar con el formato MM/AAAA (R25).
+ *
+ * Delega al [SelectorVencimientoPadre] unificado para garantizar una sola
+ * experiencia y fuente de verdad en todo el sistema.
+ *
+ * @param vencimiento Fecha actual "MM/AAAA" o vacía.
+ * @param onVencimientoChange Avisa la fecha completa elegida.
+ * @param label Título del campo.
+ * @param modifier Modificador externo.
+ */
 @Composable
 internal fun SelectorVencimiento(
     vencimiento: String,
@@ -93,93 +448,10 @@ internal fun SelectorVencimiento(
     label: String = "Vencimiento",
     modifier: Modifier = Modifier
 ) {
-    val ahora = remember { Calendar.getInstance() }
-    val mesInicial = vencimiento.split("/").firstOrNull()?.toIntOrNull()?.coerceIn(1, 12)
-        ?: (ahora.get(Calendar.MONTH) + 1)
-    val anioInicial = vencimiento.split("/").lastOrNull()?.toIntOrNull()
-        ?: (ahora.get(Calendar.YEAR) + 2)
-    var mes by remember(vencimiento) { mutableIntStateOf(mesInicial) }
-    var anio by remember(vencimiento) { mutableIntStateOf(anioInicial) }
-    val anioActual = ahora.get(Calendar.YEAR)
-    val anios = (anioActual..anioActual + 15).map { it.toString() }
-
-    LaunchedEffect(vencimiento) {
-        if (vencimiento.isBlank()) {
-            onVencimientoChange(FechaVencimientoHelper.formatear(mesInicial, anioInicial))
-        }
-    }
-
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            label.uppercase(),
-            style = FDType.Label.copy(fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp),
-            color = FDColors.TextSecondary
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            SelectorDesplegable(
-                label = "MES",
-                opciones = (1..12).map { "%02d".format(it) },
-                seleccionado = "%02d".format(mes),
-                onSeleccion = {
-                    mes = it.toInt()
-                    onVencimientoChange(FechaVencimientoHelper.formatear(mes, anio))
-                },
-                modifier = Modifier.weight(1f)
-            )
-            SelectorDesplegable(
-                label = "AÑO",
-                opciones = anios,
-                seleccionado = anio.toString(),
-                onSeleccion = {
-                    anio = it.toInt()
-                    onVencimientoChange(FechaVencimientoHelper.formatear(mes, anio))
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SelectorDesplegable(
-    label: String,
-    opciones: List<String>,
-    seleccionado: String,
-    onSeleccion: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var expandido by remember { mutableStateOf(false) }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            label,
-            style = FDType.Label.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp),
-            color = FDColors.TextTertiary
-        )
-        Box {
-            Surface(
-                onClick = { expandido = true },
-                color = FDColors.SurfaceElevated,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, FDColors.BorderStrong),
-                modifier = Modifier.fillMaxWidth().height(44.dp)
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(seleccionado, style = FDType.Body.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), color = FDColors.TextPrimary)
-                    Icon(Icons.Default.ArrowDropDown, null, tint = FDColors.TextTertiary, modifier = Modifier.size(18.dp))
-                }
-            }
-            DropdownMenu(expanded = expandido, onDismissRequest = { expandido = false }) {
-                opciones.forEach { op ->
-                    DropdownMenuItem(
-                        text = { Text(op, style = FDType.Body.copy(fontSize = 13.sp)) },
-                        onClick = { onSeleccion(op); expandido = false }
-                    )
-                }
-            }
-        }
-    }
+    SelectorVencimientoPadre(
+        vencimiento = vencimiento,
+        onVencimientoChange = onVencimientoChange,
+        label = label,
+        modifier = modifier
+    )
 }

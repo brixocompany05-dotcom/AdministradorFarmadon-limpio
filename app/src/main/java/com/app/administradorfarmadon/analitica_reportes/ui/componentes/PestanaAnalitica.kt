@@ -1,9 +1,13 @@
 package com.app.administradorfarmadon.analitica_reportes.ui.componentes
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,16 +26,35 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.FuenteDatos
 import com.app.administradorfarmadon.analitica_reportes.rentabilidad.ui.AnaliticaRentabilidadSection
 import com.app.administradorfarmadon.analitica_reportes.resumen.ui.AnaliticaResumenSection
 import com.app.administradorfarmadon.analitica_reportes.ventas.ui.AnaliticaVentasSection
+import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AvisoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 
 /**
  * PESTAÑA 1: ANALÍTICA ("¿Cómo está funcionando mi farmacia?")
  *
- * Muestra las secciones de analítica con datos reales y alta densidad útil (R8/R12).
- * La sección activa se selecciona mediante el menú desplegable de la cabecera.
+ * Muestra las subsecciones de analítica con datos reales y alta densidad útil (R8/R12).
+ * Sigue el patrón UDF y Freno F3 propagando [monedaSimbolo] hacia cada sección hija.
+ * Administra el drill-down y modal de facturas de compra según el modelo Padre-Hijos (R25).
+ *
+ * @param uiState Estado global observable del módulo de analítica.
+ * @param periodo Texto descriptivo del período vigente.
+ * @param subSeccionSeleccionada Subsección visible activa (RESUMEN, VENTAS, CAJA, etc.).
+ * @param onSeleccionarSubSeccion Callback para conmutar la subsección visible.
+ * @param sedeNombre Nombre de la sede evaluada.
+ * @param s Medidas adaptativas de la pantalla.
+ * @param monedaSimbolo Símbolo monetario del contrato del negocio (Freno F3).
+ * @param onBuscarComprobante Callback para auditoría de comprobante por número.
+ * @param onVerDetalleVenta Callback para abrir el detalle de una venta.
+ * @param onReintentar Callback para reintentar la carga en caso de fallo.
+ * @param onSeleccionarSede Callback para cambiar de sede.
+ * @param onSeleccionarFacturaCompra Callback UDF invocado al seleccionar una factura para auditoría.
+ * @param onCerrarDetalleFacturaCompra Callback UDF invocado al cerrar el diálogo de factura.
+ * @param modifier Modificador de diseño Compose.
  */
 @Composable
 fun PestanaAnalitica(
@@ -41,10 +64,13 @@ fun PestanaAnalitica(
     onSeleccionarSubSeccion: (String) -> Unit = {},
     sedeNombre: String = "Todas las sedes",
     s: MedidaAdaptativa,
+    monedaSimbolo: String = (uiState as? AnaliticaUiState.Exito)?.monedaSimbolo ?: "S/",
     onBuscarComprobante: (String) -> Unit = {},
     onVerDetalleVenta: (Venta) -> Unit = {},
     onReintentar: () -> Unit = {},
     onSeleccionarSede: (String) -> Unit = {},
+    onSeleccionarFacturaCompra: (FacturaCompra) -> Unit = {},
+    onCerrarDetalleFacturaCompra: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // ── WORKSPACE DE CONTENIDO CON ESTADOS HONESTOS (R3 / R8 / R9) ─────────
@@ -63,62 +89,50 @@ fun PestanaAnalitica(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         CircularProgressIndicator(
-                            color = FDColors.Primary,
-                            modifier = Modifier.size(36.dp)
+                            color = EstiloApple.acento,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(30.dp)
                         )
                         Text(
-                            text = "Consolidando métricas del período...",
-                            style = FDType.BodySmall,
-                            color = FDColors.TextSecondary
+                            text = "Consolidando las métricas del período…",
+                            style = EstiloApple.auxiliar.copy(color = FDColors.TextSecondary)
                         )
                     }
                 }
             }
 
             is AnaliticaUiState.Error -> {
-                Surface(
-                    color = FDColors.ErrorSubtle,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth().padding(16.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Default.ErrorOutline, null, tint = FDColors.Error)
-                            Text(
-                                text = "Error al cargar analítica",
-                                style = FDType.Heading2.copy(fontSize = 15.sp),
-                                color = FDColors.TextPrimary
-                            )
-                        }
-                        Text(
-                            text = uiState.mensaje,
-                            style = FDType.BodySmall,
-                            color = FDColors.TextSecondary
-                        )
-                        Button(
-                            onClick = onReintentar,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = FDColors.Error,
-                                contentColor = FDColors.PrimaryText
-                            ),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Reintentar")
-                        }
-                    }
+                    AvisoApple(
+                        icono = Icons.Default.ErrorOutline,
+                        colorIcono = EstiloApple.rojo,
+                        titulo = "No pudimos cargar la analítica",
+                        texto = uiState.mensaje
+                    )
+                    BotonPastilla(
+                        texto = "Reintentar",
+                        onClick = onReintentar,
+                        icono = Icons.Default.Refresh,
+                        principal = true,
+                        modifier = Modifier.height(44.dp)
+                    )
                 }
             }
 
             is AnaliticaUiState.Exito -> {
-                Crossfade(
+                // Transición 2026: la sección entra con un fundido y un
+                // desplazamiento mínimo y FIJO (220 ms, sin rebotes).
+                AnimatedContent(
                     targetState = subSeccionSeleccionada,
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + slideInVertically(tween(220)) { 24 }) togetherWith
+                            (fadeOut(tween(140)) + slideOutVertically(tween(180)) { -24 })
+                    },
                     label = "AnaliticaSubSectionTransition"
                 ) { sub ->
                     val errSub = when (sub) {
@@ -129,26 +143,25 @@ fun PestanaAnalitica(
                     }
 
                     if (errSub != null) {
-                        Surface(
-                            color = Color(0xFFFEF2F2),
-                            border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().padding(16.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Default.ErrorOutline, null, tint = Color(0xFFDC2626))
-                                    Text("Datos no disponibles por incidencia de red", style = FDType.Heading2.copy(fontSize = 14.sp), color = Color(0xFF991B1B))
-                                }
-                                Text("No se pudo sincronizar esta sección desde el servidor ($errSub). Las ventas y caja de la farmacia no están afectadas.", style = FDType.BodySmall, color = Color(0xFF7F1D1D))
-                                Button(
-                                    onClick = onReintentar,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text("Reintentar sincronización")
-                                }
-                            }
+                            AvisoApple(
+                                icono = Icons.Default.ErrorOutline,
+                                colorIcono = EstiloApple.rojo,
+                                titulo = "Esta sección no se pudo sincronizar",
+                                texto = "Las ventas y la caja de la farmacia no están afectadas."
+                            )
+                            BotonPastilla(
+                                texto = "Reintentar sincronización",
+                                onClick = onReintentar,
+                                icono = Icons.Default.Refresh,
+                                principal = true,
+                                modifier = Modifier.height(44.dp)
+                            )
                         }
                     } else {
                         when (sub) {
@@ -162,6 +175,7 @@ fun PestanaAnalitica(
                                 sedeNombre = sedeNombre,
                                 s = s,
                                 esVacio = uiState.esVacio,
+                                monedaSimbolo = monedaSimbolo,
                                 onNavegarSubSeccion = onSeleccionarSubSeccion
                             )
                             "VENTAS" -> AnaliticaVentasSection(
@@ -171,6 +185,7 @@ fun PestanaAnalitica(
                                 periodo = periodo,
                                 sedeNombre = sedeNombre,
                                 s = s,
+                                monedaSimbolo = monedaSimbolo,
                                 onVerDetalleVenta = onVerDetalleVenta
                             )
                             "CAJA" -> AnaliticaCajaSection(
@@ -182,6 +197,7 @@ fun PestanaAnalitica(
                                 sedeNombre = sedeNombre,
                                 metodosConfigurados = uiState.metodosConfigurados,
                                 s = s,
+                                monedaSimbolo = monedaSimbolo,
                                 onNavegarSubSeccion = onSeleccionarSubSeccion
                             )
                             "RENTABILIDAD" -> AnaliticaRentabilidadSection(
@@ -190,25 +206,32 @@ fun PestanaAnalitica(
                                 tieneCostosEstimados = uiState.metricas.tieneCostosEstimados,
                                 periodo = periodo,
                                 sedeNombre = sedeNombre,
-                                s = s
+                                s = s,
+                                monedaSimbolo = monedaSimbolo
                             )
                             "INVENTARIO" -> AnaliticaInventarioSection(
                                 inventario = uiState.inventario,
                                 periodo = periodo,
                                 sedeNombre = sedeNombre,
-                                s = s
+                                s = s,
+                                monedaSimbolo = monedaSimbolo
                             )
                             "COMPRAS" -> AnaliticaComprasSection(
                                 compras = uiState.compras,
                                 periodo = periodo,
                                 sedeNombre = sedeNombre,
-                                s = s
+                                s = s,
+                                monedaSimbolo = monedaSimbolo,
+                                facturaSeleccionada = uiState.facturaCompraSeleccionada,
+                                onSeleccionarFactura = onSeleccionarFacturaCompra,
+                                onCerrarDetalleFactura = onCerrarDetalleFacturaCompra
                             )
                             "CLIENTES" -> AnaliticaClientesSection(
                                 clientes = uiState.clientes,
                                 periodo = periodo,
                                 sedeNombre = sedeNombre,
-                                s = s
+                                s = s,
+                                monedaSimbolo = monedaSimbolo
                             )
                             else -> AnaliticaResumenSection(
                                 metricas = uiState.metricas,
@@ -220,6 +243,7 @@ fun PestanaAnalitica(
                                 sedeNombre = sedeNombre,
                                 s = s,
                                 esVacio = uiState.esVacio,
+                                monedaSimbolo = monedaSimbolo,
                                 onNavegarSubSeccion = onSeleccionarSubSeccion
                             )
                         }

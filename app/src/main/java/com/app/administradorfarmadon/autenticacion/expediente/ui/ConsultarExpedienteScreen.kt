@@ -68,6 +68,14 @@ fun ConsultarExpedienteScreen(
         kotlinx.coroutines.delay(280)
         try { focusRequester.requestFocus() } catch (_: Exception) {}
     }
+    val resultadoBringIntoView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    LaunchedEffect(state.resultado) {
+        if (state.resultado != null) {
+            scope.launch {
+                try { resultadoBringIntoView.bringIntoView() } catch (_: Exception) {}
+            }
+        }
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -152,13 +160,30 @@ fun ConsultarExpedienteScreen(
                     modifier = Modifier.padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    if (state.cargando) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = FDColors.Primary.copy(alpha = 0.08f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.15f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = FDColors.Primary, strokeWidth = 2.dp)
+                                Text("Buscando tu expediente en la central…", style = FDType.BodySmall, color = FDColors.TextPrimary)
+                            }
+                        }
+                    }
                     Text("DOCUMENTO", style = FDType.Label.copy(letterSpacing = 1.5.sp), color = FDColors.TextTertiary)
 
                     val bringIntoView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
                     OutlinedTextField(
                         value = state.ruc,
                         onValueChange = { viewModel.onRucChanged(it) },
-                        placeholder = { Text("RUC 11 dígitos o DNI 8", color = TokensFarmadon.colores.inputPlaceholder, style = TokensFarmadon.tipografia.cuerpoPequeno) },
+                        placeholder = { Text("Tu RUC o DNI (sin puntos ni guiones)", color = TokensFarmadon.colores.inputPlaceholder, style = TokensFarmadon.tipografia.cuerpoPequeno) },
                         leadingIcon = { Icon(Icons.Default.Badge, null, tint = TokensFarmadon.colores.textoTerciario) },
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -214,8 +239,8 @@ fun ConsultarExpedienteScreen(
                         else Text("CONSULTAR", style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp))
                     }
 
-                    AnimatedVisibility(visible = state.resultado != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                        state.resultado?.let { res -> ResultadoExpedienteCard(res, s, onNavigateToCorregir, onBack) }
+                    AnimatedVisibility(visible = state.resultado != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(), modifier = Modifier.bringIntoViewRequester(resultadoBringIntoView)) {
+                        state.resultado?.let { res -> ResultadoExpedienteCard(res, s, onNavigateToCorregir, onBack, { if (!state.cargando) viewModel.consultar() }) }
                     }
                 }
             }
@@ -230,7 +255,8 @@ fun ResultadoExpedienteCard(
     resultado: ResultadoExpediente,
     s: MedidaAdaptativa,
     onNavigateToCorregir: (String) -> Unit,
-    onBackToLogin: () -> Unit
+    onBackToLogin: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     when (resultado) {
         is ResultadoExpediente.Encontrado -> CardEstadoExpediente(resultado, s, onNavigateToCorregir, onBackToLogin)
@@ -243,7 +269,7 @@ fun ResultadoExpedienteCard(
             Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Default.SearchOff, null, tint = FDColors.TextTertiary, modifier = Modifier.size(36.dp))
                 Text("Sin resultados", style = FDType.Heading3, color = FDColors.TextPrimary, textAlign = TextAlign.Center)
-                Text("No encontramos expediente con ese documento.", style = TokensFarmadon.tipografia.cuerpo, color = FDColors.TextSecondary, textAlign = TextAlign.Center)
+                Text("No encontramos expediente con ese documento. Revisa que el número esté completo y correcto.", style = TokensFarmadon.tipografia.cuerpo, color = FDColors.TextSecondary, textAlign = TextAlign.Center)
             }
         }
         is ResultadoExpediente.Error -> Surface(
@@ -252,9 +278,14 @@ fun ResultadoExpedienteCard(
             color = FDColors.ErrorSubtle, 
             border = androidx.compose.foundation.BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.2f))
         ) {
-            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.Error, null, tint = FDColors.Error)
-                Text(resultado.mensaje, style = TokensFarmadon.tipografia.cuerpo, color = FDColors.TextPrimary)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.Error, null, tint = FDColors.Error)
+                    Text(resultado.mensaje, style = TokensFarmadon.tipografia.cuerpo, color = FDColors.TextPrimary)
+                }
+                TextButton(onClick = onRetry, colors = ButtonDefaults.textButtonColors(contentColor = FDColors.Error)) {
+                    Text("Reintentar")
+                }
             }
         }
     }

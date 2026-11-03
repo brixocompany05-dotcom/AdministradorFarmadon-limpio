@@ -31,64 +31,56 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecundario
-import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos.ReparacionIdentidadRepository
-import kotlinx.coroutines.launch
+import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.EstadoReparacionIdentidad
+
+/**
+ * Aviso humano cuando la verificación del catálogo falla.
+ *
+ * Pasa la falla técnica por el dueño único de avisos
+ * ([TraductorErroresHumanos]): la persona lee causa simple + siguiente paso,
+ * jamás texto crudo en inglés.
+ *
+ * @param error Falla tal como llegó (puede ser nula).
+ * @return Aviso listo para mostrar, en lenguaje de persona.
+ */
+fun avisoFalloVerificacion(error: Throwable?): String {
+    return TraductorErroresHumanos.traducir(error, "verificar tu catálogo").texto()
+}
 
 /**
  * Diálogo ejecutivo de Verificación y Optimización del Catálogo.
  * Proporciona diagnóstico claro, reporte con indicadores legibles y lenguaje
  * humano profesional para el personal de la farmacia.
+ *
+ * La ejecución vive en el ViewModel: girar la tablet ya no corta el análisis y
+ * al volver se ve el mismo avance y el mismo reporte (R5/R25).
+ *
+ * @param estado Estado vigente de la verificación.
+ * @param onIniciar Lanza (o relanza) la verificación.
+ * @param onDismiss Cierra la ventana.
  */
 @Composable
-fun DialogoReparacionIdentidad(onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val repo = remember { ReparacionIdentidadRepository() }
-
-    var ejecutando by remember { mutableStateOf(false) }
-    var hechos by remember { mutableIntStateOf(0) }
-    var total by remember { mutableIntStateOf(0) }
-    var reporte by remember { mutableStateOf<ReparacionIdentidadRepository.ReporteReparacion?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    fun ejecutarReparacion() {
-        if (ejecutando) return
-        ejecutando = true
-        error = null
-        reporte = null
-        hechos = 0
-        total = 0
-        scope.launch {
-            try {
-                reporte = repo.reparar(
-                    clienteId = SessionManager.clienteIdGarantizado,
-                    sucursalId = SessionManager.sucursalIdEfectiva
-                ) { h, t ->
-                    hechos = h
-                    total = t
-                }
-            } catch (e: Exception) {
-                error = e.message ?: "No se pudo completar la verificación. Revisa tu conexión e inténtalo de nuevo."
-            } finally {
-                ejecutando = false
-            }
-        }
-    }
+fun DialogoReparacionIdentidad(
+    estado: EstadoReparacionIdentidad,
+    onIniciar: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ejecutando = estado.ejecutando
+    val hechos = estado.hechos
+    val total = estado.total
+    val reporte = estado.reporte
+    val error = estado.error
 
     Dialog(onDismissRequest = { if (!ejecutando) onDismiss() }) {
         Surface(
@@ -458,7 +450,7 @@ fun DialogoReparacionIdentidad(onDismiss: () -> Unit) {
 
                         FDBotonPrimario(
                             texto = "INICIAR VERIFICACIÓN",
-                            onClick = { ejecutarReparacion() },
+                            onClick = onIniciar,
                             habilitado = !ejecutando,
                             cargando = ejecutando,
                             icono = Icons.Outlined.VerifiedUser,
@@ -467,7 +459,7 @@ fun DialogoReparacionIdentidad(onDismiss: () -> Unit) {
                     } else {
                         FDBotonSecundario(
                             texto = "VOLVER A VERIFICAR",
-                            onClick = { ejecutarReparacion() },
+                            onClick = onIniciar,
                             habilitado = !ejecutando,
                             modifier = Modifier.weight(1f)
                         )

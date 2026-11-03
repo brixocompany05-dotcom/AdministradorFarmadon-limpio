@@ -1,19 +1,41 @@
-﻿package com.app.administradorfarmadon.autenticacion.login.datos
+package com.app.administradorfarmadon.autenticacion.login.datos
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.*
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.app.administradorfarmadon.autenticacion.listanegra.datos.ErrorVerificacionListaNegra
+import com.app.administradorfarmadon.autenticacion.listanegra.datos.esFallaConexion
+import com.app.administradorfarmadon.autenticacion.login.modelo.LoginIncidenteAccion
+import com.app.administradorfarmadon.autenticacion.login.modelo.LoginIncidenteTipo
+import com.app.administradorfarmadon.autenticacion.login.modelo.LoginIncidenteUi
+import com.app.administradorfarmadon.autenticacion.login.modelo.LoginMensajes
+import com.app.administradorfarmadon.autenticacion.login.modelo.*
 
+/**
+ * Manejador centralizado y Fuente Única de la Verdad (SSOT - R25) para la clasificación de errores e incidentes de login.
+ *
+ * Cumplimiento de Principios Arquitectónicos:
+ * - **Sin fallos mudos (R19) y Verdad (R3):** Traduce fielmente excepciones de red, Firebase Auth y Firestore
+ *   en incidentes tipificados con causa real comprensible y siguiente paso visible.
+ */
 object LoginErrorHandler {
 
+    /**
+     * Mapea una excepción cruda de la plataforma o red hacia el tipo de incidente tipificado ([LoginIncidenteTipo]).
+     *
+     * @param e Excepción capturada durante el flujo de login.
+     * @return Tipo de incidente clasificado.
+     */
     fun mapearError(e: Exception?): LoginIncidenteTipo {
         return when (e) {
             is FirebaseNetworkException -> LoginIncidenteTipo.SIN_INTERNET
-            is ErrorVerificacionListaNegra -> LoginIncidenteTipo.ERROR_BASE_DATOS
+            is ErrorVerificacionListaNegra -> if (esFallaConexion(e)) LoginIncidenteTipo.SIN_INTERNET else LoginIncidenteTipo.ERROR_BASE_DATOS
             is FirebaseFirestoreException -> {
                 when (e.code) {
                     FirebaseFirestoreException.Code.UNAVAILABLE,
@@ -26,12 +48,11 @@ object LoginErrorHandler {
             is FirebaseAuthException -> {
                 when (e.errorCode) {
                     "ERROR_USER_DISABLED", "USER_DISABLED" -> LoginIncidenteTipo.ACCESO_BLOQUEADO
+                    "ERROR_USER_NOT_FOUND", "USER_NOT_FOUND" -> LoginIncidenteTipo.USUARIO_NO_REGISTRADO
                     "ERROR_TOO_MANY_REQUESTS", "TOO_MANY_ATTEMPTS_TRY_LATER" -> LoginIncidenteTipo.DEMASIADOS_INTENTOS
                     "ERROR_INVALID_EMAIL", "INVALID_EMAIL" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
                     "ERROR_OPERATION_NOT_ALLOWED", "OPERATION_NOT_ALLOWED" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
-                    "ERROR_WEAK_PASSWORD", "WEAK_PASSWORD" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
                     "ERROR_CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "CREDENTIAL_TOO_OLD_LOGIN_AGAIN" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
-                    "ERROR_EMAIL_ALREADY_IN_USE", "EMAIL_ALREADY_IN_USE" -> LoginIncidenteTipo.CREDENCIALES_INCORRECTAS
                     "ERROR_NETWORK_REQUEST_FAILED" -> LoginIncidenteTipo.SIN_INTERNET
                     "ERROR_UNAVAILABLE", "UNAVAILABLE" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
                     "ERROR_INTERNAL_ERROR", "INTERNAL" -> LoginIncidenteTipo.ERROR_FIREBASE_AUTH
@@ -55,6 +76,14 @@ object LoginErrorHandler {
         }
     }
 
+    /**
+     * Construye el modelo de incidente ([LoginIncidenteUi]) listo para renderizarse en la UI.
+     *
+     * @param tipo Tipo de incidente clasificado.
+     * @param customMensaje Mensaje personalizado opcional que sustituye o complementa el mensaje base.
+     * @param errorOriginal Excepción original para extracción de códigos de diagnóstico si aplica.
+     * @return Instancia inmutable de [LoginIncidenteUi].
+     */
     fun crearIncidente(
         tipo: LoginIncidenteTipo,
         customMensaje: String? = null,
@@ -83,6 +112,14 @@ object LoginErrorHandler {
                 icono = Icons.Default.PersonSearch,
                 accionPrincipal = LoginIncidenteAccion.IrARegistro
             )
+            LoginIncidenteTipo.REGISTRO_INCOMPLETO -> LoginIncidenteUi(
+                tipo = tipo,
+                titulo = LoginMensajes.REGISTRO_INCOMPLETO_TITULO,
+                mensaje = customMensaje ?: LoginMensajes.REGISTRO_INCOMPLETO_MENSAJE,
+                icono = Icons.Default.HourglassEmpty,
+                accionPrincipal = LoginIncidenteAccion.CompletarRegistro,
+                accionSecundaria = LoginIncidenteAccion.ContactarSoporte
+            )
             LoginIncidenteTipo.SOLICITUD_PENDIENTE -> LoginIncidenteUi(
                 tipo = tipo,
                 titulo = LoginMensajes.SOLICITUD_PENDIENTE_TITULO,
@@ -94,14 +131,14 @@ object LoginErrorHandler {
                 tipo = tipo,
                 titulo = LoginMensajes.SOLICITUD_EN_REVISION_TITULO,
                 mensaje = customMensaje ?: LoginMensajes.SOLICITUD_EN_REVISION_FALLBACK,
-                icono = Icons.Default.FactCheck,
+                icono = Icons.AutoMirrored.Filled.FactCheck,
                 accionPrincipal = LoginIncidenteAccion.ContactarSoporte
             )
             LoginIncidenteTipo.SOLICITUD_RECHAZADA -> LoginIncidenteUi(
                 tipo = tipo,
                 titulo = LoginMensajes.SOLICITUD_RECHAZADA_TITULO,
                 mensaje = customMensaje ?: LoginMensajes.SOLICITUD_RECHAZADA_FALLBACK,
-                icono = Icons.Default.AssignmentReturn,
+                icono = Icons.AutoMirrored.Filled.AssignmentReturn,
                 accionPrincipal = LoginIncidenteAccion.CorregirSolicitud,
                 accionSecundaria = LoginIncidenteAccion.ContactarSoporte
             )
@@ -123,7 +160,7 @@ object LoginErrorHandler {
             LoginIncidenteTipo.ERROR_BASE_DATOS -> LoginIncidenteUi(
                 tipo = tipo,
                 titulo = LoginMensajes.ERROR_BASE_DATOS_TITULO,
-                mensaje = LoginMensajes.ERROR_BASE_DATOS_MENSAJE,
+                mensaje = customMensaje ?: LoginMensajes.ERROR_BASE_DATOS_MENSAJE,
                 icono = Icons.Default.Storage,
                 accionPrincipal = LoginIncidenteAccion.Reintentar
             )

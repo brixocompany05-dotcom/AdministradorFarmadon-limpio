@@ -1,33 +1,48 @@
 package com.app.administradorfarmadon.analitica_reportes.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.app.administradorfarmadon.analitica_reportes.modelo.PeriodoAnalitica
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.FilaOpcionApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 
 /**
- * Selector de período Ultra-Limpio y Profesional (SaaS Enterprise).
- * Cero ruido visual y cero botones innecesarios:
- * 1. "Últimos 7 días" (Predeterminado)
- * 2. "Seleccionar Mes" (Apertura directa con selección automática al toque)
+ * Selector de período con el aspecto de iOS: tarjeta flotante con dos opciones
+ * claras y el visto bueno en la que está activa.
+ *
+ * Es una ventana flotante (como las de iPadOS): el contenido de atrás sigue
+ * a la vista y se cierra tocando fuera, sin robarle la pantalla a la persona.
+ *
+ * @param periodoActivo Período vigente.
+ * @param onSeleccionarPeriodo Aviso al elegir un período.
+ * @param onAbrirDialogoMes Aviso para abrir el calendario de mes.
+ * @param onDismiss Aviso al cerrar sin elegir nada.
  */
 @Composable
 fun SelectorPeriodoPro(
@@ -36,179 +51,83 @@ fun SelectorPeriodoPro(
     onAbrirDialogoMes: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    Popup(
+        alignment = Alignment.Center,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(
+            focusable = true,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = FDColors.SurfaceElevated,
-            border = BorderStroke(1.dp, FDColors.Border),
-            modifier = Modifier.width(360.dp)
+            color = EstiloApple.fondoTarjeta,
+            border = BorderStroke(0.5.dp, FDColors.Border),
+            shadowElevation = 14.dp,
+            modifier = Modifier.width(340.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // ── CABECERA LIMPIA ───
+            Column(modifier = Modifier.fillMaxWidth()) {
+
+                // ── Encabezado ──
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DateRange,
-                            contentDescription = null,
-                            tint = FDColors.Primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Seleccionar Período",
-                            style = FDType.Heading2.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = InterPremium
-                            ),
+                    Icon(
+                        imageVector = Icons.Default.DateRange,
+                        contentDescription = null,
+                        tint = EstiloApple.acento,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Período del reporte",
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = FDColors.TextPrimary
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(28.dp)
-                    ) {
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Cerrar",
                             tint = FDColors.TextSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
-                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 1.dp)
+                LineaFina()
 
-                // ── LAS 2 OPCIONES ÚTILES CON SELECCIÓN AUTOMÁTICA ───
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-
-                    // 1. ÚLTIMOS 7 DÍAS (POR DEFECTO)
-                    val es7Dias = periodoActivo == PeriodoAnalitica.ULTIMOS_7_DIAS
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (es7Dias) FDColors.Primary.copy(alpha = 0.15f) else FDColors.Background,
-                        border = BorderStroke(
-                            1.dp,
-                            if (es7Dias) FDColors.Primary else FDColors.Border.copy(alpha = 0.6f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onSeleccionarPeriodo(PeriodoAnalitica.ULTIMOS_7_DIAS)
-                                onDismiss()
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CalendarToday,
-                                    contentDescription = null,
-                                    tint = if (es7Dias) FDColors.Primary else FDColors.TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Últimos 7 días",
-                                        style = FDType.Label.copy(
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (es7Dias) FontWeight.Bold else FontWeight.Medium,
-                                            fontFamily = InterPremium
-                                        ),
-                                        color = if (es7Dias) FDColors.Primary else FDColors.TextPrimary
-                                    )
-                                    Text(
-                                        text = "Predeterminado de análisis",
-                                        style = FDType.Caption.copy(fontSize = 11.sp),
-                                        color = FDColors.TextSecondary
-                                    )
-                                }
-                            }
-                            if (es7Dias) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = FDColors.Primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                // ── Opciones ──
+                FilaOpcionApple(
+                    icono = Icons.Default.CalendarToday,
+                    titulo = "Últimos 7 días",
+                    descripcion = "Predeterminado de análisis",
+                    seleccionado = periodoActivo == PeriodoAnalitica.ULTIMOS_7_DIAS,
+                    onClick = {
+                        onSeleccionarPeriodo(PeriodoAnalitica.ULTIMOS_7_DIAS)
+                        onDismiss()
                     }
+                )
 
-                    // 2. SELECCIONAR MES
-                    val esMes = periodoActivo == PeriodoAnalitica.MES
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (esMes) FDColors.Primary.copy(alpha = 0.15f) else FDColors.Background,
-                        border = BorderStroke(
-                            1.dp,
-                            if (esMes) FDColors.Primary else FDColors.Border.copy(alpha = 0.6f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onDismiss()
-                                onAbrirDialogoMes()
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CalendarMonth,
-                                    contentDescription = null,
-                                    tint = if (esMes) FDColors.Primary else FDColors.TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Seleccionar Mes",
-                                        style = FDType.Label.copy(
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (esMes) FontWeight.Bold else FontWeight.Medium,
-                                            fontFamily = InterPremium
-                                        ),
-                                        color = if (esMes) FDColors.Primary else FDColors.TextPrimary
-                                    )
-                                    Text(
-                                        text = "Elegir año y mes específico",
-                                        style = FDType.Caption.copy(fontSize = 11.sp),
-                                        color = FDColors.TextSecondary
-                                    )
-                                }
-                            }
-                            if (esMes) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = FDColors.Primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                LineaFina(modifier = Modifier.padding(start = 48.dp))
+
+                FilaOpcionApple(
+                    icono = Icons.Default.CalendarMonth,
+                    titulo = "Seleccionar mes",
+                    descripcion = "Elegir año y mes específico",
+                    seleccionado = periodoActivo == PeriodoAnalitica.MES,
+                    onClick = {
+                        onDismiss()
+                        onAbrirDialogoMes()
                     }
-                }
+                )
             }
         }
     }

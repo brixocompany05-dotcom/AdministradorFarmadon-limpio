@@ -6,7 +6,6 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
 import com.app.administradorfarmadon.configuracion.sucursales.datos.SucursalesPaths
 import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
@@ -67,19 +66,10 @@ class MetodosPagoRepository(
             }
             @Suppress("UNCHECKED_CAST")
             val raw = (snap?.get("instancias") as? Map<String, Any>) ?: emptyMap()
+            val f = SessionManager.clienteIdGarantizado
             val lista = raw.mapNotNull { (id, v) ->
                 if (v is Map<*, *>) {
-                    InstanciaPago(
-                        id = id,
-                        farmaciaId = (v["farmaciaId"] as? String) ?: SessionManager.clienteIdGarantizado,
-                        sucursalId = (v["sucursalId"] as? String) ?: sucursalId,
-                        tipoId = (v["tipoId"] as? String) ?: "",
-                        activa = v["activa"] == true,
-                        datos = (v["datos"] as? Map<*, *>)
-                            ?.mapNotNull { (k, val_) -> (k as? String)?.let { it to (val_?.toString() ?: "") } }
-                            ?.toMap()
-                            ?: emptyMap()
-                    )
+                    MetodosPagoMapper.desdeMapa(id, v, f, sucursalId)
                 } else null
             }
             trySend(lista)
@@ -108,17 +98,7 @@ class MetodosPagoRepository(
                 }
                 tx.set(
                     docRef,
-                    mapOf(
-                        "instancias" to mapOf(
-                            id to mapOf(
-                                "farmaciaId" to f,
-                                "sucursalId" to sucursalId,
-                                "tipoId" to tipoId,
-                                "activa" to true,
-                                "datos" to limpios
-                            )
-                        )
-                    ),
+                    mapOf("instancias" to mapOf(id to MetodosPagoMapper.mapaNuevaInstancia(f, sucursalId, tipoId, limpios))),
                     SetOptions.merge()
                 )
             }.await()
@@ -130,7 +110,7 @@ class MetodosPagoRepository(
 
     suspend fun setInstanciaActiva(sucursalId: String, id: String, activa: Boolean): Result<Unit> = try {
         refMetodos(sucursalId).set(
-            mapOf("instancias" to mapOf(id to mapOf("activa" to activa))),
+            mapOf("instancias" to mapOf(id to MetodosPagoMapper.mapaActualizarActiva(activa))),
             SetOptions.merge()
         ).await()
         Result.success(Unit)
@@ -138,21 +118,18 @@ class MetodosPagoRepository(
         Result.failure(e)
     }
 
-    suspend fun guardarDatosInstancia(sucursalId: String, id: String, datos: Map<String, String>): Result<Unit> {
-        val limpios = datos.mapValues { (_, v) -> v.trim() }
-        return try {
-            refMetodos(sucursalId).set(
-                mapOf("instancias" to mapOf(id to mapOf("datos" to limpios))),
-                SetOptions.merge()
-            ).await()
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+    suspend fun guardarDatosInstancia(sucursalId: String, id: String, datos: Map<String, String>): Result<Unit> = try {
+        refMetodos(sucursalId).set(
+            mapOf("instancias" to mapOf(id to MetodosPagoMapper.mapaActualizarDatos(datos))),
+            SetOptions.merge()
+        ).await()
+        Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     suspend fun eliminarInstancia(sucursalId: String, id: String): Result<Unit> = try {
-        refMetodos(sucursalId).update(mapOf("instancias.$id" to FieldValue.delete())).await()
+        refMetodos(sucursalId).update(MetodosPagoMapper.mapaEliminarInstancia(id)).await()
         Result.success(Unit)
     } catch (e: Exception) {
         Result.failure(e)

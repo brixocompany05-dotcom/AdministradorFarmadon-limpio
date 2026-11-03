@@ -31,17 +31,17 @@
         android:roundIcon="@mipmap/ic_laucchericonoappviora_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppFarmadon"
-        android:windowSoftInputMode="adjustResize">
+        android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
 
         <!-- Caja activities removed -->
 
         <activity
             android:name=".PantallaPrincipal"
-            android:configChanges="orientation|screenSize|smallestScreenSize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.App.Splash"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

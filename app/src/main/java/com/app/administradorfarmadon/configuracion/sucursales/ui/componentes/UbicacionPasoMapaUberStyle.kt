@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.app.administradorfarmadon.autenticacion.registro.paso1_datos.logica.UbicacionHelper
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.BlancoPerladoAmoled
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -234,10 +235,10 @@ fun UbicacionPasoMapaUberStyle(
                         .offset(y = pinElevationY)
                 ) {
                     Surface(
-                        color = Color(0xFF0F172A), // Slate 900 de alto contraste
+                        color = Color.Black, // Negro AMOLED puro de alto contraste
                         shape = RoundedCornerShape(22.dp),
                         shadowElevation = 12.dp,
-                        border = BorderStroke(2.5.dp, Color.White)
+                        border = BorderStroke(2.5.dp, BlancoPerladoAmoled)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -249,13 +250,13 @@ fun UbicacionPasoMapaUberStyle(
                                     .size(24.dp)
                                     .clip(CircleShape)
                                     .background(colores.estadoExito)
-                                    .border(1.dp, Color.White, CircleShape),
+                                    .border(1.dp, BlancoPerladoAmoled, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Storefront,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = BlancoPerladoAmoled,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -266,7 +267,7 @@ fun UbicacionPasoMapaUberStyle(
                                     fontSize = 11.sp,
                                     letterSpacing = 0.6.sp
                                 ),
-                                color = Color.White
+                                color = BlancoPerladoAmoled
                             )
                         }
                     }
@@ -275,7 +276,7 @@ fun UbicacionPasoMapaUberStyle(
                         modifier = Modifier
                             .size(width = 10.dp, height = 7.dp)
                             .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
-                            .background(Color(0xFF0F172A))
+                            .background(Color.Black)
                     )
                 }
 

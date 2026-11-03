@@ -5,8 +5,10 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.InventarioAnalyti
 import com.app.administradorfarmadon.analitica_reportes.modelo.LoteVencimientoKpi
 import com.app.administradorfarmadon.analitica_reportes.modelo.ProductoInmovilizadoKpi
 import com.app.administradorfarmadon.analitica_reportes.modelo.ProductoQuiebreKpi
+import com.app.administradorfarmadon.analitica_reportes.modelo.PrincipioInventarioItem
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleFisico
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockFisicoTotalUnidades
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
@@ -149,6 +151,9 @@ object CalculadoraInventarioAnalitica {
         var dineroPerdidoVencidosTotal = 0.0
         var dineroRiesgoVencimiento30dTotal = 0.0
         var dineroRiesgoVencimiento31a90dTotal = 0.0
+        // Reporte por principio: el capital de una ficha con varios componentes
+        // se reparte entre ellos para no contarlo dos veces.
+        val acumuladoPrincipios = mutableMapOf<String, AcumuladoPrincipio>()
 
         for (p in productos) {
             val esEliminado = p.categoriaPrincipal.contains("ELIMINADO", ignoreCase = true) ||
@@ -199,6 +204,22 @@ object CalculadoraInventarioAnalitica {
                 lotesConStockCount = 1
             }
             valorTotal += valorProd
+
+            if (!esEliminado && stockFisicoReal > 0.0) {
+                val componentes = p.principiosActivos
+                    .ifEmpty { listOf(PrincipioActivoProducto(nombre = p.principioActivo)) }
+                    .filter { it.nombre.isNotBlank() }
+                val factor = if (componentes.isEmpty()) 0.0 else 1.0 / componentes.size
+                for (componente in componentes) {
+                    val clave = componente.principioId.ifBlank { componente.nombre.trim().lowercase() }
+                    val acumulado = acumuladoPrincipios.getOrPut(clave) {
+                        AcumuladoPrincipio(componente.nombre.trim())
+                    }
+                    acumulado.productos.add(p.indice.ifBlank { p.codigo }.trim())
+                    acumulado.unidades += stockFisicoReal * factor
+                    acumulado.valor += valorProd * factor
+                }
+            }
 
             val pId = p.indice.ifBlank { p.codigo }.trim()
             val pNombre = p.nombre.ifBlank { pId }
@@ -359,11 +380,27 @@ object CalculadoraInventarioAnalitica {
             detalleVencidosYa = detalleVencidosYa.sortedByDescending { it.valorLoteTotal },
             detalleVencimientos30d = detalleVencimientos30d.sortedByDescending { it.dineroEnRiesgo },
             detalleVencimientos90d = detalleVencimientos90d.sortedByDescending { it.dineroEnRiesgo },
+            porPrincipio = acumuladoPrincipios.map { (clave, acumulado) ->
+                PrincipioInventarioItem(
+                    principioId = clave,
+                    nombre = acumulado.nombre,
+                    productos = acumulado.productos.size,
+                    unidades = AnaliticaCalculadora.redondear2(acumulado.unidades),
+                    valor = AnaliticaCalculadora.redondear2(acumulado.valor)
+                )
+            }.sortedByDescending { it.valor },
             totalUnidadesDisponibles = AnaliticaCalculadora.redondear2(totalUnidadesVendibles),
             productosEnQuiebre = quiebresNombres,
             cantidadPorVencer30Dias = porVencerCount,
             valorInmovilizado90Dias = valorInmovilizadoRedondeado,
             productosInmovilizados = inmovilizadosNombres
         )
+    }
+
+    /** Acumulado interno del reporte por principio. */
+    private class AcumuladoPrincipio(val nombre: String) {
+        val productos = mutableSetOf<String>()
+        var unidades = 0.0
+        var valor = 0.0
     }
 }

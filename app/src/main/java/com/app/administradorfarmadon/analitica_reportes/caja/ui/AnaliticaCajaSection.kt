@@ -18,6 +18,20 @@ import com.app.administradorfarmadon.ventas.compartido.ui.TablaHistorialCajaSesi
 // SUBMÓDULO: CAJA (TURNOS DE CAJA Y ARQUEOS CON MEDIOS DE PAGO INTEGRADOS)
 // ═════════════════════════════════════════════════════════════════════════════
 
+/**
+ * Submódulo: Caja (Turnos de caja y arqueos con medios de pago integrados).
+ *
+ * @param metricas Métricas de ventas y cobros por método.
+ * @param estadoCaja Estado de caja en tiempo real.
+ * @param historialSesiones Historial de turnos y cierres de caja.
+ * @param movimientos Registro de ingresos y retiros de gaveta.
+ * @param periodo Etiqueta legible del período.
+ * @param sedeNombre Sede en visualización.
+ * @param metodosConfigurados Catálogo de métodos de pago configurados.
+ * @param s Medidas adaptativas de diseño responsive.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param onNavegarSubSeccion Callback para navegación interna entre submódulos.
+ */
 @Composable
 fun AnaliticaCajaSection(
     metricas: MetricasVentas,
@@ -28,6 +42,7 @@ fun AnaliticaCajaSection(
     sedeNombre: String = "Todas las sedes",
     metodosConfigurados: List<InstanciaPago> = emptyList(),
     s: MedidaAdaptativa,
+    monedaSimbolo: String = "S/",
     onNavegarSubSeccion: (String) -> Unit = {}
 ) {
     // Si la caja actual está abierta y no está en la lista de sesiones, se integra para auditoría en vivo
@@ -52,14 +67,15 @@ fun AnaliticaCajaSection(
             metricas = metricas,
             sesiones = sesionesUnificadas,
             movimientos = movimientos,
-            periodo = periodo
+            periodo = periodo,
+            monedaSimbolo = monedaSimbolo
         )
 
         // ── 2. TABLA HISTORIAL DE SESIONES Y MOVIMIENTOS ──
         TablaHistorialCajaSesiones(
             sesiones = sesionesUnificadas,
             movimientos = movimientos,
-            simboloMoneda = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" },
+            simboloMoneda = monedaSimbolo,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()

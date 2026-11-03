@@ -70,16 +70,16 @@ object DiagnosticoOperacionPos {
             if (NetworkHealthMonitor.isOnline()) {
                 return DiagnosticoFallaOperacion(
                     tipo = TipoFallaOperacionPos.SIN_CONEXION_RED,
-                    titulo = com.app.administradorfarmadon.appconexioninternet.MensajesConexion.TITULO_LENTA,
-                    mensajeUsuario = com.app.administradorfarmadon.appconexioninternet.MensajesConexion.MENSAJE_LENTA,
+                    titulo = NetworkHealthMonitor.TITULO_LENTA,
+                    mensajeUsuario = NetworkHealthMonitor.MENSAJE_LENTA,
                     detalleTecnico = if (mensajeOriginal.isNotBlank()) "Red: $mensajeOriginal" else "Falla de comunicación HTTP/gRPC",
                     sugerenciaAccion = ""
                 )
             }
             return DiagnosticoFallaOperacion(
                 tipo = TipoFallaOperacionPos.SIN_CONEXION_RED,
-                titulo = com.app.administradorfarmadon.appconexioninternet.MensajesConexion.TITULO_SIN_CONEXION,
-                mensajeUsuario = com.app.administradorfarmadon.appconexioninternet.MensajesConexion.COLA_VENTAS,
+                titulo = NetworkHealthMonitor.TITULO_SIN_CONEXION,
+                mensajeUsuario = NetworkHealthMonitor.COLA_VENTAS,
                 detalleTecnico = if (mensajeOriginal.isNotBlank()) "Red: $mensajeOriginal" else "Falla de comunicación HTTP/gRPC",
                 sugerenciaAccion = ""
             )

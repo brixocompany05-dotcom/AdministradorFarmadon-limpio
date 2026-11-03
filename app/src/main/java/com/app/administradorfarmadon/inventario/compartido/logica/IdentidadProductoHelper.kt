@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.inventario.compartido.logica
 
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -12,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Fuente única de la identidad real de un producto, aislada por SEDE.
@@ -30,7 +32,7 @@ object IdentidadProductoHelper {
 
     // ── Normalización pura ──────────────────────────────────────────
 
-    private fun sinTildes(t: String): String =
+    fun sinTildes(t: String): String =
         java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "")
 
@@ -76,17 +78,104 @@ object IdentidadProductoHelper {
         return (contenido.ifBlank { deMedida.first }) to (unidad.ifBlank { deMedida.second })
     }
 
-    fun claveIdentidad(
-        nombre: String,
+    /**
+     * Lleva contenido + unidad a la unidad base del perfil (ml/g) cuando el
+     * perfil es líquido o peso, para que "1 L" y "1000 ml" (o "500 mg" y
+     * "0.5 g") produzcan la misma clave de identidad. Los perfiles de conteo
+     * se dejan tal cual (su unidad ya es la base).
+     */
+    fun normalizarPresentacionABase(contenido: String, unidad: String): Pair<String, String> {
+        val num = contenido.trim().replace(',', '.').toDoubleOrNull()
+        val perfil = PerfilUnidades.perfilDeUnidad(unidad)
+        if (num == null || (perfil != PerfilUnidades.PerfilFisico.LIQUIDO && perfil != PerfilUnidades.PerfilFisico.PESO)) {
+            return normalizarContenido(contenido) to normalizarUnidad(unidad)
+        }
+        val baseAmount = PerfilUnidades.aUnidadBase(num, unidad)
+        val baseUnit = if (perfil == PerfilUnidades.PerfilFisico.LIQUIDO) "ml" else "g"
+        return normalizarContenido(baseAmount.toString()) to baseUnit
+    }
+
+    /**
+     * Clave física de la identidad: envase + contenido normalizado a su unidad base.
+     *
+     * NO incluye el nombre comercial ni el principio activo: corregir un nombre
+     * no cambia lo que el stock significa. Es la regla que decide si una edición
+     * puede tocar la presentación de un producto que ya tiene historia.
+     *
+     * @param empaque Envase del producto.
+     * @param contenido Contenido tal como se muestra.
+     * @param unidad Unidad del contenido.
+     * @param medida Medida de concentración (se usa si falta el contenido).
+     * @return Clave física normalizada (envase|contenidoBase|unidadBase).
+     */
+    fun claveFisica(
         empaque: String,
         contenido: String,
         unidad: String,
         medida: String = ""
     ): String {
         val (c, u) = contenidoYUnidad(contenido, unidad, medida)
-        return "${normalizarNombre(nombre)}|${normalizarEmpaque(empaque)}|" +
-            "${normalizarContenido(c)}|${normalizarUnidad(u)}"
+        val (baseC, baseU) = normalizarPresentacionABase(c, u)
+        return "${normalizarEmpaque(empaque)}|$baseC|$baseU"
     }
+
+    /**
+     * Huella digital canónica del producto: nombre + presentación física +
+     * laboratorio + dosis médica + forma farmacéutica + tipo + condición comercial.
+     */
+    fun claveIdentidad(d: DatosIdentidad): String {
+        val dosisCanonica = if (d.dosis.isBlank()) {
+            ""
+        } else {
+            CatalogoFarmaceutico.normalizarDosisTexto(CatalogoFarmaceutico.unirDosis(d.dosis, d.dosisUnidad)).lowercase()
+        }
+        return listOf(
+            "${normalizarNombre(d.nombre)}|${claveFisica(d.empaque, d.contenido, d.unidad, d.medida)}",
+            normalizarNombre(d.laboratorio),
+            dosisCanonica,
+            normalizarNombre(d.formaFarmaceutica),
+            normalizarNombre(d.tipoProducto),
+            normalizarNombre(d.condicionComercial)
+        ).joinToString("|")
+    }
+
+    /** Clave de identidad ignorando la condición comercial (para detectar genérico vs comercial). */
+    fun claveIdentidadSinCondicion(d: DatosIdentidad): String {
+        val dosisCanonica = if (d.dosis.isBlank()) {
+            ""
+        } else {
+            CatalogoFarmaceutico.normalizarDosisTexto(CatalogoFarmaceutico.unirDosis(d.dosis, d.dosisUnidad)).lowercase()
+        }
+        return listOf(
+            "${normalizarNombre(d.nombre)}|${claveFisica(d.empaque, d.contenido, d.unidad, d.medida)}",
+            normalizarNombre(d.laboratorio),
+            dosisCanonica,
+            normalizarNombre(d.formaFarmaceutica),
+            normalizarNombre(d.tipoProducto)
+        ).joinToString("|")
+    }
+
+    /** Sobrecarga de compatibilidad posicional. */
+    fun claveIdentidad(
+        nombre: String,
+        empaque: String,
+        contenido: String,
+        unidad: String,
+        medida: String = "",
+        laboratorio: String = "",
+        dosis: String = "",
+        dosisUnidad: String = "",
+        formaFarmaceutica: String = "",
+        tipoProducto: String = "",
+        condicionComercial: String = ""
+    ): String = claveIdentidad(
+        DatosIdentidad(
+            nombre = nombre, empaque = empaque, contenido = contenido, unidad = unidad,
+            medida = medida, laboratorio = laboratorio, dosis = dosis, dosisUnidad = dosisUnidad,
+            formaFarmaceutica = formaFarmaceutica, tipoProducto = tipoProducto,
+            condicionComercial = condicionComercial
+        )
+    )
 
     /** Distancia de edición clásica (duplicada aquí como fuente única de texto). */
     fun distancia(a: String, b: String): Int {
@@ -111,29 +200,102 @@ object IdentidadProductoHelper {
         return prev[b.length]
     }
 
+    /**
+     * Distancia de edición con transposición (Damerau-Levenshtein, variante OSA).
+     *
+     * Igual que [distancia], pero un cruce de dos letras vecinas cuenta como UN
+     * cambio, no dos: "crema" y "cerma" quedan a distancia 1. Es el error de
+     * tecleo más común al escribir a mano, así que esta es la medida que usan
+     * las comparaciones de nombres (categorías) y no la clásica.
+     *
+     * @param a Primer texto ya normalizado.
+     * @param b Segundo texto ya normalizado.
+     * @return Mínimo de inserciones, borrados, cambios o cruces para pasar de a a b.
+     */
+    fun distanciaDamerau(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val filas = a.length + 1
+        val columnas = b.length + 1
+        val d = Array(filas) { IntArray(columnas) }
+        for (i in 0 until filas) d[i][0] = i
+        for (j in 0 until columnas) d[0][j] = j
+        for (i in 1 until filas) {
+            for (j in 1 until columnas) {
+                val costo = if (a[i - 1] == b[j - 1]) 0 else 1
+                var valor = minOf(
+                    d[i - 1][j] + 1,
+                    d[i][j - 1] + 1,
+                    d[i - 1][j - 1] + costo
+                )
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    valor = minOf(valor, d[i - 2][j - 2] + 1)
+                }
+                d[i][j] = valor
+            }
+        }
+        return d[a.length][b.length]
+    }
+
     /** Grado de coincidencia entre lo que se escribe y una ficha existente. */
     enum class ClaseIdentidad {
-        DISTINTO,     // Otro producto: se permite
-        IGUAL,        // Clave canónica idéntica: se bloquea (no hay razón legítima para duplicar)
-        TYPO_LEVE,    // Misma presentación + 1 letra de diferencia: se pregunta, decide la persona
-        TYPO_FUERTE   // Misma presentación + 2 letras de diferencia: se pregunta, decide la persona
+        DISTINTO,                         // Otro producto: se permite
+        IGUAL,                            // Clave canónica idéntica: se bloquea (no hay razón legítima para duplicar)
+        MISMO_PRODUCTO_OTRA_CONDICION,    // Mismo producto pero distinta condición comercial (ej: genérico vs comercial): aviso, no bloquea
+        TYPO_LEVE,                        // Misma presentación + 1 letra de diferencia: se pregunta, decide la persona
+        TYPO_FUERTE                       // Misma presentación + 2 letras de diferencia: se pregunta, decide la persona
     }
 
     /**
-     * Clasificación única de identidad. Delega en la red de 2 capas de SospechaIdentidad.
+     * Clasificación única de identidad desde [DatosIdentidad].
      */
+    fun clasificar(a: DatosIdentidad, b: DatosIdentidad): ClaseIdentidad {
+        val claveA = claveIdentidad(a)
+        val claveB = claveIdentidad(b)
+        if (claveA == claveB) {
+            return ClaseIdentidad.IGUAL
+        }
+
+        // Si la clave sin condición comercial es idéntica, pero las condiciones comerciales difieren:
+        val claveSinCondA = claveIdentidadSinCondicion(a)
+        val claveSinCondB = claveIdentidadSinCondicion(b)
+        if (claveSinCondA == claveSinCondB) {
+            val condA = normalizarNombre(a.condicionComercial)
+            val condB = normalizarNombre(b.condicionComercial)
+            if (condA != condB && (condA.isNotBlank() || condB.isNotBlank())) {
+                return ClaseIdentidad.MISMO_PRODUCTO_OTRA_CONDICION
+            }
+        }
+
+        return when (SospechaIdentidad.analizar(a, b)) {
+            SospechaIdentidad.Nivel.IDENTICA -> ClaseIdentidad.IGUAL
+            SospechaIdentidad.Nivel.SOSPECHA_LEVE -> ClaseIdentidad.TYPO_LEVE
+            SospechaIdentidad.Nivel.SOSPECHA_FUERTE -> ClaseIdentidad.TYPO_FUERTE
+            SospechaIdentidad.Nivel.NINGUNA -> ClaseIdentidad.DISTINTO
+        }
+    }
+
+    /** Sobrecarga de compatibilidad posicional. */
     fun clasificar(
         nombreA: String, empaqueA: String, contenidoA: String, unidadA: String, medidaA: String = "",
-        nombreB: String, empaqueB: String, contenidoB: String, unidadB: String, medidaB: String = ""
-    ): ClaseIdentidad = when (SospechaIdentidad.analizar(
-        nombreA, empaqueA, contenidoA, unidadA, medidaA,
-        nombreB, empaqueB, contenidoB, unidadB, medidaB
-    )) {
-        SospechaIdentidad.Nivel.IDENTICA -> ClaseIdentidad.IGUAL
-        SospechaIdentidad.Nivel.SOSPECHA_LEVE -> ClaseIdentidad.TYPO_LEVE
-        SospechaIdentidad.Nivel.SOSPECHA_FUERTE -> ClaseIdentidad.TYPO_FUERTE
-        SospechaIdentidad.Nivel.NINGUNA -> ClaseIdentidad.DISTINTO
-    }
+        nombreB: String, empaqueB: String, contenidoB: String, unidadB: String, medidaB: String = "",
+        laboratorioA: String = "", laboratorioB: String = "",
+        dosisA: String = "", dosisUnidadA: String = "", formaA: String = "", tipoA: String = "",
+        dosisB: String = "", dosisUnidadB: String = "", formaB: String = "", tipoB: String = "",
+        condicionComercialA: String = "", condicionComercialB: String = ""
+    ): ClaseIdentidad = clasificar(
+        DatosIdentidad(
+            nombre = nombreA, empaque = empaqueA, contenido = contenidoA, unidad = unidadA,
+            medida = medidaA, laboratorio = laboratorioA, dosis = dosisA, dosisUnidad = dosisUnidadA,
+            formaFarmaceutica = formaA, tipoProducto = tipoA, condicionComercial = condicionComercialA
+        ),
+        DatosIdentidad(
+            nombre = nombreB, empaque = empaqueB, contenido = contenidoB, unidad = unidadB,
+            medida = medidaB, laboratorio = laboratorioB, dosis = dosisB, dosisUnidad = dosisUnidadB,
+            formaFarmaceutica = formaB, tipoProducto = tipoB, condicionComercial = condicionComercialB
+        )
+    )
 
     /** ¿Bloquea el guardado? Solo la clave exacta: mismo nombre + misma presentación. */
     fun esBloqueante(clase: ClaseIdentidad): Boolean = clase == ClaseIdentidad.IGUAL
@@ -209,19 +371,15 @@ object IdentidadProductoHelper {
     )
 
     /**
-     * Devuelve la coincidencia más grave contra los candidatos: IGUAL pesa más
-     * que TYPO_LEVE, y TYPO_LEVE más que TYPO_FUERTE. Función pura y probable.
+     * Devuelve la coincidencia más grave contra los candidatos recibiendo [DatosIdentidad].
      */
     fun mejorCoincidencia(
-        nombre: String, empaque: String, contenido: String, unidad: String, medida: String = "",
+        entrada: DatosIdentidad,
         candidatos: List<com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar>
     ): CoincidenciaIdentidad? {
         var mejor: CoincidenciaIdentidad? = null
         for (c in candidatos) {
-            val clase = clasificar(
-                nombre, empaque, contenido, unidad, medida,
-                c.nombre, c.empaque, c.contenido, c.unidad, c.medida
-            )
+            val clase = clasificar(entrada, c.toDatosIdentidad())
             if (clase == ClaseIdentidad.DISTINTO) continue
             if (mejor == null || gravedad(clase) > gravedad(mejor.clase)) {
                 mejor = CoincidenciaIdentidad(c, clase)
@@ -231,8 +389,29 @@ object IdentidadProductoHelper {
         return mejor
     }
 
+    /** Sobrecarga de compatibilidad posicional. */
+    fun mejorCoincidencia(
+        nombre: String, empaque: String, contenido: String, unidad: String, medida: String = "",
+        laboratorio: String = "",
+        candidatos: List<com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar>,
+        dosis: String = "",
+        dosisUnidad: String = "",
+        formaFarmaceutica: String = "",
+        tipoProducto: String = "",
+        condicionComercial: String = ""
+    ): CoincidenciaIdentidad? = mejorCoincidencia(
+        DatosIdentidad(
+            nombre = nombre, empaque = empaque, contenido = contenido, unidad = unidad,
+            medida = medida, laboratorio = laboratorio, dosis = dosis, dosisUnidad = dosisUnidad,
+            formaFarmaceutica = formaFarmaceutica, tipoProducto = tipoProducto,
+            condicionComercial = condicionComercial
+        ),
+        candidatos
+    )
+
     private fun gravedad(clase: ClaseIdentidad): Int = when (clase) {
-        ClaseIdentidad.IGUAL -> 3
+        ClaseIdentidad.IGUAL -> 4
+        ClaseIdentidad.MISMO_PRODUCTO_OTRA_CONDICION -> 2
         ClaseIdentidad.TYPO_LEVE -> 2
         ClaseIdentidad.TYPO_FUERTE -> 1
         ClaseIdentidad.DISTINTO -> 0
@@ -263,32 +442,55 @@ object IdentidadProductoHelper {
         contenido: String,
         unidad: String,
         medida: String = "",
-        excludeId: String = ""
+        laboratorio: String = "",
+        excludeId: String = "",
+        dosis: String = "",
+        dosisUnidad: String = "",
+        formaFarmaceutica: String = "",
+        tipoProducto: String = ""
     ): List<com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar> {
         if (clienteId.isBlank() || nombre.isBlank()) return emptyList()
         val inv = FarmadonPaths.inventario(db, clienteId, sucursalId)
-        val encontrados = LinkedHashMap<String, com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar>()
+        // Concurrente (R9): N consultas en paralelo escriben vía agregar()
+        // mientras otras leen vía hayIgual(); un mapa común se rompería o
+        // perdería avisos. La escritura es idempotente (mismo id, mismo dato).
+        val encontrados = ConcurrentHashMap<String, com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar>()
 
         fun agregar(docs: List<DocumentSnapshot>) {
             for (doc in docs) {
                 if (doc.id == excludeId || encontrados.containsKey(doc.id)) continue
                 val n = doc.getString("nombre")?.trim().orEmpty()
                 if (n.isBlank()) continue
+                val medidaDoc = (doc.getString("medidaConcentracion") ?: doc.getString("concentracion"))?.trim().orEmpty()
                 encontrados[doc.id] = com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar(
                     id = doc.id,
                     nombre = n,
+                    laboratorio = doc.getString("laboratorio")?.trim().orEmpty(),
                     empaque = doc.getString("empaque")?.trim().orEmpty(),
                     contenido = doc.getString("contenido")?.trim().orEmpty(),
                     unidad = (doc.getString("contenidoUnidad") ?: doc.getString("unidadBase"))?.trim().orEmpty(),
-                    medida = (doc.getString("medidaConcentracion") ?: doc.getString("concentracion"))?.trim().orEmpty()
+                    medida = medidaDoc,
+                    dosis = CatalogoFarmaceutico.dosisDesdeFicha(
+                        concentracion = doc.getString("concentracion").orEmpty(),
+                        unidad = doc.getString("concentracionUnidad").orEmpty(),
+                        legacy = doc.getString("concentracionFarmaceutica").orEmpty(),
+                        envase = medidaDoc
+                    ),
+                    formaFarmaceutica = doc.getString("formaFarmaceutica")?.trim().orEmpty(),
+                    tipoProducto = doc.getString("tipoProducto")?.trim().orEmpty(),
+                    condicionComercial = doc.getString("condicionComercial")?.trim().orEmpty()
                 )
             }
         }
 
         fun hayIgual(): Boolean = encontrados.values.any { c ->
             clasificar(
-                nombre, empaque, contenido, unidad, medida,
-                c.nombre, c.empaque, c.contenido, c.unidad, c.medida
+                DatosIdentidad(
+                    nombre = nombre, empaque = empaque, contenido = contenido, unidad = unidad,
+                    medida = medida, laboratorio = laboratorio, dosis = dosis, dosisUnidad = dosisUnidad,
+                    formaFarmaceutica = formaFarmaceutica, tipoProducto = tipoProducto
+                ),
+                c.toDatosIdentidad()
             ) == ClaseIdentidad.IGUAL
         }
 
@@ -358,6 +560,17 @@ object IdentidadProductoHelper {
         FarmadonPaths.indicesFichas(db, clienteId, sucursalId)
             .document("idn-${clave.hashCode()}_" + clave.take(80).replace("/", "-").replace("|", "_"))
 
+    /**
+     * Verifica el candado de identidad sin escribir durante la lectura.
+     *
+     * Firestore exige todas las lecturas antes de la primera escritura. Si el
+     * índice pertenece a un producto que ya no existe, NO se borra aquí: se
+     * devuelve la referencia para que el llamador la elimine después de su
+     * última lectura, dentro de la misma transacción.
+     *
+     * @return Índice fantasma que el llamador debe borrar después de leer, o
+     *         null si no hay nada que limpiar.
+     */
     fun verificarIdentidadUnicidadEnTransaccion(
         tx: Transaction,
         db: FirebaseFirestore,
@@ -365,26 +578,53 @@ object IdentidadProductoHelper {
         sucursalId: String,
         clave: String,
         productoIdActual: String
-    ) {
-        if (clave.isBlank()) return
+    ): DocumentReference? {
+        if (clave.isBlank()) return null
         val ref = indiceIdentidadRef(db, clienteId, sucursalId, clave)
         val snap = tx.get(ref)
-        if (!snap.exists()) return
+        if (!snap.exists()) return null
         val dueno = snap.getString("productoId") ?: ""
-        if (dueno.isBlank() || dueno == productoIdActual) return
-        // Candado fantasma: si su dueño ya no existe, se libera aquí mismo
-        // (la reparación también lo limpia, pero el guardado no debe quedar preso).
+        if (dueno.isBlank() || dueno == productoIdActual) return null
+        // Candado fantasma: si su dueño ya no existe, se libera después de la
+        // última lectura para no romper el orden lectura → escritura.
         val duenoVive = tx.get(FarmadonPaths.inventario(db, clienteId, sucursalId).document(dueno)).exists()
-        if (!duenoVive) {
-            tx.delete(ref)
-            return
-        }
+        if (!duenoVive) return ref
         val nombre = snap.getString("productoNombre") ?: "otro producto"
         throw IllegalArgumentException(
             "Ya tienes '$nombre' con esa misma presentación. " +
                 "No se puede duplicar el mismo producto; para más stock, usa su ficha en el inventario."
         )
     }
+
+    /** Llaves canónicas del candado de identidad, en orden. */
+    val LLAVES_INDICE: List<String> = listOf(
+        "productoId",
+        "productoNombre",
+        "clave",
+        "actualizadoEn"
+    )
+
+    /**
+     * Mapa canónico del candado de identidad (una sola dueña, R25).
+     *
+     * Crear, editar y la reparación escriben exactamente esta forma: si
+     * mañana cambia una llave, cambia una sola vez y alcanza a los tres.
+     *
+     * @param clave Clave de identidad que protege el candado.
+     * @param productoId Dueño del candado.
+     * @param productoNombre Nombre visible del dueño.
+     * @return Mapa listo para guardar.
+     */
+    fun mapaIndiceIdentidad(
+        clave: String,
+        productoId: String,
+        productoNombre: String
+    ): Map<String, Any> = mapOf(
+        "productoId" to productoId,
+        "productoNombre" to productoNombre,
+        "clave" to clave,
+        "actualizadoEn" to FieldValue.serverTimestamp()
+    )
 
     fun crearIndiceIdentidadEnTransaccion(
         tx: Transaction,
@@ -398,16 +638,11 @@ object IdentidadProductoHelper {
         if (clave.isBlank()) return
         tx.set(
             indiceIdentidadRef(db, clienteId, sucursalId, clave),
-            mapOf(
-                "productoId" to productoId,
-                "productoNombre" to productoNombre,
-                "clave" to clave,
-                "actualizadoEn" to FieldValue.serverTimestamp()
-            )
+            mapaIndiceIdentidad(clave, productoId, productoNombre)
         )
     }
 
-    /** En edición: libera la clave vieja (si cambió) y registra la nueva. */
+    /** En edición: libera la clave vieja (si cambió y es de este producto) y registra la nueva. */
     fun actualizarIndiceIdentidadEnTransaccion(
         tx: Transaction,
         db: FirebaseFirestore,
@@ -416,20 +651,16 @@ object IdentidadProductoHelper {
         claveVieja: String,
         claveNueva: String,
         productoId: String,
-        productoNombre: String
+        productoNombre: String,
+        liberarClaveVieja: Boolean = true
     ) {
-        if (claveVieja.isNotBlank() && claveVieja != claveNueva) {
+        if (liberarClaveVieja && claveVieja.isNotBlank() && claveVieja != claveNueva) {
             tx.delete(indiceIdentidadRef(db, clienteId, sucursalId, claveVieja))
         }
         if (claveNueva.isNotBlank()) {
             tx.set(
                 indiceIdentidadRef(db, clienteId, sucursalId, claveNueva),
-                mapOf(
-                    "productoId" to productoId,
-                    "productoNombre" to productoNombre,
-                    "clave" to claveNueva,
-                    "actualizadoEn" to FieldValue.serverTimestamp()
-                )
+                mapaIndiceIdentidad(claveNueva, productoId, productoNombre)
             )
         }
     }
@@ -447,14 +678,23 @@ object IdentidadProductoHelper {
     }
 
     /** Mensaje humano que muestra cómo existe el producto ya registrado. */
-    fun gemeloMensaje(existente: com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar): String =
-        "Ya tienes '${existente.nombre} — ${existente.presentacionVisible()}'. " +
-            "No se puede duplicar el mismo producto; para más stock, usa su ficha en el inventario."
+    fun gemeloMensaje(existente: com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar): String {
+        val esMedicamento = existente.tipoProducto.trim().equals("MEDICAMENTO", ignoreCase = true) ||
+            existente.dosis.isNotBlank() || existente.formaFarmaceutica.isNotBlank() || existente.laboratorio.isNotBlank()
+        val ayudaDiferenciadora = if (esMedicamento) {
+            "si es de otro laboratorio, concentración o envase, indícalo en la ficha y guarda de nuevo."
+        } else {
+            "si es una variante distinta, ajusta el nombre comercial (incluyendo la marca en el nombre) o la presentación (envase y contenido)."
+        }
+        return "Ya tienes '${existente.descripcionVisible()}'. " +
+            "No se puede duplicar el mismo producto; $ayudaDiferenciadora " +
+            "Para más stock, usa su ficha en el inventario."
+    }
 
-    /** Mensaje del aviso por typo de 2 letras: decide la persona, no bloquea solo. */
+    /** Mensaje del aviso por typo o condición distinta: decide la persona, no bloquea solo. */
     fun parecidoMensaje(similar: com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar): String =
-        "Se parece a '${similar.nombre} — ${similar.presentacionVisible()}', que ya tienes " +
-            "con la misma presentación. Si es un producto distinto, confirma para crearlo."
+        "Se parece a '${similar.descripcionVisible()}', que ya tienes " +
+            "con esa presentación. Si es de otra condición comercial o un producto distinto, confirma para crearlo."
 }
 
 /**

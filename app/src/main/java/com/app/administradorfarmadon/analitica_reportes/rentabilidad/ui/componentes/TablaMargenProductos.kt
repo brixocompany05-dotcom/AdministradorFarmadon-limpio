@@ -19,9 +19,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.analitica_reportes.modelo.MargenProductoItem
 import com.app.administradorfarmadon.analitica_reportes.modelo.RentabilidadAnalytics
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MAXIMO_FILAS_ANALITICA
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.PieListaAcotada
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import java.util.Locale
 
 @Composable
 fun TabFiltroRentabilidad(
@@ -65,6 +69,19 @@ fun TabFiltroRentabilidad(
     }
 }
 
+/**
+ * Tabla de auditoría de costos y rentabilidad por producto y lote (Enterprise SaaS 2026).
+ * Integra buscador, pestañas de filtrado (ganancia, margen alto/bajo, pérdidas),
+ * encabezados, filas individuales de producto y barra de totales calculados.
+ *
+ * @param rentabilidad Datos consolidados de rentabilidad de la farmacia.
+ * @param listaMaestra Lista completa de productos vendidos con costo y margen.
+ * @param periodo Etiqueta legible del período.
+ * @param tabSeleccionado Pestaña activa de filtrado.
+ * @param onTabSeleccionadoCambiado Callback al cambiar de filtro.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun TablaMargenProductos(
     rentabilidad: RentabilidadAnalytics,
@@ -72,10 +89,10 @@ fun TablaMargenProductos(
     periodo: String,
     tabSeleccionado: String,
     onTabSeleccionadoCambiado: (String) -> Unit,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    // Símbolo vigente de la farmacia (nada quemado).
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     var filtroBusqueda by remember { mutableStateOf("") }
 
     val listaPorTab = remember(tabSeleccionado, listaMaestra, rentabilidad) {
@@ -97,55 +114,51 @@ fun TablaMargenProductos(
     }
 
     Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(0.5.dp, FDColors.Border),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Cabecera superior con buscador
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = "AUDITORÍA DE COSTOS Y RENTABILIDAD POR PRODUCTO",
-                        style = FDType.Heading2.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextPrimary
+                        text = "Costos y rentabilidad por producto",
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FDColors.TextPrimary
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Desglose independiente por presentación física y lote (${listaMaestra.size} ítems vendidos en $periodo)",
-                        style = FDType.Caption.copy(fontSize = 10.5.sp),
-                        color = FDColors.TextSecondary
+                        text = "Desglose por presentación física y lote (${listaMaestra.size} ítems vendidos en $periodo)",
+                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                        color = FDColors.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                OutlinedTextField(
-                    value = filtroBusqueda,
-                    onValueChange = { filtroBusqueda = it },
-                    placeholder = { Text("Buscar producto o presentación...", style = FDType.Caption.copy(fontSize = 11.sp)) },
-                    leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp), tint = FDColors.TextTertiary) },
-                    trailingIcon = {
-                        if (filtroBusqueda.isNotBlank()) {
-                            IconButton(onClick = { filtroBusqueda = "" }) {
-                                Icon(Icons.Default.Close, null, modifier = Modifier.size(14.dp), tint = FDColors.TextSecondary)
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    modifier = Modifier.width(280.dp).height(42.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FDColors.Primary,
-                        unfocusedBorderColor = FDColors.Border
-                    )
+                BuscadorApple(
+                    texto = filtroBusqueda,
+                    onTextoCambiado = { filtroBusqueda = it },
+                    marcador = "Buscar producto o presentación",
+                    modifier = Modifier.width(280.dp)
                 )
             }
 
@@ -227,170 +240,28 @@ fun TablaMargenProductos(
                 }
             } else {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    productosFiltrados.forEachIndexed { idx, p ->
-                        Surface(
-                            color = if (idx % 2 == 1) FDColors.Background else FDColors.Surface,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.25f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // 1. Nombre y Presentación
-                                Column(modifier = Modifier.weight(2.4f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = p.nombre,
-                                            style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                                            color = FDColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (p.presentacion.isNotBlank() && !p.nombre.contains(p.presentacion, ignoreCase = true)) {
-                                            Surface(
-                                                color = FDColors.InputBackground,
-                                                shape = RoundedCornerShape(4.dp),
-                                                border = BorderStroke(0.5.dp, FDColors.Border)
-                                            ) {
-                                                Text(
-                                                    text = p.presentacion,
-                                                    style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
-                                                    color = FDColors.TextSecondary,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (p.esEstimado) {
-                                        Text("Costo histórico no registrado (Venta anterior)", style = FDType.Caption.copy(fontSize = 8.5.sp), color = FDColors.Warning)
-                                    }
-                                }
-
-                                // 2. Unidades
-                                Column(modifier = Modifier.weight(0.9f), horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = "${p.unidadesEfectivas} uds",
-                                        style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                        color = FDColors.TextPrimary
-                                    )
-                                    if (p.unidadesDevueltas > 0) {
-                                        Text(
-                                            text = "-${p.unidadesDevueltas} dev.",
-                                            style = FDType.Caption.copy(fontSize = 8.5.sp),
-                                            color = FDColors.Error
-                                        )
-                                    }
-                                }
-
-                                // 3. Ventas Netas
-                                Text(
-                                    text = "${sim} %.2f".format(Locale.US, p.ventasNetas),
-                                    style = FDType.BodySmall.copy(fontSize = 11.sp, textAlign = TextAlign.End),
-                                    color = FDColors.TextPrimary,
-                                    modifier = Modifier.weight(1.1f)
-                                )
-
-                                // 4. Costo Real
-                                Text(
-                                    text = "${sim} %.2f".format(Locale.US, p.costoNeto),
-                                    style = FDType.BodySmall.copy(fontSize = 11.sp, textAlign = TextAlign.End),
-                                    color = FDColors.TextSecondary,
-                                    modifier = Modifier.weight(1.1f)
-                                )
-
-                                // 5. Ganancia (S/)
-                                Text(
-                                    text = (if (p.utilidad >= 0.0) "+${sim} %.2f" else "${sim} %.2f").format(Locale.US, p.utilidad),
-                                    style = FDType.BodySmall.copy(
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.End
-                                    ),
-                                    color = if (p.utilidad >= 0.0) FDColors.Success else FDColors.Error,
-                                    modifier = Modifier.weight(1.1f)
-                                )
-
-                                // 6. Margen %
-                                Text(
-                                    text = "%.1f%%".format(Locale.US, p.margenPorcentaje),
-                                    style = FDType.BodySmall.copy(
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.End
-                                    ),
-                                    color = when {
-                                        p.esPerdida -> FDColors.Error
-                                        p.margenPorcentaje >= 35.0 -> FDColors.Success
-                                        p.margenPorcentaje >= 15.0 -> FDColors.TextPrimary
-                                        else -> FDColors.Warning
-                                    },
-                                    modifier = Modifier.weight(0.9f)
-                                )
-                            }
-                        }
+                    productosFiltrados.take(MAXIMO_FILAS_ANALITICA * 2).forEachIndexed { idx, p ->
+                        FilaMargenProducto(
+                            indice = idx,
+                            producto = p,
+                            sim = sim
+                        )
                     }
+                }
+
+                if (productosFiltrados.size > MAXIMO_FILAS_ANALITICA * 2) {
+                    PieListaAcotada(
+                        "y ${productosFiltrados.size - MAXIMO_FILAS_ANALITICA * 2} productos más (usa la búsqueda para verlos)"
+                    )
                 }
 
                 // Totales
-                val totalVentasFiltradas = productosFiltrados.sumOf { it.ventasNetas }
-                val totalCostoFiltrado = productosFiltrados.sumOf { it.costoNeto }
-                val totalUtilidadFiltrada = productosFiltrados.sumOf { it.utilidad }
-                val margenPonderadoFiltrado = if (totalVentasFiltradas > 0.0) (totalUtilidadFiltrada / totalVentasFiltradas) * 100.0 else 0.0
-
-                Surface(
-                    color = FDColors.SurfaceElevated,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, FDColors.Border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "TOTALES DE ESTA VISTA (${productosFiltrados.size} ÍTEMS)",
-                            style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                            color = FDColors.TextSecondary,
-                            modifier = Modifier.weight(3.3f)
-                        )
-                        Text(
-                            text = "${sim} %.2f".format(Locale.US, totalVentasFiltradas),
-                            style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                            color = FDColors.TextPrimary,
-                            modifier = Modifier.weight(1.1f)
-                        )
-                        Text(
-                            text = "${sim} %.2f".format(Locale.US, totalCostoFiltrado),
-                            style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                            color = FDColors.TextSecondary,
-                            modifier = Modifier.weight(1.1f)
-                        )
-                        Text(
-                            text = (if (totalUtilidadFiltrada >= 0.0) "+${sim} %.2f" else "${sim} %.2f").format(Locale.US, totalUtilidadFiltrada),
-                            style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                            color = if (totalUtilidadFiltrada >= 0.0) FDColors.Success else FDColors.Error,
-                            modifier = Modifier.weight(1.1f)
-                        )
-                        Text(
-                            text = "%.1f%%".format(Locale.US, margenPonderadoFiltrado),
-                            style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                            color = if (margenPonderadoFiltrado >= 20.0) FDColors.Success else FDColors.Warning,
-                            modifier = Modifier.weight(0.9f)
-                        )
-                    }
-                }
+                TotalesMargenProductos(
+                    productos = productosFiltrados,
+                    sim = sim
+                )
             }
         }
     }

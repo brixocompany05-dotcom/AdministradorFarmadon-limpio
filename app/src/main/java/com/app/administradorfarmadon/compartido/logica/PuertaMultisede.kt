@@ -3,6 +3,7 @@ package com.app.administradorfarmadon.compartido.logica
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.compartido.logica.PermisoSede
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
@@ -23,13 +24,9 @@ object PuertaMultisede {
     ): Boolean {
         if (farmaciaId.isBlank()) return false
         return try {
-            val snap = FarmadonPaths.suscripciones(db, farmaciaId).limit(1).get().await()
-            val doc = snap.documents.firstOrNull() ?: return false
-            val maxVal = doc.getLong("maxSucursalesAlContratar")
-                ?: doc.getLong("maxSucursales")
-                ?: doc.getLong("max_sucursales")
-                ?: 1L
-            maxVal > 1L
+            // REGLA ÚNICA (F1): el tope contratado decide, no el nombre del plan.
+            val snap = FarmadonPaths.suscripciones(db, farmaciaId).get().await()
+            PermisoSede.permiteMultiSede(PermisoSede.elegirVigente(snap.documents)?.data)
         } catch (_: Exception) {
             false
         }

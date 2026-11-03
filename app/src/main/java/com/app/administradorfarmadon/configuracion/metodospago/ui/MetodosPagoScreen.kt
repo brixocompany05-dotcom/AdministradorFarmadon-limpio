@@ -1,88 +1,91 @@
 package com.app.administradorfarmadon.configuracion.metodospago.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.app.administradorfarmadon.configuracion.metodospago.datos.SucursalCatalogo
+import com.app.administradorfarmadon.configuracion.metodospago.logica.MetodosPagoUiState
 import com.app.administradorfarmadon.configuracion.metodospago.logica.MetodosPagoViewModel
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO_FIJOS
-import com.app.administradorfarmadon.configuracion.metodospago.ui.componentes.*
+import com.app.administradorfarmadon.configuracion.metodospago.ui.componentes.EmptyTipoPlaceholder
+import com.app.administradorfarmadon.configuracion.metodospago.ui.componentes.HeaderMetodosPago
+import com.app.administradorfarmadon.configuracion.metodospago.ui.componentes.PanelDetalleTipo
+import com.app.administradorfarmadon.configuracion.metodospago.ui.componentes.RielCanalesPagoVertical
+import com.app.administradorfarmadon.configuracion.metodospago.ui.componentes.SelectorCanalesPagoHorizontal
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDSpacing
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import kotlinx.coroutines.delay
 
 /**
- * PANTALLA DE MÉTODOS DE COBRO Y PAGO (ENTERPRISE).
+ * Pantalla de Métodos de Cobro y Pago con el aspecto de iOS.
  *
- * Diseño serio, ejecutivo y profesional para administradores de farmacia:
- * - Cabecera estructurada con navegación y selector de sede.
- * - Riel izquierdo con canales de pago y badges de presencia.
- * - Panel derecho para la configuración directa de cuentas y switches de POS/Efectivo.
+ * Fondo gris agrupado (negro puro en modo oscuro, estilo AMOLED), cabecera con
+ * selector de sede, riel de canales de pago a la izquierda y la ficha del canal
+ * elegido a la derecha. En teléfono el riel se vuelve una fila de píldoras.
+ *
+ * @param onBack Callback de navegación hacia atrás.
+ * @param viewModel ViewModel de la pantalla.
  */
 @Composable
 fun MetodosPagoScreen(
     onBack: () -> Unit,
     viewModel: MetodosPagoViewModel = viewModel()
 ) {
-    val currentDensity = LocalDensity.current
-    val scaledDensity = remember(currentDensity) {
-        Density(
-            density = currentDensity.density * 0.85f,
-            fontScale = currentDensity.fontScale * 0.85f
-        )
-    }
-
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
-        val focusManager = LocalFocusManager.current
-        val keyboard = LocalSoftwareKeyboardController.current
-
-        val tipoSeleccionado = TIPOS_PAGO_FIJOS.firstOrNull { it.id == viewModel.seleccionTipoId }
-    val instanciasTipo = viewModel.instancias.filter { it.tipoId == tipoSeleccionado?.id }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
     // Al iniciar o cambiar de sucursal, se selecciona el primer tipo si no hay ninguno activo
-    LaunchedEffect(viewModel.sucursalConfiguradaId) {
-        if (viewModel.seleccionTipoId == null && TIPOS_PAGO_FIJOS.isNotEmpty()) {
+    LaunchedEffect(state.sucursalConfiguradaId) {
+        if (state.seleccionTipoId == null && TIPOS_PAGO_FIJOS.isNotEmpty()) {
             viewModel.seleccionarTipo(TIPOS_PAGO_FIJOS.first().id)
         }
     }
 
-    LaunchedEffect(viewModel.instancias.size) {
-        if (viewModel.seleccionTipoId == null && TIPOS_PAGO_FIJOS.isNotEmpty()) {
+    LaunchedEffect(state.instancias.size) {
+        if (state.seleccionTipoId == null && TIPOS_PAGO_FIJOS.isNotEmpty()) {
             viewModel.seleccionarTipo(TIPOS_PAGO_FIJOS.first().id)
         }
     }
 
-    LaunchedEffect(viewModel.mensajeExito) {
-        if (viewModel.mensajeExito != null) {
+    LaunchedEffect(state.mensajeExito) {
+        if (state.mensajeExito != null) {
             delay(3500)
             viewModel.limpiarFeedback()
         }
@@ -95,7 +98,7 @@ fun MetodosPagoScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(FDColors.Background)
+            .background(EstiloApple.fondoAgrupado)
             .windowInsetsPadding(WindowInsets.systemBars)
             .imePadding()
     ) {
@@ -104,310 +107,191 @@ fun MetodosPagoScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = FDSpacing.xl, vertical = FDSpacing.lg)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // ── Cabecera Principal ──
-            // R1: sin puerta multi solo existe la sede propia — las demás ni se ofrecen.
-            val sucursalesVisibles = if (viewModel.puedeConfigurarMultisede) {
-                viewModel.sucursales
-            } else {
-                viewModel.sucursales.filter { it.id == viewModel.sucursalConfiguradaId }
-            }
             HeaderMetodosPago(
-                sucursales = sucursalesVisibles,
-                sucursalConfiguradaId = viewModel.sucursalConfiguradaId,
-                totalActivas = viewModel.instancias.count { it.activa },
+                sucursales = state.sucursalesVisibles,
+                sucursalConfiguradaId = state.sucursalConfiguradaId,
+                totalActivas = state.totalActivas,
                 onSeleccionarSucursal = { viewModel.seleccionarSucursal(it) },
                 onBack = onBack
             )
 
-            Spacer(Modifier.height(FDSpacing.md))
-
-            // Banner de error de carga en servidor
-            if (viewModel.errorCarga != null) {
-                Surface(
-                    color = FDColors.Error.copy(alpha = 0.08f),
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = FDSpacing.md, vertical = FDSpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
-                    ) {
-                        Icon(
-                            Icons.Default.WarningAmber,
-                            contentDescription = null,
-                            tint = FDColors.Error,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = viewModel.errorCarga ?: "",
-                            style = FDType.Body.copy(fontSize = 13.sp, color = FDColors.Error),
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { viewModel.reintentarCarga() }) {
-                            Text(
-                                "Reintentar",
-                                style = FDType.Label.copy(fontWeight = FontWeight.Bold),
-                                color = FDColors.Error
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(FDSpacing.sm))
+            state.errorCarga?.let { err ->
+                BannerErrorServidor(
+                    mensaje = err,
+                    onReintentar = { viewModel.reintentarCarga() }
+                )
             }
 
-            // ── Área de Trabajo: Riel Izquierdo (Canales) + Panel Derecho (Detalle) ──
             if (isWide) {
-                Row(
+                MetodosPagoContenidoEscritorio(
+                    state = state,
+                    focusManager = focusManager,
+                    keyboard = keyboard,
+                    viewModel = viewModel,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(FDSpacing.xl)
-                ) {
-                    // Columna Izquierda: Riel de Canales de Pago (34%)
-                    Column(
-                        modifier = Modifier
-                            .weight(0.34f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(FDSpacing.xs)
-                    ) {
-                        Surface(
-                            color = FDColors.Surface,
-                            shape = FDShapes.Large,
-                            border = BorderStroke(1.dp, FDColors.Border),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(FDSpacing.lg),
-                                verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
-                            ) {
-                                Text(
-                                    text = "CANALES DE PAGO",
-                                    style = FDType.Label.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        letterSpacing = 0.8.sp
-                                    ),
-                                    color = FDColors.TextSecondary
-                                )
-
-                                if (viewModel.cargando) {
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(color = FDColors.Primary, strokeWidth = 3.dp)
-                                    }
-                                } else {
-                                    LazyColumn(
-                                        state = rememberLazyListState(),
-                                        verticalArrangement = Arrangement.spacedBy(FDSpacing.xs),
-                                        modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        items(TIPOS_PAGO_FIJOS, key = { it.id }) { tipo ->
-                                            FilaTipoRiel(
-                                                tipo = tipo,
-                                                totalInstancias = viewModel.instancias.count { it.tipoId == tipo.id },
-                                                activasInstancias = viewModel.instancias.count { it.tipoId == tipo.id && it.activa },
-                                                seleccionado = tipo.id == tipoSeleccionado?.id,
-                                                onClick = {
-                                                    focusManager.clearFocus()
-                                                    keyboard?.hide()
-                                                    viewModel.seleccionarTipo(tipo.id)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Columna Derecha: Configuración de la Cuenta Seleccionada (66%)
-                    Surface(
-                        color = FDColors.Surface,
-                        shape = FDShapes.Large,
-                        border = BorderStroke(1.dp, FDColors.Border),
-                        modifier = Modifier
-                            .weight(0.66f)
-                            .fillMaxHeight()
-                    ) {
-                        if (tipoSeleccionado == null) {
-                            EmptyTipoPlaceholder()
-                        } else {
-                            PanelDetalleTipo(
-                                tipo = tipoSeleccionado,
-                                instancias = instanciasTipo,
-                                esUnico = tipoSeleccionado.unica,
-                                tipoUnicoActivo = instanciasTipo.firstOrNull()?.activa == true,
-                                procesandoId = viewModel.procesandoId,
-                                mensajeError = viewModel.mensajeError,
-                                mensajeExito = viewModel.mensajeExito,
-                                onAgregar = { datos -> viewModel.agregarInstancia(tipoSeleccionado.id, datos) },
-                                onGuardarDatos = { id, datos -> viewModel.guardarDatosInstancia(id, datos) },
-                                onSetActiva = { id, activa -> viewModel.setInstanciaActiva(id, activa) },
-                                onToggleUnico = { activo -> viewModel.setTipoUnicoActivo(tipoSeleccionado.id, activo) }
-                            )
-                        }
-                    }
-                }
+                        .fillMaxWidth()
+                )
             } else {
-                // Layout vertical para pantallas estrechas
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(FDSpacing.lg)
-                ) {
-                    Surface(
-                        color = FDColors.Surface,
-                        shape = FDShapes.Large,
-                        border = BorderStroke(1.dp, FDColors.Border),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(FDSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(FDSpacing.xs)
-                        ) {
-                            Text(
-                                text = "CANALES DE PAGO",
-                                style = FDType.Label.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
-                                color = FDColors.TextSecondary
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(FDSpacing.xs)
-                            ) {
-                                TIPOS_PAGO_FIJOS.forEach { tipo ->
-                                    val sel = tipo.id == tipoSeleccionado?.id
-                                    Surface(
-                                        onClick = { viewModel.seleccionarTipo(tipo.id) },
-                                        shape = FDShapes.Medium,
-                                        color = if (sel) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground,
-                                        border = BorderStroke(1.dp, if (sel) FDColors.Primary else FDColors.Border)
-                                    ) {
-                                        Text(
-                                            text = tipo.nombre,
-                                            style = FDType.Label.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium),
-                                            color = if (sel) FDColors.Primary else FDColors.TextPrimary,
-                                            modifier = Modifier.padding(horizontal = FDSpacing.md, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Surface(
-                        color = FDColors.Surface,
-                        shape = FDShapes.Large,
-                        border = BorderStroke(1.dp, FDColors.Border),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
-                        if (tipoSeleccionado != null) {
-                            PanelDetalleTipo(
-                                tipo = tipoSeleccionado,
-                                instancias = instanciasTipo,
-                                esUnico = tipoSeleccionado.unica,
-                                tipoUnicoActivo = instanciasTipo.firstOrNull()?.activa == true,
-                                procesandoId = viewModel.procesandoId,
-                                mensajeError = viewModel.mensajeError,
-                                mensajeExito = viewModel.mensajeExito,
-                                onAgregar = { datos -> viewModel.agregarInstancia(tipoSeleccionado.id, datos) },
-                                onGuardarDatos = { id, datos -> viewModel.guardarDatosInstancia(id, datos) },
-                                onSetActiva = { id, activa -> viewModel.setInstanciaActiva(id, activa) },
-                                onToggleUnico = { activo -> viewModel.setTipoUnicoActivo(tipoSeleccionado.id, activo) }
-                            )
-                        }
-                    }
-                }
+                MetodosPagoContenidoCompacto(
+                    state = state,
+                    viewModel = viewModel,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }
 }
-}
 
+/**
+ * Banner de error visible honesto para contingencias de conexión o servidor (R3 / R19).
+ */
 @Composable
-private fun HeaderMetodosPago(
-    sucursales: List<SucursalCatalogo>,
-    sucursalConfiguradaId: String?,
-    totalActivas: Int,
-    onSeleccionarSucursal: (String) -> Unit,
-    onBack: () -> Unit
+private fun BannerErrorServidor(
+    mensaje: String,
+    onReintentar: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
+            .fillMaxWidth()
+            .background(EstiloApple.rojo.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
-        ) {
-            Surface(
-                onClick = onBack,
-                shape = CircleShape,
-                color = FDColors.Surface,
-                border = BorderStroke(1.dp, FDColors.Border),
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = FDColors.TextPrimary
-                    )
-                }
-            }
+        Icon(
+            imageVector = Icons.Default.WarningAmber,
+            contentDescription = null,
+            tint = EstiloApple.rojo,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = mensaje,
+            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+            color = FDColors.TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        BotonTexto(
+            texto = "Reintentar",
+            onClick = onReintentar,
+            color = EstiloApple.rojo
+        )
+    }
+}
 
-            Column {
-                Text(
-                    "Métodos de Cobro y Pago",
-                    style = FDType.Heading2.copy(fontFamily = InterPremium, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextPrimary
-                )
-                Text(
-                    "Configura las cuentas bancarias, billeteras digitales y canales de pago habilitados para tu farmacia",
-                    style = FDType.Caption.copy(fontFamily = InterPremium),
-                    color = FDColors.TextSecondary
+/**
+ * Distribución de dos columnas para dispositivos de pantalla ancha (R23).
+ */
+@Composable
+private fun MetodosPagoContenidoEscritorio(
+    state: MetodosPagoUiState,
+    focusManager: FocusManager,
+    keyboard: SoftwareKeyboardController?,
+    viewModel: MetodosPagoViewModel,
+    modifier: Modifier = Modifier
+) {
+    val tipoSeleccionado = state.tipoSeleccionado
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(0.34f)
+                .fillMaxHeight()
+        ) {
+            RielCanalesPagoVertical(
+                tipos = TIPOS_PAGO_FIJOS,
+                tipoSeleccionadoId = tipoSeleccionado?.id,
+                instancias = state.instancias,
+                cargando = state.cargando,
+                onSeleccionarTipo = { tipoId ->
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                    viewModel.seleccionarTipo(tipoId)
+                }
+            )
+        }
+
+        Surface(
+            color = EstiloApple.fondoTarjeta,
+            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+            border = BorderStroke(0.5.dp, FDColors.Border),
+            modifier = Modifier
+                .weight(0.66f)
+                .fillMaxHeight()
+        ) {
+            if (tipoSeleccionado == null) {
+                EmptyTipoPlaceholder()
+            } else {
+                PanelDetalleTipo(
+                    tipo = tipoSeleccionado,
+                    cuentaActual = state.cuentaActual,
+                    formularioDatos = state.formularioDatos,
+                    hayCambiosFormulario = state.hayCambiosFormulario,
+                    tipoUnicoActivo = state.cuentaActual?.activa == true,
+                    procesandoId = state.procesandoId,
+                    mensajeError = state.mensajeError,
+                    mensajeExito = state.mensajeExito,
+                    onFormularioDatoChanged = viewModel::onFormularioDatoChanged,
+                    onGuardarFormulario = viewModel::guardarFormularioActual,
+                    onToggleUnico = { activo -> viewModel.setTipoUnicoActivo(tipoSeleccionado.id, activo) }
                 )
             }
         }
+    }
+}
 
-        // Selector de Sede y Resumen de Canales
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
+/**
+ * Distribución vertical para dispositivos compactos / teléfonos (R23).
+ */
+@Composable
+private fun MetodosPagoContenidoCompacto(
+    state: MetodosPagoUiState,
+    viewModel: MetodosPagoViewModel,
+    modifier: Modifier = Modifier
+) {
+    val tipoSeleccionado = state.tipoSeleccionado
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        SelectorCanalesPagoHorizontal(
+            tipos = TIPOS_PAGO_FIJOS,
+            tipoSeleccionadoId = tipoSeleccionado?.id,
+            onSeleccionarTipo = { viewModel.seleccionarTipo(it) }
+        )
+
+        Surface(
+            color = EstiloApple.fondoTarjeta,
+            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+            border = BorderStroke(0.5.dp, FDColors.Border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         ) {
-            SelectorSucursal(
-                sucursales = sucursales,
-                sucursalConfiguradaId = sucursalConfiguradaId,
-                onSeleccionar = onSeleccionarSucursal
-            )
-
-            Surface(
-                color = FDColors.Success.copy(alpha = 0.10f),
-                shape = FDShapes.Medium,
-                border = BorderStroke(1.dp, FDColors.Success.copy(alpha = 0.3f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = FDSpacing.md, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = FDColors.Success,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "$totalActivas activos",
-                        style = FDType.Label.copy(fontWeight = FontWeight.Bold),
-                        color = FDColors.Success
-                    )
-                }
+            if (tipoSeleccionado != null) {
+                PanelDetalleTipo(
+                    tipo = tipoSeleccionado,
+                    cuentaActual = state.cuentaActual,
+                    formularioDatos = state.formularioDatos,
+                    hayCambiosFormulario = state.hayCambiosFormulario,
+                    tipoUnicoActivo = state.cuentaActual?.activa == true,
+                    procesandoId = state.procesandoId,
+                    mensajeError = state.mensajeError,
+                    mensajeExito = state.mensajeExito,
+                    onFormularioDatoChanged = viewModel::onFormularioDatoChanged,
+                    onGuardarFormulario = viewModel::guardarFormularioActual,
+                    onToggleUnico = { activo -> viewModel.setTipoUnicoActivo(tipoSeleccionado.id, activo) }
+                )
+            } else {
+                EmptyTipoPlaceholder()
             }
         }
     }

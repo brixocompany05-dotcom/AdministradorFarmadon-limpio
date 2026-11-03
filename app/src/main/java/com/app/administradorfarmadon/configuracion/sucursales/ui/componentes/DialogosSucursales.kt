@@ -1,103 +1,113 @@
 package com.app.administradorfarmadon.configuracion.sucursales.ui.componentes
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.configuracion.sucursales.logica.ColaboradorItem
 import com.app.administradorfarmadon.configuracion.sucursales.ui.componentes.dialogos_eliminar.*
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AlertaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
+/**
+ * Aviso cuando el plan ya no tiene cupo para otra sede, con el aspecto de
+ * iOS. Dice cuántas sedes permite el plan y cuál es la salida: hablar con
+ * soporte para ampliarlo.
+ *
+ * @param planNombre Nombre del plan contratado.
+ * @param maxSucursales Cupo del plan.
+ * @param onDismiss Aviso al cerrar el aviso.
+ */
 @Composable
 fun DialogoLimitePlan(
     planNombre: String,
     maxSucursales: Int,
     onDismiss: () -> Unit
 ) {
-    val colores = TokensFarmadon.colores
-    val s = recordarMedidaAdaptativa()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(s.radiusCard),
-        containerColor = colores.cardBase,
-        title = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(s.xs)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(s.iconLarge * 1.55f)
-                        .clip(CircleShape)
-                        .background(colores.textoPrincipal.copy(alpha = 0.06f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Diamond,
-                        contentDescription = null,
-                        tint = colores.textoPrincipal,
-                        modifier = Modifier.size(s.iconMedium)
-                    )
-                }
-                Text(
-                    text = "Límite de Sedes del Plan",
-                    style = TokensFarmadon.tipografia.titulo3.copy(fontSize = s.textSubtitle.value.sp),
-                    color = colores.textoPrincipal,
-                    textAlign = TextAlign.Center
-                )
-            }
-        },
-        text = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(s.xs)
-            ) {
-                Text(
-                    text = "Tu plan actual ($planNombre) permite hasta $maxSucursales ${if (maxSucursales == 1) "sede" else "sedes"}.",
-                    style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp),
-                    color = colores.textoSecundario,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Para conectar más locales, solicita una ampliación de plan a soporte.",
-                    style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = s.textBody.value.sp * 0.92f),
-                    color = colores.textoTerciario,
-                    textAlign = TextAlign.Center
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colores.botonPrimarioFondo,
-                    contentColor = colores.botonPrimarioTexto
-                ),
-                shape = RoundedCornerShape(s.radiusChip)
-            ) {
-                Text("ENTENDIDO", style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold, fontSize = s.textLabel.value.sp))
-            }
-        }
+    AlertaApple(
+        titulo = "Límite de sedes del plan",
+        mensaje = "Tu plan actual ($planNombre) permite hasta $maxSucursales ${if (maxSucursales == 1) "sede" else "sedes"}.",
+        detalle = "Para conectar más locales, solicita una ampliación de plan a soporte.",
+        icono = Icons.Default.Diamond,
+        colorIcono = EstiloApple.grafito,
+        textoPrimario = "Entendido",
+        onPrimario = onDismiss
     )
 }
 
+/**
+ * Confirmación para descartar los cambios escritos en el formulario, con el
+ * aspecto de iOS. "Seguir editando" es la acción principal: nada de lo que
+ * la persona escribió se pierde por un toque fuera de lugar.
+ *
+ * @param onConfirmDescartar Aviso al descartar los cambios.
+ * @param onDismiss Aviso al seguir editando.
+ */
+@Composable
+fun DialogoDescartarCambios(
+    onConfirmDescartar: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertaApple(
+        titulo = "¿Descartar cambios no guardados?",
+        mensaje = "Tienes datos sin guardar en el formulario. Si sales ahora, las modificaciones se perderán.",
+        icono = Icons.Default.DeleteOutline,
+        colorIcono = EstiloApple.rojo,
+        textoPrimario = "Seguir editando",
+        onPrimario = onDismiss,
+        textoSecundario = "Descartar",
+        onSecundario = onConfirmDescartar
+    )
+}
+
+/**
+ * Aviso de que la sede nueva necesita el emisor fiscal configurado, con el
+ * aspecto de iOS.
+ *
+ * @param onIrAConfiguracionFiscal Aviso al ir a la configuración fiscal.
+ * @param onDismiss Aviso al cerrar el aviso.
+ */
+@Composable
+fun DialogoEmisorFiscalIncompleto(
+    onIrAConfiguracionFiscal: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertaApple(
+        titulo = "Facturación electrónica requerida",
+        mensaje = "Antes de abrir una nueva sucursal, la farmacia debe tener su Emisor Fiscal (RUC, datos y credenciales) configurado y verificado desde la Sede Principal.",
+        detalle = "Esto garantiza que la nueva sede nazca con sus series fiscales oficiales (B00n, F00n) y pueda emitir comprobantes legalmente ante SUNAT.",
+        icono = Icons.Default.Info,
+        colorIcono = EstiloApple.ambar,
+        textoPrimario = "Configurar facturación",
+        onPrimario = onIrAConfiguracionFiscal,
+        textoSecundario = "Ahora no",
+        onSecundario = onDismiss
+    )
+}
+
+/**
+ * Diálogo de eliminación de una sede en pasos: primero se decide qué pasa
+ * con el personal, después se confirma.
+ *
+ * @param nombreSucursal Nombre de la sede a eliminar.
+ * @param colaboradores Personal fijo asignado a la sede.
+ * @param sedesDisponibles Sedes donde el personal puede reubicarse.
+ * @param pasoActual Paso visible del diálogo.
+ * @param opcionMacro Opción macro elegida ("REUBICAR" / "ELIMINAR_TODOS").
+ * @param subOpcionReubicar Sub-opción de reubicación elegida.
+ * @param sedeDestinoTodosId Sede destino cuando se reubica todo el personal.
+ * @param mapaDestinoIndividual Destino de cada persona cuando se reubican por separado.
+ * @param planPermiteMultiSede true si el plan permite trabajar en varias sedes.
+ * @param onSeleccionarOpcionMacro Aviso al elegir la opción macro.
+ * @param onSetSubOpcionReubicar Aviso al cambiar la sub-opción.
+ * @param onSetSedeDestinoTodos Aviso al elegir la sede destino de todo el personal.
+ * @param onSetSedeDestinoIndividual Aviso al elegir la sede destino de una persona.
+ * @param onVolverPaso Aviso al volver al paso anterior.
+ * @param onConfirmarEliminar Aviso al confirmar la eliminación.
+ * @param onDismiss Aviso al cerrar el diálogo.
+ */
 @Composable
 fun DialogoEliminarSedePasos(
     nombreSucursal: String,
@@ -108,6 +118,7 @@ fun DialogoEliminarSedePasos(
     subOpcionReubicar: String,
     sedeDestinoTodosId: String,
     mapaDestinoIndividual: Map<String, String>,
+    planPermiteMultiSede: Boolean = false,
     onSeleccionarOpcionMacro: (String) -> Unit,
     onSetSubOpcionReubicar: (String) -> Unit,
     onSetSedeDestinoTodos: (String) -> Unit,
@@ -137,6 +148,7 @@ fun DialogoEliminarSedePasos(
             subOpcionReubicar = subOpcionReubicar,
             sedeDestinoTodosId = sedeDestinoTodosId,
             mapaDestinoIndividual = mapaDestinoIndividual,
+            planPermiteMultiSede = planPermiteMultiSede,
             onSetSubOpcionReubicar = onSetSubOpcionReubicar,
             onSetSedeDestinoTodos = onSetSedeDestinoTodos,
             onSetSedeDestinoIndividual = onSetSedeDestinoIndividual,
@@ -152,73 +164,4 @@ fun DialogoEliminarSedePasos(
             onConfirmarEliminar = onConfirmarEliminar
         )
     }
-}
-
-@Composable
-fun DialogoDescartarCambios(
-    onConfirmDescartar: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colores = TokensFarmadon.colores
-    val s = recordarMedidaAdaptativa()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(s.radiusCard),
-        containerColor = colores.cardBase,
-        title = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(s.xs)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(s.iconLarge * 1.55f)
-                        .clip(CircleShape)
-                        .background(colores.textoPrincipal.copy(alpha = 0.06f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = null,
-                        tint = colores.textoPrincipal,
-                        modifier = Modifier.size(s.iconMedium)
-                    )
-                }
-                Text(
-                    text = "¿Descartar cambios no guardados?",
-                    style = TokensFarmadon.tipografia.titulo3.copy(fontSize = s.textSubtitle.value.sp),
-                    color = colores.textoPrincipal,
-                    textAlign = TextAlign.Center
-                )
-            }
-        },
-        text = {
-            Text(
-                text = "Tienes datos sin guardar en el formulario. Si sales ahora, las modificaciones se perderán.",
-                style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp),
-                color = colores.textoSecundario,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colores.botonPrimarioFondo,
-                    contentColor = colores.botonPrimarioTexto
-                ),
-                shape = RoundedCornerShape(s.radiusChip)
-            ) {
-                Text("SEGUIR EDITANDO", style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold, fontSize = s.textLabel.value.sp))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onConfirmDescartar) {
-                Text("DESCARTAR", style = TokensFarmadon.tipografia.etiqueta.copy(color = colores.estadoPeligro, fontWeight = FontWeight.SemiBold, fontSize = s.textLabel.value.sp))
-            }
-        }
-    )
 }

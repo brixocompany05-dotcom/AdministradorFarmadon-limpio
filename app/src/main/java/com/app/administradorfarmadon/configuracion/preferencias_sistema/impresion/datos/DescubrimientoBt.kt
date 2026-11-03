@@ -31,6 +31,7 @@ object DescubrimientoBt {
 
     sealed interface Evento {
         data class Hallado(val equipo: DispositivoBt) : Evento
+        data class Desconectado(val mac: String) : Evento
         data object Terminado : Evento
     }
 
@@ -60,20 +61,50 @@ object DescubrimientoBt {
                                     @Suppress("DEPRECATION")
                                     intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
                                 }
-                            val mac = dev?.address?.uppercase().orEmpty()
-                            if (mac.isNotBlank() && vistos.add(mac)) {
-                                val nombre = try {
-                                    dev?.name?.trim().orEmpty()
-                                } catch (_: Exception) { "" }
-                                trySend(
-                                    Evento.Hallado(
-                                        DispositivoBt(
-                                            nombre.ifBlank { "Impresora ${mac.takeLast(5)}" },
-                                            mac,
-                                            false
+                            if (dev != null) {
+                                val nombreReal = try { dev.name?.trim().orEmpty() } catch (_: Exception) { "" }
+                                val mac = try { dev.address?.trim()?.uppercase().orEmpty() } catch (_: Exception) { "" }
+                                val candidato = BluetoothImpresoraManager.aCandidatoBt(app, dev)
+                                if (mac.isNotBlank() &&
+                                    nombreReal.isNotBlank() &&
+                                    candidato != null &&
+                                    com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.DetectorImpresoraBluetooth.esCandidatoMostrableEnBusqueda(candidato) &&
+                                    vistos.add(mac)
+                                ) {
+                                    trySend(
+                                        Evento.Hallado(
+                                            DispositivoBt(
+                                                nombreReal,
+                                                mac,
+                                                candidato.vinculado
+                                            )
                                         )
                                     )
-                                )
+                                }
+                            }
+                        }
+                        BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                            val dev: BluetoothDevice? =
+                                if (Build.VERSION.SDK_INT >= 33) {
+                                    intent.getParcelableExtra(
+                                        BluetoothDevice.EXTRA_DEVICE,
+                                        BluetoothDevice::class.java
+                                    )
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                                }
+                            val mac = try { dev?.address?.trim()?.uppercase().orEmpty() } catch (_: Exception) { "" }
+                            if (mac.isNotBlank()) {
+                                vistos.remove(mac)
+                                trySend(Evento.Desconectado(mac))
+                            }
+                        }
+                        BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                            if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
+                                trySend(Evento.Terminado)
+                                close()
                             }
                         }
                         BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
@@ -88,10 +119,12 @@ object DescubrimientoBt {
         }
         val filtro = IntentFilter().apply {
             addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
         }
         try {
-            ContextCompat.registerReceiver(app, receptor, filtro, ContextCompat.RECEIVER_NOT_EXPORTED)
+            ContextCompat.registerReceiver(app, receptor, filtro, ContextCompat.RECEIVER_EXPORTED)
         } catch (_: Exception) {
             try {
                 app.registerReceiver(receptor, filtro)

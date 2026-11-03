@@ -9,6 +9,7 @@ import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,11 +17,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.TimeZone
 
-class AnaliticaViewModel(
+class AnaliticaViewModel @JvmOverloads constructor(
     private val repository: AnaliticaRepository = AnaliticaRepository()
 ) : ViewModel() {
 
@@ -53,9 +55,6 @@ class AnaliticaViewModel(
     // Drill-down de venta
     private val _ventaSeleccionada = MutableStateFlow<Venta?>(null)
     val ventaSeleccionada: StateFlow<Venta?> = _ventaSeleccionada.asStateFlow()
-
-    private val _devolucionSeleccionada = MutableStateFlow<DevolucionVenta?>(null)
-    val devolucionSeleccionada: StateFlow<DevolucionVenta?> = _devolucionSeleccionada.asStateFlow()
 
     private val _mensajeFeedback = MutableStateFlow<String?>(null)
     val mensajeFeedback: StateFlow<String?> = _mensajeFeedback.asStateFlow()
@@ -93,15 +92,14 @@ class AnaliticaViewModel(
      * Permiso para ELEGIR sede en el selector (R1/R16): plan multi + más de una
      * creada. Sin eso el selector ni se ofrece (cero UI imposible).
      * Jamás existe "TODAS": se ve de a una sede, la que se elija.
+     * Encapsulado en el repositorio de analítica (R5 Clean Architecture).
      */
     private fun resolverPermisoVerSedes() {
         viewModelScope.launch {
             try {
-                val db = com.app.administradorfarmadon.compartido.datos.FarmadonFirestore.db
                 val farmaciaId = SessionManager.clienteIdGarantizado
                 if (farmaciaId.isBlank()) return@launch
-                val puerta = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
-                _puedeVerMultisede.value = puerta.planPermiteMultiSede(db, farmaciaId)
+                _puedeVerMultisede.value = repository.planPermiteMultiSede(farmaciaId)
             } catch (_: Exception) {
                 _puedeVerMultisede.value = false
             }
@@ -287,6 +285,10 @@ class AnaliticaViewModel(
         }
     }
 
+    /**
+     * Procesa y consolida las métricas del período seleccionado delegando el cómputo pesado
+     * a [Dispatchers.Default] para garantizar 60 fps / cero jank en la interfaz (R4/R5).
+     */
     private suspend fun procesarDatos(
         farmaciaId: String,
         sucursalId: String,
@@ -299,41 +301,86 @@ class AnaliticaViewModel(
         // Ventas ya leídas para velocidad de rotación (30d): si vienen, no se releen.
         ventas30d: List<Venta>? = null
     ) {
-        val exito = AnaliticaConsolidador.procesarSedeUnica(
-            repository = repository,
-            farmaciaId = farmaciaId,
-            sucursalId = sucursalId,
-            ventas = ventas,
-            devoluciones = devoluciones,
-            estadoCaja = estadoCaja,
-            inicioMs = inicioMs,
-            finMs = finMs,
-            periodoActivo = _periodoSeleccionado.value,
-            periodoEtiqueta = resolverEtiquetaPeriodo(_periodoSeleccionado.value),
-            sucursalesDisponibles = _sucursalesDisponibles.value,
-            ventas30d = ventas30d
-        )
+        val exito = withContext(Dispatchers.Default) {
+            AnaliticaConsolidador.procesarSedeUnica(
+                repository = repository,
+                farmaciaId = farmaciaId,
+                sucursalId = sucursalId,
+                ventas = ventas,
+                devoluciones = devoluciones,
+                estadoCaja = estadoCaja,
+                inicioMs = inicioMs,
+                finMs = finMs,
+                periodoActivo = _periodoSeleccionado.value,
+                periodoEtiqueta = resolverEtiquetaPeriodo(_periodoSeleccionado.value),
+                sucursalesDisponibles = _sucursalesDisponibles.value,
+                ventas30d = ventas30d
+            )
+        }
         if (jobId != 0L && jobId != cargaJobId) return
         _uiState.value = exito
     }
 
-    // ── DRILL DOWN ─────────────────────────────────────────────────────────────
+    // ── DRILL DOWN Y SELECCIONES REACTIVAS (SSOT R25) ──────────────────────────
 
+    /**
+     * Selecciona una venta para inspección y modal de drill-down.
+     * Actualiza sincrónicamente el estado Padre inmutable [AnaliticaUiState.Exito.ventaSeleccionadaId]
+     * y mantiene [_ventaSeleccionada] para retrocompatibilidad total (R25).
+     */
     fun seleccionarVenta(venta: Venta) {
         _ventaSeleccionada.value = venta
+        val st = _uiState.value
+        if (st is AnaliticaUiState.Exito) {
+            _uiState.value = st.copy(ventaSeleccionadaId = venta.id)
+        }
     }
 
+    /**
+     * Cierra el modal de detalle de venta liberando los punteros reactivos.
+     */
     fun cerrarDetalleVenta() {
         _ventaSeleccionada.value = null
+        val st = _uiState.value
+        if (st is AnaliticaUiState.Exito) {
+            _uiState.value = st.copy(ventaSeleccionadaId = null)
+        }
     }
 
+    /**
+     * Selecciona una factura de compra para modal de detalle o auditoría (R25 SSOT).
+     * Sincroniza el ID en el estado Padre inmutable para derivar la entidad reactivamente.
+     */
+    fun seleccionarFacturaCompra(facturaId: String?) {
+        val st = _uiState.value
+        if (st is AnaliticaUiState.Exito) {
+            _uiState.value = st.copy(facturaCompraSeleccionadaId = facturaId)
+        }
+    }
+
+    /**
+     * Cierra el modal de inspección de factura de compra notificando al Padre (R25 SSOT).
+     */
+    fun cerrarDetalleFacturaCompra() {
+        seleccionarFacturaCompra(null)
+    }
+
+    /**
+     * Busca comprobantes de venta por número o correlativo con aislamiento estricto por sede (R1).
+     */
     fun buscarVentaParaDrillDown(numeroCompleto: String) {
         viewModelScope.launch {
-            val res = repository.buscarVentaPorNumero(numeroCompleto)
+            val farmaciaId = SessionManager.clienteIdGarantizado
+            val sedeSel = _sedeSeleccionada.value.ifBlank { SessionManager.sucursalIdEfectiva.ifBlank { "principal" } }
+            val res = repository.buscarVentaPorNumero(farmaciaId, sedeSel, numeroCompleto)
             res.onSuccess { list ->
                 val encontrada = list.firstOrNull { it.numeroCompleto.equals(numeroCompleto, ignoreCase = true) }
                     ?: list.firstOrNull()
                 _ventaSeleccionada.value = encontrada
+                val st = _uiState.value
+                if (st is AnaliticaUiState.Exito) {
+                    _uiState.value = st.copy(ventaSeleccionadaId = encontrada?.id)
+                }
                 if (encontrada == null) {
                     _mensajeFeedback.value = "No se encontró el comprobante '$numeroCompleto'."
                 }
@@ -363,6 +410,7 @@ class AnaliticaViewModel(
     /**
      * Observador en tiempo real de facturas de compras de LA sede en vista (R8).
      * Ver ≠ operar: solo lee la sede elegida, jamás toca la sesión del POS.
+     * Valida [jobId == cargaJobId] y coincidencia del estado [Exito] antes de mutar (R25 / Concurrencia).
      */
     private fun iniciarObservadorCompras(
         farmaciaId: String,
@@ -376,9 +424,9 @@ class AnaliticaViewModel(
             repository.observarComprasPeriodo(farmaciaId, sedeId, inicioMs, finMs)
                 .collect { facturasVivas ->
                     if (jobId != cargaJobId) return@collect
-                    val nuevasCompras = AnaliticaCalculadora.calcularCompras(facturasVivas)
                     val st = _uiState.value
-                    if (st is AnaliticaUiState.Exito) {
+                    if (st is AnaliticaUiState.Exito && jobId == cargaJobId) {
+                        val nuevasCompras = AnaliticaCalculadora.calcularCompras(facturasVivas)
                         _uiState.value = st.copy(compras = nuevasCompras)
                     }
                 }

@@ -34,10 +34,13 @@ object AnaliticaCalculadora {
     /**
      * Motor central de cálculo de métricas financieras.
      * Reutilizado por todos los módulos para garantizar consistencia absoluta.
+     * Desacoplado de SessionManager: recibe la tasa impositiva y regla fiscal de forma explícita (F3 / R5).
      */
     fun calcular(
         ventas: Collection<Venta>,
-        devoluciones: Collection<DevolucionVenta>
+        devoluciones: Collection<DevolucionVenta>,
+        impuestoTasa: Double = 0.18,
+        impuestoIncluido: Boolean = true
     ): MetricasVentas {
         val ventasById = ventas.associateBy { it.id }
         val devolucionesById = devoluciones.associateBy { it.id }
@@ -59,15 +62,17 @@ object AnaliticaCalculadora {
         val util = redondear2(netas - costoNeto)
         val margen = if (netas > 0.0) redondear2((util / netas) * 100.0) else 0.0
 
-        // Cada venta desglosa con SU snapshot congelado; devoluciones (sin snapshot propio)
-        // usan la tasa vigente de la farmacia. Legado explícito donde no hay ficha.
-        val sm = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
-        val tasaVig = sm.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+        // Desglose de impuesto desacoplado de la sesión (F3 / R5).
+        // Si la tasa viene en formato decimal (ej: 0.18), se normaliza a porcentaje (18.0) para el cálculo.
+        val tasaPorcentaje = if (impuestoTasa > 0.0 && impuestoTasa <= 1.0) impuestoTasa * 100.0 else if (impuestoTasa > 1.0) impuestoTasa else 18.0
         val igvBruto = noAnuladas.sumOf { v ->
-            val t = v.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+            val tRaw = v.impuestoTasa.takeIf { it >= 0 } ?: tasaPorcentaje
+            val t = if (tRaw > 0.0 && tRaw <= 1.0) tRaw * 100.0 else tRaw
             FacturacionPayloadBuilder.calcularDesgloseIgv(v.total, t, v.impuestoIncluido).igv
         }
-        val igvDevuelto = devolucionesById.values.sumOf { FacturacionPayloadBuilder.calcularDesgloseIgv(it.montoReembolso, tasaVig, sm.impuestoIncluido).igv }
+        val igvDevuelto = devolucionesById.values.sumOf {
+            FacturacionPayloadBuilder.calcularDesgloseIgv(it.montoReembolso, tasaPorcentaje, impuestoIncluido).igv
+        }
         val igvTotal = redondear2((igvBruto - igvDevuelto).coerceAtLeast(0.0))
 
         val cantidadTx = noAnuladas.count { it.estado != Venta.ESTADO_DEVOLUCION_TOTAL }
@@ -129,6 +134,8 @@ object AnaliticaCalculadora {
 
     // ── DELEGACIONES A SUB-CALCULADORAS DE DOMINIO ─────────────────────────────
 
+    /** @deprecated Usar [calcular] que produce [MetricasVentas] canónico (SSOT R25). */
+    @Deprecated("Usar calcular(ventas, devoluciones) para obtener MetricasVentas canónico")
     fun calcularResumen(ventas: Collection<Venta>, devoluciones: Collection<DevolucionVenta>): ResumenAnalytics =
         CalculadoraResumenAnalitica.calcularResumen(ventas, devoluciones)
 
@@ -161,6 +168,8 @@ object AnaliticaCalculadora {
     fun calcularClientes(ventas: Collection<Venta>, devoluciones: Collection<DevolucionVenta>): ClientesAnalytics =
         CalculadoraClientesAnalitica.calcularClientes(ventas, devoluciones)
 
+    /** @deprecated Usar [calcularDineroYCaja] que produce [DineroYCajaAnalytics] canónico (SSOT R25). */
+    @Deprecated("Usar calcularDineroYCaja para obtener DineroYCajaAnalytics canónico")
     fun calcularCaja(estadoCaja: EstadoCaja, movimientos: List<MovimientoCaja>, metricasVentas: MetricasVentas): CajaAnalytics =
         CalculadoraCajaAnalitica.calcularCaja(estadoCaja, movimientos, metricasVentas)
 
@@ -195,7 +204,8 @@ object AnaliticaCalculadora {
         dineroYCaja: DineroYCajaAnalytics,
         rentabilidad: RentabilidadAnalytics,
         sesiones: List<CajaSesion>,
-        estadoCajaActual: EstadoCaja
+        estadoCajaActual: EstadoCaja,
+        monedaSimbolo: String = "S/"
     ): List<AlertaVerdadNegocio> {
         val alertas = mutableListOf<AlertaVerdadNegocio>()
 
@@ -217,8 +227,8 @@ object AnaliticaCalculadora {
             alertas.add(
                 AlertaVerdadNegocio(
                     clave = "FALTANTE_${s.id}",
-                    titulo = "Faltante de caja: 🔴 -S/ %.2f".format(Locale.US, kotlin.math.abs(s.diferenciaEfectivo)),
-                    descripcion = "Turno cerrado el $fechaTurno por $responsable. Esperado: S/ %.2f, Contado físico: S/ %.2f.".format(
+                    titulo = "Faltante de caja: 🔴 -$monedaSimbolo %.2f".format(Locale.US, kotlin.math.abs(s.diferenciaEfectivo)),
+                    descripcion = "Turno cerrado el $fechaTurno por $responsable. Esperado: $monedaSimbolo %.2f, Contado físico: $monedaSimbolo %.2f.".format(
                         Locale.US, s.efectivoEsperado, s.efectivoContado
                     ),
                     severidad = "ERROR",
@@ -233,7 +243,7 @@ object AnaliticaCalculadora {
             alertas.add(
                 AlertaVerdadNegocio(
                     clave = "SOBRANTE_${s.id}",
-                    titulo = "Sobrante de caja: +S/ %.2f".format(Locale.US, s.diferenciaEfectivo),
+                    titulo = "Sobrante de caja: +$monedaSimbolo %.2f".format(Locale.US, s.diferenciaEfectivo),
                     descripcion = "Turno cerrado el $fechaTurno. Se contó más dinero que el esperado teórico.",
                     severidad = "INFO",
                     monto = s.diferenciaEfectivo
@@ -245,7 +255,7 @@ object AnaliticaCalculadora {
             alertas.add(
                 AlertaVerdadNegocio(
                     clave = "EGRESOS_REGISTRADOS",
-                    titulo = "Egresos / Retiros de caja: S/ %.2f".format(Locale.US, dineroYCaja.egresosTotales),
+                    titulo = "Egresos / Retiros de caja: $monedaSimbolo %.2f".format(Locale.US, dineroYCaja.egresosTotales),
                     descripcion = "Salidas de efectivo registradas durante el período que reducen la utilidad neta.",
                     severidad = "WARNING",
                     monto = dineroYCaja.egresosTotales
@@ -259,7 +269,7 @@ object AnaliticaCalculadora {
                     AlertaVerdadNegocio(
                         clave = "MARGEN_BAJO_${p.productoId}",
                         titulo = "Margen bajo en '${p.nombre}': %.1f%%".format(Locale.US, p.margenPorcentaje),
-                        descripcion = "Costo congelado S/ %.2f sobre venta S/ %.2f.".format(Locale.US, p.costoNeto, p.ventasNetas),
+                        descripcion = "Costo congelado $monedaSimbolo %.2f sobre venta $monedaSimbolo %.2f.".format(Locale.US, p.costoNeto, p.ventasNetas),
                         severidad = "WARNING"
                     )
                 )
@@ -302,7 +312,9 @@ object AnaliticaCalculadora {
     fun calcularSucursales(
         ventasPorSede: Map<String, List<Venta>>,
         devsPorSede: Map<String, List<DevolucionVenta>>,
-        nombresSedes: Map<String, String>
+        nombresSedes: Map<String, String>,
+        impuestoTasa: Double = 0.18,
+        impuestoIncluido: Boolean = true
     ): SucursalesAnalytics {
         val items = mutableListOf<ItemSucursalAnalytics>()
         var totalCadena = 0.0
@@ -312,7 +324,7 @@ object AnaliticaCalculadora {
             val vs = ventasPorSede[sId] ?: emptyList()
             val ds = devsPorSede[sId] ?: emptyList()
             if (vs.isEmpty() && ds.isEmpty() && !nombresSedes.containsKey(sId)) continue
-            val m = calcular(vs, ds)
+            val m = calcular(vs, ds, impuestoTasa, impuestoIncluido)
             totalCadena = redondear2(totalCadena + m.ventasNetas)
             utilidadCadena = redondear2(utilidadCadena + m.utilidadBruta)
             items.add(
@@ -338,7 +350,8 @@ object AnaliticaCalculadora {
         inventario: InventarioAnalytics,
         rentabilidad: RentabilidadAnalytics,
         conciliacionFiscal: ConciliacionFiscal,
-        conciliacionCaja: ConciliacionCaja
+        conciliacionCaja: ConciliacionCaja,
+        monedaSimbolo: String = "S/"
     ): InsightsAnalytics {
         val stockMin = inventario.productosEnQuiebre.take(5)
         val porVencer = if (inventario.cantidadPorVencer30Dias > 0) listOf("${inventario.cantidadPorVencer30Dias} lotes por vencer en 30 días") else emptyList()
@@ -346,7 +359,7 @@ object AnaliticaCalculadora {
         val margenBajo = rentabilidad.productosMenorMargen.filter { !it.esEstimado && it.ventasNetas > 0 && it.margenPorcentaje < 15.0 }.take(3).map { "${it.nombre}: ${String.format(Locale.US, "%.1f%%", it.margenPorcentaje)}" }
         val descuadres = mutableListOf<String>()
         if (conciliacionFiscal.rechazados > 0) descuadres.add("${conciliacionFiscal.rechazados} comprobantes rechazados por SUNAT")
-        if (conciliacionCaja.hayDiferencia) descuadres.add("Caja descuadrada por S/ ${String.format(Locale.US, "%.2f", conciliacionCaja.diferenciaTotal)}")
+        if (conciliacionCaja.hayDiferencia) descuadres.add("Caja descuadrada por $monedaSimbolo ${String.format(Locale.US, "%.2f", conciliacionCaja.diferenciaTotal)}")
         return InsightsAnalytics(
             alertasStockMinimo = stockMin,
             alertasPorVencer = porVencer,

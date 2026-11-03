@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.disenotemaapp.ui
+package com.app.administradorfarmadon.disenotemaapp.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -22,16 +22,14 @@ fun FarmadonAppTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val factorEscala = EscalaAdaptativa.calcularFactorEscala()
+    val yaEscalado = PadreDisenoFarmadon.LocalTemaPadreAplicado.current
     val density = LocalDensity.current
     
-    // Provee la densidad escalada manteniendo fontScale intacto para accesibilidad
-    val scaledDensity = Density(
-        density = density.density * factorEscala,
-        fontScale = density.fontScale
-    )
+    // Provee la densidad escalada canónica del Padre manteniendo fontScale intacto.
+    // Si ya fue aplicada en la raíz, preserva la densidad actual sin volver a multiplicar.
+    val scaledDensity = if (yaEscalado) density else PadreDisenoFarmadon.crearDensidadEscalada(density)
 
-    val coloresFarmadon = if (darkTheme) ColoresOscurosFarmadon else ColoresClarosFarmadon
+    val coloresFarmadon = PadreDisenoFarmadon.resolverColores(darkTheme)
     val espaciadoFarmadon = EspaciadoFarmadon()
     val tipografiaFarmadon = TipografiaFarmadon()
     val formasFarmadon = FormasFarmadon()
@@ -81,12 +79,15 @@ fun FarmadonAppTheme(
         labelSmall = baseTypography.labelSmall.copy(fontFamily = InterPremium)
     )
 
+    @Suppress("DEPRECATION")
     CompositionLocalProvider(
+        PadreDisenoFarmadon.LocalTemaPadreAplicado provides true,
         LocalDensity provides scaledDensity,
         LocalColoresFarmadon provides coloresFarmadon,
         LocalEspaciadoFarmadon provides espaciadoFarmadon,
         LocalTipografiaFarmadon provides tipografiaFarmadon,
-        LocalFormasFarmadon provides formasFarmadon
+        LocalFormasFarmadon provides formasFarmadon,
+        androidx.compose.ui.platform.LocalTextInputService provides null
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

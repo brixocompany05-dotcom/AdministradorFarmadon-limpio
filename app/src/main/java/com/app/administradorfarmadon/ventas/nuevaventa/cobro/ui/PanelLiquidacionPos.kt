@@ -7,23 +7,30 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO_FIJOS
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
@@ -31,7 +38,10 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.PagoVenta
 import com.app.administradorfarmadon.ventas.nuevaventa.cliente.ui.SelectorClientePOSInline
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaUiState
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.ResultadoDocUi
+import kotlinx.coroutines.launch
 import java.util.Locale
+
+import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 
 /**
  * Panel Derecho (40%): Liquidación financiera en tiempo real, selección de tipo de comprobante,
@@ -46,11 +56,13 @@ fun PanelLiquidacionPos(
     onAplicarResultadoDoc: (ResultadoDocUi.Encontrado) -> Unit,
     onLimpiarResultadoDoc: () -> Unit,
     onLimpiarCliente: () -> Unit,
-    onAbrirManualCliente: () -> Unit,
+    onAsignarClienteManual: ((tipo: String, numero: String, nombre: String, direccion: String) -> Unit)? = null,
     onAbrirDialogoDescuento: () -> Unit,
     onAjustarDescuentoAlTope: () -> Unit,
     onActualizarLineasPago: (List<PagoVenta>) -> Unit,
     onConfirmarVenta: () -> Unit,
+    onDescartarVentaExitosa: () -> Unit = {},
+    onVerVenta: ((Venta) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -58,9 +70,10 @@ fun PanelLiquidacionPos(
             .fillMaxHeight()
     ) {
         Surface(
-            color = FDColors.Surface,
-            shape = FDShapes.Medium,
-            border = BorderStroke(1.dp, FDColors.Border),
+            color = EstiloApple.fondoTarjeta,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .then(
@@ -75,9 +88,76 @@ fun PanelLiquidacionPos(
         ) {
             when {
                 uiState.procesandoCobro -> {
-                    PanelProcesandoCobro()
+                    val metodoTexto = uiState.lineasPago.joinToString(", ") { it.nombreMetodo }
+                    PanelProcesandoCobro(
+                        monto = uiState.total,
+                        metodo = metodoTexto,
+                        simboloMoneda = simboloMoneda
+                    )
+                }
+                uiState.ventaExitosa != null -> {
+                    PanelExitoCobroIos(
+                        venta = uiState.ventaExitosa,
+                        simboloMoneda = simboloMoneda,
+                        imprimiendoTicket = uiState.imprimiendoTicket,
+                        errorImpresion = uiState.errorImpresion,
+                        mensajeImpresion = uiState.mensajeImpresion,
+                        onNuevaVenta = onDescartarVentaExitosa,
+                        onVerVenta = { onVerVenta?.invoke(uiState.ventaExitosa) }
+                    )
                 }
                 else -> {
+                    val scrollState = rememberScrollState()
+                    val coroutineScope = rememberCoroutineScope()
+                    val onScrollAlFondo: () -> Unit = {
+                        coroutineScope.launch {
+                            scrollState.animateScrollTo(scrollState.maxValue)
+                        }
+                    }
+
+                    // Opciones de métodos de pago mapeadas para el POS
+                    val opcionesDisponibles = remember(uiState.metodosPagoDisponibles) {
+                        uiState.metodosPagoDisponibles.mapIndexed { index, inst ->
+                            val tipoInfo = TIPOS_PAGO_FIJOS.firstOrNull { it.id == inst.tipoId }
+                            val nombreBase = tipoInfo?.nombre ?: inst.tipoId
+                            val hayVarias = uiState.metodosPagoDisponibles.count { it.tipoId == inst.tipoId } > 1
+                            val nombre = if (hayVarias) {
+                                val tieneDatos = inst.datos.values.any { it.isNotBlank() }
+                                val identificador = if (tieneDatos && tipoInfo != null) {
+                                    inst.nombreLegible(tipoInfo)
+                                } else {
+                                    inst.id.takeLast(4).ifBlank { index.toString() }
+                                }
+                                "$nombreBase · $identificador"
+                            } else {
+                                nombreBase
+                            }
+                            OpcionMetodoPagoUi(
+                                id = inst.id.ifBlank { "${inst.tipoId}_$index" },
+                                tipoId = inst.tipoId,
+                                nombre = nombre,
+                                icono = tipoInfo?.icono ?: Icons.Outlined.Payments,
+                                instancia = inst
+                            )
+                        }
+                    }
+
+                    // Opciones disponibles para completar el saldo restante en 1 solo toque
+                    val opcionesRestantesParaMixto = remember(opcionesDisponibles, uiState.lineasPago) {
+                        if (uiState.lineasPago.isEmpty()) emptyList()
+                        else {
+                            val tiposUsados = uiState.lineasPago.map { it.tipoId }.toSet()
+                            val instanciasUsadas = uiState.lineasPago.map { it.instanciaId }.filter { it.isNotBlank() }.toSet()
+                            opcionesDisponibles.filter { opt ->
+                                if (opt.instancia != null && opt.instancia.id.isNotBlank()) {
+                                    opt.instancia.id !in instanciasUsadas
+                                } else {
+                                    opt.tipoId !in tiposUsados
+                                }
+                            }
+                        }
+                    }
+
                     Column(
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -85,61 +165,87 @@ fun PanelLiquidacionPos(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .verticalScroll(scrollState)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // 1. Hero Total a Cobrar
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.fillMaxWidth()
+                            // 1. Hero Total a Cobrar (Barra Apple clara, sobria y sin bloque negro agresivo)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (FDColors.isDark) Color(0xFF2C2C2E) else EstiloApple.fondoPista,
+                                border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0x33FFFFFF) else EstiloApple.bordeTarjeta),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
                             ) {
-                                Text(
-                                    text = "TOTAL A COBRAR",
-                                    style = FDType.Label.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 1.sp
-                                    ),
-                                    color = FDColors.TextTertiary
-                                )
-                                Spacer(Modifier.height(2.dp))
                                 Row(
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = simboloMoneda,
-                                        style = FDType.Numeric.copy(fontSize = 18.sp, color = FDColors.TextSecondary)
-                                    )
-                                    Text(
-                                        text = String.format(Locale.US, "%.2f", uiState.total),
-                                        style = FDType.Numeric.copy(fontSize = 36.sp, fontWeight = FontWeight.Black),
-                                        color = FDColors.TextPrimary
-                                    )
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Surface(
-                                    color = FDColors.InputBackground.copy(alpha = 0.6f),
-                                    shape = CircleShape,
-                                    border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.3f))
-                                ) {
-                                    Text(
-                                        text = "${uiState.totalItems} PRODUCTO${if (uiState.totalItems == 1) "" else "S"}",
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
-                                        style = FDType.Label.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = FDColors.TextSecondary
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "TOTAL",
+                                            style = TextStyle(
+                                                fontFamily = InterPremium,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                letterSpacing = 0.4.sp
+                                            ),
+                                            color = if (FDColors.isDark) Color.White.copy(alpha = 0.7f) else EstiloApple.textoSecundario
                                         )
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = if (FDColors.isDark) Color.White.copy(alpha = 0.15f) else EstiloApple.fondoTarjeta,
+                                            border = BorderStroke(0.5.dp, if (FDColors.isDark) Color.Transparent else EstiloApple.bordeTarjeta)
+                                        ) {
+                                            Text(
+                                                text = "${uiState.totalItems} ${if (uiState.totalItems == 1) "item" else "items"}",
+                                                style = TextStyle(
+                                                    fontFamily = InterPremium,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = (-0.1).sp,
+                                                    color = if (FDColors.isDark) Color.White else EstiloApple.textoSecundario
+                                                ),
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                        if (uiState.descuento > 0.0) {
+                                            Text(
+                                                text = "(- $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.descuento)})",
+                                                style = TextStyle(
+                                                    fontFamily = InterPremium,
+                                                    fontSize = 10.5.sp,
+                                                    color = Color(0xFFFF9F0A),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = (-0.1).sp
+                                                )
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "$simboloMoneda ${String.format(Locale.US, "%.2f", uiState.total)}",
+                                        style = TextStyle(
+                                            fontFamily = InterPremium,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = (-0.5).sp
+                                        ),
+                                        color = if (FDColors.isDark) Color.White else EstiloApple.textoTitulo
                                     )
                                 }
                             }
 
-                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f))
-
                             // 2. CLIENTE Y FACTURACIÓN (Inline)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SelectorClientePOSInline(
                                     cliente = uiState.cliente,
                                     consultando = uiState.consultandoDoc,
@@ -152,129 +258,118 @@ fun PanelLiquidacionPos(
                                     onAplicarResultado = onAplicarResultadoDoc,
                                     onLimpiarResultado = onLimpiarResultadoDoc,
                                     onLimpiarCliente = onLimpiarCliente,
-                                    onAbrirManual = onAbrirManualCliente
+                                    onAsignarManual = onAsignarClienteManual
                                 )
 
-                                // Desglose Financiero
-                                Surface(
-                                    color = FDColors.InputBackground.copy(alpha = 0.35f),
-                                    shape = FDShapes.Small,
-                                    border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.3f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Subtotal:", style = FDType.Body.copy(fontSize = 12.sp), color = FDColors.TextSecondary)
-                                            Text(
-                                                "$simboloMoneda ${String.format(Locale.US, "%.2f", uiState.subtotal)}",
-                                                style = FDType.Numeric.copy(fontSize = 12.5.sp)
-                                            )
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
+                                // Desglose Financiero (visible si hay descuento, redondeo o alerta para optimizar altura)
+                                if (uiState.descuento > 0.0 || uiState.redondeo != 0.0 || uiState.descuentoInvalido || uiState.descuentoExcedeTope) {
+                                    Surface(
+                                        color = EstiloApple.fondoPista,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                             Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                modifier = Modifier.clickable { if (uiState.carrito.isNotEmpty()) onAbrirDialogoDescuento() }
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
+                                                Text("Subtotal:", style = FDType.Body.copy(fontSize = 11.5.sp), color = FDColors.TextSecondary)
                                                 Text(
-                                                    "Descuento ${if (uiState.subtotal > 0) String.format(Locale.US, "%.0f", (uiState.descuento / uiState.subtotal) * 100) else "0"}%:",
-                                                    style = FDType.Body.copy(fontSize = 12.sp, color = FDColors.TextSecondary)
-                                                )
-                                                Text(
-                                                    "Aplicar",
-                                                    style = FDType.Body.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = FDColors.Primary)
+                                                    "$simboloMoneda ${String.format(Locale.US, "%.2f", uiState.subtotal)}",
+                                                    style = FDType.Numeric.copy(fontSize = 12.sp)
                                                 )
                                             }
-                                            Text(
-                                                "- $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.descuento)}",
-                                                style = FDType.Numeric.copy(fontSize = 12.5.sp, color = FDColors.TextSecondary)
-                                            )
-                                        }
 
-                                        if (uiState.descuentoInvalido) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier.clickable { if (uiState.carrito.isNotEmpty()) onAbrirDialogoDescuento() }
+                                                ) {
+                                                    Text(
+                                                        "Descuento ${if (uiState.subtotal > 0) String.format(Locale.US, "%.0f", (uiState.descuento / uiState.subtotal) * 100) else "0"}%:",
+                                                        style = FDType.Body.copy(fontSize = 11.5.sp, color = FDColors.TextSecondary)
+                                                    )
+                                                    Text(
+                                                        "Aplicar",
+                                                        style = FDType.Body.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FDColors.Primary)
+                                                    )
+                                                }
                                                 Text(
-                                                    "El descuento supera al subtotal. Deja total en $simboloMoneda 0.00.",
-                                                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                                                    color = FDColors.Error,
-                                                    modifier = Modifier.weight(1f)
+                                                    "- $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.descuento)}",
+                                                    style = FDType.Numeric.copy(fontSize = 12.sp, color = FDColors.TextSecondary)
                                                 )
-                                                TextButton(onClick = onAbrirDialogoDescuento) {
-                                                    Text("Corregir", style = FDType.Caption.copy(fontWeight = FontWeight.Bold), color = FDColors.Primary)
+                                            }
+
+                                            if (uiState.descuentoInvalido) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        "El descuento supera al subtotal. Deja total en $simboloMoneda 0.00.",
+                                                        style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                                        color = FDColors.Error,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    TextButton(onClick = onAbrirDialogoDescuento) {
+                                                        Text("Corregir", style = FDType.Caption.copy(fontWeight = FontWeight.Bold), color = FDColors.Primary)
+                                                    }
+                                                }
+                                            } else if (uiState.descuentoExcedeTope) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        "Supera el tope (${uiState.posConfig.descuento.maxPct}% / $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.posConfig.descuento.maxMonto)}).",
+                                                        style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                                        color = FDColors.Error,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    TextButton(onClick = onAjustarDescuentoAlTope) {
+                                                        Text("Ajustar", style = FDType.Caption.copy(fontWeight = FontWeight.Bold), color = FDColors.Primary)
+                                                    }
                                                 }
                                             }
-                                        } else if (uiState.descuentoExcedeTope) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    "Supera el tope (${uiState.posConfig.descuento.maxPct}% / $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.posConfig.descuento.maxMonto)}).",
-                                                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                                                    color = FDColors.Error,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                TextButton(onClick = onAjustarDescuentoAlTope) {
-                                                    Text("Ajustar", style = FDType.Caption.copy(fontWeight = FontWeight.Bold), color = FDColors.Primary)
+
+                                            if (uiState.redondeo != 0.0) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        "Redondeo:",
+                                                        style = FDType.Body.copy(fontSize = 11.5.sp),
+                                                        color = FDColors.TextSecondary
+                                                    )
+                                                    val signo = if (uiState.redondeo > 0.0) "+" else "−"
+                                                    val montoAbs = kotlin.math.abs(uiState.redondeo)
+                                                    Text(
+                                                        "$signo $simboloMoneda ${String.format(Locale.US, "%.2f", montoAbs)}",
+                                                        style = FDType.Numeric.copy(fontSize = 12.sp, color = FDColors.TextSecondary)
+                                                    )
                                                 }
                                             }
-                                        }
-
-                                        if (uiState.redondeo != 0.0) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    "Redondeo:",
-                                                    style = FDType.Body.copy(fontSize = 12.sp),
-                                                    color = FDColors.TextSecondary
-                                                )
-                                                val signo = if (uiState.redondeo > 0.0) "+" else "−"
-                                                val montoAbs = kotlin.math.abs(uiState.redondeo)
-                                                Text(
-                                                    "$signo $simboloMoneda ${String.format(Locale.US, "%.2f", montoAbs)}",
-                                                    style = FDType.Numeric.copy(fontSize = 12.5.sp, color = FDColors.TextSecondary)
-                                                )
-                                            }
-                                        }
-
-                                        HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text("Total:", style = FDType.Body.copy(fontSize = 13.sp, fontWeight = FontWeight.Black), color = FDColors.TextPrimary)
-                                            Text(
-                                                "$simboloMoneda ${String.format(Locale.US, "%.2f", uiState.total)}",
-                                                style = FDType.Numeric.copy(fontSize = 15.sp, fontWeight = FontWeight.Black, color = FDColors.Primary)
-                                            )
                                         }
                                     }
                                 }
                             }
 
-                            // 3. MEDIO DE PAGO (Pestañas + Panel con Muesca)
+                            // 3. Método de cobro (Cápsula matriz unificada)
                             PanelMedioPagoInline(
                                 uiState = uiState,
                                 simboloMoneda = simboloMoneda,
-                                onActualizarLineas = onActualizarLineasPago
+                                onActualizarLineas = onActualizarLineasPago,
+                                onScrollAlFondo = onScrollAlFondo
                             )
                         }
 
@@ -294,47 +389,11 @@ fun PanelLiquidacionPos(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Detector silencioso de impresora (R3/R15): avisa ANTES de cobrar
-                                    // con una línea amable. Sin impresora igual se vende, sin trabas.
-                                    val impresoraLista = uiState.tieneImpresora && !uiState.bluetoothApagado
-                                    Surface(
-                                        color = if (impresoraLista) FDColors.Success.copy(alpha = 0.08f)
-                                        else FDColors.Warning.copy(alpha = 0.10f),
-                                        shape = CircleShape,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (impresoraLista) FDColors.Success.copy(alpha = 0.4f)
-                                            else FDColors.Warning.copy(alpha = 0.45f)
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                if (impresoraLista) Icons.Default.Print else Icons.Default.WarningAmber,
-                                                contentDescription = null,
-                                                tint = if (impresoraLista) FDColors.Success else FDColors.Warning,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = if (impresoraLista) "Impresora lista"
-                                                else "Sin impresora · igual puedes vender",
-                                                style = FDType.Caption.copy(
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                ),
-                                                color = FDColors.TextSecondary
-                                            )
-                                        }
-                                    }
                                 // Conexión lenta: la conexión existe, solo tarda. Los paneles
                                 // NO se ocultan y la venta conserva su idempotencia (no duplicar).
                                 if (uiState.conexionLenta && uiState.isOnline && uiState.carrito.isNotEmpty()) {
                                     Text(
-                                        text = "${com.app.administradorfarmadon.appconexioninternet.MensajesConexion.TITULO_LENTA}. ${com.app.administradorfarmadon.appconexioninternet.MensajesConexion.MENSAJE_LENTA}",
+                                        text = com.app.administradorfarmadon.appconexioninternet.NetworkHealthMonitor.AVISO_CONEXION_LENTA_COMPLETO,
                                         style = FDType.Caption.copy(fontSize = 11.sp),
                                         color = FDColors.Warning
                                     )
@@ -358,20 +417,23 @@ fun PanelLiquidacionPos(
                                         uiState.posConfig.documento.exigeDocumento(uiState.total, paisCobroBtn)
                                 } catch (_: Exception) { false }
                                 val textoBoton = when {
-                                    uiState.carrito.isEmpty() -> "COBRAR"
-                                    !uiState.checklist.todoListo -> "APERTURA PENDIENTE"
-                                    uiState.descuentoInvalido -> "DESCUENTO INVÁLIDO"
-                                    uiState.descuentoExcedeTope -> "DESCUENTO EXCEDE TOPE"
-                                    uiState.hayProblemasDisponibilidad -> "STOCK NO DISPONIBLE"
-                                    !uiState.recetaTodoVerificado -> "VERIFICAR RECETA EN CARRITO"
-                                    !uiState.todosMetodosActivos -> "MÉTODO DE PAGO INACTIVO"
-                                    docFormatoMalBtn || rucMalBtn -> "CORREGIR DOCUMENTO"
-                                    docFaltaBtn -> "FALTA DNI/RUC"
-                                    uiState.hayExcesoNoEfectivo -> "EXCESO NO EFECTIVO"
-                                    uiState.excedeVueltoMax -> "VUELTO EXCEDE MÁXIMO"
-                                    uiState.montoFaltante > 0.009 -> "FALTA CUBRIR $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.montoFaltante)}"
-                                    uiState.vuelto > 0.0 -> "COBRAR · VUELTO $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.vuelto)}"
-                                    else -> "COBRAR $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.total)}"
+                                    uiState.carrito.isEmpty() -> "Cobrar"
+                                    !uiState.checklist.todoListo -> "Apertura pendiente"
+                                    uiState.descuentoInvalido -> "Descuento inválido"
+                                    uiState.descuentoExcedeTope -> "Descuento excede tope"
+                                    uiState.hayProblemasDisponibilidad -> "Stock no disponible"
+                                    !uiState.recetaTodoVerificado -> "Verificar receta médica"
+                                    !uiState.todosMetodosActivos -> "Método de pago inactivo"
+                                    docFormatoMalBtn || rucMalBtn -> "Corregir documento"
+                                    docFaltaBtn -> "Falta DNI o RUC"
+                                    uiState.hayExcesoNoEfectivo -> "Exceso no efectivo"
+                                    uiState.excedeVueltoMax -> "Vuelto excede máximo"
+                                    uiState.lineasPago.isEmpty() && uiState.metodosPagoDisponibles.size > 1 ->
+                                        "Selecciona el método de cobro"
+                                    uiState.montoFaltante > 0.009 -> "Falta cubrir $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.montoFaltante)}"
+                                    uiState.vuelto > 0.0 -> "Cobrar · Vuelto $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.vuelto)}"
+                                    uiState.lineasPago.size > 1 -> "Cobrar $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.total)} (Mixto)"
+                                    else -> "Cobrar $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.total)}"
                                 }
 
                                 val iconoBoton = when {
@@ -380,38 +442,97 @@ fun PanelLiquidacionPos(
                                 }
 
                                 val botonHabilitado = uiState.puedeCobrar && !bloqueoMostrador && !uiState.procesandoCobro && !uiState.suspendiendoVenta && uiState.reanudandoVentaId == null && !uiState.vaciandoCarrito
-                                val containerColor = if (botonHabilitado) FDColors.Success else FDColors.InputBackground.copy(alpha = 0.6f)
+                                val containerColor = if (botonHabilitado) EstiloApple.acento else EstiloApple.fondoPista
 
-                                Button(
-                                    onClick = onConfirmarVenta,
-                                    enabled = botonHabilitado,
-                                    shape = FDShapes.Medium,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = containerColor,
-                                        contentColor = Color.White,
-                                        disabledContainerColor = FDColors.InputBackground.copy(alpha = 0.6f),
-                                        disabledContentColor = FDColors.TextTertiary
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                ) {
-                                    Icon(
-                                        iconoBoton,
-                                        contentDescription = null,
-                                        tint = if (botonHabilitado) Color.White else FDColors.TextTertiary,
-                                        modifier = Modifier.size(20.dp)
+                                val hayFaltanteConOpciones = uiState.montoFaltante > 0.009 &&
+                                    uiState.lineasPago.isNotEmpty() &&
+                                    opcionesRestantesParaMixto.isNotEmpty()
+
+                                if (hayFaltanteConOpciones) {
+                                    // Dock inteligente de completar saldo en 1 toque (Fijo, 100% visible, reemplaza al botón bloqueado)
+                                    DockCompletarSaldoFijo(
+                                        uiState = uiState,
+                                        opcionesRestantes = opcionesRestantesParaMixto,
+                                        simboloMoneda = simboloMoneda,
+                                        onCompletarConMetodo = { opt ->
+                                            val primeraLinea = uiState.lineasPago.first()
+                                            val segundaLinea = PagoVenta(
+                                                tipoId = opt.tipoId,
+                                                instanciaId = opt.instancia?.id ?: "",
+                                                nombreMetodo = opt.nombre,
+                                                monto = uiState.montoFaltante,
+                                                numeroOperacion = ""
+                                            )
+                                            onActualizarLineasPago(listOf(primeraLinea, segundaLinea))
+                                        }
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = textoBoton,
-                                        style = FDType.Label.copy(
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Black,
-                                            letterSpacing = 0.5.sp
+                                } else {
+                                    if (uiState.lineasPago.size > 1) {
+                                        TarjetaPagoMixtoConfirmado(
+                                            uiState = uiState,
+                                            simboloMoneda = simboloMoneda,
+                                            onDeshacer = {
+                                                val primeraLinea = uiState.lineasPago.first()
+                                                onActualizarLineasPago(listOf(primeraLinea))
+                                            }
+                                        )
+                                    }
+
+                                    Button(
+                                        onClick = onConfirmarVenta,
+                                        enabled = botonHabilitado,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = containerColor,
+                                            contentColor = Color.White,
+                                            disabledContainerColor = EstiloApple.fondoPista,
+                                            disabledContentColor = EstiloApple.grafito
                                         ),
-                                        color = if (botonHabilitado) Color.White else FDColors.TextTertiary
-                                    )
+                                        elevation = ButtonDefaults.buttonElevation(
+                                            defaultElevation = 0.dp,
+                                            pressedElevation = 0.dp
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                    ) {
+                                        Icon(
+                                            iconoBoton,
+                                            contentDescription = null,
+                                            tint = if (botonHabilitado) Color.White else EstiloApple.grafito,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = textoBoton,
+                                            style = TextStyle(
+                                                fontFamily = InterPremium,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                letterSpacing = (-0.2).sp
+                                            ),
+                                            color = if (botonHabilitado) Color.White else EstiloApple.grafito
+                                        )
+                                        if (botonHabilitado) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(5.dp),
+                                                color = Color.White.copy(alpha = 0.22f)
+                                            ) {
+                                                Text(
+                                                    text = "Enter",
+                                                    style = TextStyle(
+                                                        fontFamily = InterPremium,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        letterSpacing = (-0.1).sp,
+                                                        color = Color.White
+                                                    ),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                                 }
                             }

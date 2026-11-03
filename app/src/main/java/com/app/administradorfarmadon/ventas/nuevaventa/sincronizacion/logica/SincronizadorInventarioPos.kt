@@ -49,7 +49,7 @@ object SincronizadorInventarioPos {
             val previoBloqueado = state.mapaDisponibilidad[clave] is DisponibilidadItemCarrito.ProductoAgotado
             if (prodFresco == null) {
                 // Ausencia en el vivo por chunks parciales no confirma borrado:
-                // la confirmación vive en NuevaVentaViewModel con lectura completa.
+                // la confirmación vive en VigilanteFrescuraPos con lectura completa.
                 nuevoCarrito.add(item)
             } else if (!prodFresco.activo) {
                 nuevoCarrito.add(item.copy(nombreProducto = prodFresco.nombre))
@@ -151,10 +151,14 @@ object SincronizadorInventarioPos {
             return ResultadoSincronizacion(state, false, null)
         }
 
+        val mapaPresFrescas = productosFrescos.filter { it.presentaciones.isNotEmpty() }.associate { it.indice to it.presentaciones }
+        val nuevoMapaPres = state.presentacionesPorProducto + mapaPresFrescas
+
         val nuevoEstado = state.copy(
             resultadosBusqueda = nuevosResultados,
             carrito = nuevoCarrito,
             mapaDisponibilidad = nuevoMapaDisponibilidad,
+            presentacionesPorProducto = nuevoMapaPres,
             lineasPago = lineasAjustadas,
             error = state.error
         )

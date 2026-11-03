@@ -84,51 +84,59 @@ data class ColoresFarmadon(
     val superficieElevada: Color get() = cardElevada
 }
 
-/** Paleta Comercial Modo Oscuro (OLED Negro Puro · Alto Confort iOS/SaaS) */
+/**
+ * Tono oficial Blanco Perlado AMOLED (Enterprise 2026).
+ * Diseñado específicamente para pantallas OLED/AMOLED:
+ * Ofrece un acabado perlado nítido, cristalino y elegante ([Color(0xFFF8FAFC)]),
+ * eliminando el encandilamiento, la fatiga visual y el efecto halo sobre fondos negros puros.
+ */
+val BlancoPerladoAmoled: Color = Color(0xFFF8FAFC)
+
+/** Paleta Comercial Modo Oscuro (Negro AMOLED Puro · Blanco Perlado AMOLED · Alto Contraste) */
 val ColoresOscurosFarmadon = ColoresFarmadon(
-    // Fondos (Negro Puro OLED)
+    // Fondos (Negro AMOLED Puro 100%)
     fondoBase = Color(0xFF000000),
     fondoSidebar = Color(0xFF000000),
-    fondoModal = Color(0xFF121212),
+    fondoModal = Color(0xFF000000),
     fondoOverlay = Color(0xE6000000),
 
-    // Cards (Oscuro Puro Nivel 1 y 2)
-    cardBase = Color(0xFF121212),
-    cardElevada = Color(0xFF181818),
-    cardHover = Color(0xFF222222),
+    // Cards y Superficies (Negro AMOLED Puro - Cero Gris, Cero Mate)
+    cardBase = Color(0xFF000000),
+    cardElevada = Color(0xFF000000),
+    cardHover = Color(0xFF000000),
     cardBorde = Color(0xFF262626),
 
-    // Inputs (Hueco Oscuro Profundo)
-    inputFondo = Color(0xFF0A0A0A),
-    inputFondoFoco = Color(0xFF161616),
+    // Inputs y Controles (Negro AMOLED Puro)
+    inputFondo = Color(0xFF000000),
+    inputFondoFoco = Color(0xFF000000),
     inputBorde = Color(0xFF2E2E2E),
-    inputTexto = Color(0xFFFFFFFF),
+    inputTexto = BlancoPerladoAmoled,
     inputPlaceholder = Color(0xFF71717A),
 
-    // Textos (Blanco Puro e Impecable)
-    textoPrincipal = Color(0xFFFFFFFF),
+    // Textos (Blanco Perlado AMOLED · Confort Óptico Superior)
+    textoPrincipal = BlancoPerladoAmoled,
     textoSecundario = Color(0xFFA1A1AA),
     textoTerciario = Color(0xFF71717A),
     textoInvertido = Color(0xFF000000),
 
-    // Botones
-    botonPrimarioFondo = Color(0xFFFFFFFF),
+    // Botones (Primario Blanco Perlado AMOLED, Secundario Negro AMOLED Puro con Borde Fino)
+    botonPrimarioFondo = BlancoPerladoAmoled,
     botonPrimarioTexto = Color(0xFF000000),
-    botonSecundarioFondo = Color(0xFF181818),
+    botonSecundarioFondo = Color(0xFF000000),
     botonSecundarioBorde = Color(0xFF2E2E2E),
-    botonSecundarioTexto = Color(0xFFFFFFFF),
+    botonSecundarioTexto = BlancoPerladoAmoled,
     botonGhostTexto = Color(0xFFA1A1AA),
 
-    // Sidebar
+    // Sidebar (Negro AMOLED Puro)
     sidebarFondo = Color(0xFF000000),
     sidebarBorde = Color(0xFF1F1F1F),
-    sidebarItemActivoFondo = Color(0xFF1C1C1E),
-    sidebarItemActivoTexto = Color(0xFFFFFFFF),
-    sidebarItemActivoIcono = Color(0xFFFFFFFF),
+    sidebarItemActivoFondo = Color(0xFF000000),
+    sidebarItemActivoTexto = BlancoPerladoAmoled,
+    sidebarItemActivoIcono = BlancoPerladoAmoled,
     sidebarItemInactivoTexto = Color(0xFF8E8E93),
     sidebarItemInactivoIcono = Color(0xFF7C7C80),
 
-    // Bordes y Divisores (Finos y Neutros)
+    // Bordes y Divisores (Finos y Neutros de Alto Contraste)
     bordeSutil = Color(0xFF1C1C1E),
     bordeDefecto = Color(0xFF262626),
     bordeEnfoque = Color(0xFF404040),
@@ -150,24 +158,24 @@ val ColoresOscurosFarmadon = ColoresFarmadon(
     esTemaClaro = false
 )
 
-/** Paleta Comercial Modo Claro (Blanco Aire · Enterprise Suave) */
+/** Paleta Comercial Modo Claro (Blanco Perlado AMOLED · Enterprise Suave) */
 val ColoresClarosFarmadon = ColoresFarmadon(
-    // Fondos
-    fondoBase = Color(0xFFF6F8FB), // Gris niebla: aire entre tarjetas blancas
+    // Fondos (Blanco Perlado AMOLED Lindo y Confortable)
+    fondoBase = BlancoPerladoAmoled, // Blanco Perlado AMOLED
     fondoSidebar = Color(0xFFFFFFFF),
     fondoModal = Color(0xFFFFFFFF),
-    fondoOverlay = Color(0xB3000000), // Negro 70% para enfoque total (Enterprise Focus)
+    fondoOverlay = Color(0xB3000000), // Negro 70% para enfoque total
 
-    // Cards: blancas con borde capilar (adiós gris acero pesado)
+    // Cards: blancas con borde capilar sobre fondo Blanco Perlado AMOLED
     cardBase = Color(0xFFFFFFFF),
-    cardElevada = Color(0xFFF1F5F9), // Sub-secciones en niebla sutil
-    cardHover = Color(0xFFE8EEF5),
-    cardBorde = Color(0xFFE3E9F1), // Línea capilar, casi invisible
+    cardElevada = BlancoPerladoAmoled, // Sub-secciones en blanco perlado
+    cardHover = Color(0xFFF1F5F9),
+    cardBorde = Color(0xFFE2E8F0), // Borde capilar suave
 
     // Inputs
     inputFondo = Color(0xFFFFFFFF), // Blanco puro para inputs
-    inputFondoFoco = Color(0xFFF1F3F5),
-    inputBorde = Color(0xFFC3CDD9),
+    inputFondoFoco = BlancoPerladoAmoled,
+    inputBorde = Color(0xFFCBD5E1),
     inputTexto = Color(0xFF0F172A),
     inputPlaceholder = Color(0xFF8A94A6),
 
@@ -175,30 +183,30 @@ val ColoresClarosFarmadon = ColoresFarmadon(
     textoPrincipal = Color(0xFF0F172A), // Negro Profundo para máxima nitidez
     textoSecundario = Color(0xFF334155),
     textoTerciario = Color(0xFF475569),
-    textoInvertido = Color(0xFFFFFFFF),
+    textoInvertido = BlancoPerladoAmoled,
 
     // Botones
-    botonPrimarioFondo = Color(0xFF000000), // Negro Puro para máxima autoridad (iOS Light)
-    botonPrimarioTexto = Color(0xFFFFFFFF), // Blanco Puro
-    botonSecundarioFondo = Color(0xFFF2F2F7), // SystemGray6 iOS Light (#F2F2F7)
-    botonSecundarioBorde = Color(0xFFE5E5EA), // Borde capilar fino iOS
-    botonSecundarioTexto = Color(0xFF000000), // Negro Puro
-    botonGhostTexto = Color(0xFF48484A), // SystemGray iOS Light
+    botonPrimarioFondo = Color(0xFF000000), // Negro Puro para máxima autoridad
+    botonPrimarioTexto = BlancoPerladoAmoled, // Blanco Perlado AMOLED
+    botonSecundarioFondo = BlancoPerladoAmoled, // Botón secundario perlado suave
+    botonSecundarioBorde = Color(0xFFE2E8F0),
+    botonSecundarioTexto = Color(0xFF000000),
+    botonGhostTexto = Color(0xFF48484A),
 
     // Sidebar
     sidebarFondo = Color(0xFFFFFFFF),
-    sidebarBorde = Color(0xFFE3E9F1),
-    sidebarItemActivoFondo = Color(0xFFF1F5F9),
+    sidebarBorde = Color(0xFFE2E8F0),
+    sidebarItemActivoFondo = BlancoPerladoAmoled,
     sidebarItemActivoTexto = Color(0xFF000000),
     sidebarItemActivoIcono = Color(0xFF000000),
     sidebarItemInactivoTexto = Color(0xFF64748B),
     sidebarItemInactivoIcono = Color(0xFF64748B),
 
     // Bordes y Divisores (capilares)
-    bordeSutil = Color(0xFFE8EEF5),
-    bordeDefecto = Color(0xFFD7DEE8),
+    bordeSutil = Color(0xFFE2E8F0),
+    bordeDefecto = Color(0xFFCBD5E1),
     bordeEnfoque = Color(0xFF000000),
-    divisor = Color(0xFFE8EEF5),
+    divisor = Color(0xFFE2E8F0),
 
     // Estados
     estadoExito = Color(0xFF059669),
@@ -208,7 +216,7 @@ val ColoresClarosFarmadon = ColoresFarmadon(
     estadoPeligro = Color(0xFFDC2626),
     peligroSutil = Color(0xFFFEF2F2),
     estadoNeutral = Color(0xFF64748B),
-    neutroSutil = Color(0xFFF1F5F9),
+    neutroSutil = BlancoPerladoAmoled,
 
     // Efectos
     cristal = Color(0x0F000000),

@@ -109,11 +109,11 @@ fun DialogoConfirmarAnulacion(
                     shape = FDShapes.Small
                 ) {
                     if (procesando) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        CircularProgressIndicator(color = FDColors.PearlWhite, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("ANULANDO...", style = FDType.Label.copy(fontWeight = FontWeight.Black))
+                        Text("Anulando...", style = FDType.Label.copy(fontWeight = FontWeight.Black))
                     } else {
-                        Text("CONFIRMAR ANULACIÓN", style = FDType.Label.copy(fontWeight = FontWeight.Black))
+                        Text("Confirmar anulación", style = FDType.Label.copy(fontWeight = FontWeight.Black))
                     }
                 }
             }
@@ -123,7 +123,7 @@ fun DialogoConfirmarAnulacion(
                 modifier = Modifier.weight(1f),
                 shape = FDShapes.Small
             ) {
-                Text(if (esDeTurnoCerrado) "ENTENDIDO" else "CANCELAR", style = FDType.Label.copy(fontWeight = FontWeight.Bold))
+                Text(if (esDeTurnoCerrado) "Entendido" else "Cancelar", style = FDType.Label.copy(fontWeight = FontWeight.Bold))
             }
         }
     )

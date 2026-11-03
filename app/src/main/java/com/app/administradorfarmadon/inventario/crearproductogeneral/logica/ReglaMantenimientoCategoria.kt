@@ -50,12 +50,13 @@ object ReglaMantenimientoCategoria {
     fun destinosParaUnir(
         origen: CategoriaProducto,
         texto: String,
-        diccionario: List<CategoriaProducto>
+        diccionario: List<CategoriaProducto>,
+        limite: Int = 50
     ): List<CategoriaProducto> {
         val q = CatalogoEmpaques.llaveCategoria(texto)
         return diccionario
             .filter { it.id != origen.id }
             .filter { q.isBlank() || CatalogoEmpaques.llaveCategoria(it.nombre).contains(q) }
-            .take(8)
+            .take(limite)
     }
 }

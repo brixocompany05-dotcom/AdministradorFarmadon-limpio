@@ -1,7 +1,9 @@
 package com.app.administradorfarmadon.compras.logica
 
+import com.app.administradorfarmadon.compras.datos.ResultadoAnulacionFactura
 import com.app.administradorfarmadon.inventario.compartido.datos.ProveedorRepository
-import com.app.administradorfarmadon.inventario.compartido.datos.ResultadoAnulacionFactura
+import com.app.administradorfarmadon.inventario.compartido.datos.resolverProveedorPorNombreEnTx
+import com.app.administradorfarmadon.inventario.compartido.logica.ProveedorContrato
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import com.google.firebase.firestore.CollectionReference
@@ -10,10 +12,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.Transaction
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -62,12 +66,13 @@ class ProveedorEscrituraTest {
         val tx = mockk<Transaction>(relaxed = true)
 
         val docRef = mockk<DocumentReference>()
-        every { docRef.id } returns "prov-123"
-        every { docRef.path } returns "proveedores/prov-123"
+        every { docRef.id } returns "prov_123"
+        every { docRef.path } returns "proveedores/prov_123"
 
         val snapProv = mockk<DocumentSnapshot>()
         every { snapProv.exists() } returns true
         every { snapProv.getString("nombre") } returns "Droguería Sanitas"
+        every { snapProv.getBoolean("activo") } returns true
         every { tx.get(docRef) } returns snapProv
 
         val carritoCol = mockk<CollectionReference>()
@@ -75,30 +80,276 @@ class ProveedorEscrituraTest {
         every { carritoNombreRef.path } returns "carrito/Droguería Sanitas"
         every { carritoNombreRef.id } returns "Droguería Sanitas"
         val carritoIdRef = mockk<DocumentReference>()
-        every { carritoIdRef.path } returns "carrito/prov-123"
-        every { carritoIdRef.id } returns "prov-123"
+        every { carritoIdRef.path } returns "carrito/prov_123"
+        every { carritoIdRef.id } returns "prov_123"
         every { carritoCol.document("Droguería Sanitas") } returns carritoNombreRef
-        every { carritoCol.document("prov-123") } returns carritoIdRef
+        every { carritoCol.document("prov_123") } returns carritoIdRef
 
         val snapCarroNombre = mockk<DocumentSnapshot>()
         every { snapCarroNombre.exists() } returns true
+        every { snapCarroNombre.get("items") } returns null
         every { tx.get(carritoNombreRef) } returns snapCarroNombre
         val snapCarroId = mockk<DocumentSnapshot>()
         every { snapCarroId.exists() } returns false
+        every { snapCarroId.get("items") } returns null
         every { tx.get(carritoIdRef) } returns snapCarroId
 
         repo.aplicarBajaEnTransaccion(
-            tx, docRef, carritoCol, 123456789L, "cajero@farmacia.pe"
-        ) { nombre -> nombre.trim().replace("/", "-") }
+            tx = tx,
+            docRef = docRef,
+            carritoCol = carritoCol,
+            ahoraMs = 123456789L,
+            usuarioEmail = "cajero@farmacia.pe",
+            modoBaja = ProveedorContrato.ModoBaja.CONSERVAR,
+            operacionIdBaja = "",
+            totalProductosBaja = 0,
+            claveCarritoDe = { nombre -> nombre.trim().replace("/", "-") },
+            claveCarritoPorId = { id -> if (id.startsWith("prov_")) id else "prov_$id" }
+        )
 
         // Si se mueve un tx.get después del tx.update, este verifyOrder se pone ROJO.
         verifyOrder {
             tx.get(docRef)
             tx.get(carritoNombreRef)
             tx.get(carritoIdRef)
-            tx.update(docRef, any<Map<String, Any?>>())
+            tx.update(docRef, any<Map<String, Any>>())
             tx.delete(carritoNombreRef)
         }
+    }
+
+    @Test
+    fun `1_1b baja de un id legado usa la clave canonica prov_ del carrito`() {
+        val repo = ProveedorRepository(mockk(relaxed = true))
+        val tx = mockk<Transaction>(relaxed = true)
+
+        val docRef = mockk<DocumentReference>()
+        every { docRef.id } returns "prov-1"
+        every { docRef.path } returns "proveedores/prov-1"
+
+        val snapProv = mockk<DocumentSnapshot>()
+        every { snapProv.exists() } returns true
+        every { snapProv.getString("nombre") } returns "Droguería Legada"
+        every { snapProv.getBoolean("activo") } returns true
+        every { tx.get(docRef) } returns snapProv
+
+        val carritoCol = mockk<CollectionReference>()
+        val carritoNombreRef = mockk<DocumentReference>()
+        every { carritoNombreRef.path } returns "carrito/Droguería Legada"
+        val carritoIdRef = mockk<DocumentReference>()
+        // El borrador real vive en prov_<id>, no en el ID crudo.
+        every { carritoIdRef.path } returns "carrito/prov_prov-1"
+        every { carritoCol.document("Droguería Legada") } returns carritoNombreRef
+        every { carritoCol.document("prov_prov-1") } returns carritoIdRef
+
+        val snapCarroNombre = mockk<DocumentSnapshot>()
+        every { snapCarroNombre.exists() } returns false
+        every { snapCarroNombre.get("items") } returns null
+        every { tx.get(carritoNombreRef) } returns snapCarroNombre
+        val snapCarroId = mockk<DocumentSnapshot>()
+        every { snapCarroId.exists() } returns true
+        every { snapCarroId.get("items") } returns null
+        every { tx.get(carritoIdRef) } returns snapCarroId
+
+        repo.aplicarBajaEnTransaccion(
+            tx = tx,
+            docRef = docRef,
+            carritoCol = carritoCol,
+            ahoraMs = 123456789L,
+            usuarioEmail = "cajero@farmacia.pe",
+            modoBaja = ProveedorContrato.ModoBaja.CONSERVAR,
+            operacionIdBaja = "",
+            totalProductosBaja = 0,
+            claveCarritoDe = { nombre -> nombre.trim().replace("/", "-") },
+            claveCarritoPorId = { id -> if (id.startsWith("prov_")) id else "prov_$id" }
+        )
+
+        verify { tx.get(carritoIdRef) }
+        verify { tx.delete(carritoIdRef) }
+    }
+
+    @Test
+    fun `1_1c segunda baja sobre un proveedor ya archivado se rechaza sin escribir`() {
+        val repo = ProveedorRepository(mockk(relaxed = true))
+        val tx = mockk<Transaction>(relaxed = true)
+
+        val docRef = mockk<DocumentReference>()
+        every { docRef.id } returns "prov-123"
+        every { docRef.path } returns "proveedores/prov-123"
+
+        val snapProv = mockk<DocumentSnapshot>()
+        every { snapProv.exists() } returns true
+        every { snapProv.getString("nombre") } returns "Droguería Sanitas"
+        every { snapProv.getBoolean("activo") } returns false
+        every { snapProv.getString("bajaModo") } returns "DESVINCULAR"
+        every { snapProv.getString("bajaDestinoId") } returns ""
+        every { tx.get(docRef) } returns snapProv
+
+        val prodRef = mockk<DocumentReference>()
+        var error: Exception? = null
+        try {
+            repo.aplicarBajaEnTransaccion(
+                tx = tx,
+                docRef = docRef,
+                carritoCol = mockk(relaxed = true),
+                ahoraMs = 1L,
+                usuarioEmail = "ana@farmacia.pe",
+                modoBaja = ProveedorContrato.ModoBaja.TRANSFERIR,
+                operacionIdBaja = "op-intento",
+                totalProductosBaja = 1,
+                productosUpdates = listOf(prodRef to mapOf("proveedorId" to "prov-destino")),
+                destinoRef = null,
+                claveCarritoDe = { it },
+                claveCarritoPorId = { it }
+            )
+        } catch (e: Exception) {
+            error = e
+        }
+
+        assertTrue("Debe rechazar la segunda baja", error is IllegalStateException)
+        assertTrue(
+            "Debe decir que ya fue archivado, fue: ${error?.message}",
+            error?.message!!.contains("ya fue archivado", ignoreCase = true)
+        )
+        verify(exactly = 0) { tx.update(docRef, any<Map<String, Any>>()) }
+        verify(exactly = 0) { tx.update(prodRef, any<Map<String, Any>>()) }
+    }
+
+    @Test
+    fun `1_1d reintento del mismo intento mueve productos sin reescribir la firma de la baja`() {
+        val repo = ProveedorRepository(mockk(relaxed = true))
+        val tx = mockk<Transaction>(relaxed = true)
+
+        val docRef = mockk<DocumentReference>()
+        every { docRef.id } returns "prov-123"
+        every { docRef.path } returns "proveedores/prov-123"
+
+        val snapProv = mockk<DocumentSnapshot>()
+        every { snapProv.exists() } returns true
+        every { snapProv.getString("nombre") } returns "Droguería Sanitas"
+        every { snapProv.getBoolean("activo") } returns false
+        every { snapProv.getString("bajaModo") } returns "TRANSFERIR"
+        every { snapProv.getString("bajaDestinoId") } returns "prov-destino"
+        every { snapProv.getString("bajaOperacionId") } returns "op-original"
+        every { snapProv.get("bajaTotalProductos") } returns 900L
+        every { tx.get(docRef) } returns snapProv
+
+        val destinoRef = mockk<DocumentReference>()
+        every { destinoRef.id } returns "prov-destino"
+        val snapDestino = mockk<DocumentSnapshot>()
+        every { snapDestino.exists() } returns true
+        every { snapDestino.getBoolean("activo") } returns true
+        every { snapDestino.getString("nombre") } returns "Droguería Beta"
+        every { tx.get(destinoRef) } returns snapDestino
+
+        val prodRef = mockk<DocumentReference>()
+        val updates = mapOf("proveedorId" to "prov-destino")
+        val auditRef = mockk<DocumentReference>()
+        var auditoriaRecibida: Triple<String, Int, Boolean>? = null
+
+        val resultado = repo.aplicarBajaEnTransaccion(
+            tx = tx,
+            docRef = docRef,
+            carritoCol = mockk(relaxed = true),
+            ahoraMs = 1L,
+            usuarioEmail = "ana@farmacia.pe",
+            modoBaja = ProveedorContrato.ModoBaja.TRANSFERIR,
+            operacionIdBaja = "op-intento",
+            totalProductosBaja = 3,
+            productosUpdates = listOf(prodRef to updates),
+            construirAuditoria = { idOriginal, totalOriginal, esContinuacion ->
+                auditoriaRecibida = Triple(idOriginal, totalOriginal, esContinuacion)
+                auditRef to mapOf("operacionId" to idOriginal)
+            },
+            destinoRef = destinoRef,
+            claveCarritoDe = { it },
+            claveCarritoPorId = { it }
+        )
+
+        // Termina de mover lo que faltaba, pero no pisa quién archivó primero.
+        verify { tx.update(prodRef, updates) }
+        verify(exactly = 0) { tx.update(docRef, any<Map<String, Any>>()) }
+        // La auditoría conserva la huella y el total ORIGINALES, y se marca como continuación.
+        assertEquals("op-original", resultado.operacionId)
+        assertEquals(900, resultado.totalProductos)
+        assertTrue(resultado.esContinuacion)
+        assertEquals(Triple("op-original", 900, true), auditoriaRecibida)
+        verify { tx.set(auditRef, any<Map<String, Any>>()) }
+    }
+
+    @Test
+    fun `1_1f reintento sin productos pendientes y firma igual devuelve el resultado ya alcanzado`() {
+        val repo = ProveedorRepository(mockk(relaxed = true))
+        val tx = mockk<Transaction>(relaxed = true)
+
+        val docRef = mockk<DocumentReference>()
+        every { docRef.id } returns "prov-123"
+        every { docRef.path } returns "proveedores/prov-123"
+
+        val snapProv = mockk<DocumentSnapshot>()
+        every { snapProv.exists() } returns true
+        every { snapProv.getString("nombre") } returns "Droguería Sanitas"
+        every { snapProv.getBoolean("activo") } returns false
+        every { snapProv.getString("bajaModo") } returns "TRANSFERIR"
+        every { snapProv.getString("bajaDestinoId") } returns "prov-destino"
+        every { snapProv.getString("bajaOperacionId") } returns "op-original"
+        every { snapProv.get("bajaTotalProductos") } returns 900L
+        every { tx.get(docRef) } returns snapProv
+
+        val destinoRef = mockk<DocumentReference>()
+        every { destinoRef.id } returns "prov-destino"
+        // No se stubea tx.get(destinoRef): si la transacción revalidara el destino con una
+        // lista vacía, el mock relajado lo daría inactivo y este caso fallaría.
+
+        var auditoriaLlamada = false
+        val resultado = repo.aplicarBajaEnTransaccion(
+            tx = tx,
+            docRef = docRef,
+            carritoCol = mockk(relaxed = true),
+            ahoraMs = 1L,
+            usuarioEmail = "ana@farmacia.pe",
+            modoBaja = ProveedorContrato.ModoBaja.TRANSFERIR,
+            operacionIdBaja = "op-intento",
+            totalProductosBaja = 0,
+            productosUpdates = emptyList(),
+            construirAuditoria = { _, _, _ ->
+                auditoriaLlamada = true
+                mockk<DocumentReference>() to emptyMap()
+            },
+            destinoRef = destinoRef,
+            claveCarritoDe = { it },
+            claveCarritoPorId = { it }
+        )
+
+        assertTrue("El resultado ya estaba alcanzado", resultado.yaEstabaCompleto)
+        assertEquals("op-original", resultado.operacionId)
+        assertEquals(900, resultado.totalProductos)
+        assertTrue(!resultado.esContinuacion)
+        assertTrue("No debe escribir auditoría si no movió nada", !auditoriaLlamada)
+        verify(exactly = 0) { tx.update(any<DocumentReference>(), any<Map<String, Any>>()) }
+        verify(exactly = 0) { tx.set(any<DocumentReference>(), any<Map<String, Any>>()) }
+    }
+
+    @Test
+    fun `1_1e un nombre legado resuelve la ficha por la reserva unica de nombres`() {
+        val tx = mockk<Transaction>()
+        val nombresCol = mockk<CollectionReference>()
+        val proveedoresCol = mockk<CollectionReference>()
+        val reservaRef = mockk<DocumentReference>()
+        val provRef = mockk<DocumentReference>()
+        val reservaSnap = mockk<DocumentSnapshot>()
+        val provSnap = mockk<DocumentSnapshot>()
+
+        every { nombresCol.document("DROGUERÍA - SANITAS") } returns reservaRef
+        every { reservaSnap.getString("proveedorId") } returns "prov_20100000001"
+        every { tx.get(reservaRef) } returns reservaSnap
+        every { proveedoresCol.document("prov_20100000001") } returns provRef
+        every { tx.get(provRef) } returns provSnap
+
+        val resultado = resolverProveedorPorNombreEnTx(
+            tx, nombresCol, proveedoresCol, "  Droguería / Sanitas "
+        )
+
+        assertSame(provSnap, resultado)
     }
 
     // ── 1.2 Mensaje puro real ──
@@ -590,18 +841,5 @@ class ProveedorEscrituraTest {
         assertEquals("más de 50", formatearDetalle(100))
         assertEquals("3", formatearDetalle(3))
         assertEquals("50", formatearDetalle(50))
-    }
-
-    @Test
-    fun `F4 parser de avance parcial extrae cantMovidos para reversion atavica`() {
-        val rawMsg = "Se produjo un error. 3 de 5 productos fueron actualizados."
-        val regex = Regex("(\\d+) de (\\d+)")
-        val match = regex.find(rawMsg)
-        val cantMovidos = match?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        assertEquals(3, cantMovidos)
-
-        val listaOriginal = listOf("p1", "p2", "p3", "p4", "p5")
-        val aRevertir = listaOriginal.take(cantMovidos)
-        assertEquals(listOf("p1", "p2", "p3"), aRevertir)
     }
 }

@@ -6,18 +6,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Lógica de búsqueda y filtrado de ventas elegibles para devolución (R1, R8).
- * Soporta búsqueda por número de ticket flexible y DNI (8 dígitos) / RUC (11 dígitos) del cliente.
+ * Lógica de búsqueda y filtrado de ventas elegibles para devolución (R1, R8, R24).
+ * Búsqueda estricta por número de comprobante/boleta (ej: B001, B001-000005).
+ * No busca por cliente ni producto para garantizar exactitud operativa y evitar confusiones en mostrador.
  * Filtra ventas totalmente devueltas o anuladas.
  */
 class BuscadorVentaDevolucion(
     private val ventasRepository: VentasRepository = VentasRepository()
 ) {
-
-    fun esDocumentoValido(texto: String): Boolean {
-        val limpio = texto.trim()
-        return limpio.matches(Regex("^\\d{8}\$|^\\d{11}\$"))
-    }
 
     suspend fun buscarVentas(query: String): Result<List<Venta>> = withContext(Dispatchers.IO) {
         val qLimpio = query.trim()
@@ -25,26 +21,12 @@ class BuscadorVentaDevolucion(
             return@withContext Result.success(emptyList())
         }
 
-        val acumulado = linkedMapOf<String, Venta>()
         val resNumero = ventasRepository.buscarVentaPorNumero(qLimpio)
         if (resNumero.isFailure) {
-            return@withContext Result.failure(resNumero.exceptionOrNull() ?: Exception("Error consultando ventas por número"))
-        }
-        resNumero.onSuccess { lista ->
-            lista.forEach { acumulado[it.id] = it }
+            return@withContext Result.failure(resNumero.exceptionOrNull() ?: Exception("Error consultando ventas por número de comprobante"))
         }
 
-        if (esDocumentoValido(qLimpio)) {
-            val resDoc = ventasRepository.buscarVentasPorDocumentoCliente(qLimpio)
-            if (resDoc.isFailure) {
-                return@withContext Result.failure(resDoc.exceptionOrNull() ?: Exception("Error consultando ventas por documento"))
-            }
-            resDoc.onSuccess { lista ->
-                lista.forEach { acumulado[it.id] = it }
-            }
-        }
-
-        val resFinal = acumulado.values
+        val resFinal = (resNumero.getOrNull().orEmpty())
             .sortedByDescending { it.fechaHoraMs }
             .filter { it.estado != Venta.ESTADO_DEVOLUCION_TOTAL && it.estado != Venta.ESTADO_ANULADA }
 

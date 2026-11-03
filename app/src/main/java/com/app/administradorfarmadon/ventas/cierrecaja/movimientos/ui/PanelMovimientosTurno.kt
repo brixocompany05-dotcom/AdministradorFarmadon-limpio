@@ -45,6 +45,8 @@ fun PanelMovimientosTurno(
 ) {
     fun formatearMoneda(monto: Double) = String.format(Locale.US, "%s %.2f", simboloMoneda, monto)
 
+    val esTurnoVencido = uiState.estadoCaja.esTurnoVencido
+
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -64,140 +66,120 @@ fun PanelMovimientosTurno(
                 )
             }
 
-            val esTurnoVencido = uiState.estadoCaja.esTurnoVencido
-            if (esTurnoVencido) {
-                Surface(
-                    color = FDColors.WarningSubtle,
-                    shape = FDShapes.Small,
-                    border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.4f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (!esTurnoVencido) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onAbrirIngreso,
+                        enabled = !uiState.procesandoAccion,
+                        shape = FDShapes.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FDColors.Success,
+                            contentColor = FDColors.PearlWhite
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Icon(
-                            Icons.Default.LockClock,
+                            Icons.Default.AddCircle,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = FDColors.Warning
+                            tint = FDColors.PearlWhite
                         )
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            "Turno vencido: no se permiten ingresos ni retiros. Solo puedes declarar un ajuste de cierre marcado y cerrar.",
-                            style = FDType.Caption.copy(
+                            "+ Registrar Ingreso",
+                            style = FDType.Label.copy(
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = FDColors.Warning
+                                color = FDColors.PearlWhite
+                            )
+                        )
+                    }
+
+                    Button(
+                        onClick = onAbrirRetiro,
+                        enabled = !uiState.procesandoAccion,
+                        shape = FDShapes.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FDColors.Error,
+                            contentColor = FDColors.PearlWhite
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.RemoveCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = FDColors.PearlWhite
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "- Registrar Retiro",
+                            style = FDType.Label.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = FDColors.PearlWhite
                             )
                         )
                     }
                 }
-                Button(
-                    onClick = onAbrirAjuste,
-                    enabled = !uiState.procesandoAccion,
-                    shape = FDShapes.Small,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FDColors.Warning,
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.height(38.dp)
+            }
+        }
+
+        if (esTurnoVencido) {
+            Surface(
+                color = FDColors.WarningSubtle,
+                shape = FDShapes.Small,
+                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        Icons.Filled.Rule,
+                        Icons.Default.LockClock,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = Color.White
+                        modifier = Modifier.size(20.dp),
+                        tint = FDColors.Warning
                     )
-                    Spacer(Modifier.width(6.dp))
                     Text(
-                        "Registrar ajuste de cierre",
-                        style = FDType.Label.copy(
-                            fontSize = 12.sp,
+                        "Turno vencido: no se permiten ingresos ni retiros. Solo puedes declarar un ajuste de cierre marcado y cerrar.",
+                        style = FDType.Caption.copy(
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
+                            fontSize = 11.5.sp,
+                            color = FDColors.Warning
+                        ),
+                        modifier = Modifier.weight(1f)
                     )
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = onAbrirIngreso,
-                            enabled = !uiState.procesandoAccion,
-                            shape = FDShapes.Small,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = FDColors.Success,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.height(38.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.AddCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = Color.White
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "+ Registrar Ingreso",
-                                style = FDType.Label.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            )
-                        }
-
-                        Button(
-                            onClick = onAbrirRetiro,
-                            enabled = !uiState.procesandoAccion,
-                            shape = FDShapes.Small,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = FDColors.Error,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.height(38.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.RemoveCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = Color.White
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "- Registrar Retiro",
-                                style = FDType.Label.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            )
-                        }
-                    }
-                    OutlinedButton(
+                    Button(
                         onClick = onAbrirAjuste,
                         enabled = !uiState.procesandoAccion,
                         shape = FDShapes.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FDColors.Warning,
+                            contentColor = FDColors.PearlWhite
+                        ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.height(38.dp)
+                        modifier = Modifier.height(36.dp)
                     ) {
                         Icon(
                             Icons.Filled.Rule,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = FDColors.Warning
+                            tint = FDColors.PearlWhite
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             "Registrar ajuste de cierre",
                             style = FDType.Label.copy(
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = FDColors.Warning
+                                color = FDColors.PearlWhite
                             )
                         )
                     }

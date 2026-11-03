@@ -1,6 +1,8 @@
 package com.app.administradorfarmadon.analitica_reportes.compras.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -15,24 +17,37 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 // SUBMÓDULO: COMPRAS (FACTURAS, PROVEEDORES Y MODALIDAD CONTADO/CRÉDITO)
 // ═════════════════════════════════════════════════════════════════════════════
 
+/**
+ * Submódulo: Compras (Facturas, Proveedores y Modalidad Contado/Crédito).
+ *
+ * @param compras Métricas e historial consolidado de compras.
+ * @param periodo Etiqueta legible del período analizado.
+ * @param sedeNombre Sede en visualización.
+ * @param s Medidas adaptativas.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param facturaSeleccionada Factura de compra provista externamente por el ViewModel/Padre (R25 SSOT).
+ * @param onSeleccionarFactura Callback al seleccionar una factura para inspección en modal.
+ * @param onCerrarDetalleFactura Callback al cerrar el modal de factura de compra.
+ */
 @Composable
 fun AnaliticaComprasSection(
     compras: ComprasAnalytics,
     periodo: String,
     sedeNombre: String = "Todas las sedes",
-    s: MedidaAdaptativa
+    s: MedidaAdaptativa,
+    monedaSimbolo: String = "S/",
+    facturaSeleccionada: FacturaCompra? = null,
+    onSeleccionarFactura: (FacturaCompra) -> Unit = {},
+    onCerrarDetalleFactura: () -> Unit = {}
 ) {
-    // Estados de navegación interactiva: proveedor seleccionado y factura en detalle
+    // Filtro interactivo de proveedor
     var proveedorSeleccionado by remember { mutableStateOf<String?>(null) }
-    var facturaIdSeleccionadaParaDetalle by remember { mutableStateOf<String?>(null) }
-    var facturaRespaldoParaDetalle by remember { mutableStateOf<FacturaCompra?>(null) }
 
-    // Si la lista de facturas se actualiza en tiempo real, el detalle abierto obtiene automáticamente
-    // la versión más fresca del documento (R8 Verdad Vigente).
-    val facturaEnDetalle = remember(compras.facturas, facturaIdSeleccionadaParaDetalle, facturaRespaldoParaDetalle) {
-        if (facturaIdSeleccionadaParaDetalle == null) null
-        else compras.facturas.find { it.id == facturaIdSeleccionadaParaDetalle } ?: facturaRespaldoParaDetalle
-    }
+    // Respaldo local reactivo solo en caso de uso standalone sin Padre
+    var facturaLocalSeleccionada by remember { mutableStateOf<FacturaCompra?>(null) }
+
+    // Factura en detalle resuelta: Padre (SSOT R25) o local
+    val facturaEnDetalle = facturaSeleccionada ?: facturaLocalSeleccionada
 
     val facturasFiltradas = remember(compras.facturas, proveedorSeleccionado) {
         if (proveedorSeleccionado.isNullOrBlank()) {
@@ -45,23 +60,29 @@ fun AnaliticaComprasSection(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // ── 1. RESUMEN EJECUTIVO Y AUDITORÍA DE COMPRAS ──
-        PanelKpisCompras(compras = compras)
+        PanelKpisCompras(
+            compras = compras,
+            monedaSimbolo = monedaSimbolo
+        )
 
-        // ── 2. PANEL DIVIDIDO ENTERPRISE SAAS: PROVEEDORES (38%) / FACTURAS (62%) ──
+        // ── 2. PROVEEDORES Y FACTURAS (el bloque se lee de arriba hacia abajo) ──
         Row(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Panel Izquierdo: Proveedores
             PanelProveedoresCompras(
                 compras = compras,
                 proveedorSeleccionado = proveedorSeleccionado,
                 onSeleccionarProveedor = { proveedorSeleccionado = it },
-                modifier = Modifier.weight(0.38f).fillMaxHeight()
+                monedaSimbolo = monedaSimbolo,
+                modifier = Modifier.weight(0.42f)
             )
 
             // Panel Derecho: Facturas del Proveedor / Período
@@ -69,21 +90,23 @@ fun AnaliticaComprasSection(
                 facturas = facturasFiltradas,
                 proveedorSeleccionado = proveedorSeleccionado,
                 onSeleccionarFactura = { f ->
-                    facturaIdSeleccionadaParaDetalle = f.id
-                    facturaRespaldoParaDetalle = f
+                    facturaLocalSeleccionada = f
+                    onSeleccionarFactura(f)
                 },
-                modifier = Modifier.weight(0.62f).fillMaxHeight()
+                monedaSimbolo = monedaSimbolo,
+                modifier = Modifier.weight(0.58f)
             )
         }
     }
 
-    // Modal de Inspección Profunda de Factura (En Vivo)
+    // Modal de Inspección Profunda de Factura (En Vivo con notificación bidireccional R25)
     if (facturaEnDetalle != null) {
         DialogoDetalleFacturaCompra(
             factura = facturaEnDetalle,
+            monedaSimbolo = monedaSimbolo,
             onDismiss = {
-                facturaIdSeleccionadaParaDetalle = null
-                facturaRespaldoParaDetalle = null
+                facturaLocalSeleccionada = null
+                onCerrarDetalleFactura()
             }
         )
     }

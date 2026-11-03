@@ -3,19 +3,31 @@ package com.app.administradorfarmadon.configuracion.preferencias_sistema.impresi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.datos.BluetoothImpresoraManager.DispositivoBt
-import com.app.administradorfarmadon.disenotemaapp.ui.*
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
 /**
  * Fila de un equipo hallado (solo pinta).
@@ -38,8 +50,8 @@ fun FilaEquipo(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Surface(
-                shape = FDShapes.Small, color = FDColors.Surface,
-                border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(12.dp),
+                color = EstiloApple.fondoPista,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -48,39 +60,39 @@ fun FilaEquipo(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        Icons.Default.Print, null, modifier = Modifier.size(18.dp),
-                        tint = if (ocupada) FDColors.TextDisabled else FDColors.Primary
+                        Icons.Default.Print, null, modifier = Modifier.width(18.dp),
+                        tint = if (ocupada) FDColors.TextDisabled else EstiloApple.acento
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             equipo.nombre,
-                            style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
-                            color = if (ocupada) FDColors.TextDisabled else FDColors.TextPrimary
+                            style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+                            color = if (ocupada) FDColors.TextDisabled else FDColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             if (ocupada) "Está en $duenaDesc. Elige otra."
                             else if (equipo.vinculado) "Emparejada · lista para usar aquí."
                             else "Sin emparejar · al tocar Usar, la tablet puede pedir emparejarla.",
-                            style = FDType.Caption,
-                            color = FDColors.TextSecondary, lineHeight = 15.sp
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                            color = FDColors.TextSecondary, lineHeight = 17.sp
                         )
                     }
                     if (!ocupada) {
-                        Button(onClick = onUsar, enabled = !bloqueado) {
-                            if (enProceso) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            } else {
-                                Text("Usar aquí")
-                            }
-                        }
+                        BotonPastilla(
+                            texto = "Usar aquí",
+                            onClick = onUsar,
+                            principal = true,
+                            habilitado = !bloqueado,
+                            cargando = enProceso
+                        )
                     }
                 }
             }
             // Admin: vía de rescate cuando la tablet dueña se perdió.
             if (ocupada && esAdmin) {
-                TextButton(onClick = onLiberarAdmin) {
-                    Text("Soy administrador: liberar", fontSize = 11.sp)
-                }
+                BotonTexto(texto = "Soy administrador: liberar", onClick = onLiberarAdmin)
             }
         }
     }

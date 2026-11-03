@@ -1,52 +1,28 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes
 
-import androidx.compose.animation.*
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleFisico
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
-import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
+import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
+import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
+import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.PreciosYFraccionamientoValidator
-import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.ProductDetailMapper
-import java.util.UUID
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.app.administradorfarmadon.R
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDLottieFeedback
 import kotlinx.coroutines.delay
+import java.util.UUID
 
+/**
+ * Estados del ciclo de guardado de precios y presentaciones en Firebase.
+ */
 enum class EstadoGuardadoPrecios {
     INACTIVO,
     GUARDANDO,
@@ -55,33 +31,88 @@ enum class EstadoGuardadoPrecios {
 }
 
 /**
+ * Asegura que todas las presentaciones cuenten con un identificador único no vacío
+ * y nombres comerciales legibles, previniendo choques de recomposición y deadlocks de validación (R22/R25).
+ *
+ * @param lista Colección de presentaciones a normalizar.
+ * @param cantMaster Contenido numérico del envase maestro.
+ * @param empaqueBase Nombre del envase base.
+ * @return Lista de presentaciones limpias y consistentes.
+ */
+internal fun normalizarPresentaciones(
+    lista: List<PresentacionProducto>,
+    cantMaster: Double,
+    empaqueBase: String
+): List<PresentacionProducto> {
+    return lista.mapIndexed { idx, pres ->
+        val id = if (pres.presentacionId.isNotBlank()) pres.presentacionId else UUID.randomUUID().toString()
+        val nombreDefecto = if (idx == 0) {
+            if (cantMaster > 1 && empaqueBase.isNotBlank()) "$empaqueBase x $cantMaster" else empaqueBase.ifBlank { "Unidad Principal" }
+        } else {
+            pres.nombre.ifBlank { "Fracción ${idx + 1}" }
+        }
+        pres.copy(
+            presentacionId = id,
+            nombre = pres.nombre.ifBlank { nombreDefecto }
+        )
+    }
+}
+
+/**
  * Módulo 2: Configuración Enterprise de Precios, Presentaciones y Fraccionamiento.
+ *
+ * Dueño único del borrador: quitar una presentación siempre pide confirmación
+ * antes de sacarla de la lista, y el cambio se aplica al guardar.
+ *
+ * @param product Ficha del producto en inventario.
+ * @param precioCosto Costo de adquisición de referencia.
+ * @param isPrivileged Indica si el usuario cuenta con permisos de edición comercial.
+ * @param onGuardarPrecios Callback para persistir los cambios atómicamente en Firestore incluyendo la base de concurrencia (R26).
+ * @param guardandoEnCurso Candado del VM: si sigue guardando (giro en medio), los botones se quedan quietos.
+ * @param borradorExterno Borrador preservado externamente para resistir cambios de pestaña (R10/R22).
+ * @param onBorradorChanged Notifica cambios del borrador hacia el contenedor superior.
  */
 @Composable
 fun ModuloPreciosYFraccionamiento(
     product: MoldeProductos,
     precioCosto: Double,
     isPrivileged: Boolean,
-    onGuardarPrecios: (unidadBase: String, presentaciones: List<PresentacionProducto>, onComplete: (Result<Unit>) -> Unit) -> Unit,
-    onVerKardexDePresentacion: (String) -> Unit = {}
+    onGuardarPrecios: (presentaciones: List<PresentacionProducto>, presentacionesOriginales: List<PresentacionProducto>, onComplete: (Result<Unit>) -> Unit) -> Unit,
+    guardandoEnCurso: Boolean = false,
+    borradorExterno: List<PresentacionProducto>? = null,
+    onBorradorChanged: ((List<PresentacionProducto>?) -> Unit)? = null
 ) {
     val empaqueBase = product.empaque.ifBlank { "Caja" }
     val (cantFromContenido, unitFromContenido) = CatalogoEmpaques.separarContenidoYUnidad(product.contenido)
-    val cantMaster = cantFromContenido.replace(',', '.').toDoubleOrNull()?.toInt() ?: cantFromContenido.toIntOrNull() ?: 1
+    val cantMasterRaw = cantFromContenido.replace(',', '.').toDoubleOrNull() ?: cantFromContenido.toDoubleOrNull() ?: 1.0
     val unitMaster = product.contenidoUnidad.ifBlank { unitFromContenido }.ifBlank { product.unidadBase }.ifBlank { empaqueBase }
+    // El límite del envase completo se compara en la misma unidad base que las
+    // presentaciones (ml/g), no en la unidad cruda del contenido.
+    val cantMaster = com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.aUnidadBase(cantMasterRaw, unitMaster)
 
-    // El borrador se siembra UNA vez por producto (clave = id), NO en cada emisión del listener.
-    // Así, una actualización en vivo del servidor (stock, lotes, otro campo) jamás borra a
-    // medias lo que el usuario está escribiendo aquí. Al guardar, la verdad es este borrador.
-    var presentacionesState by remember(product.indice) {
+    // Línea base guardada en base de datos al momento de abrir la edición (R26 para detectar choques)
+    var presentacionesOriginalesBase by remember(product.indice) {
         mutableStateOf(
             if (product.presentaciones.isNotEmpty()) {
-                product.presentaciones
+                normalizarPresentaciones(product.presentaciones, cantMaster, empaqueBase)
+            } else {
+                emptyList()
+            }
+        )
+    }
+
+    // El borrador se siembra una vez por producto, respetando el borrador preservado si existía (R10/R22)
+    var presentacionesState by remember(product.indice) {
+        mutableStateOf(
+            if (borradorExterno != null && borradorExterno.isNotEmpty()) {
+                normalizarPresentaciones(borradorExterno, cantMaster, empaqueBase)
+            } else if (product.presentaciones.isNotEmpty()) {
+                normalizarPresentaciones(product.presentaciones, cantMaster, empaqueBase)
             } else {
                 listOf(
                     PresentacionProducto(
                         presentacionId = UUID.randomUUID().toString(),
-                        nombre = if (cantMaster > 1 && empaqueBase.isNotBlank()) "$empaqueBase x $cantMaster" else empaqueBase.ifBlank { "Unidad" },
+                        nombre = if (cantMaster > 1 && empaqueBase.isNotBlank()) "$empaqueBase x $cantMaster" else empaqueBase.ifBlank { "Unidad Principal" },
                         empaque = empaqueBase,
                         cantidad = cantMaster,
                         unidadMedida = unitMaster,
@@ -93,14 +124,33 @@ fun ModuloPreciosYFraccionamiento(
         )
     }
 
-    // Línea base guardada en base de datos (Firestore) para este producto
+    // Línea base guardada en Firestore para este producto (escucha en vivo)
     var presentacionesGuardadas by remember(product.indice) {
-        mutableStateOf<List<PresentacionProducto>>(product.presentaciones)
+        mutableStateOf<List<PresentacionProducto>>(
+            if (product.presentaciones.isNotEmpty()) normalizarPresentaciones(product.presentaciones, cantMaster, empaqueBase) else emptyList()
+        )
     }
 
+    // Escucha en vivo de la política comercial guardada. Si nadie tocó el borrador,
+    // el borrador se pone al día con el servidor: así se ven los códigos internos
+    // que genera el guardado y no queda un "cambio pendiente" fantasma. Si la
+    // persona ya escribió algo, su trabajo NUNCA se pisa (R10/R22).
     LaunchedEffect(product.presentaciones) {
-        if (product.presentaciones.isNotEmpty()) {
-            presentacionesGuardadas = product.presentaciones
+        if (product.presentaciones.isEmpty()) return@LaunchedEffect
+        val normalizadas = normalizarPresentaciones(product.presentaciones, cantMaster, empaqueBase)
+        val borradorSinTocar = sonListasPresentacionesIdenticas(presentacionesState, presentacionesGuardadas)
+        // El borrador ya coincide con la verdad del servidor: no hay nada pendiente, así
+        // que la base de comparación ES esa verdad. Sin esto, un guardado que sí aterrizó
+        // (y cuya respuesta se perdió por un parpadeo de red) dejaba la base vieja y el
+        // SIGUIENTE guardado legítimo acusaba falsamente a "otro usuario" (R9/R26).
+        val borradorYaEsLaVerdad = sonListasPresentacionesIdenticas(presentacionesState, normalizadas)
+        presentacionesGuardadas = normalizadas
+        if (presentacionesOriginalesBase.isEmpty() || borradorSinTocar || borradorYaEsLaVerdad) {
+            presentacionesOriginalesBase = normalizadas
+        }
+        if (borradorSinTocar) {
+            presentacionesState = normalizadas
+            onBorradorChanged?.invoke(null)
         }
     }
 
@@ -110,28 +160,34 @@ fun ModuloPreciosYFraccionamiento(
         if (presentacionesGuardadas.isNotEmpty()) {
             !sonListasPresentacionesIdenticas(presentacionesState, presentacionesGuardadas)
         } else {
-            // Producto nuevo sin política guardada previamente en base de datos:
-            // Hay cambios accionables cuando el usuario definió un precio o agregó presentaciones
             presentacionesState.any { it.precioventa > 0.0 } || presentacionesState.size > 1
         }
     }
 
     var estadoGuardado by remember { mutableStateOf(EstadoGuardadoPrecios.INACTIVO) }
     var mensajeErrorGuardado by remember { mutableStateOf("") }
+    var mostrarConfirmacionDescartar by remember { mutableStateOf(false) }
 
-    val ejecutarGuardado = {
+    // Candado efectivo: el del VM sobrevive al giro; si él sigue guardando, los botones se quedan quietos
+    val guardandoEfectivo = estadoGuardado == EstadoGuardadoPrecios.GUARDANDO || guardandoEnCurso
+    val estadoEfectivo = if (guardandoEfectivo) EstadoGuardadoPrecios.GUARDANDO else estadoGuardado
+
+    val ejecutarGuardado = guardar@{
+        if (guardandoEfectivo) return@guardar
         estadoGuardado = EstadoGuardadoPrecios.GUARDANDO
         mensajeErrorGuardado = ""
-        onGuardarPrecios(unitMaster, presentacionesState) { result ->
+        onGuardarPrecios(presentacionesState, presentacionesOriginalesBase) { result ->
             result.fold(
                 onSuccess = {
                     estadoGuardado = EstadoGuardadoPrecios.EXITO
                     presentacionesGuardadas = presentacionesState.map { it.copy() }
+                    presentacionesOriginalesBase = presentacionesState.map { it.copy() }
+                    onBorradorChanged?.invoke(null)
                     revisionFormulario++
                 },
                 onFailure = { error ->
                     estadoGuardado = EstadoGuardadoPrecios.ERROR
-                    mensajeErrorGuardado = error.message ?: "No se pudo sincronizar la política de precios."
+                    mensajeErrorGuardado = TraductorErroresHumanos.traducir(error, "guardar los precios").texto()
                 }
             )
         }
@@ -146,24 +202,31 @@ fun ModuloPreciosYFraccionamiento(
 
     var mostrarAlertaConfirmacionPerdida by remember { mutableStateOf(false) }
 
-    // Misma lengua que la pestaña Lotes: DISPONIBLE (sin cuarentena), en unidades físicas.
-    val totalStockUnidades = remember(product.lotes) { product.stockDisponibleFisico }
+    // Lugar de la presentación pendiente de quitar (-1 = ninguna).
+    var indicePendienteEliminar by remember { mutableIntStateOf(-1) }
 
-    val costoUnitarioBase = if (precioCosto > 0) precioCosto
-    else if (product.precioCompra > 0) product.precioCompra
-    else 0.0
-
-    val lotesOrdenadosFEFO = remember(product.lotes) {
-        product.lotes.values
-            .filter { it.cantidad > 0 }
-            .sortedBy { ProductDetailMapper.diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
+    val costoUnitarioBase = if (precioCosto > 0.0) {
+        precioCosto
+    } else {
+        val costoLotes = CostoRealLote.calcularCostoReferenciaProducto(product.lotes.values)
+        if (costoLotes > 0.0) costoLotes else if (product.lotes.isEmpty() && product.precioCompra > 0.0) product.precioCompra else 0.0
     }
-    val lotePrioritario = lotesOrdenadosFEFO.firstOrNull()
 
-    // Blindaje: límite es UNIDADES POR EMPAQUE (contenido), no mg de concentración
-    val limiteContenido = cantMaster.coerceAtLeast(1)
+    val limiteContenido = if (cantMaster > 0.0) cantMaster else 0.0
 
-    // ── VALIDACIÓN PURA EN TIEMPO REAL ──
+    // Texto REAL de la ficha para la tarjeta del envase maestro ("1.5 L"), no la
+    // cantidad interna convertida a unidad base ("1500.0 ml"): la persona lee lo
+    // que declaró al crear el producto.
+    val contenidoMaestroTexto = remember(product.contenido, product.contenidoUnidad, cantMaster, unitMaster) {
+        val cant = product.contenido.trim()
+        val uni = product.contenidoUnidad.trim()
+        when {
+            cant.isNotBlank() && uni.isNotBlank() -> "$cant $uni"
+            cant.isNotBlank() -> cant
+            else -> "${formatearCantidadPresentacion(cantMaster)} $unitMaster".trim()
+        }
+    }
+
     val validacion = remember(presentacionesState, costoUnitarioBase, limiteContenido, product.permiteFraccionar) {
         PreciosYFraccionamientoValidator.validar(
             presentaciones = presentacionesState,
@@ -174,660 +237,249 @@ fun ModuloPreciosYFraccionamiento(
     }
 
     if (mostrarAlertaConfirmacionPerdida) {
-        AlertDialog(
-            onDismissRequest = { if (estadoGuardado != EstadoGuardadoPrecios.GUARDANDO) mostrarAlertaConfirmacionPerdida = false },
-            title = { Text("Advertencia Comercial", style = FDType.Heading2.copy(color = FDColors.Warning)) },
-            text = { Text("Se detectó venta a pérdida en una o más presentaciones (precio inferior al costo de compra). ¿Deseas autorizar esta política de precios?", style = FDType.Body) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        mostrarAlertaConfirmacionPerdida = false
-                        ejecutarGuardado()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = FDColors.Warning, contentColor = FDColors.PrimaryText)
-                ) {
-                    Text("Autorizar y Guardar")
-                }
+        val costoFormateado = MonedaHelper.formatearSimple(costoUnitarioBase)
+        DialogoAppleConfirmacion(
+            titulo = "Venta a Pérdida Detectada",
+            mensaje = "Una o más presentaciones tienen un precio menor a su costo real proporcional de adquisición ($costoFormateado por unidad).",
+            detalleAdicional = "¿Deseas guardar esta política de precios como una oferta especial o promoción comercial?",
+            textoConfirmar = "Confirmar y Guardar",
+            textoCancelar = "Revisar Precios",
+            esDestructivo = false,
+            icono = Icons.Outlined.WarningAmber,
+            onConfirmar = {
+                mostrarAlertaConfirmacionPerdida = false
+                ejecutarGuardado()
             },
-            dismissButton = { 
-                OutlinedButton(
-                    onClick = { mostrarAlertaConfirmacionPerdida = false }
-                ) { 
-                    Text("Revisar Precios") 
-                } 
+            onCancelar = {
+                mostrarAlertaConfirmacionPerdida = false
             }
         )
     }
 
-    var selectedIndex by remember { mutableIntStateOf(0) }
-    if (selectedIndex >= presentacionesState.size) {
-        selectedIndex = (presentacionesState.size - 1).coerceAtLeast(0)
+    var selectedIndex by remember(product.indice) { mutableIntStateOf(0) }
+    // La selección se lee SIEMPRE acotada a la lista: si otra terminal quita una
+    // presentación, nunca se pide una fila que no existe ni se escribe estado
+    // mientras la pantalla se está dibujando.
+    val indiceSeguro = selectedIndex.coerceIn(0, (presentacionesState.size - 1).coerceAtLeast(0))
+    LaunchedEffect(presentacionesState.size) {
+        if (selectedIndex != indiceSeguro) selectedIndex = indiceSeguro
     }
-    val selectedPres = presentacionesState.getOrNull(selectedIndex)
+    val selectedPres = presentacionesState.getOrNull(indiceSeguro)
 
-    val empaquesDisponibles = remember(product.empaque, product.contenidoUnidad) {
-        val list = product.sugerenciasEnvase.ifEmpty {
-            CatalogoEmpaques.obtenerEmpaquesCompatibles(product.empaque, product.contenidoUnidad.ifBlank { product.unidadBase })
-        }
-        if (list.contains(product.empaque)) list else listOf(product.empaque) + list
+    // Catálogo reactivo a la familia física del envase maestro
+    val familiaMaestra = remember(empaqueBase, unitMaster) {
+        CatalogoEmpaques.detectarFamiliaFisica(empaqueBase, unitMaster)
     }
-    val unidadesDisponibles = remember(product.empaque, product.contenidoUnidad) {
-        val list = product.sugerenciasPerfil.ifEmpty {
-            CatalogoEmpaques.obtenerUnidadesCompatibles(product.empaque, product.contenidoUnidad.ifBlank { product.unidadBase })
-        }
-        val u = product.contenidoUnidad.ifBlank { product.unidadBase }
-        if (u.isNotBlank() && !list.contains(u)) listOf(u) + list else list
+    val empaquesDisponibles = remember(familiaMaestra) {
+        val lista = mutableListOf<String>()
+        if (empaqueBase.isNotBlank()) lista.add(empaqueBase)
+        lista.addAll(familiaMaestra.empaquesCompatibles)
+        lista.addAll(CatalogoEmpaques.EMPAQUES_VALIDOS)
+        lista.distinct()
+    }
+    val unidadesDisponibles = remember(familiaMaestra) {
+        val lista = mutableListOf<String>()
+        if (unitMaster.isNotBlank()) lista.add(unitMaster)
+        lista.addAll(familiaMaestra.unidadesCompatibles)
+        lista.addAll(CatalogoEmpaques.UNIDADES_MEDIDA_VALIDAS)
+        lista.distinct()
     }
 
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Surface(
-            modifier = Modifier.weight(1.1f).fillMaxHeight(),
-            color = FDColors.Background,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(0.5.dp, FDColors.Border)
-        ) {
+    // Las dos columnas de la pantalla. En tablet y escritorio van en línea;
+    // en teléfono se apilan para que ningún campo quede aplastado.
+    @Composable
+    fun ColumnaFormatos(modifier: Modifier) {
+        PanelListaPresentaciones(
+            presentaciones = presentacionesState,
+            selectedIndex = indiceSeguro,
+            onSelectIndex = { selectedIndex = it },
+            costoUnitarioBase = costoUnitarioBase,
+            limiteContenido = limiteContenido,
+            cantMaster = cantMaster,
+            empaqueBase = empaqueBase,
+            unitMaster = unitMaster,
+            product = product,
+            validacion = validacion,
+            isPrivileged = isPrivileged,
+            empaquesDisponibles = empaquesDisponibles,
+            unidadesDisponibles = unidadesDisponibles,
+            onAgregarPresentacion = { nueva ->
+                val lista = (presentacionesState + nueva).toMutableList()
+                presentacionesState = lista
+                selectedIndex = lista.size - 1
+                onBorradorChanged?.invoke(lista)
+            },
+            modifier = modifier
+        )
+    }
+
+    @Composable
+    fun ColumnaEditor(modifier: Modifier) {
+        PanelDetallePresentacion(
+            selectedPres = selectedPres,
+            selectedIndex = indiceSeguro,
+            product = product,
+            presentacionesCount = presentacionesState.size,
+            isPrivileged = isPrivileged,
+            empaqueBase = empaqueBase,
+            unitMaster = unitMaster,
+            cantMaster = cantMaster,
+            contenidoMaestroTexto = contenidoMaestroTexto,
+            limiteContenido = limiteContenido,
+            costoUnitarioBase = costoUnitarioBase,
+            revisionFormulario = revisionFormulario,
+            empaquesDisponibles = empaquesDisponibles,
+            unidadesDisponibles = unidadesDisponibles,
+            validacion = validacion,
+            hayCambios = hayCambios,
+            presentacionesGuardadasVacias = presentacionesGuardadas.isEmpty(),
+            estadoGuardado = estadoEfectivo,
+            onEliminarSeleccionada = {
+                indicePendienteEliminar = indiceSeguro
+            },
+            onUpdatePresentacion = { nuevoNombre, nuevoEmpaque, nuevaCant, nuevaUnidad, nuevoPrecio ->
+                val lista = presentacionesState.toMutableList()
+                val presActual = lista.getOrNull(indiceSeguro)
+                if (presActual != null) {
+                    lista[indiceSeguro] = presActual.copy(
+                        nombre = nuevoNombre,
+                        empaque = nuevoEmpaque,
+                        cantidad = nuevaCant,
+                        unidadMedida = nuevaUnidad,
+                        precioventa = nuevoPrecio
+                    )
+                    presentacionesState = lista
+                    onBorradorChanged?.invoke(lista)
+                }
+            },
+            onDescartar = {
+                mostrarConfirmacionDescartar = true
+            },
+            onGuardarClick = {
+                if (validacion.hayVentaAPerdida) {
+                    mostrarAlertaConfirmacionPerdida = true
+                } else {
+                    ejecutarGuardado()
+                }
+            },
+            modifier = modifier
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val esCompacto = maxWidth < 760.dp
+        val altoDisponible = maxHeight
+
+        if (esCompacto) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(
+                ColumnaFormatos(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(altoDisponible * 0.45f)
+                )
+                ColumnaEditor(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                ColumnaFormatos(
                     modifier = Modifier
                         .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "PRESENTACIONES (${presentacionesState.size})",
-                                style = FDType.Heading3.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = "Costo base: ${MonedaHelper.formatearSimple(costoUnitarioBase)}",
-                                style = FDType.Caption.copy(color = FDColors.TextSecondary)
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = FDColors.Border)
-
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        presentacionesState.forEachIndexed { index, pres ->
-                            val isSelected = index == selectedIndex
-                            val pNum = pres.precioventa
-                            val cNum = pres.cantidad
-                            val costoUnitarioFisico = if (limiteContenido > 1) costoUnitarioBase / limiteContenido else costoUnitarioBase
-                            val costo = costoUnitarioFisico * cNum
-                            val ganancia = pNum - costo
-                            val margen = if (pNum > 0 && ganancia > 0) (ganancia / pNum) * 100 else 0.0
-                            val erroresFila = validacion.erroresPorId[pres.presentacionId] ?: emptyList()
-
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedIndex = index },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) FDColors.SurfaceElevated else FDColors.Surface,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 0.5.dp,
-                                    color = if (erroresFila.any { it.esBloqueante }) FDColors.Error 
-                                            else if (isSelected) FDColors.Primary 
-                                            else FDColors.Border
-                                )
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val esEnvaseCompleto = index == 0 || (pres.cantidad >= cantMaster && cantMaster > 1)
-                                        val badgeTexto = when {
-                                            esEnvaseCompleto -> "ENVASE COMPLETO"
-                                            pres.cantidad == 1 -> "UNIDAD"
-                                            else -> "FRACCIÓN (x${pres.cantidad})"
-                                        }
-                                        Surface(
-                                            color = if (esEnvaseCompleto) FDColors.Primary.copy(alpha = 0.15f) else FDColors.Border.copy(alpha = 0.25f),
-                                            shape = RoundedCornerShape(4.dp)
-                                        ) {
-                                            Text(
-                                                text = badgeTexto,
-                                                style = FDType.Caption.copy(
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (esEnvaseCompleto) FDColors.Primary else FDColors.TextSecondary
-                                                ),
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-
-                                        Text(
-                                            text = if (pNum > 0) MonedaHelper.formatearSimple(pNum) else "$ 0.00",
-                                            style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold, color = FDColors.Primary)
-                                        )
-                                    }
-
-                                    val nombrePresLimpio = if (pres.nombre.isNotBlank() && !pres.nombre.equals(product.nombre, ignoreCase = true)) {
-                                        pres.nombre
-                                    } else {
-                                        if (pres.cantidad > 1 && pres.empaque.isNotBlank()) "${pres.empaque} x ${pres.cantidad}"
-                                        else pres.empaque.ifBlank { if (index == 0) "$empaqueBase Master" else "Presentación #${index + 1}" }
-                                    }
-                                    Text(
-                                        text = nombrePresLimpio,
-                                        style = FDType.BodySmall.copy(
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = FDColors.TextPrimary
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "${pres.cantidad} ${pres.unidadMedida.ifBlank { unitMaster }} · ${pres.empaque.ifBlank { empaqueBase }}",
-                                            style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextSecondary)
-                                        )
-
-                                        if (pNum > 0) {
-                                            Text(
-                                                text = "${String.format("%.1f", margen)}% mrg",
-                                                style = FDType.Caption.copy(
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (ganancia < 0) FDColors.Error else FDColors.Success
-                                                )
-                                            )
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Ver Kardex de presentación →",
-                                            style = FDType.Caption.copy(
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = FDColors.Primary
-                                            ),
-                                            modifier = Modifier.clickable {
-                                                val presNombre = pres.nombre.ifBlank { pres.empaque }
-                                                onVerKardexDePresentacion(presNombre)
-                                            }
-                                        )
-                                    }
-
-                                    if (erroresFila.isNotEmpty()) {
-                                        Text(
-                                            text = erroresFila.first().mensaje,
-                                            style = FDType.Caption.copy(
-                                                fontSize = 10.sp,
-                                                color = if (erroresFila.first().esBloqueante) FDColors.Error else FDColors.Warning
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (isPrivileged) {
-                        val esSellado = !product.permiteFraccionar
-                        OutlinedButton(
-                            onClick = {
-                                if (esSellado) return@OutlinedButton
-                                val sugerenciaEmpaque = empaquesDisponibles.firstOrNull { it != empaqueBase } ?: "Fracción"
-                                val sugerenciaUnidad = unidadesDisponibles.firstOrNull() ?: unitMaster
-                                val nueva = PresentacionProducto(
-                                    presentacionId = UUID.randomUUID().toString(),
-                                    nombre = "",
-                                    empaque = sugerenciaEmpaque,
-                                    cantidad = 1,
-                                    unidadMedida = sugerenciaUnidad,
-                                    precioventa = 0.0
-                                )
-                                val lista = (presentacionesState + nueva).toMutableList()
-                                presentacionesState = lista
-                                selectedIndex = lista.size - 1
-                            },
-                            enabled = !esSellado,
-                            modifier = Modifier.fillMaxWidth().height(44.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(0.5.dp, if (esSellado) FDColors.Border.copy(alpha=0.5f) else FDColors.Border),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = if (esSellado) FDColors.TextTertiary else FDColors.TextPrimary)
-                        ) {
-                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = if (esSellado) FDColors.TextTertiary else FDColors.TextPrimary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (esSellado) "PRODUCTO SELLADO · NO SE FRACCIONA" else "AÑADIR OTRA PRESENTACIÓN", style = FDType.Label.copy(fontSize = 11.sp, color = if (esSellado) FDColors.TextTertiary else FDColors.TextPrimary))
-                        }
-                    }
-                }
-
-                Surface(
-                    color = FDColors.SurfaceElevated,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(0.5.dp, FDColors.Border),
-                    modifier = Modifier.padding(top = 10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("STOCK DISPONIBLE", style = FDType.Caption.copy(fontSize = 9.5.sp))
-                            Text("${totalStockUnidades.toInt()} $empaqueBase", style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold))
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("VALOR VENTA ESTIMADO", style = FDType.Caption.copy(fontSize = 9.5.sp))
-                            // R3: usar el precio de la presentación de MAYOR contenido (envase completo),
-                            // no la primera fila (que puede ser una fracción barata y dar un número engañoso).
-                            val presPrincipalEstimado = presentacionesState.maxByOrNull { it.cantidad } ?: presentacionesState.firstOrNull()
-                            val precioBase = presPrincipalEstimado?.precioventa ?: 0.0
-                            Text(MonedaHelper.formatearSimple(totalStockUnidades * precioBase), style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold, color = FDColors.Primary))
-                        }
-                    }
-                }
-            }
-        }
-
-        Surface(
-            modifier = Modifier.weight(1.5f).fillMaxHeight(),
-            color = FDColors.SurfaceElevated,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(0.5.dp, FDColors.Border)
-        ) {
-            if (selectedPres != null) {
-                Column(
+                        .fillMaxHeight()
+                )
+                ColumnaEditor(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (selectedIndex == 0) "FORMATO BASE (#1)" else "FRACCIÓN (#${selectedIndex + 1})",
-                                style = FDType.Heading3.copy(fontWeight = FontWeight.Bold)
-                            )
-
-                            val isBase = if (product.presentacionPrincipalId.isNotBlank()) {
-                                selectedPres.presentacionId == product.presentacionPrincipalId
-                            } else {
-                                selectedIndex == 0
-                            }
-                            if (!isBase && isPrivileged && presentacionesState.size > 1) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val lista = presentacionesState.toMutableList()
-                                        lista.removeAt(selectedIndex)
-                                        presentacionesState = lista
-                                        selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                                    },
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = FDColors.Error),
-                                    border = BorderStroke(0.5.dp, FDColors.Error.copy(alpha = 0.5f)),
-                                    shape = RoundedCornerShape(6.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Eliminar", style = FDType.Caption.copy(fontWeight = FontWeight.Bold))
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = FDColors.Border)
-
-                        key(selectedPres.presentacionId, revisionFormulario) {
-                            TarjetaEditorFormulario(
-                                pres = selectedPres,
-                                empaqueBase = empaqueBase,
-                                unitMaster = unitMaster,
-                                editable = isPrivileged,
-                                empaquesDisponibles = empaquesDisponibles,
-                                unidadesDisponibles = unidadesDisponibles,
-                                onUpdate = { nuevoNombre, nuevoEmpaque, nuevaCant, nuevaUnidad, nuevoPrecio ->
-                                    val lista = presentacionesState.toMutableList()
-                                    lista[selectedIndex] = selectedPres.copy(
-                                        nombre = nuevoNombre,
-                                        empaque = nuevoEmpaque,
-                                        cantidad = nuevaCant,
-                                        unidadMedida = nuevaUnidad,
-                                        precioventa = nuevoPrecio
-                                    )
-                                    presentacionesState = lista
-                                }
-                            )
-                        }
-
-                        val pNum = selectedPres.precioventa
-                        val cNum = selectedPres.cantidad
-                        val costoUnitarioFisico = if (limiteContenido > 1) costoUnitarioBase / limiteContenido else costoUnitarioBase
-                        val costo = costoUnitarioFisico * cNum
-                        val ganancia = pNum - costo
-                        val margen = if (pNum > 0 && ganancia > 0) (ganancia / pNum) * 100 else 0.0
-
-                        Surface(
-                            color = FDColors.Background,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(0.5.dp, FDColors.Border)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = "LIQUIDACIÓN EN VIVO",
-                                    style = FDType.Label.copy(fontSize = 10.5.sp, color = FDColors.TextTertiary, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text("COSTO PROPORCIONAL", style = FDType.Caption.copy(fontSize = 10.sp))
-                                        Text(MonedaHelper.formatearSimple(costo), style = FDType.BodySmall.copy(fontWeight = FontWeight.Bold))
-                                    }
-                                    Column {
-                                        Text("UTILIDAD POR VENTA", style = FDType.Caption.copy(fontSize = 10.sp))
-                                        Text(
-                                            text = MonedaHelper.formatearSimple(ganancia),
-                                            style = FDType.BodySmall.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (ganancia < 0) FDColors.Error else FDColors.Success
-                                            )
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text("MARGEN COMERCIAL", style = FDType.Caption.copy(fontSize = 10.sp))
-                                        Surface(
-                                            color = if (ganancia < 0) FDColors.Error.copy(alpha = 0.15f) else FDColors.Success.copy(alpha = 0.15f),
-                                            shape = RoundedCornerShape(4.dp)
-                                        ) {
-                                            Text(
-                                                text = "${String.format("%.1f", margen)}%",
-                                                style = FDType.Caption.copy(
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (ganancia < 0) FDColors.Error else FDColors.Success
-                                                ),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Inventory2,
-                                        contentDescription = null,
-                                        tint = FDColors.Primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    val unitTxt = selectedPres.unidadMedida.ifBlank { unitMaster }
-                                    val tipoConsumoTexto = when {
-                                        cNum >= cantMaster && cantMaster > 1 -> " (Equivale a 1 $empaqueBase completo)"
-                                        cNum == 1 -> " (Venta suelta al menudeo)"
-                                        else -> " (Fracción de $cNum $unitTxt)"
-                                    }
-                                    Text(
-                                        text = "Consumo de Lote: Cada venta descuenta $cNum $unitTxt físicas del stock disponible$tipoConsumoTexto.",
-                                        style = FDType.Caption.copy(
-                                            fontSize = 11.sp,
-                                            color = FDColors.TextSecondary,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        // ERRORES O ALERTAS
-                        val erroresFila = validacion.erroresPorId[selectedPres.presentacionId] ?: emptyList()
-                        erroresFila.forEach { err ->
-                            Surface(
-                                color = (if (err.esBloqueante) FDColors.Error else FDColors.Warning).copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(0.5.dp, if (err.esBloqueante) FDColors.Error else FDColors.Warning)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        if (err.esBloqueante) Icons.Outlined.ErrorOutline else Icons.Outlined.WarningAmber,
-                                        null,
-                                        tint = if (err.esBloqueante) FDColors.Error else FDColors.Warning,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = err.mensaje,
-                                        style = FDType.Caption.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (err.esBloqueante) FDColors.Error else FDColors.Warning
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // BOTÓN PRIMARIO FIJO AL FONDO
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (validacion.hayVentaAPerdida) {
-                            Surface(
-                                color = FDColors.Warning.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(0.5.dp, FDColors.Warning.copy(alpha = 0.5f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Outlined.WarningAmber, null, tint = FDColors.Warning, modifier = Modifier.size(16.dp))
-                                    Text(
-                                        text = "Atención: Tienes presentaciones vendiéndose a pérdida.",
-                                        style = FDType.Caption.copy(color = FDColors.Warning, fontWeight = FontWeight.Bold)
-                                    )
-                                }
-                            }
-                        } else if (costoUnitarioBase <= 0.0) {
-                            Surface(
-                                color = FDColors.Warning.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(0.5.dp, FDColors.Warning.copy(alpha = 0.5f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Outlined.WarningAmber, null, tint = FDColors.Warning, modifier = Modifier.size(16.dp))
-                                    Text(
-                                        text = "Sin costo de compra cargado: el margen no es real. Registra el costo en 'Agregar stock' para ver la utilidad verdadera.",
-                                        style = FDType.Caption.copy(color = FDColors.Warning, fontWeight = FontWeight.Bold)
-                                    )
-                                }
-                            }
-                        }
-                        val textoBoton = if (presentacionesGuardadas.isNotEmpty()) {
-                            "GUARDAR CAMBIOS"
-                        } else {
-                            "GUARDAR POLÍTICA DE PRECIOS"
-                        }
-
-                        AnimatedContent(
-                            targetState = (hayCambios || estadoGuardado == EstadoGuardadoPrecios.GUARDANDO),
-                            label = "TransicionAccionPrecios"
-                        ) { conAccionPendiente ->
-                            if (conAccionPendiente) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (presentacionesGuardadas.isNotEmpty()) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                presentacionesState = presentacionesGuardadas.map { it.copy() }
-                                                revisionFormulario++
-                                            },
-                                            enabled = estadoGuardado == EstadoGuardadoPrecios.INACTIVO,
-                                            modifier = Modifier.weight(0.35f).height(48.dp),
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(0.5.dp, FDColors.Border),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = FDColors.TextSecondary)
-                                        ) {
-                                            Text(
-                                                text = "DESCARTAR",
-                                                style = FDType.Label.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            )
-                                        }
-                                    }
-                                    Button(
-                                        onClick = {
-                                            if (validacion.hayVentaAPerdida) {
-                                                mostrarAlertaConfirmacionPerdida = true
-                                            } else {
-                                                ejecutarGuardado()
-                                            }
-                                        },
-                                        enabled = isPrivileged && estadoGuardado == EstadoGuardadoPrecios.INACTIVO && validacion.esValidoParaGuardar,
-                                        modifier = Modifier
-                                            .weight(if (presentacionesGuardadas.isNotEmpty()) 0.65f else 1f)
-                                            .height(48.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = FDColors.Primary,
-                                            contentColor = FDColors.PrimaryText
-                                        )
-                                    ) {
-                                        if (estadoGuardado == EstadoGuardadoPrecios.GUARDANDO) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                                color = FDColors.PrimaryText
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "GUARDANDO...",
-                                                style = FDType.Label.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                            )
-                                        } else {
-                                            Text(
-                                                text = textoBoton,
-                                                style = FDType.Label.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    color = if (presentacionesGuardadas.isNotEmpty()) FDColors.Success.copy(alpha = 0.08f) else FDColors.SurfaceElevated,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(
-                                        0.5.dp,
-                                        if (presentacionesGuardadas.isNotEmpty()) FDColors.Success.copy(alpha = 0.3f) else FDColors.Border
-                                    )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            if (presentacionesGuardadas.isNotEmpty()) Icons.Outlined.CheckCircle else Icons.Outlined.Info,
-                                            contentDescription = null,
-                                            tint = if (presentacionesGuardadas.isNotEmpty()) FDColors.Success else FDColors.TextSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = if (presentacionesGuardadas.isNotEmpty()) {
-                                                "Política de precios vigente · Sin cambios pendientes"
-                                            } else {
-                                                "Ingresa un precio de venta para activar la política"
-                                            },
-                                            style = FDType.BodySmall.copy(
-                                                fontWeight = if (presentacionesGuardadas.isNotEmpty()) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (presentacionesGuardadas.isNotEmpty()) FDColors.Success else FDColors.TextSecondary
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                        .weight(1.35f)
+                        .fillMaxHeight()
+                )
             }
         }
     }
 
-
     PreciosGuardadoDialog(
-        estadoGuardado = estadoGuardado,
+        estadoGuardado = estadoEfectivo,
         mensajeError = mensajeErrorGuardado,
         productoNombre = product.nombre,
         presentacionesCount = presentacionesState.size,
         onDismiss = { estadoGuardado = EstadoGuardadoPrecios.INACTIVO },
         onReintentar = { ejecutarGuardado() },
         onVerFresco = {
-            // Verdad vigente: recarga borrador con lo fresco del servidor sin perder tu trabajo previo del todo — 1 toque
-            presentacionesState = if (product.presentaciones.isNotEmpty()) product.presentaciones else presentacionesState
-            presentacionesGuardadas = product.presentaciones
+            val frescas = if (product.presentaciones.isNotEmpty()) normalizarPresentaciones(product.presentaciones, cantMaster, empaqueBase) else presentacionesState
+            presentacionesState = frescas
+            presentacionesGuardadas = frescas
+            presentacionesOriginalesBase = frescas
+            onBorradorChanged?.invoke(null)
             revisionFormulario++
             estadoGuardado = EstadoGuardadoPrecios.INACTIVO
             mensajeErrorGuardado = ""
         }
     )
+
+    if (mostrarConfirmacionDescartar) {
+        DialogoAppleConfirmacion(
+            titulo = "¿Descartar cambios?",
+            mensaje = "Se revertirán todos los precios, nombres y presentaciones modificadas al último valor guardado en el servidor.",
+            detalleAdicional = "Esta acción no se puede deshacer.",
+            textoConfirmar = "Descartar cambios",
+            textoCancelar = "Continuar editando",
+            esDestructivo = true,
+            icono = Icons.Outlined.DeleteOutline,
+            onConfirmar = {
+                mostrarConfirmacionDescartar = false
+                val base = if (presentacionesOriginalesBase.isNotEmpty()) presentacionesOriginalesBase else presentacionesGuardadas
+                presentacionesState = base.map { it.copy() }
+                onBorradorChanged?.invoke(null)
+                revisionFormulario++
+            },
+            onCancelar = {
+                mostrarConfirmacionDescartar = false
+            }
+        )
+    }
+
+    val pendienteEliminar = presentacionesState.getOrNull(indicePendienteEliminar)
+    if (pendienteEliminar != null) {
+        DialogoAppleConfirmacion(
+            titulo = "¿Quitar presentación?",
+            mensaje = "Se removerá '${pendienteEliminar.nombre.ifBlank { "esta presentación" }}' de la lista de precios de venta.",
+            detalleAdicional = "El cambio se aplicará definitivamente al presionar Guardar.",
+            textoConfirmar = "Quitar presentación",
+            textoCancelar = "Conservar presentación",
+            esDestructivo = true,
+            icono = Icons.Outlined.DeleteOutline,
+            onConfirmar = {
+                val (nuevaLista, nuevoSeleccionado) = confirmarEliminacionPresentacion(
+                    presentacionesState,
+                    indicePendienteEliminar,
+                    indiceSeguro
+                )
+                presentacionesState = nuevaLista
+                selectedIndex = nuevoSeleccionado
+                indicePendienteEliminar = -1
+                onBorradorChanged?.invoke(nuevaLista)
+            },
+            onCancelar = { indicePendienteEliminar = -1 }
+        )
+    }
 }
 
 /**
  * Validador de equivalencia entre la política en memoria y la guardada en base de datos.
+ *
+ * @param actual Lista de presentaciones en memoria.
+ * @param guardada Lista de presentaciones guardada en base de datos.
+ * @return true si ambas listas tienen idénticos valores en todos sus atributos relevantes.
  */
-private fun sonListasPresentacionesIdenticas(
+internal fun sonListasPresentacionesIdenticas(
     actual: List<PresentacionProducto>,
     guardada: List<PresentacionProducto>
 ): Boolean {
@@ -843,4 +495,25 @@ private fun sonListasPresentacionesIdenticas(
         if (a.codigoBarras.trim() != g.codigoBarras.trim()) return false
     }
     return true
+}
+
+/**
+ * Quita una presentación de la lista y reubica la selección con validación de rango (R6/R23).
+ *
+ * @param presentaciones Lista actual en pantalla.
+ * @param indiceAEliminar Lugar de la presentación confirmada para quitar.
+ * @param seleccionado Lugar seleccionado antes de quitar.
+ * @return Par con la lista sin el elemento y el nuevo lugar seleccionado.
+ */
+internal fun confirmarEliminacionPresentacion(
+    presentaciones: List<PresentacionProducto>,
+    indiceAEliminar: Int,
+    seleccionado: Int
+): Pair<List<PresentacionProducto>, Int> {
+    if (indiceAEliminar !in presentaciones.indices) {
+        return presentaciones to seleccionado.coerceIn(0, (presentaciones.size - 1).coerceAtLeast(0))
+    }
+    val nueva = presentaciones.toMutableList()
+    nueva.removeAt(indiceAEliminar)
+    return nueva to (seleccionado - 1).coerceAtLeast(0)
 }

@@ -37,17 +37,34 @@ object ComprasHelper {
         numeroDocumento: String,
         monto: Double,
         motivo: String,
-        salidaProductoId: String = "",
-        salidaLote: String = "",
-        salidaCantidad: Double = 0.0
+        productoId: String = "",
+        loteNumero: String = "",
+        cantidad: Double = 0.0
     ): String = listOf(
         facturaId,
         numeroDocumento.trim().uppercase(),
-        monto,
+        String.format(java.util.Locale.US, "%.2f", monto),
         motivo.trim(),
-        salidaProductoId.trim(),
-        salidaLote.trim().uppercase(),
-        salidaCantidad
+        productoId.trim(),
+        loteNumero.trim().uppercase(),
+        cantidad
     ).joinToString("|")
 
+    /**
+     * Describe con honestidad el estado de cuenta resultante al anexar una factura a un pedido (R3, R14).
+     * Si la condición es Contado pero no hay comprobante de pago registrado, queda PENDIENTE.
+     * Si tiene comprobante registrado, queda PAGADA.
+     * Cualquier otra condición va a Cuentas por Pagar.
+     */
+    fun describirEstadoCuentaAnexo(condicionPago: String, numeroComprobantePago: String): String {
+        return if (condicionPago.contains("Contado", ignoreCase = true)) {
+            if (numeroComprobantePago.trim().isNotBlank()) {
+                "quedó PAGADA"
+            } else {
+                "quedó PENDIENTE (no se registró comprobante de pago)"
+            }
+        } else {
+            "ya aparece en Cuentas por Pagar"
+        }
+    }
 }

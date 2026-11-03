@@ -28,12 +28,25 @@ import com.app.administradorfarmadon.ventas.compartido.ui.FDTextField
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaUiState
 import java.util.Locale
 
+/**
+ * Opción visible del selector de pago.
+ *
+ * [id] identifica la instancia concreta (cuenta/canal) y [tipoId] el tipo fijo
+ * (EFECTIVO, YAPE, PLIN...). Así dos cuentas del mismo tipo no se ocultan
+ * entre sí ni comparten una misma línea de pago.
+ */
 data class OpcionMetodoPagoUi(
     val id: String,
+    val tipoId: String,
     val nombre: String,
     val icono: ImageVector,
     val instancia: InstanciaPago?
 )
+
+/** True si la línea de pago ya usa esta opción concreta (instancia o tipo legado). */
+internal fun PagoVenta.usaOpcion(opt: OpcionMetodoPagoUi): Boolean =
+    if (instanciaId.isNotBlank()) instanciaId == opt.instancia?.id
+    else tipoId == opt.tipoId
 
 /**
  * Panel de cobro con múltiples métodos de pago combinados (Pago Mixto).
@@ -51,7 +64,6 @@ fun PanelPagoMixto(
         mutableStateOf(opcionesDisponibles.firstOrNull()?.id.orEmpty())
     }
     var montoNuevoInput by remember { mutableStateOf("") }
-    var numeroOperacionInput by remember { mutableStateOf("") }
     var errorMonto by remember { mutableStateOf<String?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -74,14 +86,14 @@ fun PanelPagoMixto(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("CUBIERTO", style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FDColors.TextSecondary))
+                    Text("Cubierto", style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FDColors.TextSecondary))
                     Text(
                         "$simboloMoneda ${String.format(Locale.US, "%.2f", uiState.sumaPagos)}",
                         style = FDType.Numeric.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    val tituloDer = if (hayErrorPago) "REVISAR" else if (uiState.vuelto > 0.0) "VUELTO" else "FALTANTE"
+                    val tituloDer = if (hayErrorPago) "Revisar" else if (uiState.vuelto > 0.0) "Vuelto" else "Faltante"
                     val colorDer = if (hayErrorPago) FDColors.Error else if (uiState.vuelto > 0.0) FDColors.Success else if (uiState.montoFaltante > 0) FDColors.Warning else FDColors.TextSecondary
                     val montoDer = if (uiState.hayExcesoNoEfectivo) uiState.excesoNoEfectivo else if (uiState.vuelto > 0.0) uiState.vuelto else uiState.montoFaltante
                     Text(
@@ -231,7 +243,7 @@ fun PanelPagoMixto(
                         ) {
                             fila.forEach { opt ->
                                 val sel = metodoNuevoId == opt.id
-                                val yaAgregado = uiState.lineasPago.any { it.tipoId == opt.id }
+                                val yaAgregado = uiState.lineasPago.any { it.usaOpcion(opt) }
                                 Surface(
                                     onClick = {
                                         metodoNuevoId = opt.id
@@ -240,8 +252,6 @@ fun PanelPagoMixto(
                                             Locale.US, "%.2f",
                                             if (falta > 0.009) falta else uiState.total
                                         )
-                                        val opYaAgregado = uiState.lineasPago.firstOrNull { it.tipoId == opt.id }?.numeroOperacion.orEmpty()
-                                        numeroOperacionInput = opYaAgregado
                                     },
                                     color = if (sel) FDColors.Primary else FDColors.InputBackground,
                                     shape = FDShapes.Small,
@@ -294,7 +304,7 @@ fun PanelPagoMixto(
                     }
                 }
                 Text(
-                    "Si repites un medio, se actualiza su monto, no se duplica.",
+                    "Si repites la misma cuenta, se actualiza su monto; otra cuenta del mismo tipo se agrega aparte.",
                     style = FDType.Caption.copy(fontSize = 10.5.sp),
                     color = FDColors.TextTertiary
                 )
@@ -305,17 +315,6 @@ fun PanelPagoMixto(
                 )
 
                 val optSeleccionada = opcionesDisponibles.firstOrNull { it.id == metodoNuevoId }
-                val esEfectivo = (optSeleccionada?.id ?: metodoNuevoId) == "EFECTIVO"
-
-                if (!esEfectivo) {
-                    FDTextField(
-                        value = numeroOperacionInput,
-                        onValueChange = { numeroOperacionInput = it.take(20) },
-                        label = "N° de operación (opcional)",
-                        placeholder = "Ej. 0457123",
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -343,16 +342,15 @@ fun PanelPagoMixto(
                             val metodoActualId = metodoNuevoId.ifBlank { optSeleccionada?.id.orEmpty() }
                             if (m > 0.0 && metodoActualId.isNotBlank()) {
                                 val optSel = opcionesDisponibles.firstOrNull { it.id == metodoActualId }
-                                    ?: opcionesDisponibles.firstOrNull()
-                                val opLimpio = if (optSel?.id == "EFECTIVO" || metodoActualId == "EFECTIVO") "" else numeroOperacionInput.trim().take(20)
+                                    ?: return@Button
                                 val nuevaLinea = PagoVenta(
-                                    tipoId = metodoActualId,
-                                    instanciaId = optSel?.instancia?.id ?: "",
-                                    nombreMetodo = optSel?.nombre ?: metodoActualId,
+                                    tipoId = optSel.tipoId,
+                                    instanciaId = optSel.instancia?.id ?: "",
+                                    nombreMetodo = optSel.nombre,
                                     monto = m,
-                                    numeroOperacion = opLimpio
+                                    numeroOperacion = ""
                                 )
-                                val indexExistente = uiState.lineasPago.indexOfFirst { it.tipoId == metodoActualId }
+                                val indexExistente = uiState.lineasPago.indexOfFirst { it.usaOpcion(optSel) }
                                 val lineasActualizadas = if (indexExistente >= 0) {
                                     uiState.lineasPago.toMutableList().apply {
                                         this[indexExistente] = nuevaLinea
@@ -362,15 +360,19 @@ fun PanelPagoMixto(
                                 }
                                 onActualizarLineas(lineasActualizadas)
                                 montoNuevoInput = ""
-                                numeroOperacionInput = ""
 
+                                // Primero invita a otro TIPO de pago (efectivo → Yape);
+                                // solo si no queda otro tipo ofrece otra cuenta del mismo tipo.
                                 val siguienteOpt = opcionesDisponibles.firstOrNull { opt ->
-                                    opt.id != metodoActualId && lineasActualizadas.none { it.tipoId == opt.id }
+                                    opt.id != metodoActualId &&
+                                        opt.tipoId != optSel.tipoId &&
+                                        lineasActualizadas.none { linea -> linea.usaOpcion(opt) }
+                                } ?: opcionesDisponibles.firstOrNull { opt ->
+                                    opt.id != metodoActualId &&
+                                        lineasActualizadas.none { linea -> linea.usaOpcion(opt) }
                                 }
                                 if (siguienteOpt != null) {
                                     metodoNuevoId = siguienteOpt.id
-                                    val opSiguiente = lineasActualizadas.firstOrNull { it.tipoId == siguienteOpt.id }?.numeroOperacion.orEmpty()
-                                    numeroOperacionInput = opSiguiente
                                 }
                                 errorMonto = null
                             }

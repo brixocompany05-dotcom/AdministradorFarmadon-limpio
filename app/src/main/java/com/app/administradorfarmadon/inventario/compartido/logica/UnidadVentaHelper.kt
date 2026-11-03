@@ -23,35 +23,48 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionPr
 object UnidadVentaHelper {
 
     /**
-     * Nº de unidades internas que contiene una unidad física de inventario.
-     * Prioridad:
-     *  1) Presentación de mayor contenido (ej: "Caja de 100" → 100).
-     *  2) Número en el texto de contenido del producto (ej: "100 cápsulas" → 100).
-     *  3) 1 (producto que se cuenta y se vende en la misma unidad).
+     * Nº de unidades internas que contiene una unidad física de inventario,
+     * expresado en la unidad en la que habla el producto.
+     *
+     * Prioridad de la unidad del producto:
+     *  1) La que manda quien calcula ([unidadProducto], el `contenidoUnidad` real).
+     *  2) Si no viene, la unidad escrita en el texto de contenido ("100 cápsulas").
+     *  3) Si tampoco, la unidad de la primera presentación (comportamiento previo).
+     *
+     * Normalizar la presentación mayor a la MISMA unidad que el contenido evita
+     * el error histórico de mezclar L con ml o mg con g: un jarabe de 1.5 L
+     * descontaba 0.001 envases y una caja de 500 mg descontaba 500 cajas.
+     *
+     * @param contenidoTexto Texto del contenido del producto (puede traer unidad).
+     * @param presentaciones Presentaciones vendibles del producto.
+     * @param unidadProducto Unidad del contenido del producto (ej: "L", "mg", "Tab").
+     * @return Factor de contenido en la unidad del producto (1.0 si no hay datos).
      */
     fun factorContenido(
         contenidoTexto: String?,
-        presentaciones: List<PresentacionProducto>
+        presentaciones: List<PresentacionProducto>,
+        unidadProducto: String = ""
     ): Double {
-        // Unidad en la que habla el producto (L, ml, kg, g, Tab...). El usuario la ve así.
-        val unidadProducto = (contenidoTexto?.let { extraerUnidadDeTexto(it) } ?: "").ifBlank {
-            presentaciones.firstOrNull()?.unidadMedida ?: ""
+        val unidadDelProducto = unidadProducto.trim().ifBlank {
+            (contenidoTexto?.let { extraerUnidadDeTexto(it) } ?: "").ifBlank {
+                presentaciones.firstOrNull()?.unidadMedida ?: ""
+            }
         }
-        val perfilProd = PerfilUnidades.perfilDeUnidad(unidadProducto)
+        val perfilProd = PerfilUnidades.perfilDeUnidad(unidadDelProducto)
 
         // La presentación de mayor contenido, normalizada a la unidad del producto si son del mismo perfil,
         // para que el factor sea coherente aunque mezclen L/ml o kg/g entre presentaciones.
         val mayorPresentacion = presentaciones.maxByOrNull { p ->
             val perfilPres = PerfilUnidades.perfilDeUnidad(p.unidadMedida)
             if (perfilProd == perfilPres) {
-                PerfilUnidades.normalizarA(p.cantidad.toDouble(), p.unidadMedida, unidadProducto)
+                PerfilUnidades.normalizarA(p.cantidad.toDouble(), p.unidadMedida, unidadDelProducto)
             } else {
                 p.cantidad.toDouble()
             }
         }?.let { p ->
             val perfilPres = PerfilUnidades.perfilDeUnidad(p.unidadMedida)
             if (perfilProd == perfilPres) {
-                PerfilUnidades.normalizarA(p.cantidad.toDouble(), p.unidadMedida, unidadProducto)
+                PerfilUnidades.normalizarA(p.cantidad.toDouble(), p.unidadMedida, unidadDelProducto)
             } else {
                 p.cantidad.toDouble()
             }
@@ -77,6 +90,41 @@ object UnidadVentaHelper {
     private fun extraerUnidadDeTexto(texto: String): String {
         val partes = texto.trim().split(Regex("\\s+"))
         return if (partes.size > 1) partes.last() else ""
+    }
+
+    /**
+     * Contenido de UN envase de inventario, expresado en la unidad BASE del producto.
+     *
+     * ¿Por qué existe? El stock se cuenta en envases (cajas, frascos) y las
+     * presentaciones hablan en unidades de contenido (tabletas, ml, g). Comparar
+     * "20" (cajas) contra "100" (tabletas de la caja) sin convertir inventa
+     * alarmas falsas en caja; convertir con esta dueña única deja ambos lados
+     * hablando el mismo idioma (F1/R3).
+     *
+     * Ej: "100" + "Tab" → 100; "1.5" + "L" → 1500 (base ml); "500" + "mg" → 0.5 (base g).
+     *
+     * @param contenidoTexto Contenido tal como lo escribió la persona ("100", "1.5", "100 cápsulas").
+     * @param unidadContenido Unidad del contenido ("Tab", "L", "mg"); vacía = se lee del texto.
+     * @param empaque Envase de la ficha, usado solo cuando no hay ninguna unidad.
+     * @return Unidades base que trae un envase; 0.0 si con los datos disponibles no se puede saber.
+     */
+    fun contenidoBaseDeEnvase(
+        contenidoTexto: String?,
+        unidadContenido: String,
+        empaque: String = ""
+    ): Double {
+        val numero = contenidoTexto
+            ?.trim()
+            ?.takeWhile { it.isDigit() || it == '.' || it == ',' }
+            ?.replace(',', '.')
+            ?.toDoubleOrNull()
+            ?: return 0.0
+        if (numero <= 0.0) return 0.0
+        val unidad = unidadContenido.trim()
+            .ifBlank { extraerUnidadDeTexto(contenidoTexto.orEmpty()) }
+            .ifBlank { empaque.trim() }
+        val base = PerfilUnidades.aUnidadBase(numero, unidad)
+        return if (base > 0.0) base else 0.0
     }
 
     /**
@@ -166,9 +214,10 @@ object UnidadVentaHelper {
         producto: MoldeProductos,
         presentacion: PresentacionProducto
     ): Result<List<DescuentoLote>> {
-        val factor = factorContenido(producto.contenido, producto.presentaciones)
         // Unidad en la que "habla" el producto (L, ml, kg, g, Tab...). El usuario la ve así.
         val unidadProducto = producto.contenidoUnidad.ifBlank { producto.empaque }
+        // El factor se expresa en ESA misma unidad: numerador y divisor hablan igual.
+        val factor = factorContenido(producto.contenido, producto.presentaciones, unidadProducto)
 
         // Normalizar la presentación vendida a la unidad del producto (R3/cerebro 04):
         // si el producto está en "L" y venden "vaso 100 ml", convertir 100 ml → 0.1 L
@@ -181,30 +230,27 @@ object UnidadVentaHelper {
         )
         val fisicoTotal = stockFisicoParaVender(cantidadEnUnidadProducto, factor)
 
-        // 2. Validar stock suficiente en lotes VIGENTES CON COSTO (R3/Sanitaria/Negocio: sin costo o no valorizado no se vende en POS)
+        // 2. Validar stock suficiente en lotes VIGENTES (R3/Sanitaria/Negocio: muestras y productos con costo 0 son vendibles)
         val vendibles = producto.lotes.values.filter { lote ->
-            val dias = FechaVencimientoHelper.diasHastaVencer(lote.vencimiento)
-            val tieneCosto = (lote.costoCompraUnitario > 0.0 || lote.costoUltimoIngreso > 0.0 || producto.precioCompra > 0.0) && !lote.noValorizado
-            lote.cantidad > 0.0 && (dias == null || dias > 0) && tieneCosto
+            val estado = FechaVencimientoHelper.clasificarLote(lote.vencimiento, producto.diasAlertaVencimiento)
+            lote.cantidad > 0.0 && (estado == EstadoVencimientoLote.VIGENTE || estado == EstadoVencimientoLote.POR_VENCER)
         }
         val stockDisponible = vendibles.sumOf { it.cantidad.coerceAtLeast(0.0) }
-        val stockSinCosto = producto.lotes.values.filter { lote ->
-            val dias = FechaVencimientoHelper.diasHastaVencer(lote.vencimiento)
-            val sinCosto = (lote.costoCompraUnitario <= 0.0 && lote.costoUltimoIngreso <= 0.0 && producto.precioCompra <= 0.0) || lote.noValorizado
-            lote.cantidad > 0.0 && (dias == null || dias > 0) && sinCosto
-        }.sumOf { it.cantidad }
         val stockVencido = producto.lotes.values.filter { lote ->
-            val dias = FechaVencimientoHelper.diasHastaVencer(lote.vencimiento)
-            dias != null && dias <= 0 && lote.cantidad > 0.0
+            val estado = FechaVencimientoHelper.clasificarLote(lote.vencimiento, producto.diasAlertaVencimiento)
+            estado == EstadoVencimientoLote.VENCIDO && lote.cantidad > 0.0
+        }.sumOf { it.cantidad }
+        val stockIlegible = producto.lotes.values.filter { lote ->
+            val estado = FechaVencimientoHelper.clasificarLote(lote.vencimiento, producto.diasAlertaVencimiento)
+            (estado == EstadoVencimientoLote.FECHA_ILEGIBLE || estado == EstadoVencimientoLote.SIN_FECHA) && lote.cantidad > 0.0
         }.sumOf { it.cantidad }
 
         if (stockDisponible < fisicoTotal) {
             val disponibleContenido = (stockDisponible * factor).toLong()
             val unidad = producto.contenidoUnidad.ifBlank { producto.empaque.ifBlank { "unidades" } }
-            val moneda = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
             val mensaje = when {
-                stockDisponible <= 0.0 && stockSinCosto > 0.0 -> {
-                    "El lote de '${producto.nombre}' no tiene costo registrado ($moneda 0.00). Registra la compra correspondiente antes de venderlo."
+                stockDisponible <= 0.0 && stockIlegible > 0.0 -> {
+                    "El producto '${producto.nombre}' no tiene una fecha de vencimiento legible. No se puede vender en mostrador. Corrige la fecha en Inventario."
                 }
                 stockDisponible <= 0.0 && stockVencido > 0.0 -> {
                     "El stock de '${producto.nombre}' está vencido. Retíralo del anaquel (Inventario → Merma)."

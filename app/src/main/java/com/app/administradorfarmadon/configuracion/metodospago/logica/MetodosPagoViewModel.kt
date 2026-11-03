@@ -1,61 +1,31 @@
 package com.app.administradorfarmadon.configuracion.metodospago.logica
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.logica.PuertaMultisede
 import com.app.administradorfarmadon.configuracion.metodospago.datos.MetodosPagoRepository
-import com.app.administradorfarmadon.configuracion.metodospago.datos.SucursalCatalogo
-import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO_FIJOS
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Configuración de métodos de pago AISLADA POR SUCURSAL.
- * El administrador elige qué sucursal está configurando; cada sucursal tiene su
- * propio catálogo y los cambios jamás tocan otra sucursal ni el historial de pagos.
+ * ViewModel para la configuración de Métodos de Cobro y Pago con arquitectura Padre-Hijos (R25 / UDF).
+ *
+ * Mantiene un único `StateFlow<MetodosPagoUiState>` inmutable y actualiza el estado de manera
+ * atómica con `_uiState.update { ... }`.
  */
-class MetodosPagoViewModel(
+class MetodosPagoViewModel @JvmOverloads constructor(
     private val repository: MetodosPagoRepository = MetodosPagoRepository()
 ) : ViewModel() {
 
-    var instancias by mutableStateOf<List<InstanciaPago>>(emptyList())
-        private set
-    var seleccionTipoId by mutableStateOf<String?>(null)
-        private set
-    var cargando by mutableStateOf(true)
-        private set
-    var procesandoId by mutableStateOf<String?>(null)
-        private set
-    var mensajeError by mutableStateOf<String?>(null)
-        private set
-    var mensajeExito by mutableStateOf<String?>(null)
-        private set
-
-    /** Error real de carga (red/permisos). No es lo mismo que una lista vacía. */
-    var errorCarga by mutableStateOf<String?>(null)
-        private set
-
-    /** Lista de sucursales de la farmacia (para el selector del administrador). */
-    var sucursales by mutableStateOf<List<SucursalCatalogo>>(emptyList())
-        private set
-
-    /** Sucursal que se está configurando en este momento. */
-    var sucursalConfiguradaId by mutableStateOf<String?>(null)
-        private set
-
-    // R1: configurar otra sede solo con puerta multi (dueño/itinerante + plan).
-    // Sin puerta, el selector ni ofrece vecinas y el setter las ignora.
-    var puedeConfigurarMultisede by mutableStateOf(false)
-        private set
-
-    private val nombreSucursal: String
-        get() = sucursales.firstOrNull { it.id == sucursalConfiguradaId }?.nombre
-            ?: SessionManager.sucursalNombre.ifBlank { "Sede Principal" }
+    private val _uiState = MutableStateFlow(MetodosPagoUiState())
+    val uiState: StateFlow<MetodosPagoUiState> = _uiState.asStateFlow()
 
     private var jobSucursales: Job? = null
     private var jobMetodos: Job? = null
@@ -63,12 +33,20 @@ class MetodosPagoViewModel(
     init {
         val sesionSucursal = SessionManager.sucursalIdEfectiva
         val inicial = if (sesionSucursal.isBlank() || sesionSucursal == "todas") "principal" else sesionSucursal
-        sucursalConfiguradaId = inicial
+        _uiState.update { it.copy(sucursalConfiguradaId = inicial) }
+
         viewModelScope.launch {
-            puedeConfigurarMultisede =
-                com.app.administradorfarmadon.compartido.logica.PuertaMultisede.puedeOperarMultisede()
-            if (!puedeConfigurarMultisede && sucursalConfiguradaId != sesionSucursal) {
-                seleccionarSucursal(sesionSucursal.ifBlank { "principal" })
+            val puedeMulti = PuertaMultisede.puedeOperarMultisede()
+            _uiState.update { current ->
+                val nuevoId = if (!puedeMulti && current.sucursalConfiguradaId != sesionSucursal) {
+                    sesionSucursal.ifBlank { "principal" }
+                } else {
+                    current.sucursalConfiguradaId
+                }
+                current.copy(
+                    puedeConfigurarMultisede = puedeMulti,
+                    sucursalConfiguradaId = nuevoId
+                )
             }
         }
         iniciarObservacionSucursales()
@@ -80,16 +58,20 @@ class MetodosPagoViewModel(
         jobSucursales = viewModelScope.launch {
             repository.observarSucursales()
                 .catch { e ->
-                    // Verdad, no silencio (R9): la falla se muestra y tiene salida con Reintentar.
-                    errorCarga = "No se pudieron cargar las sucursales: ${e.message ?: "error de red"}"
+                    _uiState.update {
+                        it.copy(errorCarga = "No se pudieron cargar las sucursales: ${e.message ?: "error de red"}")
+                    }
                 }
                 .collect { lista ->
-                    sucursales = lista
-                    errorCarga = null
-                    // Si la sucursal configurada ya no existe (fue eliminada), se cae a la principal.
-                    val actual = sucursalConfiguradaId
-                    if (actual != null && actual != "principal" && lista.isNotEmpty() && lista.none { it.id == actual }) {
-                        seleccionarSucursal("principal")
+                    _uiState.update { current ->
+                        val actual = current.sucursalConfiguradaId
+                        val necesitaFallback = actual != null && actual != "principal" && lista.isNotEmpty() && lista.none { it.id == actual }
+                        val idValido = if (necesitaFallback) "principal" else actual
+                        current.copy(
+                            sucursales = lista,
+                            errorCarga = null,
+                            sucursalConfiguradaId = idValido
+                        )
                     }
                 }
         }
@@ -97,76 +79,142 @@ class MetodosPagoViewModel(
 
     private fun iniciarObservacionMetodos(sucursalId: String) {
         jobMetodos?.cancel()
-        cargando = true
+        _uiState.update { it.copy(cargando = true) }
         jobMetodos = viewModelScope.launch {
             repository.observarMetodosPago(sucursalId)
                 .catch { e ->
-                    cargando = false
-                    errorCarga = "No se pudieron cargar los métodos de pago: ${e.message ?: "error de red"}"
+                    _uiState.update {
+                        it.copy(
+                            cargando = false,
+                            errorCarga = "No se pudieron cargar los métodos de pago: ${e.message ?: "error de red"}"
+                        )
+                    }
                 }
                 .collect { lista ->
-                    instancias = lista
-                    cargando = false
-                    errorCarga = null
+                    _uiState.update { current ->
+                        val selId = current.seleccionTipoId ?: TIPOS_PAGO_FIJOS.firstOrNull()?.id
+                        val cuenta = lista.firstOrNull { it.tipoId == selId }
+                        val datosFormulario = if (!current.hayCambiosFormulario) {
+                            cuenta?.datos ?: emptyMap()
+                        } else {
+                            current.formularioDatos
+                        }
+                        current.copy(
+                            instancias = lista,
+                            seleccionTipoId = selId,
+                            formularioDatos = datosFormulario,
+                            cargando = false,
+                            errorCarga = null
+                        )
+                    }
                 }
         }
     }
 
     /** Reintenta la carga tras un fallo de red o permisos (R3: todo error tiene salida). */
     fun reintentarCarga() {
-        errorCarga = null
+        _uiState.update { it.copy(errorCarga = null) }
         iniciarObservacionSucursales()
-        iniciarObservacionMetodos(sucursalConfiguradaId ?: "principal")
+        iniciarObservacionMetodos(_uiState.value.sucursalConfiguradaId ?: "principal")
     }
 
     /** El administrador elige qué sucursal configurar. Cada una tiene sus propios métodos. */
     fun seleccionarSucursal(sucursalId: String) {
-        if (sucursalId == sucursalConfiguradaId) return
-        // Sin puerta multi no hay camino a otra sede (ni siquiera programático).
-        if (!puedeConfigurarMultisede && sucursalId != SessionManager.sucursalIdEfectiva) return
-        sucursalConfiguradaId = sucursalId
-        seleccionTipoId = null
-        procesandoId = null
-        limpiarFeedback()
+        val current = _uiState.value
+        if (sucursalId == current.sucursalConfiguradaId) return
+        if (!current.puedeConfigurarMultisede && sucursalId != SessionManager.sucursalIdEfectiva) return
+        _uiState.update {
+            it.copy(
+                sucursalConfiguradaId = sucursalId,
+                seleccionTipoId = null,
+                procesandoId = null,
+                mensajeError = null,
+                mensajeExito = null,
+                formularioDatos = emptyMap()
+            )
+        }
         iniciarObservacionMetodos(sucursalId)
     }
 
     fun seleccionarTipo(id: String) {
-        seleccionTipoId = id
-        limpiarFeedback()
+        _uiState.update { current ->
+            val cuenta = current.instancias.firstOrNull { it.tipoId == id }
+            current.copy(
+                seleccionTipoId = id,
+                formularioDatos = cuenta?.datos ?: emptyMap(),
+                mensajeError = null,
+                mensajeExito = null
+            )
+        }
     }
 
     fun limpiarSeleccion() {
-        seleccionTipoId = null
+        _uiState.update { it.copy(seleccionTipoId = null, formularioDatos = emptyMap()) }
+    }
+
+    /** Actualiza un campo en el formulario reactivo del UDF. */
+    fun onFormularioDatoChanged(campoId: String, valor: String) {
+        _uiState.update { current ->
+            current.copy(
+                formularioDatos = current.formularioDatos + (campoId to valor)
+            )
+        }
+    }
+
+    /** Guarda la configuración del formulario reactivo para la cuenta actual o una nueva. */
+    fun guardarFormularioActual() {
+        val current = _uiState.value
+        val tipoId = current.seleccionTipoId ?: return
+        val cuenta = current.cuentaActual
+        if (cuenta != null) {
+            guardarDatosInstancia(cuenta.id, current.formularioDatos)
+        } else {
+            agregarInstancia(tipoId, current.formularioDatos)
+        }
     }
 
     fun agregarInstancia(tipoId: String, datos: Map<String, String>) {
-        if (procesandoId != null) return
-        val sucursal = sucursalConfiguradaId ?: return
+        val current = _uiState.value
+        if (current.procesandoId != null) return
+        val sucursal = current.sucursalConfiguradaId ?: return
         val sucursalOrigen = sucursal
         val limpios = datos.mapValues { (_, v) -> v.trim() }
+
         // Regla de negocio: UNA sola cuenta por tipo de pago (Yape = una, Plin = una…).
-        if (instancias.any { it.tipoId == tipoId }) {
-            mensajeError = "Este tipo de pago ya tiene una cuenta registrada. Solo se permite una: edítala en vez de duplicarla."
+        if (current.instancias.any { it.tipoId == tipoId }) {
+            _uiState.update {
+                it.copy(mensajeError = "Este tipo de pago ya tiene una cuenta registrada. Solo se permite una: edítala en vez de duplicarla.")
+            }
             return
         }
-        if (instancias.any { it.tipoId == tipoId && it.datos == limpios }) {
-            mensajeError = "Ya existe una cuenta con estos datos en esta sucursal. No se duplica."
+        if (current.instancias.any { it.tipoId == tipoId && it.datos == limpios }) {
+            _uiState.update {
+                it.copy(mensajeError = "Ya existe una cuenta con estos datos en esta sucursal. No se duplica.")
+            }
             return
         }
-        procesandoId = "nueva-$tipoId"
-        mensajeError = null
-        mensajeExito = null
+
+        _uiState.update {
+            it.copy(
+                procesandoId = "nueva-$tipoId",
+                mensajeError = null,
+                mensajeExito = null
+            )
+        }
+
         viewModelScope.launch {
             repository.agregarInstancia(sucursal, tipoId, limpios).fold(
                 onSuccess = {
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeExito = "Cuenta agregada en $nombreSucursal"
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(
+                            mensajeExito = "Cuenta agregada en ${state.nombreSucursal}",
+                            formularioDatos = limpios
+                        )
                     }
                 },
                 onFailure = { e ->
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeError = e.message ?: "No se pudo agregar la cuenta."
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(mensajeError = e.message ?: "No se pudo agregar la cuenta.")
                     }
                 }
             )
@@ -178,51 +226,62 @@ class MetodosPagoViewModel(
      * instancia única activa en la sucursal configurada; apagar = eliminarla.
      */
     fun setTipoUnicoActivo(tipoId: String, activo: Boolean) {
-        if (procesandoId != null) return
-        val sucursal = sucursalConfiguradaId ?: return
+        val current = _uiState.value
+        if (current.procesandoId != null) return
+        val sucursal = current.sucursalConfiguradaId ?: return
         val sucursalOrigen = sucursal
         val nombre = TIPOS_PAGO_FIJOS.firstOrNull { it.id == tipoId }?.nombre ?: tipoId
+
         if (!activo) {
-            val instancia = instancias.firstOrNull { it.tipoId == tipoId }
-            if (instancia == null) return
-            procesandoId = "unico-$tipoId"
-            mensajeError = null
-            mensajeExito = null
+            val instancia = current.instancias.firstOrNull { it.tipoId == tipoId } ?: return
+            _uiState.update {
+                it.copy(
+                    procesandoId = "unico-$tipoId",
+                    mensajeError = null,
+                    mensajeExito = null
+                )
+            }
             viewModelScope.launch {
                 repository.eliminarInstancia(sucursal, instancia.id).fold(
                     onSuccess = {
-                        aplicarResultado(sucursalOrigen) {
-                            mensajeExito = "$nombre desactivado en $nombreSucursal"
+                        aplicarResultado(sucursalOrigen) { state ->
+                            state.copy(mensajeExito = "$nombre desactivado en ${state.nombreSucursal}")
                         }
                     },
                     onFailure = { e ->
-                        aplicarResultado(sucursalOrigen) {
-                            mensajeError = e.message ?: "No se pudo desactivar $nombre."
+                        aplicarResultado(sucursalOrigen) { state ->
+                            state.copy(mensajeError = e.message ?: "No se pudo desactivar $nombre.")
                         }
                     }
                 )
             }
             return
         }
-        val instancia = instancias.firstOrNull { it.tipoId == tipoId }
+
+        val instancia = current.instancias.firstOrNull { it.tipoId == tipoId }
         if (instancia != null) {
             if (instancia.activa) return
             setInstanciaActiva(instancia.id, true)
             return
         }
-        procesandoId = "unico-$tipoId"
-        mensajeError = null
-        mensajeExito = null
+
+        _uiState.update {
+            it.copy(
+                procesandoId = "unico-$tipoId",
+                mensajeError = null,
+                mensajeExito = null
+            )
+        }
         viewModelScope.launch {
             repository.agregarInstancia(sucursal, tipoId, emptyMap()).fold(
                 onSuccess = {
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeExito = "$nombre activado en $nombreSucursal"
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(mensajeExito = "$nombre activado en ${state.nombreSucursal}")
                     }
                 },
                 onFailure = { e ->
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeError = e.message ?: "No se pudo activar $nombre."
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(mensajeError = e.message ?: "No se pudo activar $nombre.")
                     }
                 }
             )
@@ -230,22 +289,30 @@ class MetodosPagoViewModel(
     }
 
     fun setInstanciaActiva(id: String, activa: Boolean) {
-        if (procesandoId != null) return
-        val sucursal = sucursalConfiguradaId ?: return
+        val current = _uiState.value
+        if (current.procesandoId != null) return
+        val sucursal = current.sucursalConfiguradaId ?: return
         val sucursalOrigen = sucursal
-        procesandoId = "activa-$id"
-        mensajeError = null
-        mensajeExito = null
+
+        _uiState.update {
+            it.copy(
+                procesandoId = "activa-$id",
+                mensajeError = null,
+                mensajeExito = null
+            )
+        }
         viewModelScope.launch {
             repository.setInstanciaActiva(sucursal, id, activa).fold(
                 onSuccess = {
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeExito = if (activa) "Cuenta activada en $nombreSucursal" else "Cuenta desactivada en $nombreSucursal"
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(
+                            mensajeExito = if (activa) "Cuenta activada en ${state.nombreSucursal}" else "Cuenta desactivada en ${state.nombreSucursal}"
+                        )
                     }
                 },
                 onFailure = { e ->
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeError = e.message ?: "No se pudo actualizar la cuenta."
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(mensajeError = e.message ?: "No se pudo actualizar la cuenta.")
                     }
                 }
             )
@@ -253,22 +320,32 @@ class MetodosPagoViewModel(
     }
 
     fun guardarDatosInstancia(id: String, datos: Map<String, String>) {
-        if (procesandoId != null) return
-        val sucursal = sucursalConfiguradaId ?: return
+        val current = _uiState.value
+        if (current.procesandoId != null) return
+        val sucursal = current.sucursalConfiguradaId ?: return
         val sucursalOrigen = sucursal
-        procesandoId = "datos-$id"
-        mensajeError = null
-        mensajeExito = null
+        val limpios = datos.mapValues { (_, v) -> v.trim() }
+
+        _uiState.update {
+            it.copy(
+                procesandoId = "datos-$id",
+                mensajeError = null,
+                mensajeExito = null
+            )
+        }
         viewModelScope.launch {
-            repository.guardarDatosInstancia(sucursal, id, datos).fold(
+            repository.guardarDatosInstancia(sucursal, id, limpios).fold(
                 onSuccess = {
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeExito = "Datos guardados en $nombreSucursal"
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(
+                            mensajeExito = "Datos guardados en ${state.nombreSucursal}",
+                            formularioDatos = limpios
+                        )
                     }
                 },
                 onFailure = { e ->
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeError = e.message ?: "No se pudieron guardar los datos."
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(mensajeError = e.message ?: "No se pudieron guardar los datos.")
                     }
                 }
             )
@@ -276,45 +353,50 @@ class MetodosPagoViewModel(
     }
 
     fun eliminarInstancia(id: String) {
-        if (procesandoId != null) return
-        val sucursal = sucursalConfiguradaId ?: return
+        val current = _uiState.value
+        if (current.procesandoId != null) return
+        val sucursal = current.sucursalConfiguradaId ?: return
         val sucursalOrigen = sucursal
-        procesandoId = "eliminar-$id"
-        mensajeError = null
-        mensajeExito = null
+
+        _uiState.update {
+            it.copy(
+                procesandoId = "eliminar-$id",
+                mensajeError = null,
+                mensajeExito = null
+            )
+        }
         viewModelScope.launch {
             repository.eliminarInstancia(sucursal, id).fold(
                 onSuccess = {
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeExito = "Cuenta eliminada de $nombreSucursal"
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(
+                            mensajeExito = "Cuenta eliminada de ${state.nombreSucursal}",
+                            formularioDatos = emptyMap()
+                        )
                     }
                 },
                 onFailure = { e ->
-                    aplicarResultado(sucursalOrigen) {
-                        mensajeError = e.message ?: "No se pudo eliminar la cuenta."
+                    aplicarResultado(sucursalOrigen) { state ->
+                        state.copy(mensajeError = e.message ?: "No se pudo eliminar la cuenta.")
                     }
                 }
             )
         }
     }
 
-    /**
-     * Aplica el resultado de una operación solo si el usuario sigue en la misma
-     * sucursal donde la inició; si cambió de sede mientras tanto, el mensaje no
-     * se muestra en el contexto equivocado (R8: cero datos desactualizados).
-     */
-    private fun aplicarResultado(sucursalOrigen: String, bloque: () -> Unit) {
-        procesandoId = null
-        if (sucursalConfiguradaId != sucursalOrigen) {
-            limpiarFeedback()
-            return
+    private fun aplicarResultado(sucursalOrigen: String, actualizador: (MetodosPagoUiState) -> MetodosPagoUiState) {
+        _uiState.update { current ->
+            val libre = current.copy(procesandoId = null)
+            if (libre.sucursalConfiguradaId != sucursalOrigen) {
+                libre.copy(mensajeError = null, mensajeExito = null)
+            } else {
+                actualizador(libre)
+            }
         }
-        bloque()
     }
 
     fun limpiarFeedback() {
-        mensajeError = null
-        mensajeExito = null
+        _uiState.update { it.copy(mensajeError = null, mensajeExito = null) }
     }
 
     override fun onCleared() {

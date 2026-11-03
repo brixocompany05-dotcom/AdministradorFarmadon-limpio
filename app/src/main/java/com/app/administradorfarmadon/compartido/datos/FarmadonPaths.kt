@@ -89,8 +89,21 @@ object FarmadonPaths {
     fun auditorias(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("auditorias")
 
-    fun pedidosCompra(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
-        sucursal(db, farmaciaId, sucursalId).collection("pedidos_compra")
+    /** Órdenes de compra ABIERTAS: ENVIADO, ENTREGA_PARCIAL. Nodo corto en español. */
+    fun pedidosAbiertos(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
+        sucursal(db, farmaciaId, sucursalId).collection("pedidosAbiertos")
+
+    /** Órdenes de compra RESUELTAS: RECIBIDO, CANCELADO, COMPLETADA_AJUSTE. Nodo corto en español. */
+    fun pedidosHistorial(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
+        sucursal(db, farmaciaId, sucursalId).collection("pedidosHistorial")
+
+    /**
+     * Registro durable e inmutable de operaciones de compras y facturas (puerta única).
+     * Garantiza idempotencia de extremo a extremo en reintentos y fallas de red (R1, R3, R14).
+     * Documento: sucursales/{s}/operaciones_compras/{operacionId}
+     */
+    fun operacionesCompras(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
+        sucursal(db, farmaciaId, sucursalId).collection("operaciones_compras")
 
     /**
      * Puntero determinista de la orden de compra viva (ENVIADO o ENTREGA_PARCIAL) por proveedor.
@@ -205,4 +218,23 @@ object FarmadonPaths {
     /** Auditoría append-only de acciones sobre el caso (quién cambió qué, cuándo, por qué). */
     fun soporteAuditoria(db: FirebaseFirestore, farmaciaId: String, ticketId: String): CollectionReference =
         soporteTickets(db, farmaciaId).document(ticketId).collection("auditoria")
+
+    // ── Catálogos globales compartidos entre TODOS los clientes ──
+    // No son datos de inventario: no tienen farmaciaId ni sucursalId, y jamás
+    // mezclan stock, precios, lotes ni ventas. Son diccionarios de vocabulario
+    // clínico que cualquier farmacia autenticada puede leer y alimentar.
+    // La regla del servidor permite leer a cualquier sesión y crear nombres
+    // nuevos; no permite editar ni borrar (la curaduría central va aparte).
+
+    /** Principios activos globales: "Amoxicilina", "Ácido clavulánico", etc. */
+    fun principiosActivosGlobales(db: FirebaseFirestore): CollectionReference =
+        db.collection("compartido").document("ecosistema").collection("principios_activos")
+
+    /** Categorías globales: "Analgésicos", "Antibióticos", etc. */
+    fun categoriasGlobales(db: FirebaseFirestore): CollectionReference =
+        db.collection("compartido").document("ecosistema").collection("categorias_globales")
+
+    /** Laboratorios globales: "Genfar", "Medifarma", "Bayer", etc. */
+    fun laboratoriosGlobales(db: FirebaseFirestore): CollectionReference =
+        db.collection("compartido").document("ecosistema").collection("laboratorios_globales")
 }

@@ -3,31 +3,64 @@ package com.app.administradorfarmadon.compras.ui.componentes.reposicion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.compras.ui.componentes.DialogoCambiarProveedor
+import com.app.administradorfarmadon.compras.ui.componentes.proveedores.DialogoCambiarProveedor
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.ControlCantidadApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import java.util.Locale
 
 /**
- * Fila plana de la tabla de productos de un proveedor. Columnas alineadas con la
- * cabecera (mismos anchos) y sin tarjetas: es una fila de datos, no una app móvil.
+ * Fila de producto en el catálogo de reposición bajo el estándar sobrio Apple iPadOS.
+ *
+ * Utiliza una paleta neutra y contenida:
+ * - Icono clínico universal en tonos grises pizarra neutros (cero saturación innecesaria).
+ * - Tipografía limpia sin bloques de color chillones: el stock se indica con sutileza tipográfica.
+ * - Información de precio en escala de grises neutros sin textos alarmistas en naranja.
+ * - Botón «+ Agregar» en pastilla neutra de iPadOS, activando el color de acento únicamente
+ *   cuando el producto está realmente seleccionado en el pedido.
+ *
+ * @param prod Información del producto en catálogo.
+ * @param cantPedir Cantidad actual agregada al pedido/borrador.
+ * @param enCamino Unidades en camino en órdenes activas.
+ * @param simboloMoneda Símbolo monetario vigente de la sesión.
+ * @param esSinProveedor Indica si el producto aún carece de proveedor habitual.
+ * @param proveedores Lista de proveedores disponibles para asignación/cambio.
+ * @param s Medidas adaptativas del tema de diseño.
+ * @param enviandoPedido Si hay un envío de orden en proceso para deshabilitar controles.
+ * @param onModificarCantidad Notificación de delta de cantidad (+1 o -1).
+ * @param onVincular Callback para asignar/vincular a un nuevo proveedor.
  */
 @Composable
 fun FilaProductoDetalleProveedor(
@@ -40,191 +73,263 @@ fun FilaProductoDetalleProveedor(
     s: MedidaAdaptativa,
     enviandoPedido: Boolean = false,
     onModificarCantidad: (Int) -> Unit,
-    onVincular: ((PharmProduct, Proveedor, Int) -> Unit)?
+    onVincular: ((PharmProduct, Proveedor, Int, (Result<Unit>) -> Unit) -> Unit)?
 ) {
-    val tienePedido = cantPedir > 0
     var mostrarDialogoCambiar by remember { mutableStateOf(false) }
+
     val stockActual = prod.stock
     val stockMinimo = prod.minStock
     val esAgotado = stockActual <= 0
     val esCritico = stockActual > 0 && stockMinimo > 0 && stockActual <= stockMinimo
     val empaqueStr = prod.empaque.ifBlank { "Und" }
 
-    val textoStock = when {
-        esAgotado -> if (stockMinimo > 0) "Agotado en tienda · Mín $stockMinimo" else "Agotado en tienda"
-        esCritico -> "En tienda: $stockActual · Mín $stockMinimo"
-        else -> "En tienda: $stockActual"
+    val enCarrito = cantPedir > 0
+    val colorFondoTarjeta = if (enCarrito) {
+        if (FDColors.isDark) Color(0xFF161F2E) else Color(0xFFF0F9FF)
+    } else {
+        EstiloApple.fondoTarjeta
     }
-    val colorStock = when {
-        esAgotado -> FDColors.Warning
-        esCritico -> FDColors.Warning
-        else -> FDColors.TextSecondary
-    }
+    val colorBordeTarjeta = if (enCarrito) EstiloApple.acento else FDColors.Border
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color.Transparent)
+    // Paleta neutra y elegante de Apple
+    val fondoIcono = if (FDColors.isDark) Color(0xFF27272A) else Color(0xFFF1F5F9)
+    val tinteIcono = if (FDColors.isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colorFondoTarjeta,
+        border = BorderStroke(1.dp, colorBordeTarjeta),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Columna principal: Nombre del producto y detalles
-            Column(
+            // ── Icono Clínico Universal Neutro (Sobrio, sin azules chillones) ──
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(fondoIcono),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Medication,
+                    contentDescription = null,
+                    tint = tinteIcono,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            // ── Información Central del Producto ──
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
                     text = prod.name,
-                    style = FDType.Heading3.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold
                     ),
                     color = FDColors.TextPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(3.dp))
-                val subTexto = empaqueStr
+
+                // Línea de Presentación y Stock tipográfico limpio (sin bloques de colores revueltos)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = subTexto,
-                        style = FDType.BodySmall.copy(fontSize = 11.sp),
+                        text = empaqueStr,
+                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
                         color = FDColors.TextTertiary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (enCamino > 0) {
-                        Surface(
-                            color = FDColors.Primary.copy(alpha = 0.10f),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
+                    Text(
+                        text = "·",
+                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                        color = FDColors.TextTertiary
+                    )
+
+                    when {
+                        esAgotado -> {
                             Text(
-                                text = "$enCamino en camino",
-                                style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                                color = FDColors.Primary,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                text = if (stockMinimo > 0) "Agotado (0) · Mín $stockMinimo" else "Agotado (0)",
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = if (FDColors.isDark) Color(0xFFF87171) else Color(0xFFDC2626),
+                                maxLines = 1
+                            )
+                        }
+                        esCritico -> {
+                            Text(
+                                text = "Quedan $stockActual · Mín $stockMinimo",
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = if (FDColors.isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+                                maxLines = 1
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "Quedan $stockActual",
+                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                                color = FDColors.TextSecondary,
+                                maxLines = 1
                             )
                         }
                     }
-                    if (!esSinProveedor && !enviandoPedido) {
+
+                    if (enCamino > 0) {
+                        Text(
+                            text = "·",
+                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                            color = FDColors.TextTertiary
+                        )
+                        Text(
+                            text = "$enCamino en camino",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = EstiloApple.acento,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Línea de Precio (Elegante y neutral, sin naranjas estridentes)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (prod.purchasePrice > 0.0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "$simboloMoneda ${String.format(Locale.US, "%.2f", prod.purchasePrice)}",
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = FDColors.TextPrimary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "por unidad",
+                                style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
+                                color = FDColors.TextTertiary,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Sin precio registrado",
+                            style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
+                            color = FDColors.TextTertiary,
+                            maxLines = 1
+                        )
+                    }
+
+                    if (!esSinProveedor && !enviandoPedido && onVincular != null) {
                         Icon(
                             imageVector = Icons.Default.SwapHoriz,
                             contentDescription = "Cambiar proveedor",
-                            tint = FDColors.TextTertiary.copy(alpha = 0.55f),
+                            tint = EstiloApple.grisIcono,
                             modifier = Modifier
-                                .size(15.dp)
+                                .size(16.dp)
                                 .clickable { mostrarDialogoCambiar = true }
                         )
                     }
                 }
             }
 
-            // Columna central-derecha: Stock y Precio de compra
-            Column(
-                horizontalAlignment = Alignment.End,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            ) {
-                Text(
-                    text = textoStock,
-                    style = FDType.Label.copy(
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Black
-                    ),
-                    color = colorStock,
-                    maxLines = 1,
-                    textAlign = TextAlign.End
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "$simboloMoneda ${String.format(Locale.US, "%.2f", prod.purchasePrice)}",
-                    style = FDType.Numeric.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black
-                    ),
-                    color = FDColors.TextPrimary,
-                    textAlign = TextAlign.End,
-                    maxLines = 1
-                )
-            }
-
-            // Columna derecha: cantidad siempre visible (- 0 +) o Asignar a...
-            // No se esconde el control: en 0 se ve apagado para que se entienda solo mirando.
-            Box(
-                contentAlignment = Alignment.CenterEnd,
-                modifier = Modifier.padding(start = 4.dp)
-            ) {
-                if (esSinProveedor) {
-                    Surface(
-                        color = FDColors.Primary.copy(alpha = 0.10f),
-                        shape = RoundedCornerShape(s.radiusInput * 0.55f),
-                        border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.4f)),
-                        modifier = Modifier.clickable(enabled = !enviandoPedido) { mostrarDialogoCambiar = true }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Default.Storefront, null, tint = FDColors.Primary, modifier = Modifier.size(14.dp))
-                            Text("Asignar a...", style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold), color = FDColors.Primary)
-                        }
-                    }
-                } else {
+            // ── Control de Cantidad Apple (Pastilla neutra o Stepper al sumar) ──
+            if (cantPedir == 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (FDColors.isDark) Color(0xFF27272A) else Color(0xFFF1F5F9),
+                    border = BorderStroke(1.dp, if (FDColors.isDark) Color(0xFF3F3F46) else Color(0xFFE2E8F0)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = !enviandoPedido) { onModificarCantidad(1) }
+                ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        BotonMasMenos(
-                            icono = Icons.Default.Remove,
-                            habilitado = cantPedir > 0 && !enviandoPedido,
-                            onClick = { onModificarCantidad(-1) },
-                            s = s
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Agregar",
+                            tint = FDColors.TextPrimary,
+                            modifier = Modifier.size(13.dp)
                         )
-                        Surface(
-                            color = if (tienePedido) FDColors.SurfaceElevated else FDColors.TextPrimary.copy(alpha = 0.04f),
-                            shape = RoundedCornerShape(s.radiusInput * 0.55f),
-                            border = BorderStroke(s.borderWidth, FDColors.Border),
-                            modifier = Modifier.width(38.dp).height(s.btnMediumH)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "$cantPedir",
-                                    style = FDType.Numeric.copy(fontWeight = FontWeight.Black, fontSize = 12.5.sp),
-                                    color = if (tienePedido) FDColors.TextPrimary else FDColors.TextTertiary
-                                )
-                            }
-                        }
-                        BotonMasMenos(
-                            icono = Icons.Default.Add,
-                            habilitado = !enviandoPedido,
-                            onClick = { onModificarCantidad(1) },
-                            s = s
+                        Text(
+                            text = "Agregar",
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = FDColors.TextPrimary
                         )
                     }
                 }
+            } else {
+                ControlCantidadApple(
+                    cantidad = cantPedir,
+                    onRestar = { onModificarCantidad(-1) },
+                    onSumar = { onModificarCantidad(1) },
+                    habilitado = !enviandoPedido
+                )
             }
         }
-        HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f))
     }
 
     if (mostrarDialogoCambiar) {
+        var guardandoCambio by remember { mutableStateOf(false) }
+        var errorCambio by remember { mutableStateOf<String?>(null) }
+
         DialogoCambiarProveedor(
             producto = prod,
             proveedores = proveedores,
+            guardando = guardandoCambio,
+            errorGuardado = errorCambio,
             onGuardar = { nuevoProv, cant ->
-                onVincular?.invoke(prod, nuevoProv, cant)
-                mostrarDialogoCambiar = false
+                if (onVincular != null) {
+                    guardandoCambio = true
+                    errorCambio = null
+                    onVincular(prod, nuevoProv, cant) { res ->
+                        guardandoCambio = false
+                        res.onSuccess {
+                            mostrarDialogoCambiar = false
+                        }.onFailure { ex ->
+                            errorCambio = ex.localizedMessage ?: "Error al vincular el producto"
+                        }
+                    }
+                } else {
+                    mostrarDialogoCambiar = false
+                }
             },
-            onDismiss = { mostrarDialogoCambiar = false }
+            onDismiss = {
+                if (!guardandoCambio) {
+                    mostrarDialogoCambiar = false
+                    errorCambio = null
+                }
+            }
         )
     }
 }

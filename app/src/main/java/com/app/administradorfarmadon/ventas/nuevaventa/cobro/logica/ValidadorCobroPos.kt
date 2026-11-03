@@ -17,7 +17,12 @@ object ValidadorCobroPos {
 
     /**
      * Auto-ajusta las líneas de pago cuando cambia el total de la venta o cuando se agregan ítems.
-     * Si hay un único método digital (Yape/Plin/Tarjeta), se ajusta automáticamente al total exacto.
+     *
+     * Regla de negocio (R22/F2): la línea de cobro NACE sola solo cuando la sede tiene un único
+     * método activo. Con dos o más métodos la cajera debe elegir con un toque: así una venta
+     * pagada por Yape nunca queda registrada como efectivo por descuido y la caja cuadra.
+     *
+     * Si ya existe una única línea digital (Yape/Plin/Tarjeta), se ajusta al total exacto.
      * Si es efectivo, respeta el monto ingresado por el cliente si cubre el total o lo completa si falta.
      */
     fun autoAjustarLineasPago(state: NuevaVentaUiState): NuevaVentaUiState {
@@ -25,26 +30,23 @@ object ValidadorCobroPos {
         if (state.carrito.isEmpty()) {
             return state.copy(lineasPago = emptyList())
         }
-        val primerActivo = state.metodosPagoDisponibles.firstOrNull { it.tipoId == "EFECTIVO" }
-            ?: state.metodosPagoDisponibles.firstOrNull()
-
         if (state.lineasPago.isEmpty()) {
-            if (primerActivo != null) {
-                val tipoMetodo = TIPOS_PAGO_FIJOS.firstOrNull { it.id == primerActivo.tipoId }
-                val nombreMetodo = tipoMetodo?.nombre ?: primerActivo.tipoId
-                return state.copy(
-                    lineasPago = listOf(
-                        PagoVenta(
-                            tipoId = primerActivo.tipoId,
-                            instanciaId = primerActivo.id,
-                            nombreMetodo = nombreMetodo,
-                            monto = total,
-                            numeroOperacion = ""
-                        )
+            val unicoMetodo = state.metodosPagoDisponibles.singleOrNull() ?: return state
+            val tipoMetodo = TIPOS_PAGO_FIJOS.firstOrNull { it.id == unicoMetodo.tipoId }
+            val nombreMetodo = tipoMetodo?.nombre ?: unicoMetodo.tipoId
+            return state.copy(
+                lineasPago = listOf(
+                    PagoVenta(
+                        tipoId = unicoMetodo.tipoId,
+                        instanciaId = unicoMetodo.id,
+                        nombreMetodo = nombreMetodo,
+                        monto = total,
+                        numeroOperacion = ""
                     )
                 )
-            }
-        } else if (state.lineasPago.size == 1) {
+            )
+        }
+        if (state.lineasPago.size == 1) {
             val unica = state.lineasPago.first()
             if (unica.tipoId == "EFECTIVO") {
                 if (unica.monto < total - 0.009) {
@@ -144,6 +146,15 @@ object ValidadorCobroPos {
         if (estado.metodosPagoDisponibles.isEmpty()) {
             faltas.add("Activar un método de pago en Configuración")
         }
+        // R22/F2: con varios métodos activos, nadie elige por la cajera. La venta
+        // no se confirma hasta que ella toque con qué pagó el cliente.
+        val sinMetodoElegido = validarPago &&
+            estado.carrito.isNotEmpty() &&
+            estado.lineasPago.isEmpty() &&
+            estado.metodosPagoDisponibles.size > 1
+        if (sinMetodoElegido) {
+            faltas.add("Selecciona el método de cobro")
+        }
         if (estado.descuentoInvalido) {
             faltas.add("Ajustar el descuento (el total quedó en cero)")
         }
@@ -158,7 +169,7 @@ object ValidadorCobroPos {
                 }% / $simDesc ${String.format(Locale.US, "%.2f", cfg.maxMonto)})"
             )
         }
-        if (validarPago && estado.sumaPagos < estado.total - 0.009) {
+        if (validarPago && !sinMetodoElegido && estado.sumaPagos < estado.total - 0.009) {
             val simFalta = try {
                 SessionManager.monedaSimbolo.ifBlank { "S/" }
             } catch (_: Exception) { "S/" }

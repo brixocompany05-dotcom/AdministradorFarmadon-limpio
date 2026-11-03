@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.l
 
 import androidx.compose.ui.graphics.Color
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimiento
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
@@ -89,22 +90,55 @@ object ProductDetailMapper {
         return id.isNotBlank() && (lote.loteId.equals(id, true) || lote.numero.equals(id, true))
     }
 
-    /** El lote principal de consumo va primero; el resto se ordena por vencimiento (FEFO). */
+    /**
+     * Resuelve el lote que actualmente se consume en caja (POS) según prioridad manual o FEFO.
+     * Solo un lote con stock vendible (cantidad > 0) puede ser el lote en consumo activo.
+     */
+    fun resolverLoteEnConsumo(
+        lotes: Collection<LoteProducto>,
+        prioridadId: String,
+        fefoAutomatico: Boolean = (prioridadId.trim().isBlank())
+    ): LoteProducto? {
+        val id = if (fefoAutomatico) "" else prioridadId.trim()
+        val vendibles = lotes.filter {
+            it.cantidad > 0.001 &&
+                FechaVencimientoHelper.clasificarLote(it.vencimiento) != com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote.VENCIDO
+        }.sortedBy { diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
+        val elegido = if (id.isNotBlank()) {
+            vendibles.firstOrNull { it.loteId.equals(id, true) || it.numero.equals(id, true) }
+        } else null
+        return elegido ?: vendibles.firstOrNull()
+    }
+
+    /**
+     * El lote en consumo activo (sea por prioridad manual asignada o por FEFO automático)
+     * se posiciona SIEMPRE de primero en la tabla para que el usuario identifique de inmediato
+     * qué lote está saliendo en caja (POS). Los demás lotes vendibles le siguen ordenados por FEFO,
+     * seguidos de los lotes en cuarentena y finalmente los agotados o vencidos.
+     */
     fun ordenarLotesParaConsumo(
         lotes: Collection<LoteProducto>,
-        prioridadId: String
-    ): List<LoteProducto> =
-        lotes.sortedWith(
-            compareByDescending<LoteProducto> { esLotePrioritario(it, prioridadId) }
+        prioridadId: String,
+        fefoAutomatico: Boolean = (prioridadId.trim().isBlank())
+    ): List<LoteProducto> {
+        val loteEnConsumo = resolverLoteEnConsumo(lotes, prioridadId, fefoAutomatico)
+        return lotes.sortedWith(
+            compareByDescending<LoteProducto> { it == loteEnConsumo }
+                .thenByDescending {
+                    it.cantidad > 0.001 &&
+                        FechaVencimientoHelper.clasificarLote(it.vencimiento) != com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote.VENCIDO
+                }
+                .thenByDescending { it.cantidadBloqueada > 0.001 }
                 .thenBy { diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
         )
+    }
 
     fun colorVencimiento(dias: Int?): Color = when {
         dias == null      -> FDColors.TextSecondary
         dias < 0          -> FDColors.Error
         dias <= 30        -> FDColors.Warning
-        dias <= 90        -> FDColors.Warning.copy(alpha = 0.7f)
-        else              -> FDColors.TextPrimary // Neutro, no verde —” antes Success
+        dias <= AlertaVencimiento.DIAS_AVISO_DEFECTO -> FDColors.Warning.copy(alpha = 0.7f)
+        else              -> FDColors.TextPrimary // Neutro, no verde — antes Success
     }
 
     fun resolverFactorContenedor(p: MoldeProductos): Double =
@@ -159,7 +193,10 @@ object ProductDetailMapper {
 
     fun formatRelativeDate(dateString: String): String {
         return try {
-            val date = java.time.LocalDateTime.parse(dateString, dbFormatter)
+            val epochMs = parseFechaEpochMillis(dateString)
+            if (epochMs <= 0L) return dateString
+            val date = java.time.Instant.ofEpochMilli(epochMs)
+                .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
             val now = java.time.Instant.ofEpochMilli(com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs())
                 .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
             val daysBetween = ChronoUnit.DAYS.between(date.toLocalDate(), now.toLocalDate())
@@ -177,13 +214,38 @@ object ProductDetailMapper {
     }
 
     fun parseFechaEpochMillis(dateString: String): Long {
-        return try {
-            java.time.LocalDateTime.parse(dateString, dbFormatter)
-                .atZone(java.time.ZoneId.systemDefault())
-                .toInstant()
-                .toEpochMilli()
-        } catch (e: Exception) {
-            0L
+        if (dateString.isBlank()) return 0L
+        val trimmed = dateString.trim()
+        trimmed.toLongOrNull()?.let { if (it > 0L) return it }
+
+        val formatters = listOf(
+            dbFormatter,
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
+            DateTimeFormatter.ISO_DATE_TIME,
+            DateTimeFormatter.ISO_LOCAL_DATE_TIME,
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss"),
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
+        )
+        for (fmt in formatters) {
+            try {
+                return java.time.LocalDateTime.parse(trimmed, fmt)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli()
+            } catch (_: Exception) {}
         }
+        val dateOnlyFormatters = listOf(
+            DateTimeFormatter.ofPattern("yyyy-MM-dd"),
+            DateTimeFormatter.ofPattern("dd/MM/yyyy")
+        )
+        for (fmt in dateOnlyFormatters) {
+            try {
+                return java.time.LocalDate.parse(trimmed, fmt)
+                    .atStartOfDay(java.time.ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli()
+            } catch (_: Exception) {}
+        }
+        return 0L
     }
 }

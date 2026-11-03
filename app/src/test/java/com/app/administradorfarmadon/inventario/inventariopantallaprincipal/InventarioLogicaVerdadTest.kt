@@ -367,7 +367,7 @@ class InventarioLogicaVerdadTest {
                     presentacionId = "pres-1",
                     nombre = "Aceite de Ricino 60ml", // Presentación que traía el nombre del producto
                     empaque = "Botella",
-                    cantidad = 1,
+                    cantidad = 1.0,
                     precioventa = 10.0
                 )
             )

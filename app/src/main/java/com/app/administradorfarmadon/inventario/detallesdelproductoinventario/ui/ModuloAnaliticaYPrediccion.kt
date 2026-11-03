@@ -1,656 +1,336 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.TrendingUp
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Clock
 import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
-import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.*
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoAppleControl
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.AnaliticaRotacionHelper
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
-import java.util.Locale
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.analitica.IndicadoresEjecutivosProducto
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.analitica.PanelComportamientoComercial
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.analitica.TablaProyeccionLotes
 
+/**
+ * Modos de visualización analítica (dos lecturas del mismo producto).
+ */
+enum class ModoAnalitica {
+    PULSO_COMERCIAL,
+    RADAR_LOTES
+}
+
+/**
+ * Módulo de Analítica de Demanda y Proyección por Lotes, en lenguaje iOS.
+ *
+ * La pantalla se lee como una página de Ajustes de iOS, de arriba hacia abajo:
+ * 1. Título grande y la base del cálculo (qué periodo se está mirando).
+ * 2. Veredicto de salud del producto y sus tres indicadores clave.
+ * 3. Control segmentado para alternar entre el pulso comercial y el radar de
+ *    lotes, con el contenido animado para que el cambio se sienta fluido.
+ *
+ * En pantalla ancha conviven dos columnas; en pantalla estrecha todo se apila
+ * para que ninguna cifra ni texto se corte.
+ *
+ * @param product Producto analizado.
+ * @param movements Historial del MES del producto (ventana real de 30 días,
+ *   leída por fecha: ver `observarMovimientosVentana`).
+ * @param movimientosCargando true mientras llega el historial.
+ * @param periodoTruncado true cuando el tope de seguridad recortó el mes: se
+ *   avisa en el encabezado para que nadie lea un mes a medias como mes completo.
+ * @param errorLectura Causa real si el mes no se pudo leer (R28/F6).
+ * @param onReintentar Vuelve a pedir el mes.
+ * @param modifier Modificador del módulo.
+ */
 @Composable
 fun ModuloAnaliticaYPrediccion(
     product: MoldeProductos,
     movements: List<MovimientoInventario>,
+    movimientosCargando: Boolean = false,
+    periodoTruncado: Boolean = false,
+    errorLectura: String? = null,
+    onReintentar: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // Un mes que no se pudo leer NO es un mes sin ventas (R28/F6): se dice la
+    // causa real con su salida, en vez de dibujar cuatro semanas en cero.
+    if (errorLectura != null) {
+        EnterpriseEmptyState(
+            icon = Icons.Outlined.CloudOff,
+            title = "No se pudo leer el mes completo",
+            description = errorLectura,
+            buttonText = "Reintentar",
+            onAction = onReintentar
+        )
+        return
+    }
+
+    if (movimientosCargando && movements.isEmpty()) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            PanelCargandoAnalitica()
+        }
+        return
+    }
+
     val resumen = remember(product, movements) {
         AnaliticaRotacionHelper.calcular(product, movements)
     }
 
     val simbolo = remember { MonedaHelper.simboloMoneda() }
+    var modoActual by remember { mutableStateOf(ModoAnalitica.PULSO_COMERCIAL) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        // ── 1. TRES INDICADORES EJECUTIVOS (AMPLIOS Y SIN REPETIR INFORMACIÓN) ──
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Tarjeta 1: Salidas y Frecuencia de Demanda Real
-                val freq = resumen.frecuenciaDemanda
-                val colorFreq = when (freq) {
-                    FrecuenciaDemanda.VENTA_DIARIA -> FDColors.Success
-                    FrecuenciaDemanda.VENTA_SEMANAL -> FDColors.Primary
-                    FrecuenciaDemanda.BAJA_DEMANDA -> FDColors.Warning
-                    FrecuenciaDemanda.SIN_SALIDAS -> FDColors.TextSecondary
-                }
-                KpiCardLimpia(
-                    modifier = Modifier.weight(1f),
-                    titulo = "SALIDAS EN 30 DÍAS",
-                    valorPrincipal = "${formatearNumero(resumen.totalVendidoUltimos30Dias)} unid.",
-                    etiquetaBadge = freq.etiqueta,
-                    colorBadge = colorFreq,
-                    detalleInferior = resumen.ritmoDetalle,
-                    icono = Icons.AutoMirrored.Outlined.TrendingUp,
-                    colorIcono = colorFreq
-                )
+    // Paginación determinista de 5 en 5 lotes para el Radar
+    val tamanoPagina = 5
+    val totalLotes = resumen.lotesAnalizados.size
+    val totalPaginas = remember(totalLotes) { (totalLotes + tamanoPagina - 1) / tamanoPagina.coerceAtLeast(1) }
+    var paginaActual by remember(totalLotes) { mutableIntStateOf(0) }
+    val paginaValida = paginaActual.coerceIn(0, (totalPaginas - 1).coerceAtLeast(0))
 
-                // Tarjeta 2: Autonomía de Cobertura
-                val diasAutonomia = resumen.diasStockAutonomia
-                val textoAutonomia = when {
-                    diasAutonomia == null -> "Sin salidas recientes para proyectar duración"
-                    diasAutonomia <= 7 -> "Cobertura crítica: reponer pronto"
-                    diasAutonomia <= 20 -> "Cobertura moderada para el mes"
-                    else -> "Stock holgado para el mes"
-                }
-                val colorAutonomia = when {
-                    diasAutonomia == null -> FDColors.TextSecondary
-                    diasAutonomia <= 7 -> FDColors.Error
-                    diasAutonomia <= 20 -> FDColors.Success
-                    else -> FDColors.Primary
-                }
-                KpiCardLimpia(
-                    modifier = Modifier.weight(1f),
-                    titulo = "AUTONOMÍA DE COBERTURA",
-                    valorPrincipal = if (diasAutonomia != null) "$diasAutonomia días" else "Sin rotación",
-                    etiquetaBadge = if (diasAutonomia != null && diasAutonomia <= 7) "REABASTECER" else null,
-                    colorBadge = FDColors.Error,
-                    detalleInferior = textoAutonomia,
-                    icono = Icons.Outlined.HourglassEmpty,
-                    colorIcono = colorAutonomia
-                )
+    val lotesPagina = remember(resumen.lotesAnalizados, paginaValida) {
+        if (totalLotes == 0) emptyList()
+        else resumen.lotesAnalizados.drop(paginaValida * tamanoPagina).take(tamanoPagina)
+    }
 
-                // Tarjeta 3: Salud Financiera y Vencimiento
-                val hayRiesgo = resumen.totalDineroEnRiesgo > 0.01
-                val colorSalud = if (hayRiesgo) FDColors.Error else FDColors.Success
-                val valorSalud = if (hayRiesgo) {
-                    "$simbolo ${String.format(Locale.US, "%.2f", resumen.totalDineroEnRiesgo)}"
-                } else {
-                    "Sin riesgo"
-                }
-                val detalleSalud = when {
-                    !hayRiesgo -> "El 100% del stock vendible se despachará a tiempo"
-                    resumen.totalUnidadesRiesgoVencimiento > 0.01 && resumen.totalUnidadesBloqueadas > 0.01 ->
-                        "${formatearNumero(resumen.totalUnidadesRiesgoVencimiento)} unid. por caducar · ${formatearNumero(resumen.totalUnidadesBloqueadas)} unid. en cuarentena"
-                    resumen.totalUnidadesRiesgoVencimiento > 0.01 ->
-                        "${formatearNumero(resumen.totalUnidadesRiesgoVencimiento)} unid. con posible merma por caducidad"
-                    else ->
-                        "${formatearNumero(resumen.totalUnidadesBloqueadas)} unid. en cuarentena / retención operativa"
-                }
-                KpiCardLimpia(
-                    modifier = Modifier.weight(1f),
-                    titulo = "CAPITAL EN RIESGO",
-                    valorPrincipal = valorSalud,
-                    etiquetaBadge = if (hayRiesgo) "ATENCIÓN" else "SEGURO",
-                    colorBadge = colorSalud,
-                    detalleInferior = detalleSalud,
-                    icono = if (hayRiesgo) Icons.Outlined.WarningAmber else Icons.Outlined.VerifiedUser,
-                    colorIcono = colorSalud
-                )
-            }
-        }
+    val scrollState = rememberScrollState()
 
-        // ── 2. DOS BLOQUES ANALÍTICOS ESPACIOSOS ──
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Bloque Izquierdo: Gráfico de Tendencia 4 Semanas
-                Surface(
-                    modifier = Modifier.weight(1.15f),
-                    color = FDColors.SurfaceElevated,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(0.5.dp, FDColors.Border)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "EVOLUCIÓN DE DEMANDA (ÚLTIMAS 4 SEMANAS)",
-                                    style = FDType.Label.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = FDColors.TextSecondary,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                )
-                                Text(
-                                    text = resumen.tendenciaGeneral,
-                                    style = FDType.BodySmall.copy(
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = FDColors.TextPrimary
-                                    )
-                                )
-                            }
-                            Surface(
-                                color = FDColors.Background,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(0.5.dp, FDColors.Border)
-                            ) {
-                                Text(
-                                    text = "Base: POS",
-                                    style = FDType.Caption.copy(fontSize = 10.sp, color = FDColors.TextTertiary),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        // A partir de aquí el ancho manda: en columnas anchas hay dos columnas,
+        // en teléfono todo se apila (nada de hacinamiento).
+        val esCompacto = maxWidth < 640.dp
 
-                        // Barras con distribución adaptable proporcional
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp)
-                                .padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Bottom
-                        ) {
-                            resumen.tendenciaSemanas.forEach { sem ->
-                                BarraSemanalAdaptable(
-                                    modifier = Modifier.weight(1f),
-                                    semana = sem
-                                )
-                            }
-                        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // ── 1. TÍTULO Y BASE DEL CÁLCULO ──
+            EncabezadoAnalitica(periodoTruncado = periodoTruncado)
+
+            // ── 2. VEREDICTO E INDICADORES ──
+            IndicadoresEjecutivosProducto(
+                resumen = resumen,
+                simbolo = simbolo,
+                esCompacto = esCompacto
+            )
+
+            // ── 3. CONTROL SEGMENTADO DE LOS DOS MODOS ──
+            SelectorPestanasAnalitica(
+                modoSeleccionado = modoActual,
+                onSeleccionarModo = { modoActual = it },
+                totalLotes = totalLotes,
+                hayRiesgoMerma = resumen.totalDineroEnRiesgo > 0.01
+            )
+
+            // ── 4. CONTENIDO DINÁMICO ANIMADO ──
+            AnimatedContent(
+                targetState = modoActual,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(180))
+                },
+                label = "TransicionModoAnalitica"
+            ) { modo ->
+                when (modo) {
+                    ModoAnalitica.PULSO_COMERCIAL -> {
+                        PanelComportamientoComercial(
+                            resumen = resumen,
+                            simbolo = simbolo,
+                            esCompacto = esCompacto
+                        )
                     }
-                }
-
-                // Bloque Derecho: Formatos Vendidos & Márgenes
-                Surface(
-                    modifier = Modifier.weight(0.95f),
-                    color = FDColors.SurfaceElevated,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(0.5.dp, FDColors.Border)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "FORMATOS DESPACHADOS & RENTABILIDAD",
-                            style = FDType.Label.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FDColors.TextSecondary,
-                                letterSpacing = 0.5.sp
-                            )
-                        )
-
-                        if (resumen.desglosePresentaciones.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(60.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Sin salidas registradas en el último mes.",
-                                    style = FDType.Caption.copy(color = FDColors.TextTertiary)
-                                )
-                            }
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                resumen.desglosePresentaciones.take(3).forEach { pres ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = pres.presentacionNombre,
-                                                style = FDType.BodySmall.copy(fontSize = 12.sp, color = FDColors.TextPrimary),
-                                                maxLines = 1,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Text(
-                                                text = "${formatearNumero(pres.unidadesVendidas)} unid. (${String.format(Locale.US, "%.0f", pres.porcentajeTotal)}%)",
-                                                style = FDType.Caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = FDColors.TextSecondary)
-                                            )
-                                        }
-                                        LinearProgressIndicator(
-                                            progress = { (pres.porcentajeTotal / 100.0).toFloat().coerceIn(0f, 1f) },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(5.dp)
-                                                .clip(RoundedCornerShape(3.dp)),
-                                            color = FDColors.Primary,
-                                            trackColor = FDColors.Background
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f), thickness = 0.5.dp)
-
-                        // Franja Financiera
-                        val fin = resumen.metricasFinancieras
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            DatoFinancieroCompacto("Costo Compra", "$simbolo ${String.format(Locale.US, "%.2f", fin.precioCompra)}", FDColors.TextPrimary)
-                            DatoFinancieroCompacto("Precio Venta", "$simbolo ${String.format(Locale.US, "%.2f", fin.precioVenta)}", FDColors.Primary)
-                            DatoFinancieroCompacto("Margen Bruto", "${String.format(Locale.US, "%.1f", fin.margenPorcentaje)}%", FDColors.Success)
-                            DatoFinancieroCompacto("Inmovilizado", "$simbolo ${String.format(Locale.US, "%.2f", fin.capitalInmovilizadoStock)}", FDColors.TextSecondary)
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── 3. TÍTULO DE LOTES ACTIVOS ──
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "PROYECCIÓN DE SALIDA POR LOTE (${resumen.lotesAnalizados.size} ACTIVOS)",
-                    style = FDType.Label.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black,
-                        color = FDColors.TextSecondary,
-                        letterSpacing = 0.5.sp
-                    )
-                )
-                Text(
-                    text = "Proyectado con ventas de los últimos 30 días",
-                    style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextTertiary)
-                )
-            }
-        }
-
-        // ── 4. TARJETAS DE LOTES (LIMPIAS, SIN ANIDACIÓN NI DOBLE INFORMACIÓN) ──
-        if (resumen.lotesAnalizados.isEmpty()) {
-            item {
-                Surface(
-                    color = FDColors.SurfaceElevated,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(0.5.dp, FDColors.Border),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Inventory2,
-                            contentDescription = null,
-                            tint = FDColors.TextTertiary,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Text(
-                            text = "Sin lotes activos para proyectar",
-                            style = FDType.Heading3.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
-                        )
-                        Text(
-                            text = "Este producto no cuenta con lotes con existencia física registrada.",
-                            style = FDType.Caption.copy(color = FDColors.TextSecondary)
+                    ModoAnalitica.RADAR_LOTES -> {
+                        TablaProyeccionLotes(
+                            lotes = lotesPagina,
+                            totalLotes = totalLotes,
+                            paginaActual = paginaValida,
+                            totalPaginas = totalPaginas,
+                            onPaginaAnterior = { if (paginaValida > 0) paginaActual = paginaValida - 1 },
+                            onPaginaSiguiente = { if (paginaValida < totalPaginas - 1) paginaActual = paginaValida + 1 },
+                            simbolo = simbolo,
+                            esCompacto = esCompacto
                         )
                     }
                 }
             }
-        } else {
-            items(resumen.lotesAnalizados, key = { it.loteId.ifBlank { it.numeroLote } }) { loteProy ->
-                TarjetaLoteLimpia(lote = loteProy, simbolo = simbolo)
-            }
+
+            Box(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
         }
     }
 }
 
+/**
+ * Título grande de la pantalla, el periodo que se está mirando y una frase
+ * que explica de entrada qué se va a ver.
+ *
+ * @param periodoTruncado true si el tope de seguridad recortó el mes; se avisa
+ *   aquí mismo para que nadie lea unas semanas cortas como mes completo (R3).
+ */
 @Composable
-private fun KpiCardLimpia(
-    modifier: Modifier = Modifier,
-    titulo: String,
-    valorPrincipal: String,
-    etiquetaBadge: String? = null,
-    colorBadge: Color = FDColors.Primary,
-    detalleInferior: String,
-    icono: ImageVector,
-    colorIcono: Color
-) {
-    Surface(
-        modifier = modifier,
-        color = FDColors.SurfaceElevated,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(0.5.dp, FDColors.Border)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+private fun EncabezadoAnalitica(periodoTruncado: Boolean = false) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Text(
+                text = "Analítica de demanda",
+                style = EstiloApple.tituloGrande,
+                color = FDColors.TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            InsigniaCapsula(
+                texto = if (periodoTruncado) "30 días · parcial" else "Últimos 30 días",
+                color = if (periodoTruncado) EstiloApple.ambar else FDColors.TextSecondary
+            )
+        }
+        Text(
+            text = "Cómo se ha movido este producto y qué lote vence primero.",
+            style = EstiloApple.auxiliar.copy(color = FDColors.TextSecondary)
+        )
+        if (periodoTruncado) {
+            Text(
+                text = "El mes tiene más movimientos de los que se pueden traer de una vez: las semanas más antiguas pueden salir cortas.",
+                style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                color = EstiloApple.ambar
+            )
+        }
+    }
+}
+
+/**
+ * Control segmentado de iOS para elegir la lectura de la analítica.
+ *
+ * @param modoSeleccionado Modo visible ahora mismo.
+ * @param onSeleccionarModo Aviso al cambiar de modo.
+ * @param totalLotes Cuántos lotes se analizan en el radar.
+ * @param hayRiesgoMerma true cuando hay capital en riesgo (avisa en rojo).
+ */
+@Composable
+private fun SelectorPestanasAnalitica(
+    modoSeleccionado: ModoAnalitica,
+    onSeleccionarModo: (ModoAnalitica) -> Unit,
+    totalLotes: Int,
+    hayRiesgoMerma: Boolean
+) {
+    SegmentoAppleControl(
+        segmentos = listOf(
+            SegmentoApple(
+                clave = ModoAnalitica.PULSO_COMERCIAL.name,
+                etiqueta = "Pulso comercial"
+            ),
+            SegmentoApple(
+                clave = ModoAnalitica.RADAR_LOTES.name,
+                etiqueta = "Radar de lotes",
+                conteo = totalLotes,
+                colorAlerta = if (hayRiesgoMerma) EstiloApple.rojo else null
+            )
+        ),
+        seleccionado = modoSeleccionado.name,
+        onSeleccion = { clave ->
+            onSeleccionarModo(
+                if (clave == ModoAnalitica.RADAR_LOTES.name) ModoAnalitica.RADAR_LOTES else ModoAnalitica.PULSO_COMERCIAL
+            )
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+/**
+ * Indicador sutil de carga analítica para evitar brincos visuales o alertas
+ * de quiebra falsas mientras Firestore descarga y consolida el historial.
+ *
+ * También lo usa el reporte de Mermas mientras llega el mismo mes, para que
+ * las dos pestañas cuenten la espera igual.
+ */
+@Composable
+internal fun PanelCargandoAnalitica(modifier: Modifier = Modifier) {
+    Surface(
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 40.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = titulo,
-                    style = FDType.Label.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FDColors.TextSecondary,
-                        letterSpacing = 0.5.sp
-                    )
-                )
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .background(colorIcono.copy(alpha = 0.12f), CircleShape),
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(EstiloApple.fondoPista),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = icono,
+                        imageVector = FeatherIcons.Clock,
                         contentDescription = null,
-                        tint = colorIcono,
-                        modifier = Modifier.size(15.dp)
+                        tint = EstiloApple.grisIcono,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
                 Text(
-                    text = valorPrincipal,
-                    style = FDType.Heading2.copy(
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black,
-                        color = FDColors.TextPrimary
-                    )
-                )
-                if (etiquetaBadge != null) {
-                    Surface(
-                        color = colorBadge.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = etiquetaBadge,
-                            style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = colorBadge),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = detalleInferior,
-                style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextTertiary),
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun BarraSemanalAdaptable(
-    modifier: Modifier = Modifier,
-    semana: VentaSemanal
-) {
-    Column(
-        modifier = modifier.fillMaxHeight(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Bottom
-    ) {
-        Text(
-            text = formatearNumero(semana.unidadesVendidas),
-            style = FDType.Caption.copy(
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (semana.unidadesVendidas > 0) FDColors.TextPrimary else FDColors.TextTertiary
-            )
-        )
-        Spacer(Modifier.height(4.dp))
-
-        val alturaMinima = 6.dp
-        val alturaBarra = (80.dp * semana.porcentajeSobreMax).coerceAtLeast(alturaMinima)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.6f)
-                .height(alturaBarra)
-                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                .background(if (semana.unidadesVendidas > 0) FDColors.Primary else FDColors.Border.copy(alpha = 0.4f))
-        )
-        Spacer(Modifier.height(6.dp))
-
-        Text(
-            text = semana.etiqueta,
-            style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium, color = FDColors.TextSecondary),
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun TarjetaLoteLimpia(
-    lote: ProyeccionLote,
-    simbolo: String
-) {
-    val (badgeBg, badgeText, badgeIcon, estadoTitulo) = when (lote.estado) {
-        EstadoProyeccionLote.ROTACION_SEGURA -> Quad(
-            FDColors.Success.copy(alpha = 0.12f),
-            FDColors.Success,
-            Icons.Default.CheckCircle,
-            "ROTACIÓN SEGURA"
-        )
-        EstadoProyeccionLote.ROTACION_AJUSTADA -> Quad(
-            FDColors.Warning.copy(alpha = 0.12f),
-            FDColors.Warning,
-            Icons.Default.Schedule,
-            "ROTACIÓN AJUSTADA"
-        )
-        EstadoProyeccionLote.RIESGO_SOBRANTE -> Quad(
-            FDColors.Error.copy(alpha = 0.12f),
-            FDColors.Error,
-            Icons.Default.ReportProblem,
-            "RIESGO DE SOBRANTE"
-        )
-        EstadoProyeccionLote.SIN_ROTACION_ESTANCADO -> Quad(
-            Color(0xFF8B5CF6).copy(alpha = 0.12f),
-            Color(0xFF8B5CF6),
-            Icons.Default.PauseCircleFilled,
-            "PRODUCTO ESTANCADO"
-        )
-        EstadoProyeccionLote.VENCE_HOY_O_VENCIDO -> Quad(
-            FDColors.Error.copy(alpha = 0.15f),
-            FDColors.Error,
-            Icons.Default.Cancel,
-            "VENCIDO / CADUCO"
-        )
-        EstadoProyeccionLote.STOCK_EN_CUARENTENA -> Quad(
-            Color(0xFFEAB308).copy(alpha = 0.15f),
-            Color(0xFFCA8A04),
-            Icons.Default.Lock,
-            "EN CUARENTENA"
-        )
-    }
-
-    Surface(
-        color = FDColors.SurfaceElevated,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(0.5.dp, if (lote.dineroEnRiesgo > 0.01) FDColors.Error.copy(alpha = 0.4f) else FDColors.Border),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Cabecera: Lote, Vencimiento y Badge de Estado
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Lote ${lote.numeroLote.ifBlank { "S/N" }}",
-                        style = FDType.Heading3.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
-                    )
-                    Surface(
-                        color = FDColors.Background,
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(0.5.dp, FDColors.Border)
-                    ) {
-                        val diasTxt = if (lote.diasRestantes != null && lote.diasRestantes > 0) " · ${lote.diasRestantes} días" else ""
-                        Text(
-                            text = "Vence: ${lote.vencimiento}$diasTxt",
-                            style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = FDColors.TextSecondary),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    color = badgeBg,
-                    shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(0.5.dp, badgeText.copy(alpha = 0.3f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(imageVector = badgeIcon, contentDescription = null, tint = badgeText, modifier = Modifier.size(13.dp))
-                        Text(
-                            text = estadoTitulo,
-                            style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeText)
-                        )
-                    }
-                }
-            }
-
-            // Datos cuantitativos limpios y sin duplicaciones
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val tieneBloqueadas = lote.unidadesBloqueadas > 0.01
-                val stockTexto = if (tieneBloqueadas) {
-                    "${formatearNumero(lote.stockVendible)} vend. (${formatearNumero(lote.stockDisponible)} tot.)"
-                } else {
-                    "${formatearNumero(lote.stockDisponible)} unid."
-                }
-                DatoCuantitativoColumna("Stock Lote", stockTexto, FDColors.TextPrimary)
-                DatoCuantitativoColumna("Salida Estimada", "${formatearNumero(lote.unidadesEstimadasVenta)} unid.", FDColors.TextSecondary)
-                DatoCuantitativoColumna(
-                    "Sobrante al Vencer",
-                    if (lote.unidadesSobrantesPorVencimiento > 0.01) "${formatearNumero(lote.unidadesSobrantesPorVencimiento)} unid." else "0 unid.",
-                    if (lote.unidadesSobrantesPorVencimiento > 0.01) FDColors.Error else FDColors.Success
-                )
-                if (tieneBloqueadas) {
-                    DatoCuantitativoColumna(
-                        "En Cuarentena",
-                        "${formatearNumero(lote.unidadesBloqueadas)} unid.",
-                        Color(0xFFCA8A04)
-                    )
-                }
-                DatoCuantitativoColumna(
-                    "Capital en Riesgo",
-                    if (lote.dineroEnRiesgo > 0.01) "$simbolo ${String.format(Locale.US, "%.2f", lote.dineroEnRiesgo)}" else "$simbolo 0.00",
-                    if (lote.dineroEnRiesgo > 0.01) FDColors.Error else FDColors.TextTertiary
-                )
-                DatoCuantitativoColumna("Límite Canje", lote.fechaLimiteCanje, FDColors.TextSecondary)
-            }
-
-            // Franja de recomendación de 1 sola línea (sin cajas anidadas)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(FDColors.Background, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Lightbulb,
-                    contentDescription = null,
-                    tint = if (lote.dineroEnRiesgo > 0.01) FDColors.Warning else FDColors.Primary,
-                    modifier = Modifier.size(15.dp)
+                    text = "Consolidando rotación y ventas",
+                    style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold),
+                    color = FDColors.TextPrimary
                 )
                 Text(
-                    text = lote.accionSugerida,
-                    style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = FDColors.TextPrimary)
+                    text = "Cruzando salidas en mostrador, devoluciones y proyección de caducidad.",
+                    style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                    color = FDColors.TextSecondary
                 )
             }
         }
     }
 }
-
-@Composable
-private fun DatoFinancieroCompacto(etiqueta: String, valor: String, color: Color) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text = etiqueta, style = FDType.Caption.copy(fontSize = 10.sp, color = FDColors.TextTertiary))
-        Text(text = valor, style = FDType.BodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = color))
-    }
-}
-
-@Composable
-private fun DatoCuantitativoColumna(etiqueta: String, valor: String, color: Color) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text = etiqueta, style = FDType.Caption.copy(fontSize = 10.5.sp, color = FDColors.TextTertiary))
-        Text(text = valor, style = FDType.Body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = color))
-    }
-}
-
-private fun formatearNumero(valor: Double): String {
-    return if (kotlin.math.abs(valor - kotlin.math.round(valor)) < 0.01) {
-        valor.toInt().toString()
-    } else {
-        String.format(Locale.US, "%.1f", valor)
-    }
-}
-
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

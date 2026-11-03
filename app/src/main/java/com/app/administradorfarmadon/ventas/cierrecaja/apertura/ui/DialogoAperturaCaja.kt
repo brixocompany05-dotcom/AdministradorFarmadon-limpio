@@ -73,7 +73,7 @@ fun DialogoAperturaCaja(
                     )
                 } else {
                     Text(
-                        "ABRIR CAJA",
+                        "Abrir caja",
                         style = FDType.Label.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
@@ -97,7 +97,7 @@ fun DialogoAperturaCaja(
                 FDTextField(
                     value = fondoTexto,
                     onValueChange = { fondoTexto = it },
-                    label = "FONDO INICIAL ($simboloMoneda)",
+                    label = "Fondo inicial ($simboloMoneda)",
                     placeholder = "0.00",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     enabled = !procesando,

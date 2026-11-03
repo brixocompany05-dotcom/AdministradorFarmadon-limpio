@@ -20,30 +20,48 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.analitica_reportes.comunes.ui.EstadoVacioSaaS
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TituloPanelAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MAXIMO_FILAS_ANALITICA
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.PieListaAcotada
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.compras.ui.componentes.cuentas.rotuloYColorEstadoFactura
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import java.util.Locale
 
+/**
+ * Panel de listado y auditoría de facturas de compras del período (Enterprise SaaS 2026).
+ *
+ * @param facturas Lista de facturas de compras filtradas.
+ * @param proveedorSeleccionado Proveedor actualmente filtrado o null.
+ * @param onSeleccionarFactura Callback para abrir el detalle de una factura.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelFacturasCompras(
     facturas: List<FacturaCompra>,
     proveedorSeleccionado: String?,
     onSeleccionarFactura: (FacturaCompra) -> Unit,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.5f)),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(0.5.dp, FDColors.Border),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -52,32 +70,35 @@ fun PanelFacturasCompras(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     val tituloPanel = if (proveedorSeleccionado != null) {
-                        "Facturas: $proveedorSeleccionado"
+                        "Facturas de $proveedorSeleccionado"
                     } else {
-                        "Todas las Facturas del Período"
+                        "Todas las facturas del período"
                     }
                     Text(
                         text = tituloPanel,
-                        style = FDType.Heading2.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextPrimary,
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FDColors.TextPrimary
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     val totalFiltrado = facturas.sumOf { it.totalEfectivo }
                     Text(
                         text = "Total en este filtro: ${sim} %.2f".format(Locale.US, totalFiltrado),
-                        style = FDType.Caption.copy(fontSize = 10.sp),
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
                         color = FDColors.TextSecondary
                     )
                 }
                 Text(
-                    "[ ${facturas.size} ]",
-                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.Primary
+                    text = "${facturas.size}",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = FDColors.TextSecondary
                 )
             }
 
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
+            LineaFina()
 
             if (facturas.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -90,139 +111,132 @@ fun PanelFacturasCompras(
                 }
             } else {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    facturas.forEach { f ->
+                    facturas.take(MAXIMO_FILAS_ANALITICA).forEach { f ->
                         val esContado = f.esContado
                         val esPagada = f.esTotalmentePagada
-                        val colorEstadoBadge = when {
-                            f.esAnulada -> FDColors.Error
-                            esPagada -> FDColors.Success
-                            f.totalAbonadoReal > 0.01 -> FDColors.Primary
-                            else -> FDColors.Warning
-                        }
-                        val textoEstadoBadge = when {
-                            f.esAnulada -> "ANULADA"
-                            esPagada -> "PAGADA"
-                            f.totalAbonadoReal > 0.01 -> "ABONADA PARCIAL"
-                            else -> "PENDIENTE"
-                        }
+                        val (textoEstadoBadge, colorEstadoBadge) = rotuloYColorEstadoFactura(f)
 
-                        Surface(
-                            color = FDColors.InputBackground.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(0.6.dp, FDColors.Border.copy(alpha = 0.4f)),
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSeleccionarFactura(f) }
+                                .toqueApple { onSeleccionarFactura(f) }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        val tipoDocStr = f.tipoDoc.ifBlank { "FACTURA" }.uppercase()
-                                        val numDoc = f.numeroFactura.ifBlank {
-                                            if (f.serie.isNotBlank()) "${f.serie}-${f.correlativo}" else "Sin número"
-                                        }
-                                        Text(
-                                            text = "$tipoDocStr $numDoc",
-                                            style = FDType.BodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Black),
-                                            color = FDColors.TextPrimary
-                                        )
-
-                                        // Badge Condición (Contado / Crédito)
-                                        Surface(
-                                            color = if (esContado) FDColors.Success.copy(alpha = 0.1f) else FDColors.Primary.copy(alpha = 0.1f),
-                                            shape = RoundedCornerShape(3.dp),
-                                            border = BorderStroke(0.8.dp, if (esContado) FDColors.Success.copy(alpha = 0.3f) else FDColors.Primary.copy(alpha = 0.3f))
-                                        ) {
-                                            Text(
-                                                text = if (esContado) "CONTADO" else "CRÉDITO",
-                                                style = FDType.Label.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
-                                                color = if (esContado) FDColors.Success else FDColors.Primary,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-
-                                        // Badge Estado de Pago
-                                        Surface(
-                                            color = colorEstadoBadge.copy(alpha = 0.1f),
-                                            shape = RoundedCornerShape(3.dp),
-                                            border = BorderStroke(0.8.dp, colorEstadoBadge.copy(alpha = 0.3f))
-                                        ) {
-                                            Text(
-                                                text = textoEstadoBadge,
-                                                style = FDType.Label.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
-                                                color = colorEstadoBadge,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(Modifier.height(3.dp))
-
-                                    Text(
-                                        text = f.proveedorNombre.ifBlank { "Proveedor no especificado" },
-                                        style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                                        color = FDColors.TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-
-                                    val fechaEmision = f.fechaEmision.ifBlank { f.fechaRegistro.ifBlank { "Fecha s/r" } }
-                                    val itemsCount = f.items.size
-                                    Text(
-                                        text = "Emisión: $fechaEmision · $itemsCount ${if (itemsCount == 1) "producto" else "productos"} facturados",
-                                        style = FDType.Caption.copy(fontSize = 10.sp),
-                                        color = FDColors.TextTertiary
-                                    )
-                                }
-
-                                Spacer(Modifier.width(12.dp))
-
-                                // Total y Saldo a la derecha con cursor de acción
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "${sim} %.2f".format(Locale.US, f.totalPapel),
-                                            style = FDType.Numeric.copy(fontSize = 13.sp, fontWeight = FontWeight.Black),
-                                            color = FDColors.TextPrimary
-                                        )
-                                        if (!esContado && !esPagada && f.saldoPendienteReal > 0.01) {
-                                            Text(
-                                                text = "Saldo: ${sim} %.2f".format(Locale.US, f.saldoPendienteReal),
-                                                style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                                                color = FDColors.Warning
-                                            )
-                                        } else if (f.totalAbonadoReal > 0.01) {
-                                            Text(
-                                                text = "Abonado: ${sim} %.2f".format(Locale.US, f.totalAbonadoReal),
-                                                style = FDType.Caption.copy(fontSize = 9.5.sp),
-                                                color = FDColors.Success
-                                            )
-                                        }
+                                    val tipoDocStr = f.tipoDoc.ifBlank { "FACTURA" }.uppercase()
+                                    val numDoc = f.numeroFactura.ifBlank {
+                                        if (f.serie.isNotBlank()) "${f.serie}-${f.correlativo}" else "Sin número"
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = "Ver detalle",
-                                        tint = FDColors.TextTertiary,
-                                        modifier = Modifier.size(18.dp)
+                                    Text(
+                                        text = "$tipoDocStr $numDoc",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = FDColors.TextPrimary
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+
+                                    InsigniaCapsula(
+                                        texto = if (esContado) "Contado" else "Crédito",
+                                        color = if (esContado) EstiloApple.verde else EstiloApple.acento
+                                    )
+
+                                    InsigniaCapsula(
+                                        texto = textoEstadoBadge,
+                                        color = colorEstadoBadge
                                     )
                                 }
+
+                                Spacer(Modifier.height(3.dp))
+
+                                Text(
+                                    text = f.proveedorNombre.ifBlank { "Proveedor no especificado" },
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = FDColors.TextSecondary
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                val fechaEmision = f.fechaEmision.ifBlank { f.fechaRegistro.ifBlank { "Fecha s/r" } }
+                                val itemsCount = f.items.size
+                                Text(
+                                    text = "Emisión: $fechaEmision · $itemsCount ${if (itemsCount == 1) "producto" else "productos"} facturados",
+                                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+                                    color = FDColors.TextTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Spacer(Modifier.width(12.dp))
+
+                            // Total y Saldo a la derecha con cursor de acción
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "${sim} %.2f".format(Locale.US, f.totalPapel),
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = FDColors.TextPrimary
+                                        ),
+                                        maxLines = 1
+                                    )
+                                    if (!esContado && !esPagada && f.saldoPendienteReal > 0.01) {
+                                        Text(
+                                            text = "Saldo: ${sim} %.2f".format(Locale.US, f.saldoPendienteReal),
+                                            style = EstiloApple.cuerpoPequeno.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = EstiloApple.ambar
+                                            ),
+                                            maxLines = 1
+                                        )
+                                    } else if (f.totalAbonadoReal > 0.01) {
+                                        Text(
+                                            text = "Abonado: ${sim} %.2f".format(Locale.US, f.totalAbonadoReal),
+                                            style = EstiloApple.cuerpoPequeno.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = EstiloApple.verde
+                                            ),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Ver detalle",
+                                    tint = FDColors.TextTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
+                        LineaFina()
+                        }
+                    }
+
+                    if (facturas.size > MAXIMO_FILAS_ANALITICA) {
+                        PieListaAcotada("y ${facturas.size - MAXIMO_FILAS_ANALITICA} comprobantes más")
                     }
                 }
             }

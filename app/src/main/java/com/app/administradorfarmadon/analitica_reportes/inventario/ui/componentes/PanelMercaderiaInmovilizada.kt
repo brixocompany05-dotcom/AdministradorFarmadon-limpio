@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -14,50 +16,67 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.analitica_reportes.modelo.InventarioAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TituloPanelAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MAXIMO_FILAS_ANALITICA
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.PieListaAcotada
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import java.util.Locale
 
+/**
+ * Panel de visualización de productos sin rotación y capital inmovilizado (Enterprise SaaS 2026).
+ *
+ * @param inventario Datos analíticos de stock e inmovilizados.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelMercaderiaInmovilizada(
     inventario: InventarioAnalytics,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.5f)),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(0.5.dp, FDColors.Border),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "Capital Inmovilizado (Sin Rotación)",
-                    style = FDType.Heading2.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextPrimary
+                TituloPanelAnalytics(
+                    modifier = Modifier.weight(1f),
+                    texto = "Capital inmovilizado (sin rotación)",
+                    icono = Icons.Default.PauseCircle,
+                    colorIcono = EstiloApple.acento
                 )
                 Text(
-                    "[ ${inventario.detalleInmovilizados.size} ]",
-                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.Primary
+                    text = "${inventario.detalleInmovilizados.size}",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = FDColors.TextSecondary
                 )
             }
             Text(
-                "Dinero dormido en anaquel: S/ %.2f".format(Locale.US, inventario.capitalInmovilizado),
-                style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                color = FDColors.TextSecondary
+                text = "Dinero dormido en anaquel: $monedaSimbolo %.2f".format(Locale.US, inventario.capitalInmovilizado),
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = FDColors.TextSecondary
+                )
             )
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
+            LineaFina()
             if (inventario.detalleInmovilizados.isEmpty()) {
                 Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text("Excelente rotación: todos los productos tuvieron ventas", style = FDType.Caption, color = FDColors.Success)
@@ -67,7 +86,7 @@ fun PanelMercaderiaInmovilizada(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    inventario.detalleInmovilizados.forEach { item ->
+                    inventario.detalleInmovilizados.take(MAXIMO_FILAS_ANALITICA).forEach { item ->
                         Surface(
                             color = FDColors.InputBackground.copy(alpha = 0.4f),
                             shape = RoundedCornerShape(6.dp),
@@ -148,6 +167,10 @@ fun PanelMercaderiaInmovilizada(
                                 }
                             }
                         }
+                    }
+
+                    if (inventario.detalleInmovilizados.size > MAXIMO_FILAS_ANALITICA) {
+                        PieListaAcotada("y ${inventario.detalleInmovilizados.size - MAXIMO_FILAS_ANALITICA} productos más sin rotación")
                     }
                 }
             }

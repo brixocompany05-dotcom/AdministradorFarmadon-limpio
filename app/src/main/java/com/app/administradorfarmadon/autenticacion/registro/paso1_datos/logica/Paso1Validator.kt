@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.autenticacion.registro.paso1_datos.logica
 
 import com.app.administradorfarmadon.autenticacion.registro.paso1_datos.datos.Paso1UiState
+import com.app.administradorfarmadon.compartido.normalizarDocumento
 import com.app.administradorfarmadon.organizacion.datos.CatalogoPaises
 
 object Paso1Validator {
@@ -49,7 +50,7 @@ object Paso1Validator {
 
         // Documento según la regla del país: se quitan espacios/puntos/guiones →
         // longitud en rango + tipo correcto (números o alfanumérico).
-        val docLimpio = state.ruc.trim().filter { it.isLetterOrDigit() }
+        val docLimpio = state.ruc.normalizarDocumento()
         if (pais != null && (
                     docLimpio.isEmpty() ||
                             docLimpio.length !in pais.docMin..pais.docMax ||

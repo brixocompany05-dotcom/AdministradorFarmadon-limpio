@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
  * ViewModel del módulo de Directorio de Clientes (Solo Lectura / Consulta Informativa R1/R3/R8).
  * La única puerta de registro de clientes es el módulo de Ventas (POS).
  */
-class ClientesViewModel(
+class ClientesViewModel @JvmOverloads constructor(
     private val clientesRepository: ClientesRepository = ClientesRepository()
 ) : ViewModel() {
 
@@ -72,6 +72,15 @@ class ClientesViewModel(
 
     fun setFiltroTexto(texto: String) {
         _uiState.update { it.copy(filtroTexto = texto) }
+    }
+
+    /**
+     * Filtra el directorio por tipo de documento ("TODOS", "DNI", "RUC").
+     * Vive en el estado para que la lista que se ve y la que se cuenta sean
+     * siempre la misma (R25).
+     */
+    fun setFiltroTipoDocumento(tipo: String) {
+        _uiState.update { it.copy(filtroTipoDocumento = tipo) }
     }
 
     fun seleccionarCliente(cliente: ClienteFarmacia?) {

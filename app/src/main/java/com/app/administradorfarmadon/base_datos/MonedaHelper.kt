@@ -7,20 +7,19 @@ import kotlin.math.abs
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 
 /**
- * Utility for uniform currency formatting throughout the app.
- * Uses SessionManager configuration for symbol and currency code.
+ * Dueña única de la moneda en toda la app (R25/F3): símbolo, formato y redondeo.
+ * El símbolo sale de la sesión oficial (dato del cliente); sin moneda muestra "—", nunca inventa.
  */
 object MonedaHelper {
 
-    private val format = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
+    private val format = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US)).apply { roundingMode = java.math.RoundingMode.HALF_UP }
 
-    private fun simbolo(): String = SessionManager.monedaSimbolo.ifBlank { "S/" }
-    private fun codigo(): String = SessionManager.monedaCodigo.ifBlank { "PEN" }
+    private fun simbolo(): String = SessionManager.monedaSimboloEfectivo
 
     /**
      * Normaliza una cadena monetaria eliminando el símbolo de moneda, espacios
      * y convirtiendo coma decimal a punto, sin convertir a número.
-     * íštil cuando se necesita el texto limpio (ej. para guardar en Firebase).
+     * Útil cuando se necesita el texto limpio (ej. para guardar en Firebase).
      */
     fun normalizarTexto(texto: String): String {
         return texto
@@ -56,11 +55,16 @@ object MonedaHelper {
         return ((if (negativo) "-" else "") + normalizado).toDoubleOrNull()
     }
 
-    /** Simbolo de la moneda activa (ej. "S/", "$"). Util para prefijos de inputs. */
+    /** Símbolo de la moneda activa (ej. "$", "€" o "—"). Útil para prefijos de inputs. */
     fun simboloMoneda(): String = simbolo()
 
+    /** Redondea dinero a 2 decimales, mitad hacia arriba (dueña única R25; BigDecimal evita el error binario del Double). */
+    fun redondearMoneda(valor: Double): Double =
+        java.math.BigDecimal.valueOf(valor).setScale(2, java.math.RoundingMode.HALF_UP).toDouble()
+
     /**
-     * Formats a double value: "S/ 1,250.00 (PEN)"
+     * Formatea un valor monetario: "[Símbolo] 1,250.00 ([Código])".
+     * Si no hay código de moneda configurado en sesión, omite el paréntesis para no duplicar guiones.
      */
     fun formatear(monto: Any?): String {
         val valor = when (monto) {
@@ -68,11 +72,14 @@ object MonedaHelper {
             is String -> monto.toDoubleOrNull() ?: 0.0
             else -> 0.0
         }
-        return "${simbolo()} ${format.format(valor)} (${codigo()})"
+        val sim = simbolo()
+        val cod = SessionManager.monedaCodigo.trim()
+        val sufijoCodigo = if (cod.isNotBlank() && sim != cod) " ($cod)" else ""
+        return "$sim ${format.format(valor)}$sufijoCodigo"
     }
 
     /**
-     * Formats with sign for balance/movements: "+ S/ 50.00" or "- S/ 20.00"
+     * Formatea con signo para balance/movimientos: "+ [Símbolo] 50.00" o "- [Símbolo] 20.00".
      */
     fun formatearConSigno(monto: Double): String {
         val signo = when {
@@ -84,7 +91,7 @@ object MonedaHelper {
     }
 
     /**
-     * Simple format without currency code: "S/ 1,250.00"
+     * Formato simple sin código de moneda: "[Símbolo] 1,250.00".
      */
     fun formatearSimple(monto: Double): String {
         return "${simbolo()} ${format.format(monto)}"

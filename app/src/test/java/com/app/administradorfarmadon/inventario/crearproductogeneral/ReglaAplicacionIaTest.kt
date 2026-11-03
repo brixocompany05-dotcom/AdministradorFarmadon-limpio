@@ -21,8 +21,8 @@ class ReglaAplicacionIaTest {
         categoriaNombre = "Antibióticos",
         principioActivo = "Amoxicilina",
         empaque = "Caja",
-        cantidadContenido = "500",
-        unidadMedida = "mg",
+        cantidadContenido = "20",
+        unidadMedida = "Tab",
         requiereReceta = true,
         esRefrigerado = false,
         clasificacionControl = "ANTIBIOTICO",
@@ -35,8 +35,8 @@ class ReglaAplicacionIaTest {
         assertEquals("Antibióticos", res.categoriaNombre)
         assertEquals("Amoxicilina", res.principioActivo)
         assertEquals("Caja", res.empaque)
-        assertEquals("500", res.cantidadContenido)
-        assertEquals("mg", res.unidadMedida)
+        assertEquals("20", res.cantidadContenido)
+        assertEquals("Tab", res.unidadMedida)
         assertTrue(res.requiereReceta)
         assertTrue(res.esMedicamento)
         // Rastreo del brillo: todo lo rellenado queda marcado.
@@ -45,7 +45,8 @@ class ReglaAplicacionIaTest {
         assertTrue(res.camposRellenadosIa.contains(ReglaAplicacionIa.CAMPO_EMPAQUE))
         assertTrue(res.camposRellenadosIa.contains(ReglaAplicacionIa.CAMPO_CANTIDAD))
         assertTrue(res.camposRellenadosIa.contains(ReglaAplicacionIa.CAMPO_UNIDAD))
-        assertTrue(res.camposRellenadosIa.contains(ReglaAplicacionIa.CAMPO_RECETA))
+        assertTrue(res.camposRellenadosIa.contains(ReglaAplicacionIa.CAMPO_CLASIFICACION))
+        assertEquals("ANTIBIOTICO", res.clasificacionControl)
     }
 
     @Test
@@ -70,7 +71,7 @@ class ReglaAplicacionIaTest {
         val sug = ProductoIaSugerencia(
             categoriaNombre = "Bebidas",
             empaque = "Botella",
-            cantidadContenido = "500",
+            cantidadContenido = "20",
             unidadMedida = "ml",
             exitoIa = true
         )
@@ -90,6 +91,19 @@ class ReglaAplicacionIaTest {
         val res = ReglaAplicacionIa.aplicar(estado, sug, "Amoxicilina 500mg")
         assertTrue(res.requiereReceta)
         assertTrue(res.esRefrigerado)
+    }
+
+    @Test
+    fun `no pisa la condicion de venta elegida por la persona`() {
+        val estado = estadoBase().copy(
+            principioActivo = "Amoxicilina",
+            clasificacionControl = "RECETA_MEDICA",
+            requiereReceta = true
+        )
+        val res = ReglaAplicacionIa.aplicar(estado, sugerenciaBase(), "Amoxicilina 500mg")
+        assertEquals("RECETA_MEDICA", res.clasificacionControl)
+        assertTrue(res.requiereReceta)
+        assertFalse(res.camposRellenadosIa.contains(ReglaAplicacionIa.CAMPO_CLASIFICACION))
     }
 
     @Test
@@ -144,6 +158,21 @@ class ReglaAplicacionIaTest {
     }
 
     @Test
+    fun `nombre comercial interpretado se propone sin cambiar la ficha`() {
+        // "coca" es un término corto: la ayuda propone el producto concreto y su
+        // categoría, pero no cambia el nombre hasta que la persona toca "Usar".
+        val sug = ProductoIaSugerencia(
+            nombreComercialSugerido = "Coca Cola",
+            categoriaNombre = "Bebidas",
+            exitoIa = true
+        )
+        val res = ReglaAplicacionIa.aplicar(CrearProductoUiState(nombre = "coca"), sug, "coca")
+        assertEquals("Coca Cola", res.nombreSugeridoCorregido)
+        assertEquals("Bebidas", res.categoriaNombre)
+        assertEquals("coca", res.nombre)
+    }
+
+    @Test
     fun `nunca toca fraccionable es decision de farmacia`() {
         val estado = estadoBase().copy(permiteFraccionar = true)
         val res = ReglaAplicacionIa.aplicar(estado, sugerenciaBase(), "Amoxicilina 500mg")
@@ -168,7 +197,8 @@ class ReglaAplicacionIaTest {
         assertTrue(res.sugerenciaIaAplicada)
         assertTrue(res.requiereReceta)
         assertTrue(res.esMedicamento)
-        assertTrue(res.camposRellenadosIa.contains(ReglaAplicacionIa.CAMPO_RECETA))
+        assertTrue(res.camposRellenadosIa.contains(ReglaAplicacionIa.CAMPO_CLASIFICACION))
+        assertEquals("CONTROLADO", res.clasificacionControl)
     }
 
     @Test
@@ -195,6 +225,40 @@ class ReglaAplicacionIaTest {
         )
         val segunda = ReglaAplicacionIa.aplicar(primera, otra, "Amoxicilina 500mg")
         assertTrue(segunda.camposRellenadosIa.containsAll(primera.camposRellenadosIa))
+    }
+
+    @Test
+    fun `pareja incompatible de la ayuda se descarta entera`() {
+        // La ayuda propone un envase que no puede contener esa unidad: el
+        // formulario quedaría trabado por culpa de la propia app. Se aplica la
+        // pareja completa o nada (la cantidad sí se conserva).
+        val sug = ProductoIaSugerencia(
+            empaque = "Gotero",
+            cantidadContenido = "30",
+            unidadMedida = "Tab",
+            exitoIa = true
+        )
+        val res = ReglaAplicacionIa.aplicar(estadoBase(), sug, "Amoxicilina")
+        assertEquals("", res.empaque)
+        assertEquals("", res.unidadMedida)
+        assertEquals("30", res.cantidadContenido)
+        assertTrue(res.envaseYUnidadCombinan)
+    }
+
+    @Test
+    fun `ayuda no mete una cantidad rota`() {
+        // La ayuda puede devolver "1,5 L" aunque el campo pida solo el número:
+        // pasa por la misma limpieza que la persona y queda un valor guardable.
+        val sug = ProductoIaSugerencia(
+            empaque = "Frasco",
+            cantidadContenido = "1,5 L",
+            unidadMedida = "L",
+            exitoIa = true
+        )
+        val res = ReglaAplicacionIa.aplicar(estadoBase(), sug, "Jarabe")
+        assertEquals("1.5", res.cantidadContenido)
+        assertEquals("L", res.unidadMedida)
+        assertTrue(res.envaseYUnidadCombinan)
     }
 
     @Test

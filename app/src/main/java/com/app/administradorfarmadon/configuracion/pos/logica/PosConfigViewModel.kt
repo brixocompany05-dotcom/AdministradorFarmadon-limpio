@@ -3,9 +3,10 @@ package com.app.administradorfarmadon.configuracion.pos.logica
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.logica.PuertaMultisede
 import com.app.administradorfarmadon.configuracion.metodospago.datos.SucursalCatalogo
 import com.app.administradorfarmadon.configuracion.pos.datos.PosConfigRepository
-import com.app.administradorfarmadon.configuracion.pos.modelo.*
+import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,7 +59,7 @@ data class PosConfigUiState(
     val error: String? = null
 )
 
-class PosConfigViewModel(
+class PosConfigViewModel @JvmOverloads constructor(
     private val repository: PosConfigRepository = PosConfigRepository()
 ) : ViewModel() {
 
@@ -79,8 +80,7 @@ class PosConfigViewModel(
         escucharConfiguracion(actual)
         cargarSucursales()
         viewModelScope.launch {
-            val puerta =
-                com.app.administradorfarmadon.compartido.logica.PuertaMultisede.puedeOperarMultisede()
+            val puerta = PuertaMultisede.puedeOperarMultisede()
             _uiState.update { it.copy(puedeElegirSede = puerta) }
             if (!puerta) {
                 val sesion = SessionManager.sucursalIdEfectiva.ifBlank { "principal" }
@@ -206,126 +206,35 @@ class PosConfigViewModel(
     }
 
     // Handlers de campos
-    fun onMaxPctChange(v: String) = _uiState.update { it.copy(maxPctStr = filtroDecimal(v)) }
-    fun onMaxMontoChange(v: String) = _uiState.update { it.copy(maxMontoStr = filtroDecimal(v)) }
-    fun onRetiroMaxChange(v: String) = _uiState.update { it.copy(retiroMaxStr = filtroDecimal(v)) }
-    fun onVueltoMaxChange(v: String) = _uiState.update { it.copy(vueltoMaxStr = filtroDecimal(v)) }
+    fun onMaxPctChange(v: String) = _uiState.update { it.copy(maxPctStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onMaxMontoChange(v: String) = _uiState.update { it.copy(maxMontoStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onRetiroMaxChange(v: String) = _uiState.update { it.copy(retiroMaxStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onVueltoMaxChange(v: String) = _uiState.update { it.copy(vueltoMaxStr = PosConfigValidador.filtrarDecimal(v)) }
     fun onEntregaCiegaTurnoChange(v: Boolean) = _uiState.update { it.copy(entregaCiegaTurno = v) }
     fun onRedondearEfectivoChange(v: Boolean) = _uiState.update { it.copy(redondearEfectivo = v) }
-    fun onCopiasTicketChange(v: String) = _uiState.update { it.copy(copiasTicketStr = v.filter { it.isDigit() }.take(1)) }
+    fun onCopiasTicketChange(v: String) = _uiState.update { it.copy(copiasTicketStr = PosConfigValidador.filtrarEntero(v, 1)) }
     fun onPieTicketChange(v: String) = _uiState.update { it.copy(pieTicket = v.take(80)) }
     fun onAbrirCajonConEfectivoChange(v: Boolean) = _uiState.update { it.copy(abrirCajonConEfectivo = v) }
     fun onExigirConfirmacionRecetaChange(v: Boolean) = _uiState.update { it.copy(exigirConfirmacionReceta = v) }
-    fun onIngresoMaxChange(v: String) = _uiState.update { it.copy(ingresoMaxStr = filtroDecimal(v)) }
-    fun onAjusteMaxChange(v: String) = _uiState.update { it.copy(ajusteMaxStr = filtroDecimal(v)) }
-    fun onRetiroMaxDiarioChange(v: String) = _uiState.update { it.copy(retiroMaxDiarioStr = filtroDecimal(v)) }
-    fun onFondoMaxChange(v: String) = _uiState.update { it.copy(fondoMaxStr = filtroDecimal(v)) }
-
-    fun onMontoMinDocChange(v: String) {
-        _uiState.update { it.copy(montoMinDocStr = filtroDecimal(v)) }
-    }
-
-    fun onPlazoDevolucionDiasChange(v: String) {
-        _uiState.update { it.copy(plazoDevolucionDiasStr = v.filter { it.isDigit() }.take(3)) }
-    }
-
-    private fun filtroDecimal(v: String): String {
-        val digitosYPuntos = v.filter { it.isDigit() || it == '.' }
-        val primero = digitosYPuntos.indexOf('.')
-        return if (primero == -1) {
-            digitosYPuntos.take(9)
-        } else {
-            (digitosYPuntos.substring(0, primero + 1) + digitosYPuntos.substring(primero + 1).replace(".", "")).take(9)
-        }
-    }
-
-    private fun validarPosConfig(s: PosConfigUiState): PosConfig? {
-        val maxPct = s.maxPctStr.toDoubleOrNull()
-        val maxMonto = s.maxMontoStr.toDoubleOrNull()
-        val retiroMax = s.retiroMaxStr.toDoubleOrNull()
-        val vueltoMax = s.vueltoMaxStr.toDoubleOrNull()
-        val copias = s.copiasTicketStr.toIntOrNull()
-        val montoMinDoc = s.montoMinDocStr.toDoubleOrNull()
-        val ingresoMax = s.ingresoMaxStr.toDoubleOrNull() ?: 0.0
-        val ajusteMax = s.ajusteMaxStr.toDoubleOrNull() ?: 0.0
-        val retiroDiario = s.retiroMaxDiarioStr.toDoubleOrNull() ?: 0.0
-        val fondoMax = s.fondoMaxStr.toDoubleOrNull() ?: 0.0
-
-        if (maxPct == null || maxPct < 0.0 || maxPct > 100.0) {
-            _uiState.update { it.copy(error = "El porcentaje máximo de descuento debe estar entre 0% y 100%.") }
-            return null
-        }
-        if (maxMonto == null || maxMonto < 0.0) {
-            _uiState.update { it.copy(error = "El monto máximo de descuento en soles debe ser mayor o igual a 0.") }
-            return null
-        }
-        if (retiroMax == null || retiroMax < 0.0) {
-            _uiState.update { it.copy(error = "El retiro máximo permitido en soles debe ser mayor o igual a 0.") }
-            return null
-        }
-        if (vueltoMax == null || vueltoMax < 0.0) {
-            _uiState.update { it.copy(error = "El vuelto máximo permitido en soles debe ser mayor o igual a 0.") }
-            return null
-        }
-        if (copias == null || copias < 1 || copias > 5) {
-            _uiState.update { it.copy(error = "El número de copias del ticket debe ser entre 1 y 5.") }
-            return null
-        }
-        if (montoMinDoc == null || montoMinDoc < PosDocumentoConfig.PISO_LEGAL_SUNAT) {
-            _uiState.update {
-                it.copy(
-                    error = "El monto mínimo para pedir documento debe ser S/ ${String.format(Locale.US, "%.2f", PosDocumentoConfig.PISO_LEGAL_SUNAT)} o más. SUNAT exige DNI en boletas desde ese monto."
-                )
-            }
-            return null
-        }
-        val plazoDias = if (s.plazoDevolucionDiasStr.isBlank()) 0 else s.plazoDevolucionDiasStr.toIntOrNull()
-        if (plazoDias == null || plazoDias < 0 || plazoDias > 365) {
-            _uiState.update {
-                it.copy(error = "El plazo para aceptar devoluciones debe ser 0 (sin límite) o entre 1 y 365 días.")
-            }
-            return null
-        }
-
-        return PosConfig(
-            farmaciaId = SessionManager.clienteIdGarantizado,
-            sucursalId = s.sucursalSeleccionadaId,
-            descuento = PosDescuentoConfig(
-                maxPct = maxPct,
-                maxMonto = maxMonto
-            ),
-            caja = PosCajaConfig(
-                retiroMax = retiroMax,
-                vueltoMax = vueltoMax,
-                entregaCiegaTurno = s.entregaCiegaTurno,
-                ingresoMax = ingresoMax,
-                ajusteMax = ajusteMax,
-                retiroMaxDiario = retiroDiario,
-                fondoMax = fondoMax,
-                redondearEfectivo = s.redondearEfectivo
-            ),
-            ticket = PosTicketConfig(
-                copias = copias,
-                pie = s.pieTicket.trim(),
-                abrirCajonConEfectivo = s.abrirCajonConEfectivo
-            ),
-            receta = PosRecetaConfig(
-                exigirConfirmacion = s.exigirConfirmacionReceta
-            ),
-            documento = PosDocumentoConfig(
-                montoMinimoDocObligatorio = montoMinDoc
-            ),
-            devolucion = PosDevolucionConfig(
-                plazoDias = plazoDias
-            )
-        )
-    }
+    fun onIngresoMaxChange(v: String) = _uiState.update { it.copy(ingresoMaxStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onAjusteMaxChange(v: String) = _uiState.update { it.copy(ajusteMaxStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onRetiroMaxDiarioChange(v: String) = _uiState.update { it.copy(retiroMaxDiarioStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onFondoMaxChange(v: String) = _uiState.update { it.copy(fondoMaxStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onMontoMinDocChange(v: String) = _uiState.update { it.copy(montoMinDocStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onPlazoDevolucionDiasChange(v: String) = _uiState.update { it.copy(plazoDevolucionDiasStr = PosConfigValidador.filtrarEntero(v, 3)) }
 
     fun guardarConfiguracion() {
         val s = _uiState.value
         if (s.guardando) return
 
-        val configAGuardar = validarPosConfig(s) ?: return
+        val resultadoValidacion = PosConfigValidador.validar(s, SessionManager.clienteIdGarantizado)
+        val configAGuardar = when (resultadoValidacion) {
+            is ResultadoValidacionPos.Valido -> resultadoValidacion.config
+            is ResultadoValidacionPos.Error -> {
+                _uiState.update { it.copy(error = resultadoValidacion.mensaje) }
+                return
+            }
+        }
 
         viewModelScope.launch {
             _uiState.update { it.copy(guardando = true, error = null, mensajeExito = null) }
@@ -370,7 +279,14 @@ class PosConfigViewModel(
 
     fun aplicarATodasLasSedes() {
         val s = _uiState.value
-        val configAGuardar = validarPosConfig(s) ?: return
+        val resultadoValidacion = PosConfigValidador.validar(s, SessionManager.clienteIdGarantizado)
+        val configAGuardar = when (resultadoValidacion) {
+            is ResultadoValidacionPos.Valido -> resultadoValidacion.config
+            is ResultadoValidacionPos.Error -> {
+                _uiState.update { it.copy(error = resultadoValidacion.mensaje) }
+                return
+            }
+        }
 
         val uId = SessionManager.idCajera
         val uNombre = SessionManager.nombreUsuario.ifBlank { "Usuario" }
@@ -390,7 +306,7 @@ class PosConfigViewModel(
                 _uiState.update {
                     it.copy(
                         aplicandoATodas = false,
-                        error = "Error al replicar en todas las sedes: ${err.message}"
+                        error = "No se pudieron aplicar las reglas a todas las sedes. No se modificó ninguna sede. Reintenta. (${err.message})"
                     )
                 }
             }

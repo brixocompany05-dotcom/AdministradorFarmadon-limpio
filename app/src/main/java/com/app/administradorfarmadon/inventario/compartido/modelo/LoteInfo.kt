@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.inventario.compartido.modelo
 
+import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimiento
+
 /**
  * Lotes, vencimientos y logística —” dónde está y cuándo vence.
  * Responsabilidad única: trazabilidad sanitaria y ubicación física.
@@ -11,7 +13,7 @@ data class LoteInfo(
     var lotePrioritarioPor: String = "",
     var lotePrioritarioPorRol: String = "",
     var fefoAutomatico: Boolean = true,
-    var diasAlertaVencimiento: Int = 90,
+    var diasAlertaVencimiento: Int = AlertaVencimiento.DIAS_AVISO_DEFECTO,
     var ubicacionId: String = "",
     var ubicacion: String = "",
     var ubicacionSecundaria: String = "",

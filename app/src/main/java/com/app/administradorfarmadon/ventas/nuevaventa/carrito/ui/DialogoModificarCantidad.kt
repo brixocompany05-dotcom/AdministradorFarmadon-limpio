@@ -64,7 +64,7 @@ fun DialogoModificarCantidad(
                 shape = FDShapes.Small,
                 colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
             ) {
-                Text("ACEPTAR", style = FDType.Label.copy(fontWeight = FontWeight.Black))
+                Text("Aceptar", style = FDType.Label.copy(fontWeight = FontWeight.Black))
             }
         },
         contenido = {
@@ -86,7 +86,7 @@ fun DialogoModificarCantidad(
                 FDTextField(
                     value = cantidadTexto,
                     onValueChange = { if (it.all { c -> c.isDigit() }) cantidadTexto = it },
-                    label = "CANTIDAD",
+                    label = "Cantidad",
                     placeholder = "1",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                     modifier = Modifier

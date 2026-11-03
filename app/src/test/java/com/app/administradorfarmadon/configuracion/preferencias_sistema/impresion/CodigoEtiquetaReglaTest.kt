@@ -24,7 +24,7 @@ class CodigoEtiquetaReglaTest {
         presentacionId = id,
         nombre = nombre,
         empaque = "Caja",
-        cantidad = cantidad,
+        cantidad = cantidad.toDouble(),
         unidadMedida = "unidad",
         precioventa = 10.0,
         codigoBarras = codigo

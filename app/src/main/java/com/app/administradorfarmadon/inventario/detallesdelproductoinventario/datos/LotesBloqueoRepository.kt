@@ -5,7 +5,8 @@ import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
-import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
+import com.app.administradorfarmadon.compras.datos.OperacionComprasContrato
+import com.app.administradorfarmadon.compras.logica.HuellaOperacionCompras
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
@@ -15,15 +16,18 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
+import com.app.administradorfarmadon.compras.logica.EstadoPedidoCompra
+import com.app.administradorfarmadon.compras.logica.RepartoDevolucionPedidoHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.StockLotesContrato
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.BloqueoContrato
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
-import java.text.NumberFormat
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -45,6 +49,21 @@ class LotesBloqueoRepository(
         private const val TAG = "LotesBloqueoRepository"
     }
 
+    /**
+     * Pone o quita la cuarentena en transacción atómica con ticket único (R9).
+     *
+     * El reintento con el mismo [operacionId] responde éxito sin mover el
+     * stock otra vez ni duplicar el kardex: el journal manda.
+     *
+     * @param clienteId Farmacia activa.
+     * @param productId Producto del lote.
+     * @param lote Lote afectado.
+     * @param ponerEnCuarentena Verdadero para congelar, falso para liberar.
+     * @param cantidadAfectada Unidades movidas (0 = todas).
+     * @param motivo Motivo en palabras de persona.
+     * @param usuarioEmail Quién opera.
+     * @param operacionId Ticket único del intento; vacío = sin protección (legado).
+     */
     suspend fun cambiarBloqueoLote(
         clienteId: String,
         productId: String,
@@ -52,7 +71,8 @@ class LotesBloqueoRepository(
         ponerEnCuarentena: Boolean,
         cantidadAfectada: Double,
         motivo: String,
-        usuarioEmail: String
+        usuarioEmail: String,
+        operacionId: String = ""
     ): Result<Unit> {
         // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), no el uid de auth.
         if (clienteId != SessionManager.clienteIdGarantizado) return Result.failure(
@@ -67,12 +87,49 @@ class LotesBloqueoRepository(
         if (cantidadAfectada < 0) return Result.failure(Exception("La cantidad no puede ser negativa."))
 
         return try {
-            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva)
+            val sucursalId = SessionManager.sucursalIdEfectiva
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
 
             val productRef = tiendaRef.collection("inventario").document(productId)
             val movimientoRef =
                 tiendaRef.collection("movimientos").document(UUID.randomUUID().toString())
+            // R9: ticket único con huella del contenido, mismo patrón del canje.
+            val huella = HuellaOperacionCompras.calcular(
+                "BLOQUEO|$productId|${lote.numero.trim().uppercase()}|$ponerEnCuarentena|$cantidadAfectada|${motivo.trim()}"
+            )
+            val opRef = if (operacionId.isNotBlank()) {
+                FarmadonPaths.operacionesCompras(db, clienteId, sucursalId).document(operacionId.trim())
+            } else null
+            val journalData = if (opRef != null) {
+                OperacionComprasContrato.asientoJournal(
+                    tipoOperacion = "BLOQUEO_LOTE",
+                    operacionId = operacionId.trim(),
+                    farmaciaId = clienteId,
+                    sucursalId = sucursalId,
+                    usuarioEmail = usuarioEmail,
+                    usuarioNombre = SessionManager.nombreUsuario,
+                    huella = huella,
+                    fechaMs = HoraServidor.ahoraMs(),
+                    datosAdicionales = mapOf(
+                        "productoId" to productId,
+                        "loteNumero" to lote.numero.trim().uppercase(),
+                        "ponerEnCuarentena" to ponerEnCuarentena,
+                        "cantidadAfectada" to cantidadAfectada
+                    )
+                )
+            } else null
             db.runTransaction { tx ->
+                if (opRef != null) {
+                    val opSnap = tx.get(opRef)
+                    if (opSnap.exists()) {
+                        val huellaOp = opSnap.getString("huella").orEmpty()
+                        if (huellaOp == huella) {
+                            return@runTransaction true
+                        } else {
+                            throw IllegalStateException("Existe una operación con el mismo ID '$operacionId' pero distinto contenido.")
+                        }
+                    }
+                }
                 val snap = tx.get(productRef)
                 if (!snap.exists()) throw Exception("El producto no existe.")
 
@@ -94,6 +151,18 @@ class LotesBloqueoRepository(
 
                 val cantOperar =
                     if (cantidadAfectada > 0) cantidadAfectada else if (ponerEnCuarentena) cantDisponible else cantBloqueada
+
+                // Cero unidades no es una operación: dejaría un asiento de kardex
+                // con cantidad 0 y una historia que miente. Se dice la verdad.
+                if (cantOperar <= 0.0) {
+                    throw IllegalStateException(
+                        if (ponerEnCuarentena) {
+                            "Este lote no tiene unidades disponibles para enviar a cuarentena: su saldo disponible es 0."
+                        } else {
+                            "Este lote no tiene unidades en cuarentena para liberar."
+                        }
+                    )
+                }
 
                 if (ponerEnCuarentena) {
                     if (cantOperar > cantDisponible) {
@@ -127,17 +196,25 @@ class LotesBloqueoRepository(
                     lotesMap[cleanKeyReal] = loteData
                 }
 
-                val (nuevoStockDisponible, nuevoStockTotal, nuevoVencimientoMasCercano) = FechaVencimientoHelper.resumenStockYFefo(lotesMap)
-
-                val updatesProducto = mutableMapOf<String, Any>(
-                    "lotes" to lotesMap,
-                    "stock" to nuevoStockDisponible,
-                    "stockTotal" to nuevoStockTotal,
-                    "vencimientoMasCercano" to nuevoVencimientoMasCercano,
-                    "actualizadoEl" to FieldValue.serverTimestamp(),
-                    "actualizadoEn" to FieldValue.serverTimestamp()
+                val ahoraMs = HoraServidor.ahoraMs()
+                val empBloqueo = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
+                val paquete = BloqueoContrato.paqueteBloqueo(
+                    lotes = lotesMap,
+                    movimientoId = movimientoRef.id,
+                    ponerEnCuarentena = ponerEnCuarentena,
+                    productId = productId,
+                    productoNombre = (snap.getString("nombre") ?: ""),
+                    empaque = empBloqueo,
+                    loteNumero = lote.numero,
+                    cantOperar = cantOperar,
+                    motivo = motivo,
+                    restoDisp = restoDispBloq,
+                    restoBloq = restoBloqBloq,
+                    usuarioEmail = usuarioEmail,
+                    usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Administrador" },
+                    ahoraMs = ahoraMs
                 )
-                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
+                val updatesProducto = paquete.ficha
                 // Si el lote principal se borró por agotado o quedó sin disponible
                 // (todo en cuarentena), ya no es vendible: se limpia solo.
                 val lotePrincipalBorrado = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero) == null
@@ -149,414 +226,24 @@ class LotesBloqueoRepository(
                     if (principalActual.isNotBlank() &&
                         (principalActual.equals(cleanKey, true) || principalActual.equals(lote.numero, true))
                     ) {
-                        updatesProducto["lotePrioritarioId"] = ""
-                        updatesProducto["lotePrioritarioPor"] = ""
-                        updatesProducto["lotePrioritarioPorRol"] = ""
+                        StockLotesContrato.limpiarLotePrincipal(updatesProducto)
                     }
                 }
                 tx.update(
                     productRef,
                     updatesProducto
                 )
-
-                val ahoraMs = HoraServidor.ahoraMs()
-                val empBloqueo = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
-                val movData = mapOf(
-                    "id" to movimientoRef.id,
-                    "tipo" to if (ponerEnCuarentena) "BLOQUEO_CUARENTENA_LOTE" else "DESBLOQUEO_LOTE",
-                    "productoId" to productId,
-                    "productoNombre" to (snap.getString("nombre") ?: ""),
-                    "empaque" to empBloqueo,
-                    "empaqueComercial" to empBloqueo,
-                    "loteNumero" to lote.numero,
-                    "cantidad" to if (ponerEnCuarentena) -cantOperar else cantOperar,
-                    "cantidadTotal" to if (ponerEnCuarentena) -cantOperar else cantOperar,
-                    "cantidadComercial" to if (ponerEnCuarentena) -cantOperar else cantOperar,
-                    "referenciaNumero" to "Lote ${lote.numero}",
-                    "motivo" to "$motivo (Saldo: $restoDispBloq disp / $restoBloqBloq bloq)",
-                    "notas" to if (ponerEnCuarentena) "Cuarentena: $motivo" else "Liberado: $motivo",
-                    "usuarioEmail" to usuarioEmail,
-                    "usuarioNombre" to SessionManager.nombreUsuario.ifBlank { "Administrador" },
-                    "fecha" to FieldValue.serverTimestamp(),
-                    "fechaMs" to ahoraMs
-                )
-                tx.set(movimientoRef, movData)
+                tx.set(movimientoRef, paquete.kardex)
+                if (opRef != null && journalData != null) {
+                    tx.set(opRef, journalData)
+                }
+                false
             }.await()
 
+            // Aplicada o ya aplicada: el reintento también es éxito, sin repetir nada.
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error cambiando estado de bloqueo de lote: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-
-    suspend fun anularIngresoLote(
-        clienteId: String,
-        productId: String,
-        lote: LoteProducto,
-        motivo: String,
-        usuarioEmail: String
-    ): Result<Unit> {
-        // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), no el uid de auth.
-        if (clienteId != SessionManager.clienteIdGarantizado) return Result.failure(
-            SecurityException("Aislamiento entre farmacias: el registro no pertenece a tu farmacia.")
-        )
-        if (clienteId.isBlank() || productId.isBlank() || lote.numero.isBlank()) {
-            return Result.failure(Exception("Parámetros insuficientes para anular lote."))
-        }
-        if (motivo.trim().length < 10) return Result.failure(Exception("Anulación requiere motivo de al menos 10 caracteres para auditoría."))
-
-                    // ── BLINDAJE SANITARIO ──
-        // Si este lote ya tuvo ventas, NO se puede anular silenciosamente.
-        // Anular borraria la trazabilidad de qué lote recibieron los pacientes.
-        val movimientosLoteQuery =
-            FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva)
-                .collection("movimientos")
-                .whereEqualTo("productoId", productId)
-                .get().await()
-        val numLoteBuscado = lote.numero.trim().uppercase()
-        val ventasPrevias = movimientosLoteQuery.documents.count { m ->
-            val t = m.getString("tipo")?.uppercase() ?: ""
-            val esVenta = t.contains("VENTA") || t.contains("DISPENSACION")
-            if (!esVenta) return@count false
-            val lotesTexto = m.getString("loteNumero")?.uppercase() ?: ""
-            @Suppress("UNCHECKED_CAST")
-            val lotesList = (m.get("lotesLista") as? List<String>) ?: emptyList()
-            lotesList.contains(numLoteBuscado) || lotesTexto.contains(numLoteBuscado)
-        }
-        if (ventasPrevias > 0) {
-            return Result.failure(
-                Exception(
-                    "No puedes anular el lote ${lote.numero}: tiene $ventasPrevias venta(s) previa(s). " +
-                            "La trazabilidad sanitaria debe preservarse. Usa MERMA o DEVOLUCIÓN para las unidades restantes."
-                )
-            )
-        }
-
-        // Reclamos abiertos del lote: anular dejaría el reclamo huérfano.
-        val reclamosAbiertos = FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva)
-            .collection("reclamos_proveedores")
-            .whereEqualTo("productoId", productId)
-            .whereEqualTo("loteNumero", lote.numero.trim().uppercase())
-            .whereIn("estado", listOf("EN_REVISION_DROGUERIA", "EN_REVISION"))
-            .get().await()
-        if (reclamosAbiertos.documents.isNotEmpty()) {
-            return Result.failure(
-                Exception(
-                    "No puedes anular el lote ${lote.numero}: tiene ${reclamosAbiertos.documents.size} reclamo(s) abierto(s) al proveedor. Ciérralos o resuélvelos primero."
-                )
-            )
-        }
-
-        return try {
-            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva)
-
-            val productRef = tiendaRef.collection("inventario").document(productId)
-            val movimientoRef =
-                tiendaRef.collection("movimientos").document(UUID.randomUUID().toString())
-            val cleanKey = FechaVencimientoHelper.llaveLote(lote.numero)
-
-            db.runTransaction { tx ->
-                val snap = tx.get(productRef)
-                if (!snap.exists()) throw Exception("El producto no existe.")
-
-                val lotesMap =
-                    (snap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
-                lotesMap.entries.removeIf { (_, v) ->
-                    val m = v as? Map<*, *>
-                    val c = (m?.get("cantidad") as? Number)?.toDouble() ?: 0.0
-                    val cb = (m?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
-                    c < 0.001 && cb < 0.001
-                }
-                val resAnular = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
-                    ?: throw IllegalStateException("El lote '${lote.numero}' ya no existe en inventario o fue retirado en otra terminal.")
-                val (cleanKeyRealAnular, loteData) = resAnular
-                val cantDisponible = (loteData["cantidad"] as? Number)?.toDouble() ?: 0.0
-                val cantBloqueada = (loteData["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
-                val totalLote = cantDisponible + cantBloqueada
-                if (totalLote <= 0) throw Exception("El lote ${lote.numero} ya está en 0, no hay saldo que anular.")
-
-                // BLINDAJE SANITARIO AUTORITATIVO (dentro de la transacción):
-                // Firestore no permite consultas adentro de runTransaction, por eso la
-                // pregunta "¿este lote ya vendió?" se resuelve con la bandera desnormalizada
-                // del lote (ventasRegistradas), que la caja enciende al vender, en la MISMA
-                // transacción de la venta. Así la carrera con una venta en el mismo instante
-                // es imposible: o la venta ya la puso (y abortamos) o esta tx gana y la
-                // venta siguiente la verá. Nunca se borra un lote con trazabilidad viva.
-                val ventasRegistradas = (loteData["ventasRegistradas"] as? Number)?.toDouble() ?: 0.0
-                if (ventasRegistradas > 0) {
-                    throw Exception(
-                        "No puedes anular el lote ${lote.numero}: ya tiene ${ventasRegistradas.toLong()} venta(s) registrada(s). " +
-                                "La trazabilidad sanitaria debe preservarse. Usa MERMA o DEVOLUCIÓN para las unidades restantes."
-                    )
-                }
-                // Candado anti-borrado ajeno: si el lote junta mercadería de MÁS DE UN
-                // ingreso (dos facturas, o ajuste + compra), anularlo borraría también lo
-                // que no nació de esta recepción. Se bloquea con la salida correcta.
-                @Suppress("UNCHECKED_CAST")
-                val entradasDelLote = (loteData["entradas"] as? List<Map<String, Any>>) ?: emptyList()
-                val origenesDistintos = entradasDelLote
-                    .mapNotNull { (it["factura"] as? String)?.trim() }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                if (origenesDistintos.size > 1) {
-                    throw Exception(
-                        "El lote ${lote.numero} junta mercadería de ${origenesDistintos.size} ingresos distintos (${origenesDistintos.take(3).joinToString(" · ")}). " +
-                                "Anularlo borraría también lo que no nació de esta compra. Corrige la cantidad con Ajuste de salida (error de conteo) o anula la factura desde Cuentas por Pagar."
-                    )
-                }
-                val cleanKey = cleanKeyRealAnular
-
-                lotesMap.remove(cleanKeyRealAnular)
-                val (nuevoStockDisponible, nuevoStockTotal, nuevoVencimientoMasCercano) = FechaVencimientoHelper.resumenStockYFefo(lotesMap)
-
-                val updatesProducto = mutableMapOf<String, Any>(
-                    "lotes" to lotesMap,
-                    "stock" to nuevoStockDisponible,
-                    "stockTotal" to nuevoStockTotal,
-                    "vencimientoMasCercano" to nuevoVencimientoMasCercano,
-                    "actualizadoEl" to FieldValue.serverTimestamp(),
-                    "actualizadoEn" to FieldValue.serverTimestamp()
-                )
-                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
-                // El lote se eliminó: si era el principal de consumo, se limpia solo.
-                val principalActual = snap.getString("lotePrioritarioId") ?: ""
-                if (principalActual.isNotBlank() &&
-                    (principalActual.equals(cleanKeyRealAnular, true) || principalActual.equals(lote.numero, true))
-                ) {
-                    updatesProducto["lotePrioritarioId"] = ""
-                    updatesProducto["lotePrioritarioPor"] = ""
-                    updatesProducto["lotePrioritarioPorRol"] = ""
-                }
-                // ══ FASE DE LECTURAS COMPLETA (Firestore: TODAS las lecturas antes de
-                // cualquier escritura; un get posterior abortaría toda la anulación y
-                // antes era tragado en silencio por un try/catch — datos a medias) ══
-                val facturaNumeroRaw = (loteData["factura"] as? String)?.trim() ?: ""
-                val proveedorNombreRaw = (loteData["proveedor"] as? String)?.trim() ?: ""
-                val esFacturaFormal =
-                    facturaNumeroRaw.isNotBlank() && facturaNumeroRaw != "S/C (Sin Comprobante)" && proveedorNombreRaw.isNotBlank() && proveedorNombreRaw != "Almacén General"
-                var facturaSnap: com.google.firebase.firestore.DocumentSnapshot? = null
-                var effectiveRef: com.google.firebase.firestore.DocumentReference? = null
-                var pedidoRefFactura: com.google.firebase.firestore.DocumentReference? = null
-                var pedidoSnapFactura: com.google.firebase.firestore.DocumentSnapshot? = null
-                if (esFacturaFormal) {
-                    val cleanNumero =
-                        facturaNumeroRaw.uppercase().replace("/", "-").replace(" ", "_")
-                    val provIdLote = (loteData["proveedorId"] as? String)?.trim().orEmpty()
-                    val provKeyNombre = proveedorNombreRaw.uppercase().replace("/", "-").replace(" ", "_")
-                        .replace(".", "__DOT__")
-                    // La factura pudo nacer con llave proveedorId__numero O nombre__numero
-                    // (llegadas por pedido o por ingreso suelto). Se prueban todas las llaves
-                    // reales: si ninguna existe, se ABORTA con la verdad (jamás se anula el
-                    // lote dejando la factura viva con su deuda intacta en silencio).
-                    val candidatas = buildList {
-                        if (provIdLote.isNotBlank()) add(tiendaRef.collection("compras_facturas").document("${provIdLote}__${cleanNumero}"))
-                        if (provKeyNombre.isNotBlank()) add(tiendaRef.collection("compras_facturas").document("${provKeyNombre}__${cleanNumero}"))
-                        add(tiendaRef.collection("compras_facturas").document(cleanNumero))
-                    }.distinctBy { it.id }
-                    var snapLeida: com.google.firebase.firestore.DocumentSnapshot? = null
-                    var refEfectiva: com.google.firebase.firestore.DocumentReference? = null
-                    for (refC in candidatas) {
-                        val c = tx.get(refC)
-                        if (!c.exists()) continue
-                        // La llave plana de OTRO proveedor no es esta factura.
-                        if (refC.id == cleanNumero && candidatas.size > 1) {
-                            val provDeLaFactura = (c.getString("proveedorNombre") ?: "").trim()
-                            val idProvDeLaFactura = (c.getString("proveedorId") ?: "").trim()
-                            val mismo = (provIdLote.isNotBlank() && idProvDeLaFactura == provIdLote) ||
-                                provDeLaFactura.equals(proveedorNombreRaw, ignoreCase = true)
-                            if (!mismo) continue
-                        }
-                        snapLeida = c
-                        refEfectiva = refC
-                        break
-                    }
-                    if (snapLeida == null) {
-                        throw IllegalStateException(
-                            "La factura $facturaNumeroRaw de este lote no aparece en Cuentas por Pagar; anular el lote sin tocarla dejaría la deuda y el stock partidos. No se anuló nada: revisa la factura primero."
-                        )
-                    }
-                    facturaSnap = snapLeida
-                    effectiveRef = refEfectiva
-                    // El pedido asociado también se lee AHORA, en la zona de lecturas.
-                    val pedidoIdLectura = snapLeida.getString("pedidoId") ?: ""
-                    if (pedidoIdLectura.isNotBlank()) {
-                        pedidoRefFactura = tiendaRef.collection("pedidos_compra").document(pedidoIdLectura)
-                        pedidoSnapFactura = tx.get(pedidoRefFactura!!)
-                    }
-                }
-
-                tx.update(productRef, updatesProducto)
-
-                if (facturaSnap != null && effectiveRef != null) {
-                        val itemsRaw = facturaSnap.get("items") as? List<*>
-                        val itemsMatch = itemsRaw?.filterIsInstance<Map<*, *>>()?.filter {
-                            it["productoId"] == productId && (it["loteNumero"] as? String)?.trim()
-                                ?.equals(lote.numero.trim(), ignoreCase = true) == true
-                        } ?: emptyList()
-                        val totalADescontar = if (itemsMatch.isNotEmpty()) itemsMatch.sumOf {
-                            (it["costoTotal"] as? Number)?.toDouble() ?: 0.0
-                        } else {
-                            val costoCompraLote = (loteData["costoCompra"] as? Number)?.toDouble() ?: 0.0
-                            if (costoCompraLote > 0.0) costoCompraLote
-                            else CostoRealLote.costoUnitario(loteData) * totalLote
-                        }
-                        if (totalADescontar > 0) {
-                            val nuevoAcumulado = ((facturaSnap.getDouble("montoAcumulado")
-                                ?: 0.0) - totalADescontar).coerceAtLeast(0.0)
-                            val itemsRestantes = itemsRaw?.filterNot { m ->
-                                m is Map<*, *> && m["productoId"] == productId && (m["loteNumero"] as? String)?.trim()
-                                    ?.equals(lote.numero.trim(), ignoreCase = true) == true
-                            } ?: emptyList<Any>()
-                            // Si la factura queda sin contenido tras la anulación, se marca ANULADA
-                            // registrando QUIÉN la anuló, CUíNDO y POR QUÉ —” coherencia multiusuario.
-                            val updatesFactura = mutableMapOf<String, Any>(
-                                "montoAcumulado" to nuevoAcumulado,
-                                "items" to itemsRestantes,
-                                "actualizadoEl" to FieldValue.serverTimestamp()
-                            )
-                            if (itemsRestantes.isEmpty()) {
-                                updatesFactura["estadoPago"] = "ANULADA"
-                                // Campos canónicos de anulación (misma verdad que el motor de facturas)
-                                updatesFactura["motivoAnulacion"] = motivo.trim()
-                                updatesFactura["anuladoPorEmail"] = usuarioEmail
-                                updatesFactura["anuladoEl"] = FieldValue.serverTimestamp()
-                            }
-                            tx.update(effectiveRef, updatesFactura)
-                        }
-
-                        // Compras debe decir la verdad: si la entrada anulada pertenecía a un pedido,
-                        // se registra la devolución. La historia del pedido NO se reescribe si ya
-                        // estaba sellado (modelo profesional). La foto del pedido se tomó en la
-                        // fase de lecturas (jamás leer tras escribir).
-                        if (pedidoRefFactura != null) {
-                            val pedidoRef = pedidoRefFactura
-                            val pedidoSnap = pedidoSnapFactura
-                            if (pedidoSnap != null && pedidoSnap.exists()) {
-                                val estadoPedido = pedidoSnap.getString("estado")?.trim().orEmpty()
-                                val esTerminal = com.app.administradorfarmadon.compras.modelo.esEstadoTerminalPedido(estadoPedido)
-                                if (estadoPedido.isNotBlank() && !esTerminal && estadoPedido in listOf("RECIBIDO", "ENTREGA_PARCIAL", "ENVIADO")) {
-                                    // El dinero del pedido también baja: lo que se anula ya no es deuda facturada.
-                                    val montoPrevioPedido = pedidoSnap.getDouble("montoFacturadoReal") ?: 0.0
-                                    val nuevoMontoPedido = com.app.administradorfarmadon.inventario.compartido.datos.IngresoMercaderiaRepository
-                                        .redondear2((montoPrevioPedido - totalADescontar).coerceAtLeast(0.0))
-                                    @Suppress("UNCHECKED_CAST")
-                                    val itemsPedido = (pedidoSnap.get("items") as? List<Map<String, Any>>)?.toMutableList() ?: mutableListOf()
-                                    // N5 raíz: misma verdad que el resto de caminos. El regalo
-                                    // primero; solo lo pagado reabre el saldo. Nada de cantidadTotal crudo.
-                                    val facturaItemsMatch = itemsMatch.filterIsInstance<Map<*, *>>()
-                                    val cantidadAnuladaBase = facturaItemsMatch.firstOrNull()?.let { m ->
-                                        (m["cantidadTotal"] as? Number)?.toDouble()
-                                            ?: (m["cantidad"] as? Number)?.toDouble()
-                                            ?: totalLote
-                                    } ?: totalLote
-                                    val pagadoLinea = facturaItemsMatch.sumOf { ((it["cantidadComprada"] as? Number)?.toDouble() ?: 0.0).toInt() }
-                                    val regaloLinea = facturaItemsMatch.sumOf { ((it["bonificacionGratis"] as? Number)?.toDouble() ?: 0.0).toInt() }
-                                    val totalOrdenLinea = pagadoLinea + regaloLinea
-                                    val totalBaseLinea = facturaItemsMatch.sumOf { (it["cantidadTotal"] as? Number)?.toDouble() ?: 0.0 }
-                                    val factorLinea = if (totalOrdenLinea > 0 && totalBaseLinea > 0) totalBaseLinea / totalOrdenLinea else 1.0
-                                    val unidadesOrdenAnuladas = if (factorLinea > 0) {
-                                        Math.round(cantidadAnuladaBase / factorLinea).toInt()
-                                    } else totalLote.toInt()
-                                    val pagadoAnulado = com.app.administradorfarmadon.compras.modelo.pagadoDevueltoAlCerrar(
-                                        pagadoLinea = pagadoLinea,
-                                        regaloLinea = regaloLinea,
-                                        unidadesQueSeDevuelven = unidadesOrdenAnuladas
-                                    )
-                                    var huboCambio = false
-                                    val itemsNuevos = itemsPedido.map { raw ->
-                                        val m = raw.toMutableMap()
-                                        if ((m["productoId"] as? String) == productId) {
-                                            val recibida = (m["cantidadRecibida"] as? Number)?.toInt() ?: 0
-                                            val aRestar = pagadoAnulado.coerceIn(0, recibida)
-                                            if (aRestar > 0) {
-                                                val precioLinea = (m["precioCompra"] as? Number)?.toDouble() ?: 0.0
-                                                val costoPrev = (m["totalCostoRecibido"] as? Number)?.toDouble()
-                                                    ?: if (recibida > 0) recibida * precioLinea else 0.0
-                                                val costoNuevo = com.app.administradorfarmadon.compras.modelo.totalCostoRecibidoTrasDevolucion(costoPrev, recibida, aRestar)
-                                                m["cantidadRecibida"] = (recibida - aRestar).coerceAtLeast(0)
-                                                m["totalCostoRecibido"] = costoNuevo
-                                                huboCambio = true
-                                            }
-                                        }
-                                        m
-                                    }
-                                    if (huboCambio) {
-                                        val itemsComoModelo = itemsNuevos.map { m ->
-                                            com.app.administradorfarmadon.compras.modelo.ItemPedidoCompra(
-                                                productoId = m["productoId"] as? String ?: "",
-                                                cantidad = (m["cantidad"] as? Number)?.toInt() ?: 0,
-                                                cantidadRecibida = (m["cantidadRecibida"] as? Number)?.toInt() ?: 0,
-                                                precioCompra = (m["precioCompra"] as? Number)?.toDouble() ?: 0.0,
-                                                totalCostoRecibido = (m["totalCostoRecibido"] as? Number)?.toDouble() ?: 0.0
-                                            )
-                                        }
-                                        val nuevoEstadoPedido = com.app.administradorfarmadon.compras.modelo.estadoTrasDevolucion(
-                                            estadoActual = estadoPedido,
-                                            items = itemsComoModelo
-                                        )
-                                        val nuevoTotalInversion = com.app.administradorfarmadon.inventario.compartido.datos.IngresoMercaderiaRepository.redondear2(itemsComoModelo.sumOf { it.subtotal })
-                                        tx.update(
-                                            pedidoRef,
-                                            mapOf(
-                                                "items" to itemsNuevos,
-                                                "estado" to nuevoEstadoPedido,
-                                                "totalInversion" to nuevoTotalInversion,
-                                                "montoFacturadoReal" to nuevoMontoPedido,
-                                                "actualizadoEl" to FieldValue.serverTimestamp()
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                }
-
-                val ahoraMs = HoraServidor.ahoraMs()
-                val empAnul = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
-                val movData = mapOf(
-                    "id" to movimientoRef.id,
-                    "tipo" to "ANULACION_ENTRADA",
-                    "productoId" to productId,
-                    "productoNombre" to (snap.getString("nombre") ?: ""),
-                    "empaque" to empAnul,
-                    "empaqueComercial" to empAnul,
-                    "loteNumero" to lote.numero,
-                    "cantidad" to -totalLote,
-                    "cantidadTotal" to -totalLote,
-                    "cantidadComercial" to -totalLote,
-                    "referenciaNumero" to "Lote ${lote.numero}",
-                    "motivo" to motivo,
-                    "notas" to "Anulación de ingreso de lote ${lote.numero}: $motivo",
-                    "usuarioEmail" to usuarioEmail,
-                    "usuarioNombre" to SessionManager.nombreUsuario.ifBlank { "Administrador" },
-                    "fecha" to FieldValue.serverTimestamp(),
-                    "fechaMs" to ahoraMs
-                )
-                tx.set(movimientoRef, movData)
-                // Auditoría lote ordenada: auditorias/inventario/lotes/listaeliminado/{id} —” solo valiosa
-                val loteAuditRef =
-                    tiendaRef.collection("auditorias").document("inventario").collection("lotes")
-                        .document("listaeliminado").collection("items").document()
-                tx.set(
-                    loteAuditRef, hashMapOf(
-                        "evento" to "ANULACION_LOTE",
-                        "productoId" to productId,
-                        "loteNumero" to lote.numero,
-                        "cantidadAnulada" to totalLote,
-                        "motivo" to motivo,
-                        "eliminadoPorUid" to (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""),
-                        "usuarioEmail" to usuarioEmail,
-                        "fecha" to FieldValue.serverTimestamp()
-                    )
-                )
-            }.await()
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.e(TAG, "Error anulando lote: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -569,6 +256,10 @@ class LotesBloqueoRepository(
      * en el kardex con el antes → después, quién y por qué.
      * La fecha puede quedar en el pasado a propósito (la mercadería realmente está
      * vencida hoy): corregir hacia la verdad jamás se bloquea.
+     * Con ticket único (R9): el reintento con el mismo [operacionId] responde
+     * éxito sin duplicar el kardex, antes de chocar con el "ya tiene esa fecha".
+     *
+     * @param operacionId Ticket único del intento; vacío = sin protección (legado).
      */
     suspend fun corregirVencimientoLote(
         clienteId: String,
@@ -576,7 +267,8 @@ class LotesBloqueoRepository(
         lote: LoteProducto,
         nuevoVencimiento: String,
         motivo: String,
-        usuarioEmail: String
+        usuarioEmail: String,
+        operacionId: String = ""
     ): Result<Unit> {
         // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), no el uid de auth.
         if (clienteId != SessionManager.clienteIdGarantizado) return Result.failure(
@@ -585,18 +277,63 @@ class LotesBloqueoRepository(
         if (clienteId.isBlank() || productId.isBlank() || lote.numero.isBlank()) {
             return Result.failure(Exception("Datos insuficientes para corregir el vencimiento."))
         }
-        val vtoNorm = FechaVencimientoHelper.normalizar(nuevoVencimiento.trim())
-            ?: return Result.failure(IllegalArgumentException("La fecha nueva no es válida (usa formato mes/año)."))
+        val ahoraMsInicial = HoraServidor.ahoraMs()
+        val validacionPrevia = FechaVencimientoHelper.validarFechaVencimientoCorreccion(
+            fechaNuevaRaw = nuevoVencimiento,
+            fechaActualRaw = lote.vencimiento,
+            ahoraMs = ahoraMsInicial
+        )
+        if (validacionPrevia.isFailure) {
+            return Result.failure(validacionPrevia.exceptionOrNull() ?: IllegalArgumentException("Fecha no válida."))
+        }
+        val vtoNorm = validacionPrevia.getOrThrow()
+
         if (motivo.trim().length < 5) {
             return Result.failure(IllegalArgumentException("Escribe el motivo real de la corrección (mínimo 5 letras)."))
         }
 
         return try {
-            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva)
+            val sucursalId = SessionManager.sucursalIdEfectiva
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
             val productRef = tiendaRef.collection("inventario").document(productId)
             val movimientoRef = tiendaRef.collection("movimientos").document(UUID.randomUUID().toString())
+            // R9: ticket único con huella del contenido, mismo patrón del canje.
+            val huella = HuellaOperacionCompras.calcular(
+                "VENCIMIENTO|$productId|${lote.numero.trim().uppercase()}|$vtoNorm|${motivo.trim()}"
+            )
+            val opRef = if (operacionId.isNotBlank()) {
+                FarmadonPaths.operacionesCompras(db, clienteId, sucursalId).document(operacionId.trim())
+            } else null
+            val journalData = if (opRef != null) {
+                OperacionComprasContrato.asientoJournal(
+                    tipoOperacion = "CORRECCION_VENCIMIENTO_LOTE",
+                    operacionId = operacionId.trim(),
+                    farmaciaId = clienteId,
+                    sucursalId = sucursalId,
+                    usuarioEmail = usuarioEmail,
+                    usuarioNombre = SessionManager.nombreUsuario,
+                    huella = huella,
+                    fechaMs = HoraServidor.ahoraMs(),
+                    datosAdicionales = mapOf(
+                        "productoId" to productId,
+                        "loteNumero" to lote.numero.trim().uppercase(),
+                        "vencimientoNuevo" to vtoNorm
+                    )
+                )
+            } else null
 
             db.runTransaction { tx ->
+                if (opRef != null) {
+                    val opSnap = tx.get(opRef)
+                    if (opSnap.exists()) {
+                        val huellaOp = opSnap.getString("huella").orEmpty()
+                        if (huellaOp == huella) {
+                            return@runTransaction true
+                        } else {
+                            throw IllegalStateException("Existe una operación con el mismo ID '$operacionId' pero distinto contenido.")
+                        }
+                    }
+                }
                 val snap = tx.get(productRef)
                 if (!snap.exists()) throw Exception("El producto no existe.")
 
@@ -605,51 +342,57 @@ class LotesBloqueoRepository(
                     ?: throw IllegalStateException("El lote '${lote.numero}' ya no existe en inventario o fue retirado en otra terminal.")
                 val (cleanKeyReal, loteData) = res
                 val vencActual = (loteData["vencimiento"] as? String)?.trim().orEmpty()
-                val vencActualNorm = FechaVencimientoHelper.normalizar(vencActual) ?: vencActual
-                if (vencActualNorm == vtoNorm) {
-                    throw IllegalArgumentException("El lote ${lote.numero} ya tiene el vencimiento $vtoNorm; no hay nada que corregir.")
+                val ahoraMs = HoraServidor.ahoraMs()
+                val validacionTx = FechaVencimientoHelper.validarFechaVencimientoCorreccion(
+                    fechaNuevaRaw = vtoNorm,
+                    fechaActualRaw = vencActual,
+                    ahoraMs = ahoraMs
+                )
+                if (validacionTx.isFailure) {
+                    throw validacionTx.exceptionOrNull() ?: IllegalStateException("La fecha no pudo ser validada en el servidor.")
                 }
+
+                val vencActualNorm = FechaVencimientoHelper.normalizar(vencActual) ?: vencActual
+                val diasPrev = FechaVencimientoHelper.diasHastaVencer(vencActualNorm)
+                val diasNuevos = FechaVencimientoHelper.diasHastaVencer(vtoNorm) ?: 0
+                val avisoVendible = if ((diasPrev == null || diasPrev <= 0) && diasNuevos > 0) {
+                    " · Atención: Esta fecha vuelve VENDIBLE la mercadería de este lote en el punto de venta."
+                } else ""
 
                 loteData["vencimiento"] = vtoNorm
                 lotesMap[cleanKeyReal] = loteData
 
-                // Solo recalcula la fecha guía del producto; el stock no se toca.
-                val (_, _, nuevoVencimientoMasCercano) = FechaVencimientoHelper.resumenStockYFefo(lotesMap)
-                val updatesProducto = mutableMapOf<String, Any>(
-                    "lotes" to lotesMap,
-                    "vencimientoMasCercano" to nuevoVencimientoMasCercano,
-                    "actualizadoEl" to FieldValue.serverTimestamp(),
-                    "actualizadoEn" to FieldValue.serverTimestamp()
-                )
-                ActividadProductoHelper.aplicarMarcaActividad(updatesProducto)
+                // R25: el paquete de stock sale del Padre único (las cantidades no
+                // cambian, así que reescribe los mismos totales; nada se toca).
+                val updatesProducto = StockLotesContrato.paqueteStock(lotesMap)
                 tx.update(productRef, updatesProducto)
 
-                val ahoraMs = HoraServidor.ahoraMs()
+                // Asiento de kardex: qué cambió (antes → después), quién y por qué.
                 val empCorr = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
                 // Asiento de kardex: qué cambió (antes → después), quién y por qué.
                 tx.set(
                     movimientoRef,
-                    mapOf(
-                        "id" to movimientoRef.id,
-                        "tipo" to "CORRECCION_VENCIMIENTO",
-                        "productoId" to productId,
-                        "productoNombre" to (snap.getString("nombre") ?: ""),
-                        "empaque" to empCorr,
-                        "empaqueComercial" to empCorr,
-                        "loteNumero" to lote.numero,
-                        "cantidad" to 0.0,
-                        "cantidadTotal" to 0.0,
-                        "cantidadComercial" to 0.0,
-                        "referenciaNumero" to "Lote ${lote.numero}",
-                        "motivo" to "Vencimiento corregido: ${vencActual.ifBlank { "sin fecha" }} → $vtoNorm. ${motivo.trim()}",
-                        "notas" to "Corrección de vencimiento de lote ${lote.numero}: $vtoNorm",
-                        "usuarioEmail" to usuarioEmail,
-                        "usuarioNombre" to SessionManager.nombreUsuario.ifBlank { "Administrador" },
-                        "fecha" to FieldValue.serverTimestamp(),
-                        "fechaMs" to ahoraMs
+                    BloqueoContrato.kardexCorreccionVencimiento(
+                        movimientoId = movimientoRef.id,
+                        productId = productId,
+                        productoNombre = (snap.getString("nombre") ?: ""),
+                        empaque = empCorr,
+                        loteNumero = lote.numero,
+                        vencActual = vencActual,
+                        vtoNorm = vtoNorm,
+                        motivo = motivo,
+                        avisoVendible = avisoVendible,
+                        usuarioEmail = usuarioEmail,
+                        usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Administrador" },
+                        ahoraMs = ahoraMs
                     )
                 )
+                if (opRef != null && journalData != null) {
+                    tx.set(opRef, journalData)
+                }
+                false
             }.await()
+            // Aplicada o ya aplicada: el reintento también es éxito, sin repetir nada.
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error corrigiendo vencimiento del lote ${lote.numero}: ${e.message}", e)

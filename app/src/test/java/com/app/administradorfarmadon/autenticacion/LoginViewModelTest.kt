@@ -8,8 +8,8 @@ import com.app.administradorfarmadon.appconexioninternet.NetworkStatus
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.autenticacion.login.datos.ListaNegraRepository
 import com.app.administradorfarmadon.autenticacion.login.datos.ErrorVerificacionListaNegra
-import com.app.administradorfarmadon.autenticacion.login.datos.LoginIncidenteAccion
-import com.app.administradorfarmadon.autenticacion.login.datos.LoginIncidenteTipo
+import com.app.administradorfarmadon.autenticacion.login.modelo.LoginIncidenteAccion
+import com.app.administradorfarmadon.autenticacion.login.modelo.LoginIncidenteTipo
 import com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.AuthResult
@@ -276,6 +276,7 @@ class LoginViewModelTest {
             .launchIn(backgroundScope)
         viewModel.ejecutarAccionIncidente(
             incidente = viewModel.uiState.value.incidente,
+            accion = viewModel.uiState.value.incidente?.accionPrincipal ?: LoginIncidenteAccion.Reintentar,
             onIrARegistro = {},
             onContactarSoporte = {}
         )
@@ -321,6 +322,7 @@ class LoginViewModelTest {
         // REINTENTAR con la misma clave mala: falla igual (no hay datos que cambiar de estado)
         viewModel.ejecutarAccionIncidente(
             incidente = viewModel.uiState.value.incidente,
+            accion = viewModel.uiState.value.incidente?.accionPrincipal ?: LoginIncidenteAccion.Reintentar,
             onIrARegistro = {},
             onContactarSoporte = {}
         )

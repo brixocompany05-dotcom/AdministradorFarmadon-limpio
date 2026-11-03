@@ -40,6 +40,9 @@ data class SucursalesUiState(
 
     val mensajeExito: String? = null,
     val mensajeError: String? = null,
+    // Causa real y clasificada del último fallo de guardado (R28). La pantalla
+    // la usa para ofrecer "guardar de nuevo" solo cuando tiene sentido.
+    val errorGuardado: ErrorGuardado? = null,
     val accesoRestringido: Boolean = false,
 
     // Formulario reactivo
@@ -54,13 +57,14 @@ data class SucursalesUiState(
     // Métodos de pago de la sucursal nueva. Todos vienen marcados por defecto;
     // el administrador solo desmarca los que esta sede no debe manejar.
     val formPagosSeleccionados: Set<String> = emptySet(),
-    // Tipos de pago que la Sede Principal tiene configurados (con cuenta activa).
-    // Se usan para avisar qué marcado no se podrá copiar al nacer.
-    val principalPagosDisponibles: Set<String> = emptySet(),
     val formErrores: Map<String, String> = emptyMap(),
     val pasoActual: Int = 1
 ) {
-    val totalSucursales: Int get() = sucursales.size
+    /**
+     * Sedes que consumen cupo del plan: solo las activas, igual que en el
+     * servidor. Una sede desactivada por mantenimiento libera su lugar.
+     */
+    val sedesActivas: Int get() = sucursales.count { it.activa }
 
     val sucursalesFiltradas: List<Sucursal> get() {
         return when (filtroEstado) {
@@ -70,12 +74,10 @@ data class SucursalesUiState(
         }
     }
 
-    val puedeCrearMas: Boolean get() = !limiteNoConfigurado && totalSucursales < maxSucursales
-    val porcentajeOcupado: Float get() = if (maxSucursales > 0) (totalSucursales.toFloat() / maxSucursales.toFloat()).coerceIn(0f, 1f) else 1f
-
-    /** Métodos marcados que NO podrán copiarse porque la principal no los tiene configurados. */
-    val pagosMarcadosSinDisponibilidad: Set<String>
-        get() = formPagosSeleccionados - principalPagosDisponibles
+    val puedeCrearMas: Boolean get() = !limiteNoConfigurado && sedesActivas < maxSucursales
+    val porcentajeOcupado: Float get() = if (maxSucursales > 0) (sedesActivas.toFloat() / maxSucursales.toFloat()).coerceIn(0f, 1f) else 1f
+    /** Plan multi-sede (R1 / F1): solo si maxSucursales > 1 se permite asignar personal itinerante ("todas"). */
+    val planPermiteMultiSede: Boolean get() = maxSucursales > 1
 
     val hayCambiosSinGuardar: Boolean
         get() {

@@ -30,12 +30,12 @@ object CodigoEtiquetaRegla {
         if (presentacion.codigoBarras.isNotBlank()) {
             return baseLimpia(presentacion.codigoBarras)
         }
-        val maxCant = presentaciones.maxByOrNull { it.cantidad }?.cantidad ?: 1
+        val maxCant = presentaciones.maxByOrNull { it.cantidad }?.cantidad ?: 1.0
         val esFraccion = presentacion.cantidad < maxCant || presentaciones.size > 1
         return when {
-            esFraccion && presentacion.cantidad > 1 -> "$base-B${presentacion.cantidad}"
-            esFraccion && presentacion.cantidad == 1 &&
-                presentaciones.any { it.cantidad > 1 } -> "$base-U1"
+            esFraccion && presentacion.cantidad > 1.0 -> "$base-B${presentacion.cantidad}"
+            esFraccion && presentacion.cantidad == 1.0 &&
+                presentaciones.any { it.cantidad > 1.0 } -> "$base-U1"
             else -> base
         }
     }

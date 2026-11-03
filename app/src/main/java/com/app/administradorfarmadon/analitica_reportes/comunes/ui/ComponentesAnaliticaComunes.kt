@@ -1,7 +1,15 @@
 package com.app.administradorfarmadon.analitica_reportes.comunes.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Inbox
@@ -12,19 +20,47 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstadoVacioApple
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 
+/**
+ * Piezas visuales compartidas por TODAS las secciones de Analítica.
+ *
+ * Son el "lenguaje" del módulo: si estas piezas cambian, cambian las siete
+ * secciones a la vez (Resumen, Ventas, Rentabilidad, Inventario, Compras,
+ * Clientes y Caja). Por eso viven aquí y no repetidas en cada panel (F1).
+ *
+ * Todas usan los tokens de [EstiloApple]: ninguna lleva colores ni medidas
+ * propias.
+ */
+
+/**
+ * Tarjeta de indicador con el aspecto de iOS: tarjeta blanca con borde de
+ * pelo, el nombre del indicador en gris y la cifra protagonista debajo.
+ *
+ * El pie (la etiqueta) va como texto gris y no como pastilla: informa sin
+ * gritar, y solo se pinta de rojo cuando el dato es un problema real.
+ *
+ * @param titulo Nombre del indicador.
+ * @param valor Cifra o dato principal.
+ * @param tag Explicación corta del indicador.
+ * @param esPositivo false cuando el indicador es una mala señal.
+ * @param icono Icono del indicador.
+ * @param s Medidas adaptativas (reservado; no afecta al diseño actual).
+ * @param modifier Modificador del contenedor.
+ * @param colorValor Color de la cifra (por ejemplo, azul para el total).
+ */
 @Composable
 fun MetricKpiSaaS(
     titulo: String,
@@ -37,70 +73,177 @@ fun MetricKpiSaaS(
     colorValor: Color = FDColors.TextPrimary
 ) {
     Surface(
-        color = if (FDColors.isDark) FDColors.Surface else Color.White,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.45f)),
-        modifier = modifier
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(0.5.dp, FDColors.Border),
+        modifier = modifier.shadow(
+            elevation = 6.dp,
+            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+            ambientColor = EstiloApple.sombraSuave,
+            spotColor = EstiloApple.sombraSuave
+        )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    Icon(
-                        imageVector = icono,
-                        contentDescription = null,
-                        tint = FDColors.Primary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = titulo,
-                        style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                        color = FDColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Surface(
-                    color = if (esPositivo) FDColors.SuccessSubtle else FDColors.ErrorSubtle,
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(
-                        text = tag,
-                        style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                        color = if (esPositivo) FDColors.Success else FDColors.Error,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Icon(
+                    imageVector = icono,
+                    contentDescription = null,
+                    tint = EstiloApple.grisIcono,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = titulo.uppercase(),
+                    style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Text(
                 text = valor,
-                style = FDType.Heading2.copy(
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = InterPremium
+                style = EstiloApple.cifra.copy(
+                    fontSize = 28.sp,
+                    letterSpacing = (-0.8).sp
                 ),
                 color = colorValor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            if (tag.isNotBlank()) {
+                Text(
+                    text = tag,
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = if (esPositivo) FDColors.TextSecondary else EstiloApple.rojo,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
 
+/**
+ * Máximo de filas que muestra un bloque de la analítica.
+ *
+ * Un bloque no lleva su propio scroll: la página entera se desplaza como una
+ * sola. Si hay más elementos, el bloque dice cuántos son (sin esconderlos ni
+ * inventarlos) para que la persona sepa que puede filtrar o buscar.
+ */
+const val MAXIMO_FILAS_ANALITICA = 5
+
+/**
+ * Pie de un bloque acotado: dice cuántos elementos más hay, sin abrir un
+ * scroll dentro del bloque.
+ *
+ * @param texto Texto del pie (por ejemplo, "y 7 canales más").
+ */
+@Composable
+fun PieListaAcotada(texto: String) {
+    Text(
+        text = texto,
+        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+        color = FDColors.TextTertiary,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+}
+
+/**
+ * Tarjeta de panel con el aspecto de iOS: blanca, con borde de pelo, esquinas
+ * de 12 dp y aire interior de 16 dp.
+ *
+ * Es el contenedor de todas las secciones: así los paneles se ven como
+ * hermanos (mismo fondo, mismo borde, mismo aire) y no como cajas sueltas.
+ *
+ * @param modifier Modificador del contenedor.
+ * @param contenido Contenido del panel.
+ */
+@Composable
+fun TarjetaPanelAnalytics(
+    modifier: Modifier = Modifier,
+    contenido: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(0.5.dp, FDColors.Border),
+        modifier = modifier.shadow(
+            elevation = 6.dp,
+            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+            ambientColor = EstiloApple.sombraSuave,
+            spotColor = EstiloApple.sombraSuave
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = contenido
+        )
+    }
+}
+
+/**
+ * Rótulo de un panel con el aspecto de iOS: icono discreto y título en
+ * seminegrita, con su tamaño de lectura comfortable.
+ *
+ * @param texto Nombre del panel.
+ * @param icono Icono opcional a la izquierda.
+ * @param colorIcono Color del icono.
+ * @param modifier Modificador del contenedor (usa `weight(1f)` si comparte
+ * fila con otro elemento, para que ese elemento nunca quede sin espacio).
+ */
+@Composable
+fun TituloPanelAnalytics(
+    texto: String,
+    icono: ImageVector? = null,
+    colorIcono: Color = EstiloApple.grisIcono,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (icono != null) {
+            Icon(
+                imageVector = icono,
+                contentDescription = null,
+                tint = colorIcono,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Text(
+            text = texto,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = FDColors.TextPrimary
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+    }
+}
+
+/**
+ * Cifra pequeña de iOS: el dato grande y su nombre, sobre una ficha gris
+ * ("inset"), sin bordes que griten.
+ *
+ * @param label Nombre del dato.
+ * @param valor Cifra.
+ * @param color Color de la cifra.
+ * @param modifier Modificador del contenedor.
+ */
 @Composable
 fun MetricMiniSaaS(
     label: String,
@@ -108,19 +251,36 @@ fun MetricMiniSaaS(
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = FDColors.SurfaceElevated,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.3f)),
+    Column(
         modifier = modifier
+            .padding(vertical = 10.dp, horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(valor, style = FDType.Heading2.copy(fontSize = 14.sp, fontWeight = FontWeight.Black), color = color)
-            Text(label, style = FDType.Caption.copy(fontSize = 9.5.sp), color = FDColors.TextSecondary)
-        }
+        Text(
+            text = valor,
+            style = EstiloApple.cifra.copy(fontSize = 16.sp),
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+            color = FDColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
+/**
+ * Estado vacío de iOS: icono en un círculo suave, título y explicación.
+ *
+ * @param titulo Qué falta, en una frase corta.
+ * @param subtitulo Explicación honesta del motivo.
+ * @param modifier Modificador del contenedor.
+ */
 @Composable
 fun EstadoVacioSaaS(
     titulo: String,
@@ -128,23 +288,28 @@ fun EstadoVacioSaaS(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = if (FDColors.isDark) FDColors.Surface else Color.White,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.4f)),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(0.5.dp, FDColors.Border),
         modifier = modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(Icons.Default.Inbox, contentDescription = null, tint = FDColors.TextTertiary, modifier = Modifier.size(32.dp))
-            Text(titulo, style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.5.sp), color = FDColors.TextPrimary)
-            Text(subtitulo, style = FDType.Caption.copy(fontSize = 11.5.sp), color = FDColors.TextSecondary, textAlign = TextAlign.Center)
-        }
+        EstadoVacioApple(
+            icono = Icons.Default.Inbox,
+            titulo = titulo,
+            detalle = subtitulo
+        )
     }
 }
 
+/**
+ * Línea de desglose financiero con el aire de iOS: el concepto a la izquierda
+ * y el monto a la derecha, sin boxes.
+ *
+ * @param concepto Nombre del concepto.
+ * @param monto Monto del concepto (con el símbolo de la moneda del negocio).
+ * @param colorMonto Color del monto.
+ * @param esDestacada true si es la línea que resume el desglose.
+ */
 @Composable
 fun DesgloseLineaFinanciera(
     concepto: String,
@@ -153,38 +318,51 @@ fun DesgloseLineaFinanciera(
     esDestacada: Boolean = false
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = concepto,
-            style = if (esDestacada) FDType.Body.copy(fontWeight = FontWeight.Bold) else FDType.BodySmall,
-            color = if (esDestacada) FDColors.TextPrimary else FDColors.TextSecondary
+            style = if (esDestacada) {
+                EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold)
+            } else {
+                EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp)
+            },
+            color = if (esDestacada) FDColors.TextPrimary else FDColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
         Text(
             text = monto,
-            style = if (esDestacada) FDType.Body.copy(fontSize = 14.sp, fontWeight = FontWeight.Black) else FDType.Body.copy(fontWeight = FontWeight.SemiBold),
-            color = colorMonto
+            style = EstiloApple.cuerpo.copy(
+                fontSize = if (esDestacada) 15.sp else 14.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = colorMonto,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+/**
+ * Estado de una venta con el aspecto de iOS: cápsula de color con la palabra
+ * clara (Cobrada, Dev. Parcial, Devuelta, Anulada).
+ *
+ * @param estado Estado real de la venta.
+ */
 @Composable
 fun BadgeEstadoVenta(estado: String) {
-    val (bg, fg, label) = when (estado) {
-        Venta.ESTADO_COMPLETADA -> Triple(FDColors.SuccessSubtle, FDColors.Success, "Cobrada")
-        Venta.ESTADO_DEVOLUCION_PARCIAL -> Triple(FDColors.WarningSubtle, FDColors.Warning, "Dev. Parcial")
-        Venta.ESTADO_DEVOLUCION_TOTAL -> Triple(FDColors.ErrorSubtle, FDColors.Error, "Devuelta")
-        Venta.ESTADO_ANULADA -> Triple(FDColors.ErrorSubtle, FDColors.Error, "Anulada")
-        else -> Triple(FDColors.SurfaceElevated, FDColors.TextSecondary, estado)
+    val (texto, color) = when (estado) {
+        Venta.ESTADO_COMPLETADA -> "Cobrada" to EstiloApple.verde
+        Venta.ESTADO_DEVOLUCION_PARCIAL -> "Dev. parcial" to EstiloApple.ambar
+        Venta.ESTADO_DEVOLUCION_TOTAL -> "Devuelta" to EstiloApple.rojo
+        Venta.ESTADO_ANULADA -> "Anulada" to FDColors.TextTertiary
+        else -> estado to FDColors.TextSecondary
     }
-    Surface(color = bg, shape = RoundedCornerShape(50)) {
-        Text(
-            text = label,
-            style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-            color = fg,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
-    }
+    InsigniaCapsula(texto = texto, color = color)
 }

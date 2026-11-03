@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
  * Responsabilidad única: Coordinar las escuchas vivas de Firestore y delegar
  * la apertura, arqueo, movimientos, cierre e historial a sus gestores dedicados.
  */
-class CierreCajaViewModel(
+class CierreCajaViewModel @JvmOverloads constructor(
     private val cajaRepository: CajaRepository = CajaRepository(),
     private val posConfigRepository: PosConfigRepository = PosConfigRepository(),
     private val ventasRepository: VentasRepository = VentasRepository(),
@@ -346,8 +346,8 @@ class CierreCajaViewModel(
         _uiState.update { it.copy(mostrarDialogoMovimiento = false) }
     }
 
-    fun registrarMovimientoManual(monto: Double, motivo: String, observacion: String = "") {
-        val tipo = _uiState.value.tipoMovimientoManual
+    fun registrarMovimientoManual(monto: Double, motivo: String, observacion: String = "", tipoEspecifico: String? = null) {
+        val tipo = tipoEspecifico ?: _uiState.value.tipoMovimientoManual
         val validacion = gestorMovimientos.validarMovimientoManual(_uiState.value.estadoCaja, tipo, monto, motivo, observacion)
         if (validacion.isFailure) {
             _uiState.update { it.copy(error = validacion.exceptionOrNull()?.message) }

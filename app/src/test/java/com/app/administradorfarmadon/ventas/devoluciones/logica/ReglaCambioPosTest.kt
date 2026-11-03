@@ -15,7 +15,7 @@ class ReglaCambioPosTest {
         presentacionId = "p1",
         nombre = "Caja",
         empaque = "Caja",
-        cantidad = 1,
+        cantidad = 1.0,
         unidadMedida = "Caja",
         precioventa = 10.0
     )

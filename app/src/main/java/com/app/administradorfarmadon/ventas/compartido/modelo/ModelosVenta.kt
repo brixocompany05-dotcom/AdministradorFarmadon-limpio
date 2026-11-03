@@ -24,6 +24,22 @@ data class ClienteDeVenta(
     val clienteId: String = ""
 ) {
     val esConsumidorFinal: Boolean get() = tipoDocumento == "NINGUNO"
+
+    /** Genérico sin comprobante nominativo (incluye consumidor final). */
+    val esGenerico: Boolean get() = esConsumidorFinal || esNombreGenerico(nombre)
+
+    /** Tiene documento y nombre real: cuenta como cliente con comprobante nominativo. */
+    val esReal: Boolean get() = !esConsumidorFinal && !esNombreGenerico(nombre)
+
+    companion object {
+        /** Nombres que cuentan como cliente genérico, en un solo lugar para todo el POS. */
+        fun esNombreGenerico(nombre: String): Boolean {
+            val n = nombre.trim()
+            return n.isBlank() ||
+                n.equals("Consumidor Final", ignoreCase = true) ||
+                n.equals("Cliente General", ignoreCase = true)
+        }
+    }
 }
 
 // ───────────────────────────── ÍTEMS DE LA VENTA ─────────────────────────────
@@ -388,6 +404,37 @@ data class MovimientoCaja(
 
 // ───────────────────────────── VENTA SUSPENDIDA (PAUSA) ─────────────────────────────
 
+/**
+ * Tiempo durante el cual una pausa marcada "recuperando" pertenece a la
+ * terminal que la reclamó. Pasado ese lapso, otra terminal puede reintentar
+ * una recuperación que quedó abandonada (R9/R26).
+ */
+const val VENTANA_RECUPERACION_VENTA_SUSPENDIDA_MS = 120_000L
+
+/**
+ * Cada cuánto la terminal que está reanudando renueva su reclamo mientras
+ * verifica stock o guarda el carrito. Muy por debajo de la ventana, para que
+ * una operación lenta jamás pierda la pausa a manos de otra caja (R9/R26).
+ */
+const val RENOVACION_RECLAMO_VENTA_SUSPENDIDA_MS = 45_000L
+
+/**
+ * Si la renovación falla por red, se reintenta pronto. Un fallo de red no
+ * significa que otra terminal haya tomado la pausa: solo se abandona cuando
+ * el servidor confirma que el reclamo ya no es de esta terminal (R9/R26).
+ */
+const val REINTENTO_RENOVACION_RECLAMO_VENTA_SUSPENDIDA_MS = 5_000L
+
+/** La pausa está siendo reanudada por una terminal concreta (campo `claimId`). */
+const val ESTADO_PAUSA_RECUPERANDO = "recuperando"
+
+/**
+ * Estado final: el carrito ya quedó guardado localmente y la pausa ya no
+ * puede mostrarse ni reanudarse de nuevo. Su borrado definitivo se reintenta
+ * sin bloquear a la cajera (R3/R9).
+ */
+const val ESTADO_PAUSA_CONSUMIDA = "consumida"
+
 /** Venta parqueada para seguir atendiendo; vive en la nube y se retoma desde cualquier caja. */
 data class VentaSuspendida(
     val id: String = "",
@@ -399,7 +446,9 @@ data class VentaSuspendida(
     val nota: String = "",
     val creadoPorId: String = "",
     val creadoPorNombre: String = "",
-    val fechaMs: Long = 0L
+    val fechaMs: Long = 0L,
+    val estado: String = "",
+    val recuperandoEnMs: Long = 0L
 )
 
 // ───────────────────────────── DEVOLUCIÓN ─────────────────────────────
@@ -481,6 +530,9 @@ data class EmisorComprobante(
 /**
  * Índice liviano de comprobantes emitidos en POS para el módulo de Facturación Electrónica.
  * Vive en `farmacias/{f}/facturacion_documentos/{id}`.
+ *
+ * Aplica el Freno F3 (Moneda del contrato): preserva [monedaSimbolo] y [monedaCodigo]
+ * congelados al momento de emitir para renderizar la moneda fidedigna en pantallas y comprobantes.
  */
 data class FacturacionDocumento(
     val id: String = "",
@@ -499,6 +551,10 @@ data class FacturacionDocumento(
     val fechaMs: Long = 0L,
     val motivo: String = "",
     val moduloOrigen: String = "POS",
+    /** Símbolo monetario congelado en la emisión (Freno F3). Default "S/" por compatibilidad histórica. */
+    val monedaSimbolo: String = "S/",
+    /** Código de moneda ISO 4217 congelado en la emisión (Freno F3). Default "PEN" por compatibilidad histórica. */
+    val monedaCodigo: String = "PEN",
     // ── CAMPOS DE FASE F4 (Motor APISUNAT) ──
     val documentIdProveedor: String = "",
     val xmlUrl: String = "",

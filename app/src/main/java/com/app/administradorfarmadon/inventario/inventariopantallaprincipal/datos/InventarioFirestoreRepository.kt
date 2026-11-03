@@ -5,6 +5,7 @@ import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimiento
 import com.app.administradorfarmadon.inventario.compartido.logica.BusquedaTokensHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
@@ -27,7 +28,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Repositorio Oficial de Inventario en Cloud Firestore (Multi-Tenant).
- * Fuente íšnica de Verdad: escucha cambios en tiempo real (<50ms) de la colección:
+ * Fuente única de Verdad: escucha cambios en tiempo real (<50ms) de la colección:
  * farmaciapp/app/farmacias/{farmaciaId}/sucursales/{sucursalId}/inventario
  *
  * R1 Aislamiento: toda lectura verifica farmaciaId + sucursalId via FarmadonPaths.
@@ -38,19 +39,309 @@ class InventarioFirestoreRepository(
 ) {
     companion object {
         private const val TAG = "InventarioFirestoreRepo"
+
+        /**
+         * Tope de la escucha vieja sin paginar: nadie descarga la sede entera en vivo.
+         * La pantalla nueva usa observarInventarioPaginado; este tope protege a la vieja.
+         */
+        internal const val LIMITE_ESCUCHA_LEGACY = 200
+
+        /**
+         * Tamaño de cada página interna al recorrer la sede (métricas y alertas).
+         * La verdad sigue completa (se recorre todo), pero de a tandas acotadas.
+         */
+        internal const val TAMANO_PAGINA_SEDE = 500
+
+        /**
+         * Normaliza el tope pedido para la escucha vieja: siempre entre 1 y
+         * LIMITE_ESCUCHA_LEGACY. Un pedido absurdo no descarga la sede entera.
+         *
+         * @param pedido tope pedido por quien llama.
+         * @return tope seguro dentro del rango permitido.
+         */
+        internal fun normalizarLimiteEscucha(pedido: Int): Int =
+            pedido.coerceIn(1, LIMITE_ESCUCHA_LEGACY)
+
+        /**
+         * Registra una ficha que no se pudo leer y devuelve nulo para soltarla.
+         * El conteo vive en [omitidos]; el aviso honesto lo da avisarMoldesOmitidos.
+         *
+         * @param omitidos contador compartido de fichas no entendidas.
+         * @return siempre nulo (el documento se suelta, pero contado).
+         */
+        internal fun contarMoldeOmitido(omitidos: java.util.concurrent.atomic.AtomicInteger): Nothing? {
+            omitidos.incrementAndGet()
+            return null
+        }
+
+        /**
+         * Arma el aviso honesto cuando hay fichas que no se pudieron leer.
+         *
+         * @param omitidos cantidad de documentos que no se entendieron.
+         * @return texto para la persona, o nulo si no hubo omitidos.
+         */
+        internal fun mensajeMoldesOmitidos(omitidos: Int): String? = when {
+            omitidos <= 0 -> null
+            omitidos == 1 -> "1 producto no se pudo leer; se muestran los demás."
+            else -> "$omitidos productos no se pudieron leer; se muestran los demás."
+        }
+
+        /**
+         * Avisa cuántas fichas no se pudieron leer: queda en el registro y se
+         * informa a quien llamó para que lo muestre en pantalla. Si no hubo
+         * omitidos, no hace nada.
+         *
+         * @param omitidos cantidad de documentos que no se entendieron.
+         * @param onMoldesOmitidos aviso opcional con el conteo para la pantalla.
+         */
+        internal fun avisarMoldesOmitidos(omitidos: Int, onMoldesOmitidos: ((Int) -> Unit)?) {
+            val mensaje = mensajeMoldesOmitidos(omitidos) ?: return
+            Log.w(TAG, mensaje)
+            onMoldesOmitidos?.invoke(omitidos)
+        }
+
+        /**
+         * Tope por defecto de la búsqueda acumulada del mostrador: cuántas
+         * fichas trae como máximo si quien llama no pide otro tope.
+         */
+        internal const val TOPE_DEFECTO_BUSQUEDA = 300
+
+        /**
+         * Páginas que como máximo recorre la búsqueda acumulada antes de
+         * declararse parcial: 6 páginas de 50 cubren el tope por defecto.
+         */
+        internal const val MAXIMO_PAGINAS_BUSQUEDA = 6
+
+        /**
+         * Tamaño de cada página interna de la búsqueda acumulada.
+         */
+        internal const val TAMANO_PAGINA_BUSQUEDA = 50
+
+        /**
+         * Lee la ficha liviana de un documento sin lanzar nunca (R25).
+         *
+         * Dueña única de la lectura segura para la lista: si el documento no
+         * existe o trae un formato que no se entiende, devuelve nulo y quien
+         * llama cuenta la ficha con [contarMoldeOmitido] en vez de soltarla
+         * en silencio.
+         *
+         * @param doc documento tal como llegó de la nube.
+         * @return ficha liviana lista para la lista, o nulo si no se entendió.
+         */
+        internal fun leerFichaLiviana(doc: DocumentSnapshot): PharmProduct? =
+            try {
+                ProductoParser.parseToPharm(doc)
+            } catch (_: Exception) {
+                null
+            }
+
+        /**
+         * Lee la ficha completa de un documento sin lanzar nunca (R25).
+         *
+         * Dueña única de la lectura segura para el detalle y el mostrador:
+         * si el documento no existe o trae un formato que no se entiende,
+         * devuelve nulo y quien llama cuenta la ficha con [contarMoldeOmitido].
+         *
+         * @param doc documento tal como llegó de la nube.
+         * @return ficha completa, o nulo si no se entendió.
+         */
+        internal fun leerFichaMolde(doc: DocumentSnapshot): MoldeProductos? =
+            try {
+                ProductoParser.parseToMolde(doc)
+            } catch (_: Exception) {
+                null
+            }
+
+        /**
+         * Convierte una tanda de documentos a fichas livianas contando las
+         * ilegibles (R25: una sola dueña del conteo).
+         *
+         * Cada documento que no se entiende se cuenta una vez con
+         * [contarMoldeOmitido] y se suelta; el aviso honesto lo da
+         * [avisarMoldesOmitidos] al cerrar la lectura.
+         *
+         * @param docs documentos tal como llegaron de la nube.
+         * @param omitidos contador compartido de fichas no entendidas.
+         * @return fichas livianas que sí se entendieron, en el mismo orden.
+         */
+        internal fun mapearTandaLiviana(
+            docs: List<DocumentSnapshot>,
+            omitidos: java.util.concurrent.atomic.AtomicInteger
+        ): List<PharmProduct> =
+            docs.mapNotNull { leerFichaLiviana(it) ?: contarMoldeOmitido(omitidos) }
+
+        /**
+         * Convierte una tanda de documentos a fichas completas contando las
+         * ilegibles (R25: una sola dueña del conteo).
+         *
+         * Cada documento que no se entiende se cuenta una vez con
+         * [contarMoldeOmitido] y se suelta; el aviso honesto lo da
+         * [avisarMoldesOmitidos] al cerrar la lectura.
+         *
+         * @param docs documentos tal como llegaron de la nube.
+         * @param omitidos contador compartido de fichas no entendidas.
+         * @return fichas completas que sí se entendieron, en el mismo orden.
+         */
+        internal fun mapearTandaMolde(
+            docs: List<DocumentSnapshot>,
+            omitidos: java.util.concurrent.atomic.AtomicInteger
+        ): List<MoldeProductos> =
+            docs.mapNotNull { leerFichaMolde(it) ?: contarMoldeOmitido(omitidos) }
+
+        /**
+         * Convierte una tanda de documentos a sus dos fichas (liviana para la
+         * lista y completa para el detalle) contando cada ilegible una sola
+         * vez (R25: una sola dueña del conteo).
+         *
+         * Un documento se cuenta como omitido solo cuando no produce ninguna
+         * ficha usable en ninguna de las dos listas; si una de las dos lecturas
+         * sí lo entiende, la ficha se muestra en esa lista y no se cuenta.
+         * El aviso honesto lo da [avisarMoldesOmitidos] al cerrar la lectura.
+         *
+         * @param docs documentos tal como llegaron de la nube.
+         * @param omitidos contador compartido de fichas no entendidas.
+         * @return par con las fichas livianas y las completas entendidas.
+         */
+        internal fun mapearTandaLivianaYMolde(
+            docs: List<DocumentSnapshot>,
+            omitidos: java.util.concurrent.atomic.AtomicInteger
+        ): Pair<List<PharmProduct>, List<MoldeProductos>> {
+            val livianas = ArrayList<PharmProduct>(docs.size)
+            val moldes = ArrayList<MoldeProductos>(docs.size)
+            for (doc in docs) {
+                val liviana = leerFichaLiviana(doc)
+                val molde = leerFichaMolde(doc)
+                if (liviana == null && molde == null) {
+                    contarMoldeOmitido(omitidos)
+                } else {
+                    if (liviana != null) livianas.add(liviana)
+                    if (molde != null) moldes.add(molde)
+                }
+            }
+            return livianas to moldes
+        }
+
+        /**
+         * Acumula las páginas de una búsqueda hasta el tope pedido y dice la
+         * verdad sobre si el resultado está completo (R25: una sola dueña de
+         * la decisión "parcial o completo").
+         *
+         * Recorre páginas con el cursor que cada página devuelve, sin repetir
+         * fichas (por índice) y sumando las fichas no entendidas de cada
+         * página. El resultado se marca parcial ([ResultadoBusquedaCompleta.truncada])
+         * siempre que la última página no confirmó que era la final: por tope
+         * alcanzado con más pendientes, por techo de recorrido, o porque se
+         * perdió el cursor. Solo cuando la última página confirma que era la
+         * final el resultado se declara completo.
+         *
+         * Es pura respecto a la nube (recibe cómo traer cada página), por eso
+         * se prueba sin Firestore.
+         *
+         * @param tope cuántas fichas como máximo se acumulan (mínimo 1).
+         * @param maximoPaginas cuántas páginas como máximo se recorren.
+         * @param traerPagina trae una página dado el cursor anterior (nulo al inicio).
+         * @return hallazgo con las fichas, la marca de parcial y los conteos.
+         */
+        internal suspend fun acumularPaginasBusqueda(
+            tope: Int,
+            maximoPaginas: Int = MAXIMO_PAGINAS_BUSQUEDA,
+            traerPagina: suspend (cursor: DocumentSnapshot?) -> PaginaInventario
+        ): ResultadoBusquedaCompleta {
+            val limite = tope.coerceAtLeast(1)
+            val techoPaginas = maximoPaginas.coerceAtLeast(1)
+            val acumulados = LinkedHashMap<String, MoldeProductos>()
+            var omitidos = 0
+            var cursor: DocumentSnapshot? = null
+            var ultimaFueFinal = false
+            var paginas = 0
+            while (paginas < techoPaginas) {
+                val pagina = traerPagina(cursor)
+                omitidos += pagina.moldesOmitidos
+                pagina.productosMolde.forEach { acumulados.putIfAbsent(it.indice, it) }
+                ultimaFueFinal = pagina.esUltimaPagina
+                if (acumulados.size >= limite) break
+                if (pagina.esUltimaPagina || pagina.ultimoDocumento == null) break
+                cursor = pagina.ultimoDocumento
+                paginas++
+            }
+            return ResultadoBusquedaCompleta(
+                productos = acumulados.values.toList(),
+                truncada = !ultimaFueFinal,
+                maximoPedido = limite,
+                moldesOmitidos = omitidos
+            )
+        }
+
+        /**
+         * Dice si un producto está en stock bajo con la misma regla de la lista:
+         * lo dice su estado, o su existencia no alcanza el mínimo pedido.
+         *
+         * @param producto ficha liviana del producto.
+         * @return true si hay que contarlo como stock bajo.
+         */
+        internal fun esStockBajo(producto: PharmProduct): Boolean =
+            producto.status == "Stock bajo" || producto.status == "Agotado" ||
+                (producto.minStock > 0 &&
+                    (producto.stockFisico <= producto.minStock || producto.stock <= producto.minStock))
+
+        /**
+         * Dice si un producto con existencia está por vencer con la misma regla
+         * de la lista: lo dice su estado, o su vencimiento cae en la ventana
+         * de aviso que pidió el dueño (entre 15 y 365 días).
+         *
+         * @param producto ficha liviana del producto.
+         * @param hoyMs ahora del servidor en milisegundos.
+         * @return true si hay que contarlo como por vencer.
+         */
+        internal fun esPorVencer(producto: PharmProduct, hoyMs: Long): Boolean =
+            (producto.stockFisico > 0.001 || producto.stock > 0 || producto.stockBloqueado > 0) &&
+                producto.expiryDate != "—" && (
+                producto.status == "Por vencer" ||
+                    (producto.expiryTimestamp in hoyMs..(hoyMs + producto.diasAlertaVencimiento.coerceIn(AlertaVencimiento.DIAS_AVISO_MINIMO, AlertaVencimiento.DIAS_AVISO_MAXIMO).toLong() * 86_400_000L))
+                )
+
+        /**
+         * Mensaje canónico cuando falta la farmacia o la sede (R1): el mismo en
+         * todos los caminos de lectura para que ningún aviso mienta distinto.
+         */
+        internal const val MENSAJE_SIN_CONTEXTO_SEDE = "No hay sesión de farmacia activa."
+
+        /**
+         * Dueña única que valida el contexto de farmacia y sede antes de leer (R25).
+         *
+         * Si falta la farmacia o la sede, registra la causa y devuelve la falla
+         * honesta que el camino debe propagar (cerrar su Flow con error, lanzar o
+         * devolver Result.failure): jamás una página vacía con cierre normal (F6/R19).
+         * Si el contexto existe, devuelve nulo y el camino sigue su curso.
+         *
+         * @param farmaciaId dueño de los datos (R1).
+         * @param sucursalId sede operativa (R1).
+         * @param camino nombre del camino que pide la validación (para el registro).
+         * @return la falla honesta si falta contexto, o nulo si se puede leer.
+         */
+        internal fun fallaSinContextoSede(farmaciaId: String, sucursalId: String, camino: String): IllegalStateException? {
+            if (farmaciaId.isBlank() || sucursalId.isBlank()) {
+                Log.w(TAG, "Lectura $camino detenida sin farmacia/sede (R1): no se finge vacío.")
+                return IllegalStateException(MENSAJE_SIN_CONTEXTO_SEDE)
+            }
+            return null
+        }
     }
 
     /**
      * Resultado paginado profesional: lista + cursor para la siguiente página.
      * Contiene PharmProduct (modelo liviano de lista) y MoldeProductos (modelo completo)
      * para cumplir contrato de lectura paginada sin tocar escritura.
+     * moldesOmitidos dice cuántas fichas de esta página no se pudieron leer y
+     * se soltaron: la página nunca finge que trajo todo si soltó alguna.
      */
     data class PaginaInventario(
         val productos: List<PharmProduct>,
         // Alias completo para contrato MoldeProductos -> misma página, mapeo alternativo
         val productosMolde: List<MoldeProductos> = emptyList(),
         val ultimoDocumento: DocumentSnapshot?,
-        val esUltimaPagina: Boolean = false
+        val esUltimaPagina: Boolean = false,
+        val moldesOmitidos: Int = 0
     )
 
     /**
@@ -61,21 +352,25 @@ class InventarioFirestoreRepository(
      * - query FarmadonPaths.inventario(db, farmaciaId, sucursalId).orderBy("nombre").limit(limit).startAfter(lastDoc)
      * - addSnapshotListener con manejo de error honesto (Log.e + close(error), sin catch vacío)
      * - devuelve Flow<List<MoldeProductos>> y ultimo DocumentSnapshot (envuelto en PaginaInventario)
+     * - sin farmacia/sede cierra el Flow con la falla honesta (nunca página vacía)
+     * - las fichas que no se entienden se cuentan en PaginaInventario.moldesOmitidos
+     *   y se avisan con la dueña (avisarMoldesOmitidos), nunca se sueltan mudas
      *
      * @param farmaciaId tenant dueño de los datos -> R1
      * @param sucursalId sede operativa -> R1
      * @param limit tamaño de página, default 50 profesional
      * @param startAfterDoc cursor del último doc de la página anterior, null para primera página
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     fun observarInventarioPaginado(
         farmaciaId: String,
         sucursalId: String,
         limit: Int = 50,
-        startAfterDoc: DocumentSnapshot? = null
+        startAfterDoc: DocumentSnapshot? = null,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): Flow<PaginaInventario> = callbackFlow {
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) {
-            trySend(PaginaInventario(emptyList(), emptyList(), null, true))
-            close()
+        fallaSinContextoSede(farmaciaId, sucursalId, "observarInventarioPaginado")?.let { falla ->
+            close(falla)
             return@callbackFlow
         }
 
@@ -97,16 +392,14 @@ class InventarioFirestoreRepository(
             }
 
             if (snapshot != null) {
-                val listaPharm = snapshot.documents.mapNotNull { doc ->
-                    ProductoParser.parseToPharm(doc)
-                }
-                // Mapeo alternativo a MoldeProductos para contrato solicitado Flow<List<MoldeProductos>>
-                val listaMolde = snapshot.documents.mapNotNull { doc ->
-                    ProductoParser.parseToMolde(doc)
-                }
+                val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
+                // Mapeo alternativo a MoldeProductos para contrato solicitado Flow<List<MoldeProductos>>:
+                // una sola pasada cuenta cada ilegible una vez (dueña mapearTandaLivianaYMolde).
+                val (listaPharm, listaMolde) = mapearTandaLivianaYMolde(snapshot.documents, omitidos)
                 val ultimo = snapshot.documents.lastOrNull()
                 val esUltima = snapshot.size() < limit
-                trySend(PaginaInventario(listaPharm, listaMolde, ultimo, esUltima))
+                avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
+                trySend(PaginaInventario(listaPharm, listaMolde, ultimo, esUltima, omitidos.get()))
             }
         }
 
@@ -119,16 +412,21 @@ class InventarioFirestoreRepository(
      * Observa inventario paginado -> variante que expone directamente Flow<Pair<List<MoldeProductos>, DocumentSnapshot?>>
      * para cumplir literalmente "devuelve Flow<List<MoldeProductos>> y ultimo DocumentSnapshot".
      * Envuelve PaginaInventario para compatibilidad estricta con el contrato del issue.
+     * Sin farmacia/sede cierra el Flow con la falla honesta (nunca vacío fingido).
+     * Las fichas que no se entienden se cuentan y se avisan con la dueña
+     * (avisarMoldesOmitidos), nunca se sueltan mudas.
+     *
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     fun observarInventarioPaginadoMolde(
         farmaciaId: String,
         sucursalId: String,
         limit: Int = 50,
-        startAfterDoc: DocumentSnapshot? = null
+        startAfterDoc: DocumentSnapshot? = null,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): Flow<Pair<List<MoldeProductos>, DocumentSnapshot?>> = callbackFlow {
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) {
-            trySend(emptyList<MoldeProductos>() to null)
-            close()
+        fallaSinContextoSede(farmaciaId, sucursalId, "observarInventarioPaginadoMolde")?.let { falla ->
+            close(falla)
             return@callbackFlow
         }
 
@@ -147,10 +445,10 @@ class InventarioFirestoreRepository(
                 return@addSnapshotListener
             }
             if (snapshot != null) {
-                val listaMolde = snapshot.documents.mapNotNull { doc ->
-                    ProductoParser.parseToMolde(doc)
-                }
+                val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
+                val listaMolde = mapearTandaMolde(snapshot.documents, omitidos)
                 val ultimo = snapshot.documents.lastOrNull()
+                avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
                 trySend(listaMolde to ultimo)
             }
         }
@@ -162,14 +460,24 @@ class InventarioFirestoreRepository(
      * Observa en tiempo real una lista de productos específicos por sus IDs (R8 Verdad Vigente).
      * Mantiene los productos del buscador y del carrito sincronizados con Firestore al instante
      * cuando otro usuario o terminal agrega presentaciones, actualiza precios o modifica stock.
+     * Sin farmacia/sede cierra con la falla honesta; sin IDs cierra vacío (vacío real).
+     * Las fichas que no se entienden se cuentan y se avisan con la dueña
+     * (avisarMoldesOmitidos), nunca se sueltan mudas.
+     *
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     fun observarProductosPorIds(
         farmaciaId: String,
         sucursalId: String,
-        productoIds: List<String>
+        productoIds: List<String>,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): Flow<List<MoldeProductos>> = callbackFlow {
         val idsLimpios = productoIds.filter { it.isNotBlank() }.distinct()
-        if (farmaciaId.isBlank() || sucursalId.isBlank() || idsLimpios.isEmpty()) {
+        fallaSinContextoSede(farmaciaId, sucursalId, "observarProductosPorIds")?.let { falla ->
+            close(falla)
+            return@callbackFlow
+        }
+        if (idsLimpios.isEmpty()) {
             trySend(emptyList())
             close()
             return@callbackFlow
@@ -190,6 +498,7 @@ class InventarioFirestoreRepository(
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
+                    val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
                     for (change in snapshot.documentChanges) {
                         val doc = change.document
                         when (change.type) {
@@ -197,13 +506,16 @@ class InventarioFirestoreRepository(
                                 mapaProductos.remove(doc.id)
                             }
                             else -> {
-                                val molde = ProductoParser.parseToMolde(doc)
+                                val molde = leerFichaMolde(doc)
                                 if (molde != null) {
                                     mapaProductos[doc.id] = molde
+                                } else {
+                                    contarMoldeOmitido(omitidos)
                                 }
                             }
                         }
                     }
+                    avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
                     trySend(mapaProductos.values.toList())
                 }
             }
@@ -219,14 +531,24 @@ class InventarioFirestoreRepository(
      * Observa en tiempo real una lista de productos específicos devolviendo PharmProduct (R8 Verdad Vigente).
      * Mantiene los productos de la orden/workspace de compras sincronizados con Firestore al instante
      * ante ventas en caja, usando deltas (documentChanges) sin re-mapear documentos que no cambiaron.
+     * Sin farmacia/sede cierra con la falla honesta; sin IDs cierra vacío (vacío real).
+     * Las fichas que no se entienden se cuentan y se avisan con la dueña
+     * (avisarMoldesOmitidos), nunca se sueltan mudas.
+     *
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     fun observarProductosPharmPorIds(
         farmaciaId: String,
         sucursalId: String,
-        productoIds: List<String>
+        productoIds: List<String>,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): Flow<List<PharmProduct>> = callbackFlow {
         val idsLimpios = productoIds.filter { it.isNotBlank() }.distinct()
-        if (farmaciaId.isBlank() || sucursalId.isBlank() || idsLimpios.isEmpty()) {
+        fallaSinContextoSede(farmaciaId, sucursalId, "observarProductosPharmPorIds")?.let { falla ->
+            close(falla)
+            return@callbackFlow
+        }
+        if (idsLimpios.isEmpty()) {
             trySend(emptyList())
             close()
             return@callbackFlow
@@ -247,6 +569,7 @@ class InventarioFirestoreRepository(
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
+                    val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
                     for (change in snapshot.documentChanges) {
                         val doc = change.document
                         when (change.type) {
@@ -254,13 +577,16 @@ class InventarioFirestoreRepository(
                                 mapaProductos.remove(doc.id)
                             }
                             else -> {
-                                val pharm = ProductoParser.parseToPharm(doc)
+                                val pharm = leerFichaLiviana(doc)
                                 if (pharm != null) {
                                     mapaProductos[doc.id] = pharm
+                                } else {
+                                    contarMoldeOmitido(omitidos)
                                 }
                             }
                         }
                     }
+                    avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
                     trySend(mapaProductos.values.toList())
                 }
             }
@@ -276,14 +602,24 @@ class InventarioFirestoreRepository(
      * Observa en tiempo real los productos asignados a un proveedor específico (R8 Verdad Vigente).
      * Soporta vinculación por proveedorId o por nombre comercial legado.
      * Al salir del detalle del proveedor, la escucha se cancela limpiamente.
+     * Sin farmacia/sede cierra con la falla honesta; sin filtro de proveedor cierra vacío.
+     * Las fichas que no se entienden se cuentan y se avisan con la dueña
+     * (avisarMoldesOmitidos), nunca se sueltan mudas.
+     *
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     fun observarProductosDeProveedor(
         farmaciaId: String,
         sucursalId: String,
         proveedorId: String,
-        proveedorNombre: String
+        proveedorNombre: String,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): Flow<List<PharmProduct>> = callbackFlow {
-        if (farmaciaId.isBlank() || sucursalId.isBlank() || (proveedorId.isBlank() && proveedorNombre.isBlank())) {
+        fallaSinContextoSede(farmaciaId, sucursalId, "observarProductosDeProveedor")?.let { falla ->
+            close(falla)
+            return@callbackFlow
+        }
+        if (proveedorId.isBlank() && proveedorNombre.isBlank()) {
             trySend(emptyList())
             close()
             return@callbackFlow
@@ -301,6 +637,7 @@ class InventarioFirestoreRepository(
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
+                    val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
                     for (change in snapshot.documentChanges) {
                         val doc = change.document
                         when (change.type) {
@@ -308,13 +645,16 @@ class InventarioFirestoreRepository(
                                 mapaProductos.remove(doc.id)
                             }
                             else -> {
-                                val pharm = ProductoParser.parseToPharm(doc)
+                                val pharm = leerFichaLiviana(doc)
                                 if (pharm != null) {
                                     mapaProductos[doc.id] = pharm
+                                } else {
+                                    contarMoldeOmitido(omitidos)
                                 }
                             }
                         }
                     }
+                    avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
                     trySend(mapaProductos.values.toList())
                 }
             }
@@ -335,17 +675,21 @@ class InventarioFirestoreRepository(
     /**
      * Variante paginable silenciosa para búsqueda -> mismo contrato prefix pero con cursor.
      * UI nunca ve páginas; ViewModel acumula lote a lote internamente.
+     * Sin farmacia/sede lanza la falla honesta; texto en blanco devuelve página vacía real.
+     * Las fichas que no se entienden se cuentan en PaginaInventario.moldesOmitidos
+     * y se avisan con la dueña (avisarMoldesOmitidos), nunca se sueltan mudas.
+     *
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     suspend fun buscarInventarioPaginado(
         farmaciaId: String,
         sucursalId: String,
         texto: String,
         limit: Int = 50,
-        startAfterDoc: DocumentSnapshot? = null
+        startAfterDoc: DocumentSnapshot? = null,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): PaginaInventario {
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) {
-            return PaginaInventario(emptyList(), emptyList(), null, true)
-        }
+        fallaSinContextoSede(farmaciaId, sucursalId, "buscarInventarioPaginado")?.let { throw it }
         val textoLower = texto.trim().lowercase()
         if (textoLower.isBlank()) {
             return PaginaInventario(emptyList(), emptyList(), null, true)
@@ -357,6 +701,7 @@ class InventarioFirestoreRepository(
         if (tokens.isEmpty()) return PaginaInventario(emptyList(), emptyList(), null, true)
         try {
             val inventarioRef = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
+            val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
             // 1. Búsqueda exacta por código de barras (pistola física o número de código).
             val codigoLimpio = CodigoBarraHelper.limpiar(texto)
             val esBusquedaPorCodigo = codigoLimpio.isNotBlank() &&
@@ -398,14 +743,16 @@ class InventarioFirestoreRepository(
                 }
                 if (porCodigo.isNotEmpty()) {
                     val distinctById = porCodigo.distinctBy { it.id }
-                    val listaPharmCodigo = distinctById.mapNotNull { ProductoParser.parseToPharm(it) }
-                        .sortedBy { it.name.lowercase() }
-                    val listaMoldeCodigo = distinctById.mapNotNull { ProductoParser.parseToMolde(it) }
+                    val tandaCodigo = mapearTandaLivianaYMolde(distinctById, omitidos)
+                    val listaPharmCodigo = tandaCodigo.first.sortedBy { it.name.lowercase() }
+                    val listaMoldeCodigo = tandaCodigo.second
+                    avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
                     return PaginaInventario(
                         productos = listaPharmCodigo,
                         productosMolde = listaMoldeCodigo,
                         ultimoDocumento = distinctById.lastOrNull(),
-                        esUltimaPagina = true
+                        esUltimaPagina = true,
+                        moldesOmitidos = omitidos.get()
                     )
                 }
             }
@@ -423,8 +770,9 @@ class InventarioFirestoreRepository(
                 query = query.startAfter(startAfterDoc)
             }
             val snap = query.get().await()
-            var listaPharm = snap.documents.mapNotNull { ProductoParser.parseToPharm(it) }
-            var listaMolde = snap.documents.mapNotNull { ProductoParser.parseToMolde(it) }
+            val tanda = mapearTandaLivianaYMolde(snap.documents, omitidos)
+            var listaPharm = tanda.first
+            var listaMolde = tanda.second
 
             var ultimo = snap.documents.lastOrNull()
             var esUltima = snap.size() < limit
@@ -446,14 +794,16 @@ class InventarioFirestoreRepository(
                 }
                 if (docsPorNombre.isNotEmpty()) {
                     val distinctDocs = docsPorNombre.distinctBy { it.id }
-                    listaPharm = distinctDocs.mapNotNull { ProductoParser.parseToPharm(it) }
-                    listaMolde = distinctDocs.mapNotNull { ProductoParser.parseToMolde(it) }
+                    val respaldo = mapearTandaLivianaYMolde(distinctDocs, omitidos)
+                    listaPharm = respaldo.first
+                    listaMolde = respaldo.second
                     ultimo = distinctDocs.lastOrNull()
                     esUltima = distinctDocs.size < limit
                 }
             }
 
-            return PaginaInventario(listaPharm, listaMolde, ultimo, esUltima)
+            avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
+            return PaginaInventario(listaPharm, listaMolde, ultimo, esUltima, moldesOmitidos = omitidos.get())
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.e(TAG, "Error buscarInventarioPaginado farmacia=$farmaciaId sucursal=$sucursalId texto=$textoLower tokens=$tokens: ${e.message}", e)
@@ -461,39 +811,56 @@ class InventarioFirestoreRepository(
         }
     }
 
+    /**
+     * Hallazgo de la búsqueda acumulada: fichas más la verdad sobre lo parcial.
+     *
+     * truncada dice si hay más fichas que no se trajeron (por tope o por techo
+     * de recorrido): la pantalla la usa para mostrar la indicación clara de
+     * "resultado parcial". maximoPedido recuerda el tope pedido y moldesOmitidos
+     * cuántas fichas no se pudieron leer en el camino.
+     */
     data class ResultadoBusquedaCompleta(
         val productos: List<MoldeProductos> = emptyList(),
-        val truncada: Boolean = false
+        val truncada: Boolean = false,
+        val maximoPedido: Int = Companion.TOPE_DEFECTO_BUSQUEDA,
+        val moldesOmitidos: Int = 0
     )
 
     /**
      * Trae el stock y precio vivos en un solo viaje paralelo por cada 10 productos (chunks de 10).
      * R3: si cualquier lote falla (red/servidor) se devuelve failure con la causa real;
      * jamás un mapa vacío silencioso que parezca "sin stock".
+     * Las fichas que no se entienden se cuentan y se avisan (no se esconden).
+     * Sin farmacia/sede devuelve Result.failure honesto (nunca mapa vacío fingido).
+     *
+     * @param farmaciaId dueño de los datos (R1).
+     * @param sucursalId sede operativa (R1).
+     * @param ids fichas a revalidar.
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     suspend fun obtenerMoldesFrescos(
         farmaciaId: String,
         sucursalId: String,
-        ids: List<String>
+        ids: List<String>,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): Result<Map<String, MoldeProductos>> {
         val limpios = ids.distinct().filter { it.isNotBlank() && !it.startsWith("mock_") }
-        if (farmaciaId.isBlank() || sucursalId.isBlank() || limpios.isEmpty()) return Result.success(emptyMap())
+        fallaSinContextoSede(farmaciaId, sucursalId, "obtenerMoldesFrescos")?.let { return Result.failure(it) }
+        if (limpios.isEmpty()) return Result.success(emptyMap())
         return try {
+            val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
             val mapa = withContext(Dispatchers.IO) {
                 limpios.chunked(10).map { chunk ->
                     async {
                         val snap = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
                             .whereIn(FieldPath.documentId(), chunk).get().await()
                         snap.documents.mapNotNull { doc ->
-                            try {
-                                ProductoParser.parseToMolde(doc)?.let { doc.id to it }
-                            } catch (_: Exception) {
-                                null
-                            }
+                            leerFichaMolde(doc)?.let { doc.id to it } ?: contarMoldeOmitido(omitidos)
                         }
                     }
                 }.awaitAll().flatten().toMap()
             }
+            avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
             Result.success(mapa)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -505,54 +872,79 @@ class InventarioFirestoreRepository(
     /**
      * Búsqueda acumulada en inventario para el POS.
      * Encapsula los cursores de Firebase DocumentSnapshot fuera de la capa de lógica.
+     * Sin farmacia/sede lanza la falla honesta de la dueña (nunca vacío fingido);
+     * texto en blanco devuelve vacío real.
+     * El hallazgo dice la verdad sobre lo parcial: truncada es verdadera siempre
+     * que quedó algo sin traer (por tope o por techo de recorrido), con el tope
+     * pedido y las fichas no leídas a la vista. Cada página deja su línea en el
+     * registro; el aviso a la pantalla llega una sola vez con el total.
+     *
+     * @param farmaciaId dueño de los datos (R1).
+     * @param sucursalId sede operativa (R1).
+     * @param texto lo que escribió la persona.
+     * @param maximoResultados tope de fichas a acumular (mínimo 1).
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     suspend fun buscarTodoLoQueCoincida(
         farmaciaId: String,
         sucursalId: String,
         texto: String,
-        maximoResultados: Int = 300
+        maximoResultados: Int = TOPE_DEFECTO_BUSQUEDA,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): ResultadoBusquedaCompleta {
-        if (farmaciaId.isBlank() || sucursalId.isBlank() || texto.trim().isBlank()) {
-            return ResultadoBusquedaCompleta()
+        fallaSinContextoSede(farmaciaId, sucursalId, "buscarTodoLoQueCoincida")?.let { throw it }
+        val tope = maximoResultados.coerceAtLeast(1)
+        if (texto.trim().isBlank()) {
+            return ResultadoBusquedaCompleta(maximoPedido = tope)
         }
-        val acumulados = LinkedHashMap<String, MoldeProductos>()
-        var cursor: DocumentSnapshot? = null
-        var truncada = false
-        var paginas = 0
-        while (paginas < 6) {
-            val pagina = buscarInventarioPaginado(
+        val hallazgo = acumularPaginasBusqueda(tope = tope) { cursor ->
+            buscarInventarioPaginado(
                 farmaciaId = farmaciaId,
                 sucursalId = sucursalId,
                 texto = texto,
-                limit = 50,
-                startAfterDoc = cursor
+                limit = TAMANO_PAGINA_BUSQUEDA,
+                startAfterDoc = cursor,
+                onMoldesOmitidos = null
             )
-            pagina.productosMolde.forEach { acumulados.putIfAbsent(it.indice, it) }
-            if (acumulados.size >= maximoResultados) {
-                truncada = true
-                break
-            }
-            if (pagina.esUltimaPagina || pagina.ultimoDocumento == null) break
-            cursor = pagina.ultimoDocumento
-            paginas++
         }
-        return ResultadoBusquedaCompleta(acumulados.values.toList(), truncada)
+        avisarMoldesOmitidos(hallazgo.moldesOmitidos, onMoldesOmitidos)
+        return hallazgo
     }
 
     /**
-     * Método legacy sin paginación -> se conserva por compatibilidad pero se recomienda
+     * Método legacy con tope y cursor -> se conserva por compatibilidad pero se recomienda
      * migrar a observarInventarioPaginado para listas grandes.
      * Mantiene addSnapshotListener con manejo honesto (Log.e + close(error)).
+     * Escucha acotada: ordenada por nombre con tope (nunca la sede entera).
+     * Sin farmacia/sede cierra con la falla honesta de la dueña (nunca vacío fingido).
+     * Las fichas que no se entienden se cuentan y se avisan con la dueña
+     * (avisarMoldesOmitidos), nunca se sueltan mudas.
+     *
+     * @param clienteId farmacia dueña de los datos (R1).
+     * @param onErrorEscucha aviso opcional con la causa si la escucha falla.
+     * @param limit tope de fichas en vivo (se normaliza a LIMITE_ESCUCHA_LEGACY).
+     * @param startAfterDoc cursor para continuar donde quedó la tanda anterior.
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
-    fun observarInventario(clienteId: String, onErrorEscucha: ((String) -> Unit)? = null): Flow<List<PharmProduct>> = callbackFlow {
-        if (clienteId.isBlank()) {
-            close(IllegalStateException("No hay una farmacia activa para cargar inventario."))
+    fun observarInventario(
+        clienteId: String,
+        onErrorEscucha: ((String) -> Unit)? = null,
+        limit: Int = LIMITE_ESCUCHA_LEGACY,
+        startAfterDoc: DocumentSnapshot? = null,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
+    ): Flow<List<PharmProduct>> = callbackFlow {
+        fallaSinContextoSede(clienteId, SessionManager.sucursalIdEfectiva, "observarInventario")?.let { falla ->
+            close(falla)
             return@callbackFlow
         }
 
         val coleccionRef = FarmadonPaths.inventario(db, clienteId, SessionManager.sucursalIdEfectiva)
+        var escucha: Query = coleccionRef.orderBy("nombre").limit(normalizarLimiteEscucha(limit).toLong())
+        if (startAfterDoc != null) {
+            escucha = escucha.startAfter(startAfterDoc)
+        }
 
-        val listener = coleccionRef.addSnapshotListener { snapshot, error ->
+        val listener = escucha.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando inventario Firestore: ${error.message}", error)
                 onErrorEscucha?.invoke(error.message ?: error.toString())
@@ -561,9 +953,9 @@ class InventarioFirestoreRepository(
             }
 
             if (snapshot != null) {
-                val lista = snapshot.documents.mapNotNull { doc ->
-                    ProductoParser.parseToPharm(doc)
-                }
+                val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
+                val lista = mapearTandaLiviana(snapshot.documents, omitidos)
+                avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
                 trySend(lista)
             }
         }
@@ -573,23 +965,61 @@ class InventarioFirestoreRepository(
         }
     }
 
+    /**
+     * Recorre la sede por páginas acotadas y entrega cada tanda a [visitar].
+     * La verdad sigue completa (se recorre todo), pero sin pedir todo de golpe:
+     * cada viaje trae como máximo TAMANO_PAGINA_SEDE documentos.
+     *
+     * @param farmaciaId dueño de los datos (R1).
+     * @param sucursalId sede operativa (R1).
+     * @param visitar recibe los documentos de cada página, en orden de ficha.
+     */
+    private suspend fun recorrerSedePorPaginas(
+        farmaciaId: String,
+        sucursalId: String,
+        visitar: (List<DocumentSnapshot>) -> Unit
+    ) {
+        val invRef = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
+        var ultimo: DocumentSnapshot? = null
+        while (true) {
+            var pagina: Query = invRef.orderBy(FieldPath.documentId()).limit(TAMANO_PAGINA_SEDE.toLong())
+            if (ultimo != null) {
+                pagina = pagina.startAfter(ultimo)
+            }
+            val snap = pagina.get().await()
+            if (snap.isEmpty) break
+            visitar(snap.documents)
+            ultimo = snap.documents.last()
+            if (snap.size() < TAMANO_PAGINA_SEDE) break
+        }
+    }
+
+    /**
+     * Métricas de toda la sede. documentosLeidos dice cuántas fichas se
+     * interpretaron para calcularlas (0 = conteo del servidor, sin descargar).
+     * moldesOmitidos dice cuántas fichas no se entendieron y quedaron fuera
+     * de los conteos: los totales nunca fingen incluir lo que se soltó.
+     */
     data class MetricasGlobalesInventario(
         val totalProductos: Int = 0,
         val totalActivos: Int = 0,
         val valorTotal: Double = 0.0,
         val stockBajoConteo: Int = 0,
-        val porVencerConteo: Int = 0
+        val porVencerConteo: Int = 0,
+        val documentosLeidos: Int = 0,
+        val moldesOmitidos: Int = 0
     )
 
     /**
      * Consulta atómica agregada en Google Cloud Firestore:
      * Obtiene el conteo exacto de los 1,000+ productos de toda la sede en 1 sola llamada escalar (sin descargar documentos).
+     * Sin farmacia/sede lanza la falla honesta de la dueña: jamás ceros fingidos (F6).
      */
     suspend fun obtenerMetricasGlobales(
         farmaciaId: String,
         sucursalId: String
     ): MetricasGlobalesInventario {
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return MetricasGlobalesInventario()
+        fallaSinContextoSede(farmaciaId, sucursalId, "obtenerMetricasGlobales")?.let { throw it }
         return try {
             val invRef = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
             val total = invRef.count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
@@ -610,49 +1040,182 @@ class InventarioFirestoreRepository(
      * Las alertas de stock/vencimiento no caben en una página de 50: se leen todos
      * los documentos una sola vez (segundo plano) y la alerta se calcula con la
      * verdad completa, jamás solo con las páginas visibles.
+     * Se recorre por páginas acotadas: la verdad sigue completa sin pedir todo de golpe.
+     * Sin farmacia/sede lanza la falla honesta de la dueña (nunca lista vacía fingida).
+     * Las fichas que no se entienden se cuentan y se avisan con la dueña
+     * (avisarMoldesOmitidos), nunca se sueltan mudas.
+     *
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     suspend fun leerTodosLosProductos(
         farmaciaId: String,
-        sucursalId: String
+        sucursalId: String,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): List<PharmProduct> {
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return emptyList()
-        val snapshot = FarmadonPaths.inventario(db, farmaciaId, sucursalId).get().await()
-        return snapshot.documents.mapNotNull { ProductoParser.parseToPharm(it) }
+        fallaSinContextoSede(farmaciaId, sucursalId, "leerTodosLosProductos")?.let { throw it }
+        val todos = mutableListOf<PharmProduct>()
+        val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
+        recorrerSedePorPaginas(farmaciaId, sucursalId) { docs ->
+            todos += mapearTandaLiviana(docs, omitidos)
+        }
+        avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
+        return todos
+    }
+
+    /**
+     * Lee UNA ficha puntual de la sede, sin abrir escucha.
+     *
+     * La usa la pantalla al cerrar el detalle de un producto: lo que se editó o
+     * eliminó ahí se refleja al instante en la lista y en las tarjetas, con una
+     * sola lectura en vez de releer toda la sede.
+     *
+     * @param farmaciaId Farmacia de la sesión.
+     * @param sucursalId Sede de la sesión.
+     * @param productId Producto a releer.
+     * @return La ficha vigente, o null si el producto ya no existe.
+     */
+    suspend fun leerFicha(
+        farmaciaId: String,
+        sucursalId: String,
+        productId: String
+    ): PharmProduct? {
+        fallaSinContextoSede(farmaciaId, sucursalId, "leerFicha")?.let { throw it }
+        val doc = FarmadonPaths.inventario(db, farmaciaId, sucursalId).document(productId).get().await()
+        if (!doc.exists()) return null
+        return leerFichaLiviana(doc)
+    }
+
+    /**
+     * Lee las fichas de la sede que tienen etiquetas pendientes de reimprimir.
+     *
+     * Una sola consulta por el campo que ya marca la ficha (sin índice
+     * compuesto): los productos cuyo precio cambió y todavía no se
+     * reimprimieron. Devuelve el molde completo porque la impresión necesita
+     * las presentaciones y sus códigos; las fichas que no se entienden se
+     * cuentan y se avisan (avisarMoldesOmitidos), nunca se sueltan en silencio.
+     *
+     * @param farmaciaId Farmacia de la sesión.
+     * @param sucursalId Sede de la sesión.
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
+     * @return Fichas con etiquetas pendientes (vacío si ninguna).
+     */
+    suspend fun leerProductosConEtiquetasPendientes(
+        farmaciaId: String,
+        sucursalId: String,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
+    ): List<MoldeProductos> {
+        fallaSinContextoSede(farmaciaId, sucursalId, "leerProductosConEtiquetasPendientes")?.let { throw it }
+        val snapshot = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
+            .whereEqualTo("etiquetaPendienteReimpresion", true)
+            .get()
+            .await()
+        val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
+        val fichas = snapshot.documents.mapNotNull { doc ->
+            ProductoParser.parseToMolde(doc).also { if (it == null) omitidos.incrementAndGet() }
+        }
+        avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
+        return fichas
     }
 
     /**
      * Métricas completas y veraces de TODA la sede, sin importar cuántos productos haya.
-     * Se leen todos los documentos una sola vez en segundo plano; la lista no depende de
+     * Se recorre todo por páginas acotadas en segundo plano; la lista no depende de
      * esta lectura y responde de inmediato. Solo se pintan valores cuando la lectura terminó.
+     * Los conteos usan las mismas reglas de la lista (esStockBajo/esPorVencer).
+     * Sin farmacia/sede lanza la falla honesta de la dueña: jamás ceros fingidos (F6).
+     * Las fichas que no se entienden quedan fuera de los conteos pero contadas
+     * en MetricasGlobalesInventario.moldesOmitidos y avisadas con la dueña.
+     *
+     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
      */
     suspend fun obtenerMetricasCompletas(
         farmaciaId: String,
-        sucursalId: String
+        sucursalId: String,
+        onMoldesOmitidos: ((Int) -> Unit)? = null
     ): MetricasGlobalesInventario {
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return MetricasGlobalesInventario()
-        val invRef = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
-        val snapshot = invRef.get().await()
-        val productos = snapshot.documents.mapNotNull { ProductoParser.parseToPharm(it) }
-        val total = productos.size
-        val activos = productos.count { it.activo }
-        val valorTotal = productos.sumOf { it.totalValue }
+        fallaSinContextoSede(farmaciaId, sucursalId, "obtenerMetricasCompletas")?.let { throw it }
+        var total = 0
+        var activos = 0
+        var valorTotal = 0.0
+        var stockBajo = 0
+        var porVencer = 0
+        val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
         val hoy = HoraServidor.ahoraMs()
-        val stockBajo = productos.count {
-            it.status == "Stock bajo" || it.status == "Agotado" ||
-                (it.minStock > 0 && (it.stockFisico <= it.minStock || it.stock <= it.minStock))
+        recorrerSedePorPaginas(farmaciaId, sucursalId) { docs ->
+            val fichas = mapearTandaLiviana(docs, omitidos)
+            total += fichas.size
+            activos += fichas.count { it.activo }
+            valorTotal += fichas.sumOf { it.totalValue }
+            stockBajo += fichas.count { esStockBajo(it) }
+            porVencer += fichas.count { esPorVencer(it, hoy) }
         }
-        val porVencer = productos.count {
-            (it.stockFisico > 0.001 || it.stock > 0 || it.stockBloqueado > 0) && it.expiryDate != "—" && (
-                it.status == "Por vencer" ||
-                (it.expiryTimestamp in hoy..(hoy + it.diasAlertaVencimiento.toLong().coerceIn(15L, 365L) * 86_400_000L))
-            )
-        }
+        avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
         return MetricasGlobalesInventario(
             totalProductos = total,
             totalActivos = activos,
             valorTotal = valorTotal,
             stockBajoConteo = stockBajo,
-            porVencerConteo = porVencer
+            porVencerConteo = porVencer,
+            documentosLeidos = total,
+            moldesOmitidos = omitidos.get()
         )
+    }
+
+    /**
+     * Lotes ACTUALES de cada producto (foto del estante para la anulación):
+     * productoId → { númeroLote → { cantidad, vencimiento, … } }.
+     * A diferencia de [obtenerMoldesFrescos], NO filtra lotes agotados: la anulación
+     * necesita distinguir "existe el producto/lote sin unidades" de "no existe".
+     * Si el producto existe pero no tiene campo "lotes", se incluye con mapa vacío.
+     * Si el producto no existe, se omite del resultado.
+     * Si falla la lectura se devuelve [Result.failure] con la causa real;
+     * jamás un mapa vacío que parezca "sin lotes".
+     * Sin farmacia/sede devuelve Result.failure con la falla honesta de la dueña.
+     * La lectura es en paralelo (todos los pedidos a la vez), no en serie.
+     */
+    suspend fun leerLotesFrescos(
+        farmaciaId: String,
+        sucursalId: String,
+        productoIds: List<String>
+    ): Result<Map<String, Map<String, Any>>> {
+        fallaSinContextoSede(farmaciaId, sucursalId, "leerLotesFrescos")?.let { return Result.failure(it) }
+        val ids = productoIds.distinct().filter { it.isNotBlank() }
+        if (ids.isEmpty()) return Result.success(emptyMap())
+        return try {
+            val pares = withContext(Dispatchers.IO) {
+                ids.map { productoId ->
+                    async {
+                        leerLotesDeUnProducto(farmaciaId, sucursalId, productoId)
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            Result.success(pares.toMap())
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e(TAG, "Error leyendo lotes para anulación: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Lee los lotes actuales de un solo producto para la foto de anulación.
+     *
+     * @param farmaciaId dueño de los datos (R1).
+     * @param sucursalId sede operativa (R1).
+     * @param productoId ficha a leer.
+     * @return par productoId -> mapa de lotes (vacío si no tiene campo "lotes"),
+     * o nulo si el producto no existe.
+     */
+    private suspend fun leerLotesDeUnProducto(
+        farmaciaId: String,
+        sucursalId: String,
+        productoId: String
+    ): Pair<String, Map<String, Any>>? {
+        val snap = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
+            .document(productoId).get().await()
+        if (!snap.exists()) return null
+        @Suppress("UNCHECKED_CAST")
+        val lotes = snap.get("lotes") as? Map<String, Any> ?: emptyMap()
+        return productoId to lotes
     }
 }

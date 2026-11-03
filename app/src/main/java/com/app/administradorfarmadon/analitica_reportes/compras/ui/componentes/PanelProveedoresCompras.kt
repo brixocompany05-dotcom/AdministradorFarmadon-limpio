@@ -1,203 +1,226 @@
 package com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Storefront
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MAXIMO_FILAS_ANALITICA
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.PieListaAcotada
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TarjetaPanelAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TituloPanelAnalytics
 import com.app.administradorfarmadon.analitica_reportes.modelo.ComprasAnalytics
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import java.util.Locale
 
+/**
+ * Panel de proveedores: quién vendió y cuánto, con filtro por proveedor.
+ *
+ * El bloque no lleva scroll propio: muestra los proveedores que más vendieron y
+ * dice cuántos más hay. Los filtros son filas de iOS (sin cajitas), y el
+ * proveedor elegido se resalta en azul.
+ *
+ * @param compras Métricas consolidadas de compras.
+ * @param proveedorSeleccionado Proveedor filtrado (null = todos).
+ * @param onSeleccionarProveedor Aviso al elegir o quitar el filtro.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelProveedoresCompras(
     compras: ComprasAnalytics,
     proveedorSeleccionado: String?,
     onSeleccionarProveedor: (String?) -> Unit,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
-    Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.5f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    val sim = monedaSimbolo
+    val proveedores = remember(compras.comprasPorProveedor) {
+        compras.comprasPorProveedor.toList().sortedByDescending { it.second }
+    }
+    val visibles = if (proveedorSeleccionado == null) {
+        proveedores.take(MAXIMO_FILAS_ANALITICA)
+    } else {
+        proveedores.filter {
+            it.first.trim().equals(proveedorSeleccionado.trim(), ignoreCase = true)
+        }
+    }
+
+    TarjetaPanelAnalytics(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            TituloPanelAnalytics(
+                modifier = Modifier.weight(1f),
+                texto = "Proveedores",
+                icono = Icons.Default.Storefront,
+                colorIcono = EstiloApple.acento
+            )
+            Text(
+                text = "${compras.comprasPorProveedor.size}",
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                color = FDColors.TextSecondary
+            )
+        }
+
+        LineaFina()
+
+        // Fila "todos": quita el filtro sin entrar a otra pantalla.
+        // No repite el total de compras (ya está en la cifra del encabezado).
+        FilaProveedor(
+            nombre = "Todos los proveedores",
+            detalle = "${compras.facturas.size} comprobantes del período",
+            monto = null,
+            seleccionado = proveedorSeleccionado == null,
+            onClick = { onSeleccionarProveedor(null) }
+        )
+
+        LineaFina()
+
+        if (compras.comprasPorProveedor.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Text(
+                    text = "Sin proveedores registrados",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                    color = FDColors.TextTertiary
+                )
+            }
+        } else {
+            visibles.forEach { (prov, monto) ->
+                val cantFacturasProv = compras.facturas.count {
+                    it.proveedorNombre.trim().equals(prov.trim(), ignoreCase = true)
+                }
+                FilaProveedor(
+                    nombre = prov,
+                    detalle = "$cantFacturasProv ${if (cantFacturasProv == 1) "comprobante" else "comprobantes"}",
+                    monto = "${sim} %.2f".format(Locale.US, monto),
+                    seleccionado = proveedorSeleccionado?.trim().equals(prov.trim(), ignoreCase = true),
+                    onClick = {
+                        val yaElegido = proveedorSeleccionado?.trim().equals(prov.trim(), ignoreCase = true)
+                        onSeleccionarProveedor(if (yaElegido) null else prov)
+                    }
+                )
+                LineaFina()
+            }
+
+            if (proveedorSeleccionado == null && proveedores.size > MAXIMO_FILAS_ANALITICA) {
+                PieListaAcotada("y ${proveedores.size - MAXIMO_FILAS_ANALITICA} proveedores más")
+            }
+        }
+    }
+}
+
+/**
+ * Fila de proveedor con el aspecto de iOS: sin caja, con línea de pelo y el
+ * nombre en azul cuando está elegido.
+ *
+ * @param nombre Nombre del proveedor (o "Todos los proveedores").
+ * @param detalle Detalle bajo el nombre.
+ * @param monto Monto comprado (null si no aplica).
+ * @param seleccionado true si es el filtro activo.
+ * @param onClick Aviso al tocarla.
+ */
+@Composable
+private fun FilaProveedor(
+    nombre: String,
+    detalle: String,
+    monto: String?,
+    seleccionado: Boolean,
+    onClick: () -> Unit
+) {
+    val fondo by animateColorAsState(
+        targetValue = if (seleccionado) EstiloApple.acento.copy(alpha = 0.08f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "fondoFilaProveedor"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(fondo)
+            .toqueApple { onClick() }
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (seleccionado) {
                     Icon(
-                        imageVector = Icons.Default.Storefront,
+                        imageVector = Icons.Default.Check,
                         contentDescription = null,
-                        tint = FDColors.Primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        "Proveedores",
-                        style = FDType.Heading2.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextPrimary
+                        tint = EstiloApple.acento,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
                 Text(
-                    "[ ${compras.comprasPorProveedor.size} ]",
-                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.Primary
+                    text = nombre,
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 13.sp,
+                        fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (seleccionado) EstiloApple.acento else FDColors.TextPrimary
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                // Tarjeta para "TODOS LOS PROVEEDORES" (Desfiltrar)
-                val todosSeleccionado = proveedorSeleccionado == null
-                Surface(
-                    color = if (todosSeleccionado) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground.copy(alpha = 0.4f),
-                    shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(
-                        if (todosSeleccionado) 1.5.dp else 0.5.dp,
-                        if (todosSeleccionado) FDColors.Primary else FDColors.Border.copy(alpha = 0.3f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSeleccionarProveedor(null) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "TODOS LOS PROVEEDORES",
-                                style = FDType.BodySmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = if (todosSeleccionado) FontWeight.Black else FontWeight.Bold
-                                ),
-                                color = if (todosSeleccionado) FDColors.Primary else FDColors.TextPrimary
-                            )
-                            Text(
-                                text = "${compras.facturas.size} facturas emitidas",
-                                style = FDType.Caption.copy(fontSize = 9.5.sp),
-                                color = FDColors.TextSecondary
-                            )
-                        }
-                        Text(
-                            text = "${sim} %.2f".format(Locale.US, compras.comprasNetas),
-                            style = FDType.BodySmall.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Black
-                            ),
-                            color = if (todosSeleccionado) FDColors.Primary else FDColors.TextPrimary
-                        )
-                    }
-                }
-
-                if (compras.comprasPorProveedor.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(top = 20.dp), contentAlignment = Alignment.Center) {
-                        Text("Sin proveedores registrados", style = FDType.Caption, color = FDColors.TextTertiary)
-                    }
-                } else {
-                    compras.comprasPorProveedor.toList().sortedByDescending { it.second }.forEach { (prov, monto) ->
-                        val estaSeleccionado = proveedorSeleccionado?.trim().equals(prov.trim(), ignoreCase = true)
-                        val cantFacturasProv = compras.facturas.count {
-                            it.proveedorNombre.trim().equals(prov.trim(), ignoreCase = true)
-                        }
-
-                        Surface(
-                            color = if (estaSeleccionado) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(
-                                if (estaSeleccionado) 1.5.dp else 0.5.dp,
-                                if (estaSeleccionado) FDColors.Primary else FDColors.Border.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onSeleccionarProveedor(if (estaSeleccionado) null else prov)
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        if (estaSeleccionado) {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = FDColors.Primary,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = prov,
-                                            style = FDType.BodySmall.copy(
-                                                fontSize = 11.sp,
-                                                fontWeight = if (estaSeleccionado) FontWeight.Bold else FontWeight.Medium
-                                            ),
-                                            color = if (estaSeleccionado) FDColors.Primary else FDColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text(
-                                        text = "$cantFacturasProv ${if (cantFacturasProv == 1) "comprobante" else "comprobantes"}",
-                                        style = FDType.Caption.copy(fontSize = 9.5.sp),
-                                        color = FDColors.TextSecondary
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "${sim} %.2f".format(Locale.US, monto),
-                                    style = FDType.BodySmall.copy(
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = if (estaSeleccionado) FDColors.Primary else FDColors.TextPrimary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            Text(
+                text = detalle,
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.5.sp),
+                color = FDColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        if (monto != null) {
+            Text(
+                text = monto,
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (seleccionado) EstiloApple.acento else FDColors.TextPrimary
+                ),
+                maxLines = 1
+            )
         }
     }
 }

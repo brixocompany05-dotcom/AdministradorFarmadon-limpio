@@ -17,52 +17,61 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.analitica_reportes.modelo.InventarioAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TituloPanelAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MAXIMO_FILAS_ANALITICA
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.PieListaAcotada
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import java.util.Locale
 
+/**
+ * Panel de auditoría de quiebres de stock y desabastecimiento (Enterprise SaaS 2026).
+ *
+ * @param inventario Métricas consolidadas del inventario de la farmacia.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelQuiebresStock(
     inventario: InventarioAnalytics,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (inventario.cantidadQuiebresStock > 0) FDColors.Error.copy(alpha = 0.4f) else FDColors.Border.copy(alpha = 0.5f)),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        border = BorderStroke(
+            0.5.dp,
+            if (inventario.cantidadQuiebresStock > 0) EstiloApple.rojo.copy(alpha = 0.35f) else FDColors.Border
+        ),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(
-                        Icons.Default.TrendingDown,
-                        contentDescription = null,
-                        tint = if (inventario.cantidadQuiebresStock > 0) FDColors.Error else FDColors.Success,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        "Riesgo de Quiebre de Stock",
-                        style = FDType.Heading2.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextPrimary
-                    )
-                }
+                TituloPanelAnalytics(
+                    modifier = Modifier.weight(1f),
+                    texto = "Riesgo de quiebre de stock",
+                    icono = Icons.Default.TrendingDown,
+                    colorIcono = if (inventario.cantidadQuiebresStock > 0) EstiloApple.rojo else EstiloApple.verde
+                )
                 Text(
-                    "[ ${inventario.detalleQuiebres.size} ]",
-                    style = FDType.Caption.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (inventario.cantidadQuiebresStock > 0) FDColors.Error else FDColors.Success
+                    text = "${inventario.detalleQuiebres.size}",
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (inventario.cantidadQuiebresStock > 0) EstiloApple.rojo else EstiloApple.verde
                     )
                 )
             }
@@ -118,7 +127,7 @@ fun PanelQuiebresStock(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    inventario.detalleQuiebres.forEach { item ->
+                    inventario.detalleQuiebres.take(MAXIMO_FILAS_ANALITICA).forEach { item ->
                         Surface(
                             color = FDColors.Error.copy(alpha = 0.03f),
                             shape = RoundedCornerShape(6.dp),
@@ -182,7 +191,7 @@ fun PanelQuiebresStock(
                                         )
                                     }
                                     Text(
-                                        "Costo: S/ %.2f c/u".format(Locale.US, item.costoUnitarioCompra),
+                                        "Costo: $monedaSimbolo %.2f c/u".format(Locale.US, item.costoUnitarioCompra),
                                         style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
                                         color = FDColors.TextSecondary
                                     )
@@ -252,6 +261,10 @@ fun PanelQuiebresStock(
                                 }
                             }
                         }
+                    }
+
+                    if (inventario.detalleQuiebres.size > MAXIMO_FILAS_ANALITICA) {
+                        PieListaAcotada("y ${inventario.detalleQuiebres.size - MAXIMO_FILAS_ANALITICA} productos más en quiebre")
                     }
                 }
             }

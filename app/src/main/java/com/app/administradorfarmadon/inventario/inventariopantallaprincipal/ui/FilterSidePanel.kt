@@ -1,32 +1,130 @@
 package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.base_datos.MonedaHelper
+import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioFilterLogic
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioFilterState
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.ProveedorFiltroInventario
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoTextoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.FilaInterruptor
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.FilaValor
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.MenuOpciones
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.NotaGrupo
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.PillSeleccion
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFino
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.TarjetaGrupo
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.TituloGrupo
+import java.util.Locale
 
+/**
+ * Texto honesto del encabezado del panel de filtros.
+ *
+ * Dice cuántos productos pasan el filtro sobre la MISMA base con la que cuenta
+ * la tabla: toda la sede cuando la foto ya llegó, o lo cargado por ahora
+ * mientras viaja. Nunca afirma una sede completa que todavía no conoce.
+ *
+ * @param filtrados Cuántos pasan el filtro actual.
+ * @param total Productos sobre los que se contó (sede completa o página cargada).
+ * @param deTodaLaSede true si [total] ya es la sede completa.
+ * @return Texto listo para mostrar, en lenguaje de persona.
+ */
+fun textoEncabezadoFiltros(filtrados: Int, total: Int, deTodaLaSede: Boolean): String = when {
+    total <= 0 && deTodaLaSede -> "Nada en tu sede todavía"
+    total <= 0 -> "Cargando tu sede…"
+    deTodaLaSede -> "$filtrados de $total en tu sede"
+    else -> "$filtrados de $total cargados por ahora"
+}
+
+/**
+ * Texto del conteo que va debajo de cada opción con interruptor.
+ *
+ * Habla como la persona de la farmacia: "1 producto" y no "1 productos".
+ *
+ * @param conteo Cuántos productos cumplen la opción.
+ * @return Texto listo para mostrar.
+ */
+fun textoConteoProductos(conteo: Int): String = when {
+    conteo <= 0 -> "Ningún producto"
+    conteo == 1 -> "1 producto"
+    else -> "$conteo productos"
+}
+
+/**
+ * Opciones de cada grupo de filtros.
+ *
+ * Son constantes (y no listas recreadas en cada dibujado) para que el
+ * `remember` de los conteos no se invalide sin razón.
+ */
+private val OPCIONES_ESTADO_STOCK = listOf("Disponible", "Stock bajo", "Agotado")
+private val OPCIONES_CONTROL_VENTA = listOf("Venta libre", "Con receta", "Controlado", "Refrigerado")
+private val OPCIONES_VENCIMIENTO = listOf("Por vencer", "Vencido")
+
+/**
+ * Panel lateral de filtros del inventario, con el lenguaje visual de iOS.
+ *
+ * Muestra los filtros en tarjetas agrupadas (como Ajustes en iOS): cada grupo
+ * lleva su título en mayúsculas y sus filas dentro de una tarjeta con borde
+ * de pelo. Solo muestra secciones y opciones con producto real: nada
+ * decorativo.
+ *
+ * Las ubicaciones, las categorías y los conteos de cada filtro se calculan
+ * sobre toda la sede (foto+fresco): así los números de las píldoras coinciden
+ * con las tarjetas de arriba y con la tabla, aunque el producto aún no esté en
+ * la página cargada. Sin foto completa el panel avisa que los números todavía
+ * son parciales, para no prometer de más.
+ *
+ * @param filterState Filtros activos que eligió la persona.
+ * @param products Universo de la sede (foto+fresco), base de todos los conteos.
+ * @param modifier Modificador del contenedor.
+ * @param onClose Aviso para cerrar el panel.
+ * @param onToggleEstadoStock Aviso al tocar un estado de stock o de vencimiento.
+ * @param onToggleClasificacion Aviso al tocar un control de venta.
+ * @param onToggleCategoria Aviso al tocar una categoría.
+ * @param onToggleProveedor Aviso al marcar o desmarcar un proveedor.
+ * @param onPrecioMaxChanged Aviso al cambiar el precio máximo.
+ * @param onUbicacionChanged Aviso al elegir una ubicación.
+ * @param onToggleSoloConLotes Aviso al pedir solo productos con lotes.
+ * @param onToggleRequiereReceta Aviso al pedir solo productos con receta.
+ * @param onToggleSoloRefrigerados Aviso al pedir solo refrigerados.
+ * @param onToggleStockBajoMinimo Aviso al pedir solo stock bajo el mínimo.
+ * @param onClearAll Aviso para limpiar todos los filtros.
+ * @param ubicaciones Ubicaciones de toda la sede para el desplegable.
+ * @param categorias Categorías de toda la sede para el filtro por categoría.
+ * @param proveedores Proveedores reales de fichas y lotes de toda la sede.
+ * @param opcionesCompletas false mientras la foto completa viaja (opciones parciales).
+ * @param opcionOrden Orden vigente derivado de la fuente única, o null si el
+ * orden viene de tocar la tabla (sin opción exacta): el panel lo dice, no miente.
+ * @param onSortSelected Aviso al elegir otro orden.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FilterSidePanel(
@@ -37,7 +135,7 @@ fun FilterSidePanel(
     onToggleEstadoStock: (String) -> Unit,
     onToggleClasificacion: (String) -> Unit,
     onToggleCategoria: (String) -> Unit,
-    onVencimientoChanged: (String) -> Unit,
+    onToggleProveedor: (String) -> Unit,
     onPrecioMaxChanged: (Float) -> Unit,
     onUbicacionChanged: (String) -> Unit,
     onToggleSoloConLotes: () -> Unit,
@@ -45,296 +143,520 @@ fun FilterSidePanel(
     onToggleSoloRefrigerados: () -> Unit,
     onToggleStockBajoMinimo: () -> Unit,
     onClearAll: () -> Unit,
-    onApply: () -> Unit,
-    s: MedidaAdaptativa,
     ubicaciones: List<String> = emptyList(),
     categorias: List<String> = emptyList(),
-    precioMaxDisponible: Float = 0f,
-    selectedSortOption: com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption = com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption.ALFABETICO_AZ,
-    onSortSelected: (com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption) -> Unit = {}
+    proveedores: List<ProveedorFiltroInventario> = emptyList(),
+    opcionesCompletas: Boolean = true,
+    opcionOrden: SortOption? = SortOption.ALFABETICO_AZ,
+    onSortSelected: (SortOption) -> Unit = {}
 ) {
-    val panelBg = FDColors.Background
-    val surfaceColor = FDColors.SurfaceElevated
-    val borderColor = FDColors.Border
-    val textPrimary = FDColors.TextPrimary
-    val textSecondary = FDColors.TextSecondary
-
-    val filteredCount = remember(products, filterState) {
+    val conteoFiltrados = remember(products, filterState) {
         InventarioFilterLogic.applyFilters(products, filterState).size
     }
 
     Column(
         modifier = modifier
-            .background(panelBg)
-            .border(width = 0.5.dp, color = borderColor, shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
-            .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(EstiloApple.fondoAgrupado)
     ) {
-        // ── HEADER — simétrico ──
-        Column(
+        // ── CABECERA (iOS): título grande y "Listo" en azul ──
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "FILTROS AVANZADOS",
-                        style = FDType.Heading2.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textPrimary, letterSpacing = 0.5.sp)
-                    )
-                    Text(
-                        text = "$filteredCount productos · filtra al tocar",
-                        style = FDType.Caption.copy(fontSize = 11.sp, color = textSecondary)
-                    )
-                }
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .background(surfaceColor, CircleShape)
-                        .border(0.5.dp, borderColor, CircleShape)
-                ) {
-                    Icon(Icons.Default.Close, null, tint = textPrimary, modifier = Modifier.size(18.dp))
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Filtros",
+                    style = EstiloApple.tituloGrande,
+                    color = FDColors.TextPrimary
+                )
+                Text(
+                    text = textoEncabezadoFiltros(conteoFiltrados, products.size, opcionesCompletas),
+                    style = EstiloApple.auxiliar.copy(color = FDColors.TextSecondary)
+                )
             }
+            BotonTexto("Listo", onClose)
         }
 
-        HorizontalDivider(color = borderColor, thickness = 0.5.dp)
+        Text(
+            text = if (opcionesCompletas) {
+                "Los números de cada filtro son de todos los productos de tu sede."
+            } else {
+                "Cargando los productos de tu sede: por ahora los números son parciales."
+            },
+            style = EstiloApple.auxiliar.copy(color = FDColors.TextTertiary),
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+        )
 
-        // ── CONTENT — herramienta real, sin duplicar métricas ni chips ──
+        HorizontalDivider(color = EstiloApple.separador, thickness = 0.5.dp)
+
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // 1. POR UBICACIÓN — para encontrar físico / conteo
-            FilterDropdownSection(
-                title = "UBICACIÓN EN TIENDA",
-                hint = "Todas las ubicaciones",
-                options = ubicaciones,
-                selected = filterState.ubicacion,
-                onSelected = onUbicacionChanged
+            GrupoUbicacion(
+                ubicaciones = ubicaciones,
+                seleccionada = filterState.ubicacion,
+                onSeleccionada = onUbicacionChanged
             )
 
-            HorizontalDivider(color = borderColor.copy(alpha = 0.5f), thickness = 0.5.dp)
-
-            // 3. CONTROL DE VENTA — solo lo que existe (sin mentira decorativa)
-            val controlCounts = remember(products) {
-                mapOf(
-                    "venta_libre" to products.count { it.clasificacionControl == "VENTA_LIBRE" },
-                    "receta" to products.count { it.clasificacionControl in listOf("RX", "CONTROLADO", "RX_RETENCION") || it.controlReceta },
-                    "controlado" to products.count { it.clasificacionControl in listOf("CONTROLADO", "RX_RETENCION") },
-                    "refrigerado" to products.count { it.requiereRefrigeracion }
+            if (proveedores.isNotEmpty()) {
+                GrupoProveedores(
+                    proveedores = proveedores,
+                    seleccionadas = filterState.proveedores,
+                    productos = products,
+                    onToggle = onToggleProveedor
                 )
             }
-            // Solo muestra la sección si hay al menos 1 con control (si solo Coca Cola venta libre, no muestra Controlado)
-            if (controlCounts.values.any { it > 0 }) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("CONTROL DE VENTA")
-                    Text("Solo lo que existe en tu inventario.", style = FDType.Caption.copy(fontSize = 11.sp, color = textSecondary))
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if ((controlCounts["venta_libre"] ?: 0) > 0) FilterChipReal(label = "Venta libre", selected = "venta_libre" in filterState.clasificacion, onClick = { onToggleClasificacion("venta_libre") })
-                        if ((controlCounts["receta"] ?: 0) > 0) FilterChipReal(label = "Con receta", selected = "receta" in filterState.clasificacion, onClick = { onToggleClasificacion("receta") })
-                        if ((controlCounts["controlado"] ?: 0) > 0) FilterChipReal(label = "Controlado", selected = "controlado" in filterState.clasificacion, onClick = { onToggleClasificacion("controlado") })
-                        if ((controlCounts["refrigerado"] ?: 0) > 0) FilterChipReal(label = "Refrigerado", selected = "refrigerado" in filterState.clasificacion, onClick = { onToggleClasificacion("refrigerado") })
-                    }
-                }
-                HorizontalDivider(color = borderColor.copy(alpha = 0.5f), thickness = 0.5.dp)
-            }
 
-            HorizontalDivider(color = borderColor.copy(alpha = 0.5f), thickness = 0.5.dp)
-
-            // 4. VENCIMIENTO — solo rangos con producto real (sin decoración)
-            val vencCounts = remember(products) {
-                val hoy = com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs()
-                mapOf(
-                    "Próx. 30 días" to products.count { it.expiryTimestamp in hoy..(hoy + 30L*86400000) },
-                    "Próx. 90 días" to products.count { it.expiryTimestamp in hoy..(hoy + 90L*86400000) },
-                    "Próx. 6 meses" to products.count { it.expiryTimestamp in hoy..(hoy + 180L*86400000) },
-                    "Ya vencido" to products.count { it.expiryTimestamp in 1L until hoy }
+            if (categorias.isNotEmpty()) {
+                GrupoCategorias(
+                    categorias = categorias,
+                    productos = products,
+                    seleccionadas = filterState.categorias,
+                    onToggle = onToggleCategoria
                 )
             }
-            val hasVenc = vencCounts.values.any { it > 0 }
-            if (hasVenc) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("VENCIMIENTO (planificación)")
-                    Text("Solo rangos que existen en tu inventario.", style = FDType.Caption.copy(fontSize = 11.sp, color = textSecondary))
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf("Próx. 30 días", "Próx. 90 días", "Próx. 6 meses", "Ya vencido").forEach { opt ->
-                            if ((vencCounts[opt] ?: 0) > 0) {
-                                FilterChipReal(label = opt, selected = filterState.vencimiento == opt, onClick = { onVencimientoChanged(if (filterState.vencimiento == opt) "" else opt) })
-                            }
-                        }
+
+            GrupoPills(
+                titulo = "Estado de stock",
+                opciones = OPCIONES_ESTADO_STOCK,
+                productos = products,
+                seleccionada = filterState.estadoStock,
+                onToggle = onToggleEstadoStock,
+                conteoDe = { opcion ->
+                    when (opcion) {
+                        "Disponible" -> products.count { InventarioFilterLogic.esDisponible(it) }
+                        "Stock bajo" -> products.count { InventarioFilterLogic.esStockBajo(it) }
+                        else -> products.count { InventarioFilterLogic.esAgotado(it) }
                     }
                 }
-                HorizontalDivider(color = borderColor.copy(alpha = 0.5f), thickness = 0.5.dp)
-            }
+            )
 
-            // 5. ORDENAR — selector único (dropdown), no chips sueltos
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SectionTitle("ORDENAR")
-                Text("Alfabético (A-Z) es el orden por defecto.", style = FDType.Caption.copy(fontSize = 11.sp, color = textSecondary))
-                var ordenExpanded by remember { mutableStateOf(false) }
-                Box {
-                    Surface(
-                        onClick = { ordenExpanded = true },
-                        color = FDColors.SurfaceElevated,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(0.5.dp, FDColors.Border),
-                        modifier = Modifier.fillMaxWidth().height(44.dp)
-                    ) {
-                        Row(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(selectedSortOption.label, style = FDType.Body.copy(fontSize = 12.5.sp, color = FDColors.TextPrimary, fontWeight = FontWeight.Medium), maxLines = 1)
-                            Icon(Icons.Default.KeyboardArrowDown, null, tint = FDColors.TextSecondary, modifier = Modifier.size(16.dp))
-                        }
+            GrupoPills(
+                titulo = "Control de venta",
+                opciones = OPCIONES_CONTROL_VENTA,
+                productos = products,
+                seleccionada = filterState.clasificacion,
+                onToggle = onToggleClasificacion,
+                conteoDe = { opcion ->
+                    when (opcion) {
+                        "Venta libre" -> products.count { InventarioFilterLogic.esVentaLibre(it) }
+                        "Con receta" -> products.count { InventarioFilterLogic.esReceta(it) }
+                        "Controlado" -> products.count { InventarioFilterLogic.esControlado(it) }
+                        else -> products.count { InventarioFilterLogic.esRefrigerado(it) }
                     }
-                    DropdownMenu(expanded = ordenExpanded, onDismissRequest = { ordenExpanded = false }, modifier = Modifier.background(FDColors.SurfaceElevated).border(0.5.dp, FDColors.Border, RoundedCornerShape(8.dp))) {
-                        val opts = listOf(
-                            com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption.FECHA_CREACION,
-                            com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption.FECHA_ANTIGUOS,
-                            com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.SortOption.ALFABETICO_AZ
-                        )
-                        opts.forEach { opt ->
-                            val isSel = selectedSortOption == opt
-                            DropdownMenuItem(
-                                text = { Text(opt.label, style = FDType.Body.copy(fontSize = 12.sp, color = if (isSel) FDColors.Primary else FDColors.TextPrimary, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal)) },
-                                onClick = { onSortSelected(opt); ordenExpanded = false },
-                                leadingIcon = if (isSel) { { Icon(Icons.Default.Check, null, tint = FDColors.Primary, modifier = Modifier.size(14.dp)) } } else null
-                            )
-                        }
-                    }
+                },
+                nota = if (opcionesCompletas) {
+                    "Aparecen solo los que existen en tu sede."
+                } else {
+                    "Aparecen solo los que ya llegaron de tu sede."
                 }
-            }
+            )
 
-            // Mensaje honesto si no hay datos para filtrar
+            GrupoPills(
+                titulo = "Vencimiento",
+                opciones = OPCIONES_VENCIMIENTO,
+                productos = products,
+                seleccionada = filterState.estadoStock,
+                onToggle = onToggleEstadoStock,
+                conteoDe = { opcion ->
+                    val hoy = HoraServidor.ahoraMs()
+                    if (opcion == "Por vencer") {
+                        products.count { InventarioFilterLogic.esPorVencer(it, hoy) }
+                    } else {
+                        products.count { InventarioFilterLogic.esVencido(it) }
+                    }
+                },
+                nota = "«Por vencer» sale del aviso que definiste en cada ficha (90 días por defecto)."
+            )
+
+            GrupoPrecio(
+                precioMax = filterState.precioMax,
+                onPrecioMaxChanged = onPrecioMaxChanged
+            )
+
+            GrupoOpciones(
+                productos = products,
+                filterState = filterState,
+                onToggleSoloConLotes = onToggleSoloConLotes,
+                onToggleRequiereReceta = onToggleRequiereReceta,
+                onToggleSoloRefrigerados = onToggleSoloRefrigerados,
+                onToggleStockBajoMinimo = onToggleStockBajoMinimo
+            )
+
+            GrupoOrden(
+                opcionOrden = opcionOrden,
+                onSortSelected = onSortSelected
+            )
+
             if (ubicaciones.isEmpty()) {
-                Surface(color = FDColors.SurfaceElevated, shape = RoundedCornerShape(8.dp), border = BorderStroke(0.5.dp, borderColor)) {
-                    Text(
-                        text = "Aún no hay ubicaciones cargadas. Crea productos con ubicación y aquí aparecerán para filtrar.",
-                        style = FDType.Caption.copy(fontSize = 11.sp, color = textSecondary),
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
+                Text(
+                    text = if (opcionesCompletas) {
+                        "Aún no hay ubicaciones cargadas. Crea productos con ubicación y aquí aparecerán para filtrar."
+                    } else {
+                        "Cargando las ubicaciones de tu sede…"
+                    },
+                    style = EstiloApple.auxiliar.copy(color = FDColors.TextTertiary),
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
         }
 
-        HorizontalDivider(color = borderColor, thickness = 0.5.dp)
-
-        // ── FOOTER — solo Limpiar cuando hay >1 filtro (filtra al tocar, sin botón Ver) ──
-        // Si hay un solo filtro, se quita tocando el chip/dropdown mismo (uno por uno). Limpiar limpia todo de verdad.
-        val activeCount = remember(filterState) {
-            var c = 0
-            if (filterState.ubicacion.isNotBlank()) c++
-            if (filterState.clasificacion.isNotEmpty()) c += filterState.clasificacion.size
-            if (filterState.vencimiento.isNotBlank()) c++
-            // categorías no están en panel, pero por si acaso
-            if (filterState.categorias.isNotEmpty()) c += filterState.categorias.size
-            c
+        // ── PIE: limpiar filtros, como botón de texto de iOS ──
+        val filtrosActivos = remember(filterState) {
+            InventarioFilterLogic.contarFiltrosActivos(filterState)
         }
-        if (activeCount > 1) {
-            Row(
+        if (filtrosActivos > 0) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                OutlinedButton(
-                    onClick = {
-                        // Limpia realmente todo (verificado: clearAllFilters resetea ubicacion, clasificacion, vencimiento, categorias)
-                        onClearAll()
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(0.5.dp, borderColor),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = textSecondary),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
-                ) {
-                    Text("Limpiar filtros ($activeCount)", style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), maxLines = 1)
-                }
+                BotonTexto("Limpiar filtros ($filtrosActivos)", onClearAll)
             }
-        } else {
-            // Sin footer cuando 0-1 filtro: el chip/dropdown se deselecciona tocándolo de nuevo, sin necesidad de botón
-            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }
 
+/**
+ * Grupo de proveedores con selección múltiple y conteos del universo de la sede.
+ *
+ * @param proveedores Opciones obtenidas de fichas y lotes.
+ * @param seleccionadas Claves de proveedor activas en el filtro.
+ * @param productos Productos base de los conteos.
+ * @param onToggle Notifica la clave que se marca o desmarca.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SectionTitle(title: String) {
-    Text(
-        text = title,
-        color = FDColors.TextTertiary,
-        style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
-        modifier = Modifier.padding(bottom = 2.dp)
-    )
+private fun GrupoProveedores(
+    proveedores: List<ProveedorFiltroInventario>,
+    seleccionadas: Set<String>,
+    productos: List<PharmProduct>,
+    onToggle: (String) -> Unit
+) {
+    val conteos = remember(productos, proveedores) {
+        proveedores.associate { opcion ->
+            opcion.clave to productos.count { InventarioFilterLogic.coincideProveedor(it, opcion.clave) }
+        }
+    }
+    val disponibles = proveedores.filter { (conteos[it.clave] ?: 0) > 0 }
+    if (disponibles.isEmpty()) return
+
+    TituloGrupo("Proveedor")
+    TarjetaGrupo {
+        FlowRow(
+            modifier = Modifier.padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            disponibles.forEach { proveedor ->
+                PillSeleccion(
+                    etiqueta = proveedor.nombre,
+                    conteo = conteos[proveedor.clave],
+                    seleccionado = proveedor.clave in seleccionadas,
+                    onClick = { onToggle(proveedor.clave) }
+                )
+            }
+        }
+    }
+    NotaGrupo("Puedes marcar varios proveedores a la vez.")
 }
 
+/**
+ * Grupo "Ubicación": una fila con el valor elegido y su menú de opciones.
+ *
+ * @param ubicaciones Ubicaciones de toda la sede.
+ * @param seleccionada Ubicación vigente; vacía si no hay ninguna.
+ * @param onSeleccionada Aviso con la ubicación elegida (vacía para limpiar).
+ */
 @Composable
-private fun FilterDropdownSection(title: String, hint: String, options: List<String>, selected: String, onSelected: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionTitle(title)
+private fun GrupoUbicacion(
+    ubicaciones: List<String>,
+    seleccionada: String,
+    onSeleccionada: (String) -> Unit
+) {
+    var menuAbierto by remember { mutableStateOf(false) }
+    TituloGrupo("Ubicación")
+    TarjetaGrupo {
         Box {
-            Surface(
-                onClick = { if (options.isNotEmpty()) expanded = true },
-                color = FDColors.SurfaceElevated,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(0.5.dp, if (selected.isNotBlank()) FDColors.Primary else FDColors.Border),
-                modifier = Modifier.fillMaxWidth().height(44.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        text = if (selected.isBlank()) hint else selected,
-                        style = FDType.Body.copy(fontSize = 12.5.sp, color = if (selected.isBlank()) FDColors.TextTertiary else FDColors.TextPrimary, fontWeight = if (selected.isBlank()) FontWeight.Normal else FontWeight.Medium),
-                        maxLines = 1
-                    )
-                    Icon(Icons.Default.KeyboardArrowDown, null, tint = if (selected.isNotBlank()) FDColors.Primary else FDColors.TextSecondary, modifier = Modifier.size(16.dp))
-                }
-            }
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier.background(FDColors.SurfaceElevated).border(0.5.dp, FDColors.Border, RoundedCornerShape(8.dp))
-            ) {
-                DropdownMenuItem(text = { Text(hint, style = FDType.Body.copy(fontSize = 12.sp, color = FDColors.TextSecondary)) }, onClick = { onSelected(""); expanded = false })
-                options.forEach { opt ->
-                    val isSel = selected == opt
-                    DropdownMenuItem(
-                        text = { Text(opt, style = FDType.Body.copy(fontSize = 12.sp, color = if (isSel) FDColors.Primary else FDColors.TextPrimary, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal)) },
-                        onClick = { onSelected(opt); expanded = false },
-                        leadingIcon = if (isSel) { { Icon(Icons.Default.Check, null, tint = FDColors.Primary, modifier = Modifier.size(14.dp)) } } else null
-                    )
-                }
+            FilaValor(
+                titulo = "",
+                valor = if (seleccionada.isBlank()) "Todas las ubicaciones" else seleccionada,
+                valorResaltado = seleccionada.isNotBlank()
+            ) { menuAbierto = true }
+            MenuOpciones(
+                expanded = menuAbierto,
+                onDismissRequest = { menuAbierto = false },
+                opciones = ubicaciones,
+                opcionVacia = "Todas las ubicaciones",
+                seleccionado = seleccionada
+            ) { opcion ->
+                onSeleccionada(opcion)
+                menuAbierto = false
             }
         }
     }
 }
 
+/**
+ * Grupo "Categoría": se pueden marcar varias a la vez.
+ *
+ * @param categorias Categorías de toda la sede.
+ * @param productos Universo de la sede, base de los conteos.
+ * @param seleccionadas Categorías marcadas.
+ * @param onToggle Aviso al marcar o desmarcar una categoría.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilterChipReal(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) FDColors.Primary.copy(alpha = 0.12f) else FDColors.SurfaceElevated,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(0.5.dp, if (selected) FDColors.Primary else FDColors.Border)
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = FDType.Label.copy(color = if (selected) FDColors.TextPrimary else FDColors.TextSecondary, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+private fun GrupoCategorias(
+    categorias: List<String>,
+    productos: List<PharmProduct>,
+    seleccionadas: Set<String>,
+    onToggle: (String) -> Unit
+) {
+    val conteos = remember(productos, categorias) {
+        categorias.associateWith { categoria ->
+            productos.count { InventarioFilterLogic.categoriasDe(it).contains(categoria) }
+        }
+    }
+    val conProductos = categorias.filter { (conteos[it] ?: 0) > 0 }
+    if (conProductos.isEmpty()) return
+
+    TituloGrupo("Categoría")
+    TarjetaGrupo {
+        FlowRow(
+            modifier = Modifier.padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            conProductos.forEach { categoria ->
+                PillSeleccion(
+                    etiqueta = categoria,
+                    conteo = conteos[categoria],
+                    seleccionado = categoria in seleccionadas,
+                    onClick = { onToggle(categoria) }
+                )
+            }
+        }
+    }
+    NotaGrupo("Puedes marcar varias a la vez.")
+}
+
+/**
+ * Grupo de opciones que se marcan como píldoras (estado, control, vencimiento).
+ *
+ * Solo aparecen las que tienen producto: nada decorativo.
+ *
+ * @param titulo Nombre del grupo.
+ * @param opciones Opciones del grupo.
+ * @param productos Universo de la sede, base de los conteos.
+ * @param seleccionada Opciones ya marcadas.
+ * @param onToggle Aviso al marcar o desmarcar.
+ * @param conteoDe Cuántos productos cumple cada opción.
+ * @param nota Explicación corta bajo el grupo (opcional).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GrupoPills(
+    titulo: String,
+    opciones: List<String>,
+    productos: List<PharmProduct>,
+    seleccionada: Set<String>,
+    onToggle: (String) -> Unit,
+    conteoDe: (String) -> Int,
+    nota: String? = null
+) {
+    val conteos = remember(productos, opciones) { opciones.associateWith(conteoDe) }
+    val conProductos = opciones.filter { (conteos[it] ?: 0) > 0 }
+    if (conProductos.isEmpty()) return
+
+    TituloGrupo(titulo)
+    TarjetaGrupo {
+        FlowRow(
+            modifier = Modifier.padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            conProductos.forEach { opcion ->
+                PillSeleccion(
+                    etiqueta = opcion,
+                    conteo = conteos[opcion],
+                    seleccionado = opcion in seleccionada,
+                    onClick = { onToggle(opcion) }
+                )
+            }
+        }
+    }
+    if (nota != null) NotaGrupo(nota)
+}
+
+/**
+ * Grupo "Precio máximo": filtra por precio de compra y nunca inventa un número.
+ *
+ * @param precioMax Precio máximo vigente (Float.MAX_VALUE = sin límite).
+ * @param onPrecioMaxChanged Aviso con el nuevo precio (o sin límite).
+ */
+@Composable
+private fun GrupoPrecio(
+    precioMax: Float,
+    onPrecioMaxChanged: (Float) -> Unit
+) {
+    var texto by remember { mutableStateOf(precioComoTexto(precioMax)) }
+    var ultimoEmitido by remember { mutableStateOf(Float.MAX_VALUE) }
+
+    // Si el filtro se limpia desde afuera (botón "Limpiar filtros"), el campo
+    // vuelve a quedar vacío: la pantalla no muestra un precio que ya no aplica.
+    LaunchedEffect(precioMax) {
+        if (precioMax != ultimoEmitido && precioMax >= Float.MAX_VALUE) {
+            texto = ""
+        }
+    }
+
+    TituloGrupo("Precio máximo")
+    TarjetaGrupo {
+        CampoTextoApple(
+            texto = texto,
+            onTextoCambiado = { nuevo ->
+                val limpio = nuevo.replace(',', '.').filter { it.isDigit() || it == '.' }
+                texto = limpio
+                val valor = limpio.toFloatOrNull()
+                val efectivo = if (valor == null || valor <= 0f) Float.MAX_VALUE else valor
+                ultimoEmitido = efectivo
+                onPrecioMaxChanged(efectivo)
+            },
+            moneda = MonedaHelper.simboloMoneda(),
+            marcador = "Sin límite"
+        )
+    }
+    NotaGrupo("Por precio de compra. Déjalo vacío para no poner límite.")
+}
+
+/**
+ * Grupo "Opciones de inventario": interruptores con el conteo real.
+ *
+ * @param productos Universo de la sede, base de los conteos.
+ * @param filterState Filtros activos.
+ * @param onToggleSoloConLotes Aviso al pedir solo productos con lotes.
+ * @param onToggleRequiereReceta Aviso al pedir solo productos con receta.
+ * @param onToggleSoloRefrigerados Aviso al pedir solo refrigerados.
+ * @param onToggleStockBajoMinimo Aviso al pedir solo stock bajo el mínimo.
+ */
+@Composable
+private fun GrupoOpciones(
+    productos: List<PharmProduct>,
+    filterState: InventarioFilterState,
+    onToggleSoloConLotes: () -> Unit,
+    onToggleRequiereReceta: () -> Unit,
+    onToggleSoloRefrigerados: () -> Unit,
+    onToggleStockBajoMinimo: () -> Unit
+) {
+    val conteos = remember(productos) {
+        mapOf(
+            "soloConLotes" to productos.count { InventarioFilterLogic.esConLotes(it) },
+            "requiereReceta" to productos.count { InventarioFilterLogic.esReceta(it) },
+            "soloRefrigerados" to productos.count { InventarioFilterLogic.esRefrigerado(it) },
+            "stockBajoMinimo" to productos.count { InventarioFilterLogic.esStockBajoMinimo(it) }
+        )
+    }
+    if (conteos.values.none { it > 0 }) return
+
+    TituloGrupo("Opciones de inventario")
+    TarjetaGrupo {
+        FilaInterruptor(
+            etiqueta = "Solo con lotes",
+            detalle = textoConteoProductos(conteos["soloConLotes"] ?: 0),
+            activo = filterState.soloConLotes,
+            onToggle = onToggleSoloConLotes
+        )
+        SeparadorFino()
+        FilaInterruptor(
+            etiqueta = "Solo con receta",
+            detalle = textoConteoProductos(conteos["requiereReceta"] ?: 0),
+            activo = filterState.requiereReceta,
+            onToggle = onToggleRequiereReceta
+        )
+        SeparadorFino()
+        FilaInterruptor(
+            etiqueta = "Solo refrigerados",
+            detalle = textoConteoProductos(conteos["soloRefrigerados"] ?: 0),
+            activo = filterState.soloRefrigerados,
+            onToggle = onToggleSoloRefrigerados
+        )
+        SeparadorFino()
+        FilaInterruptor(
+            etiqueta = "Stock bajo el mínimo",
+            detalle = textoConteoProductos(conteos["stockBajoMinimo"] ?: 0),
+            activo = filterState.stockBajoMinimo,
+            onToggle = onToggleStockBajoMinimo
         )
     }
 }
+
+/**
+ * Grupo "Ordenar": un solo selector con el orden vigente.
+ *
+ * @param opcionOrden Orden vigente, o null si el orden viene de tocar la tabla.
+ * @param onSortSelected Aviso al elegir otro orden.
+ */
+@Composable
+private fun GrupoOrden(
+    opcionOrden: SortOption?,
+    onSortSelected: (SortOption) -> Unit
+) {
+    var menuAbierto by remember { mutableStateOf(false) }
+    TituloGrupo("Ordenar")
+    TarjetaGrupo {
+        Box {
+            FilaValor(
+                titulo = "",
+                valor = opcionOrden?.label ?: "Orden de la tabla",
+                valorResaltado = opcionOrden != null
+            ) { menuAbierto = true }
+            MenuOpciones(
+                expanded = menuAbierto,
+                onDismissRequest = { menuAbierto = false },
+                opciones = listOf(
+                    SortOption.FECHA_CREACION,
+                    SortOption.FECHA_ANTIGUOS,
+                    SortOption.ALFABETICO_AZ
+                ).map { it.label },
+                opcionVacia = null,
+                seleccionado = opcionOrden?.label ?: ""
+            ) { etiqueta ->
+                val elegida = listOf(
+                    SortOption.FECHA_CREACION,
+                    SortOption.FECHA_ANTIGUOS,
+                    SortOption.ALFABETICO_AZ
+                ).firstOrNull { it.label == etiqueta }
+                if (elegida != null) onSortSelected(elegida)
+                menuAbierto = false
+            }
+        }
+    }
+    NotaGrupo(
+        if (opcionOrden == null) {
+            "Ordenaste tocando la tabla. Si quieres otro, elígelo aquí."
+        } else {
+            "Orden actual: ${opcionOrden.label}."
+        }
+    )
+}
+
+/**
+ * Texto del campo de precio máximo.
+ *
+ * Sin límite = cadena vacía: el campo nunca inventa un número que la persona
+ * no escribió.
+ *
+ * @param precioMax Precio máximo vigente (Float.MAX_VALUE = sin límite).
+ * @return Texto del campo.
+ */
+fun precioComoTexto(precioMax: Float): String =
+    if (precioMax >= Float.MAX_VALUE) "" else String.format(Locale.US, "%.2f", precioMax)

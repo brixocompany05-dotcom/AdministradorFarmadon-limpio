@@ -1,129 +1,183 @@
 package com.app.administradorfarmadon.clientes.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.clientes.logica.ClientesViewModel
 import com.app.administradorfarmadon.clientes.ui.componentes.PanelFichaCliente
 import com.app.administradorfarmadon.clientes.ui.componentes.PanelListaClientes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.TipoEstadoFarmadon
-import com.app.administradorfarmadon.ventas.compartido.ui.FDSearchField
-import com.app.administradorfarmadon.ventas.compartido.ui.POSEstadoBar
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AvisoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BarraFichaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import kotlinx.coroutines.delay
 
 /**
- * PANTALLA PRINCIPAL DEL DIRECTORIO DE CLIENTES (R1/R3/R8/R12).
- * Arquitectura Enterprise: Lista de Clientes (55%) + Ficha & Historial de Compras (45%).
+ * DIRECTORIO DE CLIENTES con el lenguaje visual de iOS.
+ *
+ * Dos mitades que se leen de un vistazo: a la izquierda, la lista de clientes
+ * con buscador y filtro por documento; a la derecha, la ficha del cliente con
+ * sus cifras reales y su historial de compras. Las dos son tarjetas blancas
+ * sobre el fondo gris agrupado y miden lo mismo, así que nada queda estirado
+ * ni apretado.
+ *
+ * Es un módulo de **solo consulta**: la única puerta para registrar clientes
+ * es el punto de venta (Ventas). Aquí no se crea ni se edita nada.
+ *
+ * @param onVolver Aviso al cerrar el módulo (reservado para el acceso
+ * embebido: el directorio es una sección de primer nivel).
+ * @param viewModel ViewModel del directorio.
  */
 @Composable
 fun ClientesScreen(
     onVolver: () -> Unit = {},
     viewModel: ClientesViewModel = viewModel()
 ) {
-    val currentDensity = LocalDensity.current
-    val scaledDensity = remember(currentDensity) {
-        Density(
-            density = currentDensity.density * 0.85f,
-            fontScale = currentDensity.fontScale * 0.85f
-        )
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val simboloMoneda = SessionManager.monedaSimbolo.ifBlank { "S/" }
+
+    // Solo el éxito se autolimpia; el error queda hasta que se cierre (R3).
+    LaunchedEffect(uiState.mensajeExito) {
+        if (uiState.mensajeExito != null) {
+            delay(4000)
+            viewModel.limpiarMensajes()
+        }
     }
 
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
-        val uiState by viewModel.uiState.collectAsState()
-        val simboloMoneda = SessionManager.monedaSimbolo.ifBlank { "S/" }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(EstiloApple.fondoAgrupado)
+            .windowInsetsPadding(WindowInsets.systemBars)
+    ) {
+        val isWide = maxWidth >= 840.dp
 
-        // Solo el éxito se autolimpia; el error queda hasta cierre manual (R3).
-        LaunchedEffect(uiState.mensajeExito) {
-            if (uiState.mensajeExito != null) {
-                delay(4000)
-                viewModel.limpiarMensajes()
-            }
-        }
+        Column(modifier = Modifier.fillMaxSize()) {
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // ── CABECERA PRINCIPAL (CONSULTA INFORMATIVA) ──
-            Surface(
-                color = FDColors.Surface,
-                shape = FDShapes.Medium,
-                border = BorderStroke(1.dp, FDColors.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column {
-                            Text("Directorio de Clientes", style = FDType.Heading2.copy(fontWeight = FontWeight.Black, fontSize = 18.sp))
-                            Text("Consulta de clientes e historial de compras registrado desde Punto de Venta (POS)", style = FDType.Caption, color = FDColors.TextSecondary)
-                        }
-                    }
+            // ── 1. CABECERA iOS ──
+            BarraFichaApple(
+                titulo = "Directorio de clientes",
+                subtitulo = "Clientes que te compraron, con su historial de esta sede",
+                onVolver = { onVolver() },
+                // El directorio es una sección de primer nivel: la navegación la
+                // da el menú lateral, no hace falta una flecha de vuelta.
+                mostrarVolver = false
+            )
 
-                    FDSearchField(
-                        busqueda = uiState.filtroTexto,
-                        onBusquedaChange = { viewModel.setFiltroTexto(it) },
-                        placeholder = "Buscar por nombre, DNI, RUC o teléfono...",
-                        modifier = Modifier.width(380.dp)
-                    )
-                }
-            }
-
-            // ── SPLIT VIEW: DIRECTORIO (55%) | FICHA & HISTORIAL (45%) ──
-            Row(
+            // ── 2. AVISOS ──
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PanelListaClientes(
-                    uiState = uiState,
-                    onSeleccionarCliente = { viewModel.seleccionarCliente(it) },
-                    modifier = Modifier.weight(0.55f)
-                )
+                AnimatedVisibility(
+                    visible = uiState.error != null,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(140))
+                ) {
+                    uiState.error?.let { mensaje ->
+                        AvisoApple(
+                            icono = Icons.Default.ErrorOutline,
+                            colorIcono = EstiloApple.rojo,
+                            titulo = mensaje,
+                            accionCerrar = { viewModel.limpiarMensajes() }
+                        )
+                    }
+                }
 
-                PanelFichaCliente(
-                    uiState = uiState,
-                    simboloMoneda = simboloMoneda,
-                    modifier = Modifier.weight(0.45f)
-                )
+                AnimatedVisibility(
+                    visible = uiState.mensajeExito != null,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(140))
+                ) {
+                    uiState.mensajeExito?.let { mensaje ->
+                        AvisoApple(
+                            icono = Icons.Default.CheckCircle,
+                            colorIcono = EstiloApple.verde,
+                            titulo = mensaje
+                        )
+                    }
+                }
             }
 
-            // Franja de Estado única (Fase 11): un solo lugar para saber qué pasó.
-            when {
-                uiState.error != null -> {
-                    POSEstadoBar(
-                        tipo = TipoEstadoFarmadon.PELIGRO,
-                        mensaje = uiState.error ?: "",
-                        onCerrar = { viewModel.limpiarMensajes() }
+            // ── 3. CUERPO: DIRECTORIO + FICHA ──
+            if (isWide) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    PanelListaClientes(
+                        uiState = uiState,
+                        onSeleccionarCliente = { viewModel.seleccionarCliente(it) },
+                        onBuscar = { viewModel.setFiltroTexto(it) },
+                        onFiltroTipo = { viewModel.setFiltroTipoDocumento(it) },
+                        modifier = Modifier
+                            .weight(0.54f)
+                            .fillMaxHeight()
+                    )
+
+                    PanelFichaCliente(
+                        uiState = uiState,
+                        simboloMoneda = simboloMoneda,
+                        modifier = Modifier
+                            .weight(0.46f)
+                            .fillMaxHeight()
                     )
                 }
-                uiState.mensajeExito != null -> {
-                    POSEstadoBar(
-                        tipo = TipoEstadoFarmadon.EXITO,
-                        mensaje = uiState.mensajeExito ?: ""
-                    )
+            } else {
+                // En pantalla angosta se muestra una cosa a la vez: el
+                // directorio o la ficha del cliente, nunca las dos apretadas.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                ) {
+                    if (uiState.clienteSeleccionado != null) {
+                        PanelFichaCliente(
+                            uiState = uiState,
+                            simboloMoneda = simboloMoneda,
+                            mostrarVolver = true,
+                            onVolver = { viewModel.seleccionarCliente(null) }
+                        )
+                    } else {
+                        PanelListaClientes(
+                            uiState = uiState,
+                            onSeleccionarCliente = { viewModel.seleccionarCliente(it) },
+                            onBuscar = { viewModel.setFiltroTexto(it) },
+                            onFiltroTipo = { viewModel.setFiltroTipoDocumento(it) }
+                        )
+                    }
                 }
             }
         }

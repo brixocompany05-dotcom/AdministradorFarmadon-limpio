@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.ColoresClarosFarmadon
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.ColoresOscurosFarmadon
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
-import com.app.administradorfarmadon.navegacion.sidebar.SidebarTheme
+import com.app.administradorfarmadon.navegacion.sidebar.ui.SidebarTheme
 
 // 
 // FARMADON DESIGN SYSTEM —” Enterprise SaaS Tablet 2026
@@ -18,60 +18,62 @@ import com.app.administradorfarmadon.navegacion.sidebar.SidebarTheme
 
 object FDColors {
     val isDark: Boolean get() = SidebarTheme.isDark
+    private val paleta get() = PadreDisenoFarmadon.resolverColores(isDark)
 
     // ── Fondos ──────────────────────────────────
-    val Background: Color      get() = if (isDark) ColoresOscurosFarmadon.fondoBase else ColoresClarosFarmadon.fondoBase
-    val Surface: Color         get() = if (isDark) ColoresOscurosFarmadon.cardBase else ColoresClarosFarmadon.cardBase
-    val SurfaceElevated: Color get() = if (isDark) ColoresOscurosFarmadon.cardElevada else ColoresClarosFarmadon.cardElevada
-    val SurfaceHover: Color    get() = if (isDark) ColoresOscurosFarmadon.cardHover else ColoresClarosFarmadon.cardHover
-    val Glass: Color           get() = if (isDark) ColoresOscurosFarmadon.cristal else ColoresClarosFarmadon.cristal
+    val Background: Color      get() = paleta.fondoBase
+    val Surface: Color         get() = paleta.cardBase
+    val SurfaceElevated: Color get() = paleta.cardElevada
+    val SurfaceHover: Color    get() = paleta.cardHover
+    val Glass: Color           get() = paleta.cristal
 
     // ── Acento Comercial ────────────────────────
-    val Primary: Color         get() = if (isDark) ColoresOscurosFarmadon.botonPrimarioFondo else ColoresClarosFarmadon.botonPrimarioFondo
-    val PrimaryText: Color     get() = if (isDark) ColoresOscurosFarmadon.botonPrimarioTexto else ColoresClarosFarmadon.botonPrimarioTexto
-    val PrimaryHover: Color    get() = if (isDark) Color(0xFFE5E7EB) else Color(0xFF1F2937)
-    val PrimarySubtle: Color   get() = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
+    val Primary: Color         get() = paleta.botonPrimarioFondo
+    val PrimaryText: Color     get() = paleta.botonPrimarioTexto
+    val PrimaryHover: Color    get() = if (isDark) paleta.cardHover else paleta.botonSecundarioBorde
+    val PrimarySubtle: Color   get() = paleta.botonPrimarioFondo.copy(alpha = if (isDark) 0.12f else 0.06f)
 
     // ── Inputs y Controles (Alto Contraste) ──────
-    val InputBackground: Color get() = if (isDark) ColoresOscurosFarmadon.inputFondo else ColoresClarosFarmadon.inputFondo
-    val InputBorder: Color     get() = if (isDark) ColoresOscurosFarmadon.inputBorde else ColoresClarosFarmadon.inputBorde
-    val InputPlaceholder: Color get() = if (isDark) ColoresOscurosFarmadon.inputPlaceholder else ColoresClarosFarmadon.inputPlaceholder
-    val InputText: Color        get() = if (isDark) ColoresOscurosFarmadon.inputTexto else ColoresClarosFarmadon.inputTexto
+    val InputBackground: Color get() = paleta.inputFondo
+    val InputBorder: Color     get() = paleta.inputBorde
+    val InputPlaceholder: Color get() = paleta.inputPlaceholder
+    val InputText: Color        get() = paleta.inputTexto
 
     // ── Estados Semánticos Sobrios ──────────────
-    val Success: Color         get() = if (isDark) ColoresOscurosFarmadon.estadoExito else ColoresClarosFarmadon.estadoExito
-    val SuccessSubtle: Color   get() = if (isDark) ColoresOscurosFarmadon.exitoSutil else ColoresClarosFarmadon.exitoSutil
-    val Warning: Color         get() = if (isDark) ColoresOscurosFarmadon.estadoAlerta else ColoresClarosFarmadon.estadoAlerta
-    val WarningSubtle: Color   get() = if (isDark) ColoresOscurosFarmadon.alertaSutil else ColoresClarosFarmadon.alertaSutil
-    val Error: Color           get() = if (isDark) ColoresOscurosFarmadon.estadoPeligro else ColoresClarosFarmadon.estadoPeligro
-    val ErrorSubtle: Color     get() = if (isDark) ColoresOscurosFarmadon.peligroSutil else ColoresClarosFarmadon.peligroSutil
+    val Success: Color         get() = paleta.estadoExito
+    val SuccessSubtle: Color   get() = paleta.exitoSutil
+    val Warning: Color         get() = paleta.estadoAlerta
+    val WarningSubtle: Color   get() = paleta.alertaSutil
+    val Error: Color           get() = paleta.estadoPeligro
+    val ErrorSubtle: Color     get() = paleta.peligroSutil
     val Health: Color          get() = Success
     val HealthSubtle: Color    get() = SuccessSubtle
     val Info: Color            get() = TextPrimary
     val InfoSubtle: Color      get() = PrimarySubtle
 
     // ── Textos de Alto Contraste ────────────────
-    val TextPrimary: Color     get() = if (isDark) ColoresOscurosFarmadon.textoPrincipal else ColoresClarosFarmadon.textoPrincipal
-    val TextSecondary: Color   get() = if (isDark) ColoresOscurosFarmadon.textoSecundario else ColoresClarosFarmadon.textoSecundario
-    val TextTertiary: Color    get() = if (isDark) ColoresOscurosFarmadon.textoTerciario else ColoresClarosFarmadon.textoTerciario
-    val TextDisabled: Color    get() = if (isDark) Color(0xFF4B5563) else Color(0xFF9CA3AF)
+    val TextPrimary: Color     get() = paleta.textoPrincipal
+    val TextSecondary: Color   get() = paleta.textoSecundario
+    val TextTertiary: Color    get() = paleta.textoTerciario
+    val TextDisabled: Color    get() = paleta.textoTerciario.copy(alpha = 0.65f)
+    val PearlWhite: Color      get() = PadreDisenoFarmadon.blancoPerlado
 
     // ── Bordes y Líneas ──────────────────────────
-    val Border: Color          get() = if (isDark) ColoresOscurosFarmadon.bordeSutil else ColoresClarosFarmadon.bordeSutil
-    val BorderStrong: Color    get() = if (isDark) ColoresOscurosFarmadon.bordeDefecto else ColoresClarosFarmadon.bordeDefecto
-    val BorderFocus: Color     get() = if (isDark) ColoresOscurosFarmadon.bordeEnfoque else ColoresClarosFarmadon.bordeEnfoque
+    val Border: Color          get() = paleta.bordeSutil
+    val BorderStrong: Color    get() = paleta.bordeDefecto
+    val BorderFocus: Color     get() = paleta.bordeEnfoque
     val BorderError: Color     get() = Error
     val BorderSuccess: Color   get() = Success
 
     // ── Overlays ────────────────────────────────
-    val Overlay: Color         get() = if (isDark) ColoresOscurosFarmadon.fondoOverlay else ColoresClarosFarmadon.fondoOverlay
-    val Scrim: Color           get() = if (isDark) ColoresOscurosFarmadon.velo else ColoresClarosFarmadon.velo
+    val Overlay: Color         get() = paleta.fondoOverlay
+    val Scrim: Color           get() = paleta.velo
 
     // ── Resaltado IA (decisión del dueño) ─────────
     // Campos rellenados por la IA: borde degradado moderno + tinta suave.
     // Lo manual queda normal; lo de la IA se distingue de un vistazo, sin botones.
-    val IaDesde: Color         get() = Color(0xFF8B5CF6)
-    val IaHasta: Color         get() = Color(0xFF3B82F6)
+    val IaDesde: Color         get() = Color(0xFF007AFF)
+    val IaHasta: Color         get() = Color(0xFF5AC8FA)
 }
 
 // ──── FORMAS ────────────────────────────────────────────────────

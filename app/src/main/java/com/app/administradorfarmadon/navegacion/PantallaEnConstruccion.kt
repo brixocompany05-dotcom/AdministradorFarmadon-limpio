@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.navegacion
+package com.app.administradorfarmadon.navegacion
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,7 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.navegacion.sidebar.SidebarTheme
+import com.app.administradorfarmadon.navegacion.sidebar.ui.SidebarTheme
 
 @Composable
 fun PantallaEnConstruccion(
@@ -26,7 +26,7 @@ fun PantallaEnConstruccion(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF050505)),
+            .background(SidebarTheme.Background),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -44,7 +44,7 @@ fun PantallaEnConstruccion(
             
             Text(
                 text = titulo,
-                color = Color.White,
+                color = SidebarTheme.TextPrimary,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center

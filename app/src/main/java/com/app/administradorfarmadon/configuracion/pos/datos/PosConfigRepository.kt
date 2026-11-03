@@ -4,7 +4,8 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.configuracion.metodospago.datos.SucursalCatalogo
-import com.app.administradorfarmadon.configuracion.pos.modelo.*
+import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
+import com.app.administradorfarmadon.configuracion.pos.modelo.PosDescuentoConfig
 import com.app.administradorfarmadon.configuracion.sucursales.datos.SucursalesPaths
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
@@ -21,14 +22,20 @@ import kotlinx.coroutines.tasks.await
  *   farmacias/{f}/sucursales/{s}/catalogos/posConfig
  *
  * Mantiene la regla R1 (aislamiento por farmacia y sede).
- * Si el documento no existe en Firestore, devuelve defaults seguros sin lanzar error.
+ * Verdad de los datos (R3/R8/R19):
+ * - Documento inexistente en el servidor => borrador seguro (vacío REAL, no es error).
+ * - Fallo de red/permiso/servidor => la excepción real se propaga; jamás se disfraza
+ *   de "sin configuración". Quien llama decide cómo avisar y reintentar.
  */
 class PosConfigRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db
 ) {
 
-    private fun refPosConfig(sucursalId: String): DocumentReference {
-        val f = SessionManager.clienteIdGarantizado
+    private fun refPosConfig(
+        sucursalId: String,
+        farmaciaId: String = SessionManager.clienteIdGarantizado
+    ): DocumentReference {
+        val f = farmaciaId
         val s = sucursalId.ifBlank { "principal" }
         return FarmadonPaths.sucursal(db, f, s).collection("catalogos").document("posConfig")
     }
@@ -59,10 +66,6 @@ class PosConfigRepository(
 
     /**
      * Escucha en vivo la configuración POS de la sucursal indicada.
-     * Si no existe o no tiene datos, emite una instancia con los defaults seguros.
-     */
-    /**
-     * Escucha en vivo la configuración POS de la sucursal indicada.
      * Si no existe en Firestore, emite una instancia marcada como borrador no guardado (R3/R12).
      */
     fun observar(sucursalId: String): Flow<PosConfig> = callbackFlow {
@@ -70,14 +73,19 @@ class PosConfigRepository(
         val f = SessionManager.clienteIdGarantizado
         val reg = refPosConfig(s).addSnapshotListener { snap, err ->
             if (err != null) {
-                trySend(PosConfig(farmaciaId = f, sucursalId = s, existeEnServidor = false, esBorrador = true))
+                // Error real (red/permiso/servidor): se propaga, no se viste de
+                // "sin configuración". El .catch de cada pantalla lo muestra con su
+                // causa y su Reintentar (R19 / F6: un error nunca parece vacío).
+                close(err)
                 return@addSnapshotListener
             }
             if (snap == null || !snap.exists()) {
+                // Vacío REAL: la sede todavía no guardó sus reglas. Formulario nace
+                // vacío. Esto NO es un error (R3/R12).
                 trySend(PosConfig(farmaciaId = f, sucursalId = s, existeEnServidor = false, esBorrador = true))
                 return@addSnapshotListener
             }
-            trySend(mapearDocumentoAPosConfig(snap.data, f, s, existe = true))
+            trySend(PosConfigMapper.mapearDocumentoAPosConfig(snap.data, f, s, existe = true))
         }
         awaitClose { reg.remove() }
     }
@@ -88,14 +96,16 @@ class PosConfigRepository(
     suspend fun obtener(sucursalId: String): PosConfig {
         val s = sucursalId.ifBlank { "principal" }
         val f = SessionManager.clienteIdGarantizado
-        return try {
-            val snap = refPosConfig(s).get().await()
-            if (snap != null && snap.exists()) {
-                mapearDocumentoAPosConfig(snap.data, f, s, existe = true)
-            } else {
-                PosConfig(farmaciaId = f, sucursalId = s, existeEnServidor = false, esBorrador = true)
-            }
-        } catch (e: Exception) {
+        // Lectura puntual (R8 / R19): si falla la red o el permiso, la excepción REAL
+        // sube. No se disfraza de "sin configuración": eso confundiría un fallo de red
+        // con una sede por configurar y llevaría a reconfigurar lo que ya existe. El
+        // vacío real (documento inexistente) sí devuelve borrador: eso no es un error.
+        // Los caminos de dinero (VentasRepository, CajaRepository, GestorDetalleVentaDia)
+        // capturan esta excepción y muestran su causa honesta.
+        val snap = refPosConfig(s).get().await()
+        return if (snap.exists()) {
+            PosConfigMapper.mapearDocumentoAPosConfig(snap.data, f, s, existe = true)
+        } else {
             PosConfig(farmaciaId = f, sucursalId = s, existeEnServidor = false, esBorrador = true)
         }
     }
@@ -123,47 +133,13 @@ class PosConfigRepository(
 
         return try {
             val docRef = refPosConfig(s)
-            val ahoraMs = System.currentTimeMillis()
-            val mapa = mapOf(
-                "farmaciaId" to f,
-                "sucursalId" to s,
-                "esBorrador" to false,
-                "descuento" to mapOf(
-                    "maxPct" to config.descuento.maxPct,
-                    "maxMonto" to config.descuento.maxMonto
-                ),
-                "caja" to mapOf(
-                    "retiroMax" to config.caja.retiroMax,
-                    "vueltoMax" to config.caja.vueltoMax,
-                    "entregaCiegaTurno" to config.caja.entregaCiegaTurno,
-                    "ingresoMax" to config.caja.ingresoMax,
-                    "ajusteMax" to config.caja.ajusteMax,
-                    "retiroMaxDiario" to config.caja.retiroMaxDiario,
-                    "fondoMax" to config.caja.fondoMax,
-                    "redondearEfectivo" to config.caja.redondearEfectivo
-                ),
-                "ticket" to mapOf(
-                    "copias" to config.ticket.copias,
-                    "pie" to config.ticket.pie.trim(),
-                    "abrirCajonConEfectivo" to config.ticket.abrirCajonConEfectivo
-                ),
-                "receta" to mapOf(
-                    "exigirConfirmacion" to config.receta.exigirConfirmacion
-                ),
-                "documento" to mapOf(
-                    "montoMinimoDocObligatorio" to config.documento.montoMinimoDocObligatorio
-                ),
-                "devolucion" to mapOf(
-                    "plazoDias" to config.devolucion.plazoDias
-                ),
-                "guardadoPorId" to usuarioId,
-                "guardadoPorNombre" to usuarioNombre.trim(),
-                "guardadoPorRol" to rolUsuario.trim(),
-                "guardadoEnMs" to ahoraMs,
-                "actualizadoPorId" to usuarioId,
-                "actualizadoPorNombre" to usuarioNombre.trim(),
-                "actualizadoPorRol" to rolUsuario.trim(),
-                "actualizadoEnMs" to ahoraMs
+            val mapa = PosConfigMapper.crearMapaParaGuardar(
+                config = config,
+                farmaciaId = f,
+                sucursalId = s,
+                usuarioId = usuarioId,
+                usuarioNombre = usuarioNombre,
+                rolUsuario = rolUsuario
             )
             docRef.set(mapa, SetOptions.merge()).await()
             Result.success(Unit)
@@ -191,141 +167,74 @@ class PosConfigRepository(
 
         return try {
             val sucursalesSnap = SucursalesPaths.sucursales(db, f).get().await()
-            val docs = sucursalesSnap.documents
-            var contador = 0
+            val sucursalIds = sucursalesSnap.documents.map { it.id }
+            // Un solo reloj para toda la operación masiva (F2): una misma marca de
+            // auditoría en todas las sedes, calculada antes de escribir.
             val ahoraMs = System.currentTimeMillis()
-
-            for (doc in docs) {
-                val sId = doc.id
-                val docRef = refPosConfig(sId)
-                val mapa = mapOf(
-                    "farmaciaId" to f,
-                    "sucursalId" to sId,
-                    "esBorrador" to false,
-                    "descuento" to mapOf(
-                        "maxPct" to config.descuento.maxPct,
-                        "maxMonto" to config.descuento.maxMonto
-                    ),
-                    "caja" to mapOf(
-                        "retiroMax" to config.caja.retiroMax,
-                        "vueltoMax" to config.caja.vueltoMax,
-                        "entregaCiegaTurno" to config.caja.entregaCiegaTurno,
-                        "ingresoMax" to config.caja.ingresoMax,
-                        "ajusteMax" to config.caja.ajusteMax,
-                        "retiroMaxDiario" to config.caja.retiroMaxDiario,
-                        "fondoMax" to config.caja.fondoMax,
-                        "redondearEfectivo" to config.caja.redondearEfectivo
-                    ),
-                    "ticket" to mapOf(
-                        "copias" to config.ticket.copias,
-                        "pie" to config.ticket.pie.trim(),
-                        "abrirCajonConEfectivo" to config.ticket.abrirCajonConEfectivo
-                    ),
-                    "receta" to mapOf(
-                        "exigirConfirmacion" to config.receta.exigirConfirmacion
-                    ),
-                    "documento" to mapOf(
-                        "montoMinimoDocObligatorio" to config.documento.montoMinimoDocObligatorio
-                    ),
-                    "devolucion" to mapOf(
-                        "plazoDias" to config.devolucion.plazoDias
-                    ),
-                    "guardadoPorId" to usuarioId,
-                    "guardadoPorNombre" to usuarioNombre.trim(),
-                    "guardadoPorRol" to rolUsuario.trim(),
-                    "guardadoEnMs" to ahoraMs,
-                    "actualizadoPorId" to usuarioId,
-                    "actualizadoPorNombre" to usuarioNombre.trim(),
-                    "actualizadoPorRol" to rolUsuario.trim(),
-                    "actualizadoEnMs" to ahoraMs
-                )
-                docRef.set(mapa, SetOptions.merge()).await()
-                contador++
+            val operaciones = prepararOperacionesMultisede(
+                sucursalIds = sucursalIds,
+                config = config,
+                farmaciaId = f,
+                usuarioId = usuarioId,
+                usuarioNombre = usuarioNombre,
+                rolUsuario = rolUsuario,
+                ahoraMs = ahoraMs
+            )
+            // R9 / F1: replicar a todas las sedes es UNA operación atómica. O todas
+            // quedan con las mismas reglas o ninguna. El batch de Firestore commitea
+            // todo junto; si una sede falla, el commit completo falla y la farmacia no
+            // queda a medias con reglas distintas por sede.
+            // Límite Firestore: 500 operaciones por batch. Si hubiera más sedes, el
+            // commit se rechaza COMPLETO (todo o nada), nunca a medias.
+            val batch = db.batch()
+            for ((sId, mapa) in operaciones) {
+                // La ruta usa la MISMA farmacia `f` capturada al inicio (R1/F1): no se
+                // vuelve a consultar la sesión dentro del batch, así un cambio de sesión
+                // durante la espera no mezcla contextos ni escribe en otra farmacia.
+                batch.set(refPosConfig(sId, f), mapa, SetOptions.merge())
             }
-            Result.success(contador)
+            batch.commit().await()
+            Result.success(operaciones.size)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     companion object {
-        @Suppress("UNCHECKED_CAST")
         fun mapearDocumentoAPosConfig(
             raw: Map<String, Any?>?,
             farmaciaId: String,
             sucursalId: String,
             existe: Boolean = false
-        ): PosConfig {
-            if (raw == null) return PosConfig(farmaciaId = farmaciaId, sucursalId = sucursalId, existeEnServidor = false, esBorrador = true)
+        ): PosConfig = PosConfigMapper.mapearDocumentoAPosConfig(raw, farmaciaId, sucursalId, existe)
 
-            val descuento = leerTopesDescuento(raw)
-
-            val rawCaja = raw["caja"] as? Map<String, Any?>
-            val caja = PosCajaConfig(
-                retiroMax = (rawCaja?.get("retiroMax") as? Number)?.toDouble() ?: 500.0,
-                vueltoMax = (rawCaja?.get("vueltoMax") as? Number)?.toDouble() ?: 200.0,
-                entregaCiegaTurno = rawCaja?.get("entregaCiegaTurno") as? Boolean ?: true,
-                ingresoMax = (rawCaja?.get("ingresoMax") as? Number)?.toDouble() ?: 10000.0,
-                ajusteMax = (rawCaja?.get("ajusteMax") as? Number)?.toDouble() ?: 1000.0,
-                retiroMaxDiario = (rawCaja?.get("retiroMaxDiario") as? Number)?.toDouble() ?: 2000.0,
-                fondoMax = (rawCaja?.get("fondoMax") as? Number)?.toDouble() ?: 2000.0,
-                redondearEfectivo = rawCaja?.get("redondearEfectivo") as? Boolean ?: false
-            )
-
-            val rawTicket = raw["ticket"] as? Map<String, Any?>
-            val ticket = PosTicketConfig(
-                copias = (rawTicket?.get("copias") as? Number)?.toInt() ?: 1,
-                pie = rawTicket?.get("pie")?.toString() ?: "Gracias por su compra",
-                abrirCajonConEfectivo = rawTicket?.get("abrirCajonConEfectivo") as? Boolean ?: true
-            )
-
-            val rawReceta = raw["receta"] as? Map<String, Any?>
-            val receta = PosRecetaConfig(
-                exigirConfirmacion = rawReceta?.get("exigirConfirmacion") as? Boolean ?: true
-            )
-
-            val rawDocumento = raw["documento"] as? Map<String, Any?>
-            val documento = PosDocumentoConfig(
-                montoMinimoDocObligatorio = (rawDocumento?.get("montoMinimoDocObligatorio") as? Number)?.toDouble()
-                    ?: PosDocumentoConfig.PISO_LEGAL_SUNAT
-            )
-
-            val rawDevolucion = raw["devolucion"] as? Map<String, Any?>
-            val devolucion = PosDevolucionConfig(
-                plazoDias = (rawDevolucion?.get("plazoDias") as? Number)?.toInt() ?: 0
-            )
-
-            val esBorradorDoc = (raw["esBorrador"] as? Boolean) ?: false
-
-            return PosConfig(
-                farmaciaId = farmaciaId,
-                sucursalId = sucursalId,
-                descuento = descuento,
-                caja = caja,
-                ticket = ticket,
-                receta = receta,
-                documento = documento,
-                devolucion = devolucion,
-                actualizadoPorId = raw["actualizadoPorId"]?.toString() ?: "",
-                actualizadoPorNombre = raw["actualizadoPorNombre"]?.toString() ?: "",
-                actualizadoPorRol = raw["actualizadoPorRol"]?.toString() ?: "",
-                actualizadoEnMs = (raw["actualizadoEnMs"] as? Number)?.toLong() ?: 0L,
-                existeEnServidor = existe,
-                esBorrador = esBorradorDoc
-            )
-        }
+        internal fun leerTopesDescuento(raw: Map<String, Any?>?): PosDescuentoConfig =
+            PosConfigMapper.leerTopesDescuento(raw)
 
         /**
-         * Única verdad de los topes de descuento (R4): la conciliación offline los
-         * re-verifica contra lo vigente con estos mismos números, sin duplicarlos.
+         * Prepara el mapa a guardar por cada sede (puro y testeable): un mapa por
+         * sucursal, todos con el MISMO farmaciaId y el MISMO ahoraMs (un solo reloj, F2).
+         * La atomicidad (todo o nada) la garantiza el WriteBatch que consume esta lista.
          */
-        internal fun leerTopesDescuento(raw: Map<String, Any?>?): PosDescuentoConfig {
-            @Suppress("UNCHECKED_CAST")
-            val rawDescuento = raw?.get("descuento") as? Map<String, Any?>
-            return PosDescuentoConfig(
-                maxPct = (rawDescuento?.get("maxPct") as? Number)?.toDouble() ?: 10.0,
-                maxMonto = (rawDescuento?.get("maxMonto") as? Number)?.toDouble() ?: 50.0
-            )
-        }
+        internal fun prepararOperacionesMultisede(
+            sucursalIds: List<String>,
+            config: PosConfig,
+            farmaciaId: String,
+            usuarioId: String,
+            usuarioNombre: String,
+            rolUsuario: String,
+            ahoraMs: Long
+        ): List<Pair<String, Map<String, Any?>>> =
+            sucursalIds.map { sId ->
+                sId to PosConfigMapper.crearMapaParaGuardar(
+                    config = config,
+                    farmaciaId = farmaciaId,
+                    sucursalId = sId,
+                    usuarioId = usuarioId,
+                    usuarioNombre = usuarioNombre,
+                    rolUsuario = rolUsuario,
+                    ahoraMs = ahoraMs
+                )
+            }
     }
 }

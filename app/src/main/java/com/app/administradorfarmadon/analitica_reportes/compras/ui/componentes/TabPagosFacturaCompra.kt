@@ -29,14 +29,19 @@ import java.util.Locale
 
 /**
  * Pestaña de historial de pagos, abonos y notas de crédito de una factura de compra (Enterprise SaaS 2026).
+ *
+ * @param factura Factura de compra inspeccionada.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
  */
 @Composable
 fun TabPagosFacturaCompra(
     factura: FacturaCompra,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
     val esContado = factura.esContado
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
 
     Column(
         modifier = modifier

@@ -24,7 +24,7 @@ object BuscadorProductosPos {
     ): Boolean {
         val esRebote = codigo.isNotBlank() &&
                 codigo.equals(ultimoCodigoEscaneado, ignoreCase = true) &&
-                (ahoraMs - ultimoTimestampMs) < 500L
+                (ahoraMs - ultimoTimestampMs) < 220L
         if (esRebote) {
             Log.w(
                 TAG,

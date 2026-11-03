@@ -184,6 +184,9 @@ object VentasParser {
 
     fun parseVentaSuspendida(id: String, data: Map<String, Any>?): VentaSuspendida? {
         if (data == null) return null
+        // Solo son pausas los documentos con ítems: el contador de numeración
+        // vive en la misma colección y jamás debe aparecer como venta pausada.
+        if (data["items"] !is List<*>) return null
         return try {
             val cMap = data["cliente"] as? Map<*, *>
             val cliente = ClienteDeVenta(
@@ -226,7 +229,9 @@ object VentasParser {
                 nota = data["nota"] as? String ?: "",
                 creadoPorId = data["creadoPorId"] as? String ?: "",
                 creadoPorNombre = data["creadoPorNombre"] as? String ?: "",
-                fechaMs = (data["fechaMs"] as? Number)?.toLong() ?: 0L
+                fechaMs = (data["fechaMs"] as? Number)?.toLong() ?: 0L,
+                estado = data["estado"] as? String ?: "",
+                recuperandoEnMs = (data["recuperandoEnMs"] as? Number)?.toLong() ?: 0L
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error parseando VentaSuspendida $id: ${e.message}", e)

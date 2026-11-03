@@ -14,8 +14,15 @@ import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
 /**
- * Almacenamiento local de sesión activa para Farmadon (Multi-Tenant).
- * Preserva en todo momento la identidad del usuario, su tenant (clienteId) y su sucursal asignada.
+ * Almacenamiento local canónico y Fuente Única de la Verdad (SSOT - R25) para la sesión activa en Farmadon (Multi-Tenant).
+ *
+ * Cumplimiento de Principios Arquitectónicos:
+ * - **R25 (Modelo Padre-Hijos / Cero Huérfanos):** Centraliza la identidad activa del usuario, su tenant (clienteId),
+ *   sucursal asignada, parámetros fiscales y configuración de moneda. Todos los repositorios y pantallas que
+ *   requieran contexto de sesión leen exclusivamente de este contrato unificado, evitando estados huérfanos o desfasados.
+ * - **R1 (Aislamiento Multi-Tenant):** Garantiza que cada consulta o mutación lleve inyectado el tenant y sucursal verificados.
+ * - **Higiene estricta anti-fantasmas:** En [limpiarSesion], purga completamente el estado en memoria, SharedPreferences
+ *   y la persistencia local de Firestore para evitar contaminación entre sesiones.
  */
 object SessionManager {
     private const val TAG = "SessionManager"
@@ -26,21 +33,65 @@ object SessionManager {
     // Delegados para persistencia automática de sesión
     var idCajera: String by StringPreference("id", "")
     var nombreUsuario: String by StringPreference("usuario", "")
-    var rol: String by StringPreference("rol", "Administrador")
-    var posTerminalId: String by StringPreference("posTerminalId", UUID.randomUUID().toString().take(6).uppercase())
+    private var _rol: String by StringPreference("rol", "")
+    var testRol: String? = null
+    var rol: String
+        get() = testRol ?: _rol
+        set(value) {
+            testRol = value
+            _rol = value
+        }
+    private var _posTerminalId: String by StringPreference("posTerminalId", "")
+    private var _posTerminalIdMemoria: String = ""
+    var testPosTerminalId: String? = null
+    var posTerminalId: String
+        get() {
+            val test = testPosTerminalId
+            if (!test.isNullOrBlank()) return test
+            val p = prefs
+            val guardado = p?.getString("posTerminalId", null)
+            if (!guardado.isNullOrBlank()) {
+                _posTerminalId = guardado
+                _posTerminalIdMemoria = guardado
+                return guardado
+            }
+            if (_posTerminalIdMemoria.isNotBlank()) {
+                p?.edit()?.putString("posTerminalId", _posTerminalIdMemoria)?.apply()
+                return _posTerminalIdMemoria
+            }
+            if (_posTerminalId.isNotBlank()) {
+                _posTerminalIdMemoria = _posTerminalId
+                p?.edit()?.putString("posTerminalId", _posTerminalId)?.apply()
+                return _posTerminalId
+            }
+            val nuevo = UUID.randomUUID().toString().take(6).uppercase()
+            _posTerminalId = nuevo
+            _posTerminalIdMemoria = nuevo
+            p?.edit()?.putString("posTerminalId", nuevo)?.apply()
+            return nuevo
+        }
+        set(value) {
+            testPosTerminalId = value
+            _posTerminalId = value
+            _posTerminalIdMemoria = value
+            prefs?.edit()?.putString("posTerminalId", value)?.apply()
+        }
     var clienteId: String
         get() = prefs?.getString("cliente_id", "") ?: ""
         set(value) {
             prefs?.edit()?.putString("cliente_id", value)?.apply()
         }
 
-    val clienteIdGarantizado: String get() = clienteId
+    var testClienteId: String? = null
+    var testSucursalId: String? = null
+
+    val clienteIdGarantizado: String get() = testClienteId ?: clienteId
 
     /** La farmacia usa el mismo id que el cliente (vínculo 1:1: el uid del dueño es su farmacia). */
-    val farmaciaId: String get() = clienteId
+    val farmaciaId: String get() = clienteIdGarantizado
 
     /** Sucursal activa de la sesión; la Sede Principal es el ancla de la farmacia. */
-    val sucursalIdEfectiva: String get() = sucursalId.ifBlank { "principal" }
+    val sucursalIdEfectiva: String get() = testSucursalId ?: sucursalId.ifBlank { "principal" }
 
     private val _sucursalFlow = kotlinx.coroutines.flow.MutableStateFlow(sucursalId)
     val sucursalFlow: kotlinx.coroutines.flow.StateFlow<String> = _sucursalFlow
@@ -59,8 +110,26 @@ object SessionManager {
     private val _cajeroFlow = kotlinx.coroutines.flow.MutableStateFlow(idCajera)
     val cajeroFlow: kotlinx.coroutines.flow.StateFlow<String> = _cajeroFlow
 
-    var monedaCodigo: String by StringPreference("moneda_codigo", "PEN")
-    var monedaSimbolo: String by StringPreference("moneda_simbolo", "S/")
+    private var _monedaCodigo: String by StringPreference("moneda_codigo", "")
+    var testMonedaCodigo: String? = null
+    var monedaCodigo: String
+        get() = testMonedaCodigo ?: _monedaCodigo
+        set(value) {
+            testMonedaCodigo = value
+            _monedaCodigo = value
+        }
+
+    private var _monedaSimbolo: String by StringPreference("moneda_simbolo", "")
+    var testMonedaSimbolo: String? = null
+    var monedaSimbolo: String
+        get() = testMonedaSimbolo ?: _monedaSimbolo
+        set(value) {
+            testMonedaSimbolo = value
+            _monedaSimbolo = value
+        }
+
+    val monedaSimboloEfectivo: String
+        get() = monedaSimbolo.ifBlank { monedaCodigo.ifBlank { "—" } }
     // País ISO de la farmacia (ej: "PE"). Vacío = legado (reglas Perú por compatibilidad).
     // Puertas: documentos (CatalogoPaises), moneda e impuestos lo leen de aquí.
     var paisIso: String by StringPreference("pais_iso", "")
@@ -71,7 +140,13 @@ object SessionManager {
      */
     var paisVersion: Long by LongPreference("pais_version", 0L)
     var impuestoCodigo: String by StringPreference("impuesto_codigo", "")
-    var impuestoTasa: Double by DoublePreference("impuesto_tasa", -1.0)
+    private var _impuestoTasa: Double by DoublePreference("impuesto_tasa", -1.0)
+    var testImpuestoTasa: Double? = null
+    var impuestoTasa: Double
+        get() = testImpuestoTasa ?: _impuestoTasa
+        set(value) {
+            _impuestoTasa = value
+        }
     var impuestoIncluido: Boolean by BooleanPreference("impuesto_incluido", true)
     // Zona horaria IANA de la farmacia (ej: "America/Lima"). Vacío = Lima
     // (verdad actual de todas las sedes). Puerta: ZonaComercial. Sin inventar
@@ -97,7 +172,7 @@ object SessionManager {
         context: Context,
         id: String,
         nombre: String,
-        rolUsuario: String = "Administrador",
+        rolUsuario: String = "",
         tenantId: String = "",
         sedeId: String = "",
         sedeNombre: String = ""
@@ -122,8 +197,8 @@ object SessionManager {
 
     fun guardarMonedaConfigurada(context: Context, codigo: String, simbolo: String) {
         cargarSesion(context)
-        monedaCodigo = codigo.ifBlank { "PEN" }
-        monedaSimbolo = simbolo.ifBlank { "S/" }
+        monedaCodigo = codigo.trim()
+        monedaSimbolo = simbolo.trim()
     }
 
     /** Guarda el snapshot fiscal nacional vigente (ficha PUBLICADA o legado explícito). */
@@ -169,7 +244,7 @@ object SessionManager {
         idCajera = ""
         nombreUsuario = ""
         _cajeroFlow.value = ""
-        rol = "Administrador"
+        rol = ""
         clienteId = ""
         sucursalId = ""
         sucursalNombre = ""
@@ -179,8 +254,8 @@ object SessionManager {
         orgIdActiva = ""
         farmaciaIdActiva = ""
         membresiasJson = "[]"
-        monedaCodigo = "PEN"
-        monedaSimbolo = "S/"
+        monedaCodigo = ""
+        monedaSimbolo = ""
         paisIso = ""
         paisVersion = 0L
         impuestoCodigo = ""
@@ -227,42 +302,55 @@ object SessionManager {
     // --- Implementación de Delegados ---
 
     private class StringPreference(val key: String, val defaultValue: String) : ReadWriteProperty<Any?, String> {
+        private var inMemory: String? = null
+
         override fun getValue(thisRef: Any?, property: KProperty<*>): String {
-            return prefs?.getString(key, defaultValue) ?: defaultValue
+            return prefs?.getString(key, defaultValue) ?: inMemory ?: defaultValue
         }
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
+            inMemory = value
             prefs?.edit()?.putString(key, value)?.apply()
         }
     }
 
     private class LongPreference(val key: String, val defaultValue: Long) : ReadWriteProperty<Any?, Long> {
+        private var inMemory: Long? = null
+
         override fun getValue(thisRef: Any?, property: KProperty<*>): Long {
-            return prefs?.getLong(key, defaultValue) ?: defaultValue
+            return prefs?.getLong(key, defaultValue) ?: inMemory ?: defaultValue
         }
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: Long) {
+            inMemory = value
             prefs?.edit()?.putLong(key, value)?.apply()
         }
     }
 
     private class DoublePreference(val key: String, val defaultValue: Double) : ReadWriteProperty<Any?, Double> {
+        private var inMemory: Double? = null
+
         override fun getValue(thisRef: Any?, property: KProperty<*>): Double {
-            val raw = prefs?.getString(key, null) ?: return defaultValue
-            return raw.toDoubleOrNull() ?: defaultValue
+            val raw = prefs?.getString(key, null)
+            if (raw != null) return raw.toDoubleOrNull() ?: defaultValue
+            return inMemory ?: defaultValue
         }
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: Double) {
+            inMemory = value
             prefs?.edit()?.putString(key, value.toString())?.apply()
         }
     }
 
     private class BooleanPreference(val key: String, val defaultValue: Boolean) : ReadWriteProperty<Any?, Boolean> {
+        private var inMemory: Boolean? = null
+
         override fun getValue(thisRef: Any?, property: KProperty<*>): Boolean {
-            return prefs?.getBoolean(key, defaultValue) ?: defaultValue
+            return prefs?.getBoolean(key, defaultValue) ?: inMemory ?: defaultValue
         }
 
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: Boolean) {
+            inMemory = value
             prefs?.edit()?.putBoolean(key, value)?.apply()
         }
     }

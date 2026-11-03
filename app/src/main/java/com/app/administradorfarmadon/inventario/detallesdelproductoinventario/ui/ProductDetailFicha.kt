@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleUnidades
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.ProductDetailMapper
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
@@ -53,26 +55,35 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
         if (!p.tienePrecioVenta) {
             Surface(
                 color = FDColors.WarningSubtle,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.4f)),
+                shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+                border = BorderStroke(0.5.dp, FDColors.Warning.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.Warning, null, tint = FDColors.Warning, modifier = Modifier.size(18.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(FDColors.Warning.copy(alpha = 0.16f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Warning, null, tint = FDColors.Warning, modifier = Modifier.size(18.dp))
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "PRODUCTO SIN PRECIO DE VENTA",
-                            style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp),
-                            color = FDColors.Warning
+                            "Producto sin precio de venta",
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FDColors.Warning
+                            )
                         )
                         Text(
                             "Fija el precio en la pestaña de Precios para poder venderlo. Se desbloquea solo al guardarlo.",
-                            style = FDType.BodySmall.copy(fontSize = 11.sp),
-                            color = FDColors.TextSecondary
+                            style = EstiloApple.auxiliar.copy(color = FDColors.TextSecondary)
                         )
                     }
                 }
@@ -81,7 +92,7 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
 
         // ── 1. DASHBOARD DE STOCK Y VALORIZACIÓN ──
         Surface(
-            color = FDColors.SurfaceElevated,
+            color = EstiloApple.fondoTarjeta,
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(0.5.dp, FDColors.Border)
         ) {
@@ -91,10 +102,10 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.Inventory, null, tint = FDColors.Primary, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Inventory, null, tint = EstiloApple.acento, modifier = Modifier.size(20.dp))
                     Text(
-                        "RESUMEN OPERATIVO Y STOCK",
-                        style = FDType.Label.copy(fontSize = 11.sp, color = FDColors.TextSecondary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        "Resumen operativo y stock",
+                        style = EstiloApple.tituloGrupo
                     )
                 }
                 
@@ -102,18 +113,18 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     val stockTotal = p.stockDisponibleUnidades
-                    FichaMetricCard("STOCK TOTAL", "${stockTotal.toInt()} ${p.empaque.ifBlank { "Unidad" }}", Modifier.weight(1f))
-                    FichaMetricCard("STOCK MÍNIMO", "${p.stockMinimoBase.toInt()} ${p.empaque.ifBlank { "Unidad" }}", Modifier.weight(1f))
+                    FichaMetricCard("Stock total", "${stockTotal.toInt()} ${p.empaque.ifBlank { "Unidad" }}", Modifier.weight(1f))
+                    FichaMetricCard("Stock mínimo", "${p.stockMinimoBase.toInt()} ${p.empaque.ifBlank { "Unidad" }}", Modifier.weight(1f))
                     
-                    val valorTotal = p.lotes.values.sumOf { (it.cantidad + it.cantidadBloqueada) * (if (it.costoCompraUnitario > 0) it.costoCompraUnitario else p.precioCompra) }
-                    FichaMetricCard("VALOR TOTAL INV.", MonedaHelper.formatear(valorTotal), Modifier.weight(1.2f), highlight = true)
+                    val valorTotal = p.lotes.values.sumOf { (it.cantidad + it.cantidadBloqueada) * com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote.costoUnitario(it) }
+                    FichaMetricCard("Valor total en inventario", MonedaHelper.formatear(valorTotal), Modifier.weight(1.2f), highlight = true)
                 }
             }
         }
 
         // ── 2. DESGLOSE DE COSTOS POR LOTE ──
         Surface(
-            color = FDColors.SurfaceElevated,
+            color = EstiloApple.fondoTarjeta,
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(0.5.dp, FDColors.Border)
         ) {
@@ -123,10 +134,10 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.Layers, null, tint = FDColors.Primary, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Layers, null, tint = EstiloApple.acento, modifier = Modifier.size(20.dp))
                     Text(
-                        "DESGLOSE DE LOTES Y COSTOS DE COMPRA",
-                        style = FDType.Label.copy(fontSize = 11.sp, color = FDColors.TextSecondary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        "Desglose de lotes y costos de compra",
+                        style = EstiloApple.tituloGrupo
                     )
                 }
 
@@ -139,10 +150,10 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                 } else {
                     // Cabecera de tabla de lotes
                     Row(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("LOTE / VENC.", modifier = Modifier.weight(1.5f), style = FDType.Caption.copy(fontWeight = FontWeight.Bold))
-                        Text("ESTADO", modifier = Modifier.weight(1f), style = FDType.Caption.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.Center)
-                        Text("CANT.", modifier = Modifier.weight(1f), style = FDType.Caption.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.Center)
-                        Text("COSTO COMPRA", modifier = Modifier.weight(1.2f), style = FDType.Caption.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End)
+                        Text("Lote / Vencimiento", modifier = Modifier.weight(1.5f), style = FDType.Caption.copy(fontWeight = FontWeight.Bold))
+                        Text("Estado", modifier = Modifier.weight(1f), style = FDType.Caption.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.Center)
+                        Text("Cantidad", modifier = Modifier.weight(1f), style = FDType.Caption.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.Center)
+                        Text("Costo compra", modifier = Modifier.weight(1.2f), style = FDType.Caption.copy(fontWeight = FontWeight.Bold), textAlign = TextAlign.End)
                     }
                     HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
                     
@@ -156,9 +167,9 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 val dias = ProductDetailMapper.diasHastaVencer(lote.vencimiento) ?: 999
                                 when {
-                                    lote.cantidadBloqueada > 0 -> EnterpriseStatusPill("BLOQUEADO", FDColors.Error)
-                                    dias <= 30 -> EnterpriseStatusPill("POR VENCER", FDColors.Warning)
-                                    else -> EnterpriseStatusPill("DISPONIBLE", FDColors.Success)
+                                    lote.cantidadBloqueada > 0 -> EnterpriseStatusPill("Bloqueado", FDColors.Error)
+                                    dias <= 30 -> EnterpriseStatusPill("Por vencer", FDColors.Warning)
+                                    else -> EnterpriseStatusPill("Disponible", FDColors.Success)
                                 }
                             }
                             
@@ -170,7 +181,7 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                             )
                             
                             Text(
-                                text = MonedaHelper.formatear(if (lote.costoCompraUnitario > 0) lote.costoCompraUnitario else p.precioCompra), 
+                                text = if (com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote.costoUnitario(lote) > 0.0) MonedaHelper.formatear(com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote.costoUnitario(lote)) else "Sin costo de compra", 
                                 modifier = Modifier.weight(1.2f), 
                                 style = FDType.Body.copy(fontWeight = FontWeight.Bold, color = FDColors.TextPrimary), 
                                 textAlign = TextAlign.End
@@ -184,7 +195,7 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
 
         // ── 3. ESQUEMA DE PRECIOS Y PRESENTACIONES ──
         Surface(
-            color = FDColors.SurfaceElevated,
+            color = EstiloApple.fondoTarjeta,
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(0.5.dp, FDColors.Border)
         ) {
@@ -196,8 +207,8 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                 ) {
                     Icon(Icons.Default.LocalOffer, null, tint = FDColors.Primary, modifier = Modifier.size(20.dp))
                     Text(
-                        "PRESENTACIONES Y PRECIOS DE VENTA",
-                        style = FDType.Label.copy(fontSize = 11.sp, color = FDColors.TextSecondary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        "Presentaciones y precios de venta",
+                        style = EstiloApple.tituloGrupo
                     )
                 }
 
@@ -215,7 +226,7 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(pres.nombre.uppercase(), style = FDType.Body.copy(fontWeight = FontWeight.Bold))
+                            Text(pres.nombre, style = FDType.Body.copy(fontWeight = FontWeight.Bold))
                             Text("Contiene: ${pres.cantidad} ${pres.unidadMedida.ifBlank { p.empaque.ifBlank { "Unidad" } }}", style = FDType.Caption.copy(color = FDColors.TextSecondary))
                         }
                         
@@ -237,13 +248,20 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
 private fun FichaMetricCard(label: String, value: String, modifier: Modifier = Modifier, highlight: Boolean = false) {
     Surface(
         modifier = modifier,
-        color = if (highlight) FDColors.Primary.copy(alpha = 0.05f) else FDColors.Background.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(0.5.dp, if (highlight) FDColors.Primary.copy(alpha = 0.2f) else FDColors.Border)
+        color = if (highlight) EstiloApple.acento.copy(alpha = 0.06f) else EstiloApple.fondoCampo,
+        shape = RoundedCornerShape(EstiloApple.radioCampo)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, style = FDType.Label.copy(fontSize = 9.sp, color = if (highlight) FDColors.Primary else FDColors.TextTertiary))
-            Text(value, style = if (highlight) FDType.Numeric.copy(color = FDColors.Primary) else FDType.Numeric)
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                label.uppercase(),
+                style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp)
+            )
+            Text(
+                value,
+                style = EstiloApple.cifra.copy(
+                    color = if (highlight) EstiloApple.acento else FDColors.TextPrimary
+                )
+            )
         }
     }
 }
@@ -254,7 +272,7 @@ private fun FichaMetricCard(label: String, value: String, modifier: Modifier = M
 @Composable
 internal fun ModuloFichaTecnicaSanitaria(p: MoldeProductos) {
     Surface(
-        color = FDColors.SurfaceElevated,
+        color = EstiloApple.fondoTarjeta,
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(0.5.dp, FDColors.Border)
     ) {
@@ -265,19 +283,25 @@ internal fun ModuloFichaTecnicaSanitaria(p: MoldeProductos) {
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             Text(
-                text = "ESPECIFICACIONES TÉCNICAS Y LOGÍSTICA",
-                style = FDType.Label.copy(fontSize = 11.sp, color = FDColors.TextSecondary, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                text = "Especificaciones técnicas y logística",
+                style = EstiloApple.tituloGrupo
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                FichaFieldEnterprise("PRINCIPIO ACTIVO", p.principioActivo.ifBlank { "Sin principio activo" }, Modifier.weight(1f))
-                FichaFieldEnterprise("UBICACIÓN", p.ubicacion.ifBlank { "Sin asignar" }, Modifier.weight(1f))
+                val principiosTexto = if (p.principiosActivos.isNotEmpty()) {
+                    p.principiosActivos.joinToString(" + ") { it.descripcionVisible() }
+                } else {
+                    p.principioActivo.ifBlank { "Sin principio activo" }
+                }
+                FichaFieldEnterprise("Principios activos", principiosTexto, Modifier.weight(1f))
+                FichaFieldEnterprise("Laboratorio", p.laboratorio.ifBlank { "Sin laboratorio" }, Modifier.weight(1f))
+                FichaFieldEnterprise("Ubicación", p.ubicacion.ifBlank { "Sin asignar" }, Modifier.weight(1f))
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                FichaFieldEnterprise("CÓDIGO DE BARRAS", p.codigo.ifBlank { "SIN CÓDIGO" }, Modifier.weight(1f))
-                FichaFieldEnterprise("RECETA MÉDICA", if (p.requiereReceta) "SÍ" else "NO", Modifier.weight(1f))
-                FichaFieldEnterprise("CONSERVACIÓN", if (p.temperaturaAlmacenamiento.contains("refrig", ignoreCase = true)) "REFRIGERADO" else "T. AMBIENTE", Modifier.weight(1f))
+                FichaFieldEnterprise("Código de barras", p.codigo.ifBlank { "Sin código" }, Modifier.weight(1f))
+                FichaFieldEnterprise("Receta médica", if (p.requiereReceta) "Sí" else "No", Modifier.weight(1f))
+                FichaFieldEnterprise("Conservación", if (p.temperaturaAlmacenamiento.contains("refrig", ignoreCase = true)) "Refrigerado (2°C a 8°C)" else "Temperatura ambiente", Modifier.weight(1f))
             }
         }
     }

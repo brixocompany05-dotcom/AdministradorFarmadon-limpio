@@ -1,46 +1,49 @@
 package com.app.administradorfarmadon.facturacionelectronica.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDSpacing
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.facturacion.configuracion.logica.FacturacionConfigViewModel
 import com.app.administradorfarmadon.facturacion.configuracion.ui.ContenidoConfiguracionFiscal
-import com.app.administradorfarmadon.facturacion.configuracion.ui.DialogBloqueoGuardando
 import com.app.administradorfarmadon.facturacion.configuracion.ui.PestanaAuditoria
+import com.app.administradorfarmadon.facturacion.configuracion.ui.componentes.DialogBloqueoGuardando
 import com.app.administradorfarmadon.facturacion.documentos.logica.FacturacionDocumentosViewModel
-import com.app.administradorfarmadon.facturacion.envio.worker.FacturacionEnvioWorker
 import com.app.administradorfarmadon.facturacionelectronica.ui.componentes.*
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AvisoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BarraFichaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoAppleControl
 
+/**
+ * Pantalla principal del módulo de Facturación Electrónica SUNAT.
+ *
+ * Presenta la bandeja de comprobantes, el resumen estadístico oficial, la
+ * configuración del emisor y la auditoría de cambios, con el lenguaje visual
+ * de iOS: cabecera con título grande, pestañas segmentadas y tarjetas blancas
+ * sobre fondo gris agrupado.
+ *
+ * Incorpora blindaje anti-salida (R18) durante operaciones fiscales activas.
+ */
 @Composable
 fun FacturacionElectronicaScreen(
     pestanaInicial: Int = 0,
@@ -49,21 +52,14 @@ fun FacturacionElectronicaScreen(
     viewModel: FacturacionDocumentosViewModel = viewModel(),
     configViewModel: FacturacionConfigViewModel = viewModel()
 ) {
-    val currentDensity = LocalDensity.current
-    val scaledDensity = remember(currentDensity) {
-        Density(
-            density = currentDensity.density * 0.90f,
-            fontScale = currentDensity.fontScale * 0.90f
-        )
-    }
-
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
-        val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val configState by configViewModel.uiState.collectAsStateWithLifecycle()
 
-    // ── BLINDAJE ANTI-SALIDA: PROHIBIDO RETROCEDER MIENTRAS SE GUARDA EN FIREBASE / APISUNAT ──
-    BackHandler(enabled = configState.guardando) {
-        // Bloquear tecla/gesto de retroceso de Android
+    // ── BLINDAJE ANTI-SALIDA (R18): PROHIBIDO RETROCEDER MIENTRAS HAY OPERACIONES FISCALES EN CURSO ──
+    val operacionFiscalEnCurso = configState.guardando || state.enviandoLote || state.enviandoDocId != null
+
+    BackHandler(enabled = operacionFiscalEnCurso) {
+        // Bloquear tecla/gesto de retroceso de Android mientras se guarda o transmite
     }
 
     DialogBloqueoGuardando(visible = configState.guardando)
@@ -77,175 +73,122 @@ fun FacturacionElectronicaScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(FDColors.Background)
+            .background(EstiloApple.fondoAgrupado)
             .windowInsetsPadding(WindowInsets.systemBars)
     ) {
         val isWide = maxWidth >= 840.dp
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = FDSpacing.xxl, vertical = FDSpacing.xl),
-            verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
-        ) {
-            // ── 1. CABECERA ENTERPRISE ──
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
-            ) {
-                if (onVolver != null) {
-                    IconButton(
-                        onClick = onVolver,
-                        enabled = !configState.guardando,
+        Column(modifier = Modifier.fillMaxSize()) {
+
+            // ── 1. CABECERA iOS ──
+            BarraFichaApple(
+                titulo = "Facturación electrónica",
+                subtitulo = "Comprobantes oficiales SUNAT de tu farmacia",
+                onVolver = { onVolver?.invoke() },
+                // Facturación es una sección de primer nivel: no hay "volver a
+                // Inventario" que tenga sentido. La navegación la da el menú lateral.
+                mostrarVolver = false,
+                bloqueado = operacionFiscalEnCurso,
+                estado = {
+                    // Estado del emisor fiscal: vive en la fila del título,
+                    // al lado del nombre de la pantalla.
+                    val emisorListo = state.emisor?.estaCompleta == true
+                    Row(
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(FDShapes.Medium)
-                            .background(FDColors.Surface)
-                            .border(1.dp, FDColors.Border, FDShapes.Medium)
+                            .background(
+                                if (emisorListo) EstiloApple.verde.copy(alpha = 0.12f)
+                                else EstiloApple.ambar.copy(alpha = 0.12f),
+                                RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Volver",
-                            tint = if (!configState.guardando) FDColors.TextPrimary else FDColors.TextTertiary
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "FACTURACIÓN ELECTRÓNICA SUNAT",
-                        style = FDType.Label.copy(
-                            letterSpacing = 1.2.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = InterPremium
-                        ),
-                        color = FDColors.TextTertiary
-                    )
-                    Text(
-                        text = "Bandeja Fiscal de Comprobantes Oficiales",
-                        style = FDType.Heading1.copy(fontFamily = InterPremium),
-                        color = FDColors.TextPrimary
-                    )
-                }
-
-                // Botón superior de envío masivo de pendientes con confirmación (F5-B)
-                if (state.totalPendientesEnCola > 0) {
-                    FDBotonPrimario(
-                        texto = if (state.enviandoLote) "Enviando..." else "Enviar pendientes (${state.totalPendientesEnCola})",
-                        onClick = { viewModel.solicitarConfirmacionLote() },
-                        cargando = state.enviandoLote,
-                        icono = Icons.Default.CloudUpload,
-                        modifier = Modifier.height(42.dp)
-                    )
-                }
-
-                // Indicador de estado del emisor fiscal
-                val emisorListo = state.emisor?.estaCompleta == true
-                Surface(
-                    color = if (emisorListo) FDColors.Success.copy(alpha = 0.1f) else FDColors.Warning.copy(alpha = 0.1f),
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(1.dp, if (emisorListo) FDColors.Success else FDColors.Warning)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = FDSpacing.md, vertical = FDSpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(FDSpacing.xs)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (emisorListo) FDColors.Success else FDColors.Warning)
+                            imageVector = if (emisorListo) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (emisorListo) EstiloApple.verde else EstiloApple.ambar,
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = if (emisorListo) "EMISOR ACTIVO" else "EMISOR PENDIENTE",
-                            style = FDType.Label.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
-                            color = if (emisorListo) FDColors.Success else FDColors.Warning
+                            style = EstiloApple.cuerpoPequeno.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (emisorListo) EstiloApple.verde else EstiloApple.ambar
+                            )
+                        )
+                    }
+                }
+            )
+
+            // ── 2. BARRA DE PESTAÑAS Y ACCIÓN (una sola fila de herramientas) ──
+            val segmentos = listOf(
+                SegmentoApple(clave = "0", etiqueta = "Documentos", conteo = state.totalDocumentos),
+                SegmentoApple(clave = "1", etiqueta = "Resumen"),
+                SegmentoApple(clave = "2", etiqueta = "Emisor fiscal"),
+                SegmentoApple(
+                    clave = "3",
+                    etiqueta = "Auditoría",
+                    conteo = configState.historial.size.takeIf { it > 0 }
+                )
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SegmentoAppleControl(
+                    segmentos = segmentos,
+                    seleccionado = state.pestanaActual.toString(),
+                    onSeleccion = { clave -> viewModel.setPestana(clave.toIntOrNull() ?: 0) },
+                    compacta = true
+                )
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (state.totalPendientesEnCola > 0) {
+                    BotonPastilla(
+                        texto = if (state.enviandoLote) "Enviando…" else "Enviar pendientes (${state.totalPendientesEnCola})",
+                        onClick = { viewModel.solicitarConfirmacionLote() },
+                        icono = Icons.Default.CloudUpload,
+                        principal = !state.enviandoLote,
+                        cargando = state.enviandoLote
+                    )
+                }
+            }
+
+            LineaFina()
+
+            // ── 3. AVISOS DE ESTADO (iOS): solo ocupa sitio cuando hay algo que decir ──
+            if (state.mensajeError != null || state.mensajeExito != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.mensajeError != null) {
+                        AvisoApple(
+                            icono = Icons.Default.ErrorOutline,
+                            colorIcono = EstiloApple.rojo,
+                            titulo = state.mensajeError ?: "",
+                            accionCerrar = { viewModel.limpiarMensajes() }
+                        )
+                    } else if (state.mensajeExito != null) {
+                        AvisoApple(
+                            icono = Icons.Default.CheckCircle,
+                            colorIcono = EstiloApple.verde,
+                            titulo = state.mensajeExito ?: "",
+                            accionCerrar = { viewModel.limpiarMensajes() }
                         )
                     }
                 }
             }
 
-            // Notificación de estado o mensaje de error/éxito
-            if (state.mensajeError != null) {
-                Surface(
-                    color = FDColors.Error.copy(alpha = 0.1f),
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(1.dp, FDColors.Error),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(FDSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
-                    ) {
-                        Icon(Icons.Default.ErrorOutline, null, tint = FDColors.Error)
-                        Text(state.mensajeError ?: "", style = FDType.BodySmall, color = FDColors.Error, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { viewModel.limpiarMensajes() }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, null, tint = FDColors.Error)
-                        }
-                    }
-                }
-            } else if (state.mensajeExito != null) {
-                Surface(
-                    color = FDColors.Success.copy(alpha = 0.1f),
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(1.dp, FDColors.Success),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(FDSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
-                    ) {
-                        Icon(Icons.Default.CheckCircle, null, tint = FDColors.Success)
-                        Text(state.mensajeExito ?: "", style = FDType.BodySmall, color = FDColors.Success, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { viewModel.limpiarMensajes() }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, null, tint = FDColors.Success)
-                        }
-                    }
-                }
-            }
-
-            // ── 2. PESTAÑAS ENTERPRISE (Underline Tabs) ──
-            val labelAuditoria = if (configState.historial.isNotEmpty()) {
-                "Auditoría (${configState.historial.size})"
-            } else {
-                "Auditoría"
-            }
-            val pestanas = listOf(
-                "Documentos (${state.totalDocumentos})",
-                "Resumen",
-                "Emisor Fiscal",
-                labelAuditoria
-            )
-
-            TabRow(
-                selectedTabIndex = state.pestanaActual,
-                containerColor = Color.Transparent,
-                contentColor = FDColors.Primary,
-                divider = { HorizontalDivider(color = FDColors.Border) }
-            ) {
-                pestanas.forEachIndexed { index, titulo ->
-                    Tab(
-                        selected = state.pestanaActual == index,
-                        onClick = { viewModel.setPestana(index) },
-                        text = {
-                            Text(
-                                text = titulo,
-                                style = FDType.Body.copy(
-                                    fontWeight = if (state.pestanaActual == index) FontWeight.Bold else FontWeight.Medium,
-                                    fontFamily = InterPremium
-                                ),
-                                color = if (state.pestanaActual == index) FDColors.Primary else FDColors.TextSecondary
-                            )
-                        }
-                    )
-                }
-            }
-
-            // ── 3. CONTENIDO SEGÚN PESTAÑA (OCUPA TODO EL ALTO DISPONIBLE HASTA EL BOTTOM BAR) ──
+            // ── 4. CONTENIDO SEGÚN PESTAÑA ──
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -266,49 +209,42 @@ fun FacturacionElectronicaScreen(
                 }
             }
         }
-
-        // ── DIÁLOGOS ENTERPRISE (F5-B / F5-C) ──
-        val context = LocalContext.current
-
-        // Diálogo de confirmación individual (F5-B)
-        state.documentoAConfirmarEnvio?.let { docAEnviar ->
-            DialogoConfirmarEnvioIndividual(
-                doc = docAEnviar,
-                enviando = state.enviandoDocId == docAEnviar.id,
-                onConfirmar = {
-                    viewModel.enviarDocumento(docAEnviar.id) {
-                        val farmaciaId = SessionManager.clienteIdGarantizado
-                        FacturacionEnvioWorker.encolarReintento(context, farmaciaId)
-                    }
-                },
-                onCancelar = { viewModel.cancelarConfirmacionEnvio() }
-            )
-        }
-
-        // Diálogo de confirmación masivo de lote (F5-B)
-        if (state.mostrarDialogoConfirmarLote) {
-            DialogoConfirmarEnvioLote(
-                totalPendientes = state.totalPendientesEnCola,
-                enviando = state.enviandoLote,
-                onConfirmar = {
-                    viewModel.enviarLotePendientes {
-                        val farmaciaId = SessionManager.clienteIdGarantizado
-                        FacturacionEnvioWorker.encolarReintento(context, farmaciaId)
-                    }
-                },
-                onCancelar = { viewModel.cancelarConfirmacionLote() }
-            )
-        }
-
-        // Diálogo con resultado individual de lote procesado (F5-C)
-        state.resultadoLoteReciente?.let { reporte ->
-            DialogoResultadoLote(
-                reporte = reporte,
-                onCerrar = { viewModel.cerrarReporteLote() }
-            )
-        }
     }
-}
+
+    // ── DIÁLOGOS DE FACTURACIÓN ──
+    val context = LocalContext.current
+
+    // Diálogo de confirmación individual (F5-B)
+    state.documentoAConfirmarEnvio?.let { docAEnviar ->
+        DialogoConfirmarEnvioIndividual(
+            doc = docAEnviar,
+            enviando = state.enviandoDocId == docAEnviar.id,
+            onConfirmar = {
+                viewModel.enviarDocumento(docAEnviar.id, context)
+            },
+            onCancelar = { viewModel.cancelarConfirmacionEnvio() }
+        )
+    }
+
+    // Diálogo de confirmación masivo de lote (F5-B)
+    if (state.mostrarDialogoConfirmarLote) {
+        DialogoConfirmarEnvioLote(
+            totalPendientes = state.totalPendientesEnCola,
+            enviando = state.enviandoLote,
+            onConfirmar = {
+                viewModel.enviarLotePendientes(context)
+            },
+            onCancelar = { viewModel.cancelarConfirmacionLote() }
+        )
+    }
+
+    // Diálogo con resultado individual de lote procesado (F5-C)
+    state.resultadoLoteReciente?.let { reporte ->
+        DialogoResultadoLote(
+            reporte = reporte,
+            onCerrar = { viewModel.cerrarReporteLote() }
+        )
+    }
 }
 
 // ─────────────────────────────────────────────

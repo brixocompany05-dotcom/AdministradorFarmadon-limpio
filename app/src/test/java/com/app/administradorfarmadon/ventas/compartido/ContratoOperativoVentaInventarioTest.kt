@@ -54,7 +54,7 @@ class ContratoOperativoVentaInventarioTest {
             )
         )
 
-        val pres = PresentacionProducto(presentacionId = "p1", nombre = "Caja", empaque = "Caja", cantidad = 1, unidadMedida = "Caja", precioventa = 5.0)
+        val pres = PresentacionProducto(presentacionId = "p1", nombre = "Caja", empaque = "Caja", cantidad = 1.0, unidadMedida = "Caja", precioventa = 5.0)
 
         val resultado = UnidadVentaHelper.calcularDescuentoFEFO(
             producto = prodSinCosto,
@@ -85,7 +85,7 @@ class ContratoOperativoVentaInventarioTest {
             )
         )
 
-        val pres = PresentacionProducto(presentacionId = "p1", nombre = "Caja", empaque = "Caja", cantidad = 1, unidadMedida = "Caja", precioventa = 7.0)
+        val pres = PresentacionProducto(presentacionId = "p1", nombre = "Caja", empaque = "Caja", cantidad = 1.0, unidadMedida = "Caja", precioventa = 7.0)
 
         val resultado = UnidadVentaHelper.calcularDescuentoFEFO(
             producto = prodConPrecioCompra,
@@ -124,7 +124,7 @@ class ContratoOperativoVentaInventarioTest {
             )
         )
 
-        val pres = PresentacionProducto(presentacionId = "p2", nombre = "Caja", empaque = "Caja", cantidad = 2, unidadMedida = "Caja", precioventa = 10.0)
+        val pres = PresentacionProducto(presentacionId = "p2", nombre = "Caja", empaque = "Caja", cantidad = 2.0, unidadMedida = "Caja", precioventa = 10.0)
 
         val resultado = UnidadVentaHelper.calcularDescuentoFEFO(
             producto = prodMixto,

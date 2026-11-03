@@ -1,25 +1,33 @@
 package com.app.administradorfarmadon.configuracion.usuarios.ui.componentes
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.usuarios.datos.RolFarmacia
 import com.app.administradorfarmadon.configuracion.usuarios.datos.UsuarioFarmacia
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.PillSeleccion
 
+/**
+ * Filtro por rol con el aspecto de iOS: píldoras totalmente redondeadas que
+ * se deslizan en horizontal si no caben.
+ *
+ * La fila es estable: las pestañas nunca se intercambian entre sí. "Dadas de
+ * baja" es una hermana al final, no un modo que reemplace a las demás.
+ *
+ * @param selectedRol Rol elegido; null significa "todos".
+ * @param roles Roles disponibles en la farmacia.
+ * @param usuarios Colaboradores de la farmacia.
+ * @param onRolSelected Aviso al elegir un rol (null = todos).
+ * @param verDadasDeBaja true si se está viendo el listado de bajas.
+ * @param totalDadasDeBaja Cuántos colaboradores están dados de baja.
+ * @param onToggleDadasDeBaja Aviso al alternar el listado de bajas.
+ * @param modifier Modificador del contenedor.
+ */
 @Composable
 fun UsuariosFilterTabs(
     selectedRol: String?,
@@ -36,98 +44,40 @@ fun UsuariosFilterTabs(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalAlignment = Alignment.Bottom
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Fila ESTABLE: las pestañas nunca se intercambian entre sí.
-        // DADOS DE BAJA es una pestaña hermana al final, no un modo que
-        // reemplace a las demás (cero sub-menus incómodos).
-
-        val isTodosSelected = !verDadasDeBaja && selectedRol == null
-        TabItem(
-            label = "TODOS",
-            count = listaActivos.size,
-            isSelected = isTodosSelected,
+        PillSeleccion(
+            etiqueta = "Todos",
+            conteo = listaActivos.size,
+            seleccionado = !verDadasDeBaja && selectedRol == null,
             onClick = {
-                onToggleDadasDeBaja() // apaga verDadasDeBaja si estaba encendida
+                // setFiltroRol ya apaga verDadasDeBaja sin cerrar el panel
                 onRolSelected(null)
             }
         )
 
         roles.forEach { rol ->
             val isSelected = !verDadasDeBaja && selectedRol == rol.nombre
-            val count = listaActivos.count { it.rolNombre.equals(rol.nombre, ignoreCase = true) || it.rolId == rol.id }
-            TabItem(
-                label = rol.nombre,
-                count = count,
-                isSelected = isSelected,
+            val count = listaActivos.count {
+                it.rolNombre.equals(rol.nombre, ignoreCase = true) || it.rolId == rol.id
+            }
+            PillSeleccion(
+                etiqueta = rol.nombre,
+                conteo = count,
+                seleccionado = isSelected,
                 onClick = {
-                    onToggleDadasDeBaja()
+                    // Solo filtra: no se toca verDadasDeBaja ni se cierra el panel
                     onRolSelected(rol.nombre)
                 }
             )
         }
 
-        TabItem(
-            label = "DADOS DE BAJA",
-            count = totalDadasDeBaja,
-            isSelected = verDadasDeBaja,
+        PillSeleccion(
+            etiqueta = "Dados de baja",
+            conteo = totalDadasDeBaja,
+            seleccionado = verDadasDeBaja,
             onClick = onToggleDadasDeBaja
-        )
-    }
-}
-
-@Composable
-private fun TabItem(
-    label: String,
-    count: Int,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    val colores = TokensFarmadon.colores
-
-    Column(
-        modifier = Modifier
-            .clickable { onClick() }
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = label.uppercase(),
-                style = TokensFarmadon.tipografia.etiqueta.copy(
-                    fontSize = 10.sp,
-                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
-                    letterSpacing = 0.8.sp
-                ),
-                color = if (isSelected) colores.textoPrincipal else colores.textoTerciario
-            )
-
-            if (count > 0) {
-                Text(
-                    text = "[ $count ]",
-                    style = TokensFarmadon.tipografia.etiqueta.copy(
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = if (isSelected) colores.textoPrincipal else colores.textoTerciario.copy(alpha = 0.5f)
-                )
-            }
-        }
-
-        // Línea indicadora inferior (Estilo Maestro)
-        Box(
-            modifier = Modifier
-                .width(if (isSelected) 20.dp else 0.dp)
-                .height(2.5.dp)
-                .clip(CircleShape)
-                .background(colores.textoPrincipal)
         )
     }
 }

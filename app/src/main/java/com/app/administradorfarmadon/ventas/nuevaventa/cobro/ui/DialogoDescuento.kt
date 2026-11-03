@@ -84,7 +84,7 @@ fun DialogoDescuento(
                 shape = FDShapes.Small,
                 colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
             ) {
-                Text("APLICAR", style = FDType.Label.copy(fontWeight = FontWeight.Black))
+                Text("Aplicar", style = FDType.Label.copy(fontWeight = FontWeight.Bold))
             }
         },
         contenido = {

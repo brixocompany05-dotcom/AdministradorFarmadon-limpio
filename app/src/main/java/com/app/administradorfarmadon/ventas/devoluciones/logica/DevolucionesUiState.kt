@@ -51,6 +51,11 @@ data class DevolucionesUiState(
     val confirmandoDescarte: Boolean = false,
     val avisoImpresion: String? = null,
     val error: String? = null,
+    // Aviso aislado de LECTURA (no se pudieron leer reglas/métodos/cambios pendientes).
+    // Distinto del error de operación: aquí SÍ aplica REINTENTAR (reanuda la lectura).
+    // Un error de operación (devolución fallida) NO lleva REINTENTAR genérico: reconectar
+    // no vuelve a registrarla, así que ofrecerlo vestiría el fallo (F6).
+    val errorLectura: String? = null,
     val mensajeExito: String? = null
 ) {
     val cajaAbierta: Boolean
@@ -93,8 +98,6 @@ data class DevolucionesUiState(
 
     val instanciaReembolsoSeleccionada: InstanciaPago?
         get() = metodosReembolsoDisponibles.firstOrNull { it.id == instanciaReembolsoId }
-            ?: metodosReembolsoDisponibles.firstOrNull { it.tipoId == "EFECTIVO" }
-            ?: metodosReembolsoDisponibles.firstOrNull()
 
     val efectivoInsuficienteEnCaja: Boolean
         get() = (instanciaReembolsoSeleccionada?.tipoId == "EFECTIVO") &&

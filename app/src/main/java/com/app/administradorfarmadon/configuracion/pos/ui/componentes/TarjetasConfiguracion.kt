@@ -1,29 +1,49 @@
 package com.app.administradorfarmadon.configuracion.pos.ui.componentes
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDSpacing
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InterruptorApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 
 /**
- * Tarjeta contenedor para las secciones principales de configuración POS.
+ * Tarjeta contenedor de las secciones de configuración POS, con el aspecto de
+ * Ajustes de iOS: tarjeta blanca con borde de pelo, cuadro de icono de color
+ * y una línea de pelo que separa la cabecera del contenido.
+ *
+ * @param icono Glifo de la sección.
+ * @param titulo Nombre de la sección.
+ * @param descripcion Explicación de qué se configura ahí.
+ * @param contenido Contenido de la sección.
  */
 @Composable
 fun TarjetaContenedorSeccion(
@@ -32,58 +52,67 @@ fun TarjetaContenedorSeccion(
     descripcion: String,
     contenido: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
-        color = FDColors.Surface,
-        shape = FDShapes.Large,
-        border = BorderStroke(1.dp, FDColors.Border),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(EstiloApple.fondoTarjeta, RoundedCornerShape(EstiloApple.radioTarjeta))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(FDSpacing.xl),
-            verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
+        Row(
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FDSpacing.md)
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(EstiloApple.acento),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(FDColors.Primary.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        icono,
-                        contentDescription = null,
-                        tint = FDColors.Primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column {
-                    Text(
-                        titulo,
-                        style = FDType.Heading3.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp),
-                        color = FDColors.TextPrimary
-                    )
-                    Text(
-                        descripcion,
-                        style = FDType.Caption,
-                        color = FDColors.TextSecondary
-                    )
-                }
+                Icon(
+                    imageVector = icono,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
             }
-
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f))
-
-            contenido()
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = titulo,
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = FDColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = descripcion,
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                    color = FDColors.TextSecondary
+                )
+            }
         }
+
+        LineaFina()
+
+        contenido()
     }
 }
 
 /**
- * Tarjeta interactiva para opciones de Switch.
- * Permite tocar en cualquier lugar del bloque para conmutar la opción.
+ * Fila de opción con interruptor de iOS.
+ *
+ * Permite tocar en cualquier lugar de la fila para conmutar la opción, como
+ * en Ajustes de iOS.
+ *
+ * @param titulo Nombre de la opción.
+ * @param descripcion Explicación de qué hace.
+ * @param checked true si la opción está activa.
+ * @param onCheckedChange Aviso con el nuevo valor.
+ * @param contenidoAdicional Contenido opcional bajo la fila.
  */
 @Composable
 fun TarjetaSwitchInteractiva(
@@ -93,52 +122,50 @@ fun TarjetaSwitchInteractiva(
     onCheckedChange: (Boolean) -> Unit,
     contenidoAdicional: (@Composable () -> Unit)? = null
 ) {
-    Surface(
-        onClick = { onCheckedChange(!checked) },
-        shape = FDShapes.Medium,
-        color = if (checked) FDColors.Primary.copy(alpha = 0.04f) else FDColors.InputBackground,
-        border = BorderStroke(
-            1.dp,
-            if (checked) FDColors.Primary.copy(alpha = 0.3f) else FDColors.Border.copy(alpha = 0.5f)
-        ),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(FDSpacing.md)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = FDSpacing.md)) {
-                    Text(
-                        titulo,
-                        style = FDType.Body.copy(fontWeight = FontWeight.Bold),
-                        color = FDColors.TextPrimary
-                    )
-                    Text(
-                        descripcion,
-                        style = FDType.Caption,
-                        color = FDColors.TextSecondary
-                    )
-                }
-                Switch(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = FDColors.Primary,
-                        checkedTrackColor = FDColors.Primary.copy(alpha = 0.3f)
-                    )
+                Text(
+                    text = titulo,
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = FDColors.TextPrimary
+                )
+                Text(
+                    text = descripcion,
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                    color = FDColors.TextSecondary
                 )
             }
-            contenidoAdicional?.invoke()
+            InterruptorApple(activo = checked) { onCheckedChange(!checked) }
         }
+        contenidoAdicional?.invoke()
     }
 }
 
 /**
- * Banner de feedback de éxito o advertencia.
+ * Banner de feedback de éxito o advertencia, con el aspecto de iOS: caja de
+ * color con el mensaje y una X para cerrarla.
+ *
+ * @param mensaje Texto del aviso.
+ * @param esError true si es un error.
+ * @param onCerrar Aviso al cerrar el aviso.
  */
 @Composable
 fun BannerMensaje(
@@ -146,32 +173,42 @@ fun BannerMensaje(
     esError: Boolean,
     onCerrar: () -> Unit
 ) {
-    val fondo = if (esError) FDColors.Error.copy(alpha = 0.10f) else FDColors.Success.copy(alpha = 0.10f)
-    val colorTexto = if (esError) FDColors.Error else FDColors.Success
-    val icono = if (esError) Icons.Default.ErrorOutline else Icons.Default.CheckCircleOutline
+    val color = if (esError) EstiloApple.rojo else EstiloApple.verde
 
-    Surface(
-        color = fondo,
-        shape = FDShapes.Medium,
-        border = BorderStroke(1.dp, colorTexto.copy(alpha = 0.3f)),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(color.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = FDSpacing.md, vertical = FDSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Icon(
+            imageVector = if (esError) Icons.Default.ErrorOutline else Icons.Default.CheckCircleOutline,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = mensaje,
+            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+            color = FDColors.TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(EstiloApple.fondoPista)
+                .clickable { onCerrar() },
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FDSpacing.sm),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(icono, contentDescription = null, tint = colorTexto, modifier = Modifier.size(20.dp))
-                Text(mensaje, style = FDType.Body.copy(fontSize = 13.sp, color = colorTexto))
-            }
-            IconButton(onClick = onCerrar, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = colorTexto, modifier = Modifier.size(16.dp))
-            }
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Cerrar",
+                tint = FDColors.TextSecondary,
+                modifier = Modifier.size(13.dp)
+            )
         }
     }
 }

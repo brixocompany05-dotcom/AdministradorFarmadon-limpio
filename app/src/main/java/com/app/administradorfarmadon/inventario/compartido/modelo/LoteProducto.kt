@@ -34,4 +34,15 @@ data class LoteProducto(
      * (Firestore no permite consultas adentro), cerrando la carrera con la venta.
      */
     val ventasRegistradas: Double = 0.0
-)
+) {
+    /**
+     * Clave estable para reconocer ESTE lote aunque cambie su stock.
+     *
+     * Una terminal puede vender o retirar unidades del mismo lote en vivo; la
+     * selección de la persona debe seguir apuntando al mismo lote por su
+     * identidad (loteId o número), nunca por la lista completa ni por el objeto
+     * viejo con su cantidad anterior.
+     */
+    val claveIdentidad: String
+        get() = loteId.trim().ifBlank { numero.trim() }.uppercase()
+}

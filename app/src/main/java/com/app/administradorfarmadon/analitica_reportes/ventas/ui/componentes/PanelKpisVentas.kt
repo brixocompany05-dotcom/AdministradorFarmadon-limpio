@@ -12,14 +12,20 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.MetricasVentas
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import java.util.Locale
 
+/**
+ * Panel de KPIs ejecutivos de ventas y facturación comercial (Enterprise SaaS 2026).
+ *
+ * @param metricas Métricas consolidadas de ventas.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelKpisVentas(
     metricas: MetricasVentas,
-    cantidadBoletas: Int,
-    cantidadFacturas: Int,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -29,16 +35,21 @@ fun PanelKpisVentas(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             MetricKpiSaaS(
-                titulo = "VENTAS NETAS",
+                titulo = "Ventas netas",
                 valor = "${sim} %.2f".format(Locale.US, metricas.ventasNetas),
-                tag = "Total Cobrado Real",
+                tag = "Total cobrado real",
                 colorValor = FDColors.Primary,
                 modifier = Modifier.weight(1f)
             )
             MetricKpiSaaS(
-                titulo = "VENTAS BRUTAS",
+                titulo = "Ventas brutas",
                 valor = "${sim} %.2f".format(Locale.US, metricas.ventasBrutas),
-                tag = if (metricas.devoluciones > 0.0) "-${sim} %.2f dev.".format(Locale.US, metricas.devoluciones) else "Sin devoluciones",
+                tag = if (metricas.devoluciones > 0.0) {
+                    "−${sim} %.2f en devoluciones".format(Locale.US, metricas.devoluciones)
+                } else {
+                    "Sin devoluciones"
+                },
+                esPositivo = metricas.devoluciones <= 0.0,
                 colorValor = FDColors.TextPrimary,
                 modifier = Modifier.weight(1f)
             )
@@ -48,16 +59,16 @@ fun PanelKpisVentas(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             MetricKpiSaaS(
-                titulo = "TICKET PROMEDIO",
+                titulo = "Ticket promedio",
                 valor = "${sim} %.2f".format(Locale.US, metricas.ticketPromedio),
-                tag = "Gasto Promedio / Cliente",
+                tag = "Gasto promedio por operación",
                 colorValor = FDColors.Success,
                 modifier = Modifier.weight(1f)
             )
             MetricKpiSaaS(
-                titulo = "COMPROBANTES COBRADOS",
+                titulo = "Comprobantes cobrados",
                 valor = "${metricas.cantidadTransacciones} ops",
-                tag = "$cantidadBoletas Boletas · $cantidadFacturas Facturas",
+                tag = "Emitidos en el período",
                 modifier = Modifier.weight(1f)
             )
         }

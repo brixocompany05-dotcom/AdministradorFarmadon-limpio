@@ -4,6 +4,8 @@ import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.facturacion.datos.FacturacionContrato
 import com.app.administradorfarmadon.facturacion.envio.datos.ApisunatConfig
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -20,82 +22,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
-
-/**
- * Modelo inmutable del Emisor Fiscal de la Farmacia.
- * Representa al contribuyente fiscal único (un solo RUC por farmacia).
- */
-data class EmisorFiscal(
-    val ruc: String = "",
-    val razonSocial: String = "",
-    val direccionFiscal: String = "",
-    val personaId: String = "",
-    val personaToken: String = "",
-    val modo: String = MODO_DESARROLLO,
-    val verificadoOk: Boolean = false,
-    val ultimoError: String = "",
-    val actualizadoPor: String = "",
-    val actualizadoEl: Any? = null
-) {
-    companion object {
-        const val MODO_DESARROLLO = "DESARROLLO"
-        const val MODO_PRODUCCION = "PRODUCCION"
-    }
-
-    /**
-     * Regla 3: Estado derivado, nunca declarado ni manipulable manualmente.
-     * Completa = RUC de 11 dígitos numéricos + datos comerciales + credenciales APISUNAT + ping real verificado.
-     */
-    val estaCompleta: Boolean
-        get() = ruc.trim().length == 11 &&
-                ruc.trim().all { it.isDigit() } &&
-                razonSocial.isNotBlank() &&
-                direccionFiscal.isNotBlank() &&
-                personaId.isNotBlank() &&
-                personaToken.isNotBlank() &&
-                verificadoOk
-
-    /**
-     * Lista de campos faltantes para retroalimentación honesta en UI.
-     */
-    fun camposFaltantes(): List<String> {
-        val faltantes = mutableListOf<String>()
-        if (ruc.trim().length != 11 || !ruc.trim().all { it.isDigit() }) faltantes.add("RUC (11 dígitos)")
-        if (razonSocial.isBlank()) faltantes.add("Razón Social")
-        if (direccionFiscal.isBlank()) faltantes.add("Dirección Fiscal")
-        if (personaId.isBlank()) faltantes.add("Persona ID (APISUNAT)")
-        if (personaToken.isBlank()) faltantes.add("Token (APISUNAT)")
-        if (!verificadoOk) faltantes.add("Verificación de conexión con APISUNAT")
-        return faltantes
-    }
-}
-
-/**
- * Un campo que cambió en el emisor (auditoría). El token jamás se guarda
- * completo aquí: solo máscara (**** + últimos 4).
- */
-data class DetalleCambioEmisor(
-    val campo: String = "",
-    val antes: String = "",
-    val despues: String = ""
-)
-
-/**
- * Acta append-only de un guardado del emisor: qué cambió, quién, cuándo.
- * Vive en facturacion_config/emisor/historial/{autoId}.
- */
-data class ActaCambioEmisor(
-    val id: String = "",
-    val fechaMs: Long = 0L,
-    val fechaLegible: String = "",
-    val usuarioEmail: String = "",
-    val usuarioNombre: String = "",
-    val sedeId: String = "principal",
-    val resultado: String = "", // VERIFICADO | FALLO_VERIFICACION
-    val verificadoOk: Boolean = false,
-    val ultimoError: String = "",
-    val cambios: List<DetalleCambioEmisor> = emptyList()
-)
 
 class FacturacionConfigRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db
@@ -365,11 +291,21 @@ class FacturacionConfigRepository(
         if (emisor.direccionFiscal.isBlank()) {
             return Result.failure(IllegalArgumentException("La Dirección Fiscal es obligatoria."))
         }
-        if (emisor.personaId.isBlank()) {
-            return Result.failure(IllegalArgumentException("El identificador personaId de APISUNAT es obligatorio."))
-        }
-        if (emisor.personaToken.isBlank()) {
-            return Result.failure(IllegalArgumentException("El token de APISUNAT es obligatorio."))
+        if (emisor.personaId.isBlank() || emisor.personaToken.isBlank()) {
+            try {
+                FarmadonPaths.facturacionConfig(db, farmaciaId).document(FacturacionContrato.DOC_ESTADO_ACTUAL).set(
+                    FacturacionContrato.estadoFiscal(
+                        conectado = false,
+                        estadoTexto = FacturacionContrato.ESTADO_FISCAL_SIN_CONFIGURAR,
+                        ultimoError = "Faltan credenciales de APISUNAT (personaId o token).",
+                        actualizadoAt = HoraServidor.ahoraMs()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo actualizar estado_actual tras faltar credenciales: ${e.message}", e)
+            }
+            return Result.failure(IllegalArgumentException("El personaId y el token de APISUNAT son obligatorios."))
         }
 
         // 4. Ejecutar prueba real de conexión con APISUNAT ANTES de alterar Firestore
@@ -389,26 +325,24 @@ class FacturacionConfigRepository(
         )
 
         val docRef = FarmadonPaths.facturacionEmisor(db, farmaciaId)
-        val data = mapOf(
-            "ruc" to emisorGuardar.ruc,
-            "razonSocial" to emisorGuardar.razonSocial,
-            "direccionFiscal" to emisorGuardar.direccionFiscal,
-            "personaId" to emisorGuardar.personaId,
-            "personaToken" to emisorGuardar.personaToken,
-            "token" to emisorGuardar.personaToken,
-            "apisNetPeToken" to emisorGuardar.personaToken,
-            "modo" to emisorGuardar.modo,
-            "verificadoOk" to emisorGuardar.verificadoOk,
-            "ultimoError" to emisorGuardar.ultimoError,
-            "actualizadoPor" to emisorGuardar.actualizadoPor,
-            "actualizadoEl" to FieldValue.serverTimestamp()
+        val data = FacturacionContrato.emisorFiscal(
+            ruc = emisorGuardar.ruc,
+            razonSocial = emisorGuardar.razonSocial,
+            direccionFiscal = emisorGuardar.direccionFiscal,
+            personaId = emisorGuardar.personaId,
+            personaToken = emisorGuardar.personaToken,
+            modo = emisorGuardar.modo,
+            verificadoOk = emisorGuardar.verificadoOk,
+            ultimoError = emisorGuardar.ultimoError,
+            actualizadoPor = emisorGuardar.actualizadoPor
         )
 
         return try {
             // Foto del "antes" para el acta de auditoría (qué cambió).
             val antesSnap = try {
                 docRef.get().await()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo leer emisor anterior para acta de auditoría: ${e.message}", e)
                 null
             }
             val emisorAntes = if (antesSnap != null && antesSnap.exists()) {
@@ -420,75 +354,105 @@ class FacturacionConfigRepository(
 
             val sedeId = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId.ifBlank { "principal" } }
             val actaRef = FarmadonPaths.facturacionEmisorHistorial(db, farmaciaId).document()
-            val ahoraMs = System.currentTimeMillis()
-            val sdfLegible = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.getDefault()).apply {
-                // Acta SUNAT (ley peruana): fecha legal del Perú, no zona comercial.
-                timeZone = java.util.TimeZone.getTimeZone("America/Lima")
-            }
-            val fechaLegibleInicial = sdfLegible.format(java.util.Date(ahoraMs))
+            val ahoraMs = HoraServidor.ahoraMs()
+            val fechaLegibleInicial = FacturacionContrato.formatearFechaLegible(ahoraMs)
 
             // Si APISUNAT RECHAZÓ las credenciales:
             // Prohibido sobreescribir la configuración activa en Firestore con datos erróneos.
             // Se registra el intento fallido en Auditoría para trazabilidad de quién intentó cambiar y a qué hora.
             if (!verificado) {
                 try {
+                    FarmadonPaths.facturacionConfig(db, farmaciaId).document(FacturacionContrato.DOC_ESTADO_ACTUAL).set(
+                        FacturacionContrato.estadoFiscal(
+                            conectado = false,
+                            estadoTexto = FacturacionContrato.ESTADO_FISCAL_ERROR,
+                            modo = emisorGuardar.modo,
+                            ultimoError = errorDetalle,
+                            actualizadoAt = ahoraMs
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo actualizar estado_actual tras fallo de verificación: ${e.message}", e)
+                }
+
+                try {
                     actaRef.set(
-                        mapOf(
-                            "id" to actaRef.id,
-                            "usuarioEmail" to usuarioEmail.trim(),
-                            "usuarioNombre" to SessionManager.nombreUsuario.ifBlank { "Administrador" },
-                            "sedeId" to sedeId,
-                            "resultado" to "FALLO_VERIFICACION",
-                            "verificadoOk" to false,
-                            "ultimoError" to errorDetalle,
-                            "cambios" to cambios.map {
+                        FacturacionContrato.actaAuditoria(
+                            id = actaRef.id,
+                            usuarioEmail = usuarioEmail,
+                            usuarioNombre = SessionManager.nombreUsuario,
+                            sedeId = sedeId,
+                            resultado = FacturacionContrato.AUDITORIA_FALLO_VERIFICACION,
+                            verificadoOk = false,
+                            ultimoError = errorDetalle,
+                            cambios = cambios.map {
                                 mapOf("campo" to it.campo, "antes" to it.antes, "despues" to it.despues)
                             },
-                            "fecha" to FieldValue.serverTimestamp(),
-                            "fechaMs" to ahoraMs,
-                            "fechaLegible" to fechaLegibleInicial,
-                            "sedeLegible" to if (sedeId.equals("principal", ignoreCase = true)) "Sede Principal" else sedeId
+                            fechaMs = ahoraMs,
+                            fechaLegible = fechaLegibleInicial
                         )
                     ).await()
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo registrar acta de fallo de verificación: ${e.message}", e)
+                }
 
                 return Result.failure(
                     IllegalStateException("Conexión rechazada por APISUNAT: $errorDetalle. Los datos NO se guardaron para evitar romper la facturación de la farmacia. Corrija los datos e intente nuevamente.")
                 )
             }
 
-            // APISUNAT ACEPTÓ: Guardado atómico (Emisor + Espejo Token + Acta de Auditoría)
+            // APISUNAT ACEPTÓ: Guardado atómico (Emisor + Espejo Token Canónico + Telemetría + Acta de Auditoría)
             val batch = db.batch()
             batch.set(docRef, data, SetOptions.merge())
+
+            val estadoActualRef = FarmadonPaths.facturacionConfig(db, farmaciaId).document(FacturacionContrato.DOC_ESTADO_ACTUAL)
+            val snapEstado = try {
+                estadoActualRef.get().await()
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo leer estado_actual para verificar último documento: ${e.message}", e)
+                null
+            }
+            val ultimoDoc = snapEstado?.getString("ultimoDocumento")
+            val estadoTextoFinal = if (!ultimoDoc.isNullOrBlank()) {
+                FacturacionContrato.ESTADO_FISCAL_ESTABLE
+            } else {
+                FacturacionContrato.ESTADO_FISCAL_SIN_DOCUMENTOS
+            }
+            val mapEstado = FacturacionContrato.estadoFiscal(
+                conectado = true,
+                estadoTexto = estadoTextoFinal,
+                modo = emisorGuardar.modo,
+                ultimoError = null,
+                ultimoDocumento = ultimoDoc,
+                actualizadoAt = ahoraMs
+            )
+            batch.set(estadoActualRef, mapEstado, SetOptions.merge())
+
+            // Estandarización canónica de clave apisNetPeToken sin llaves redundantes
             if (emisorGuardar.personaToken.isNotBlank()) {
                 batch.set(
                     FarmadonPaths.farmacia(db, farmaciaId),
-                    mapOf(
-                        "apisNetPeToken" to emisorGuardar.personaToken,
-                        "tokenApisNetPe" to emisorGuardar.personaToken,
-                        "apiToken" to emisorGuardar.personaToken,
-                        "token" to emisorGuardar.personaToken
-                    ),
+                    FacturacionContrato.espejoTokenFarmacia(emisorGuardar.personaToken),
                     SetOptions.merge()
                 )
             }
+
             batch.set(
                 actaRef,
-                mapOf(
-                    "id" to actaRef.id,
-                    "usuarioEmail" to usuarioEmail.trim(),
-                    "usuarioNombre" to SessionManager.nombreUsuario.ifBlank { "Administrador" },
-                    "sedeId" to sedeId,
-                    "resultado" to "VERIFICADO",
-                    "verificadoOk" to true,
-                    "ultimoError" to "",
-                    "cambios" to cambios.map {
+                FacturacionContrato.actaAuditoria(
+                    id = actaRef.id,
+                    usuarioEmail = usuarioEmail,
+                    usuarioNombre = SessionManager.nombreUsuario,
+                    sedeId = sedeId,
+                    resultado = FacturacionContrato.AUDITORIA_VERIFICADO,
+                    verificadoOk = true,
+                    ultimoError = "",
+                    cambios = cambios.map {
                         mapOf("campo" to it.campo, "antes" to it.antes, "despues" to it.despues)
                     },
-                    "fecha" to FieldValue.serverTimestamp(),
-                    "fechaMs" to ahoraMs,
-                    "fechaLegible" to fechaLegibleInicial,
-                    "sedeLegible" to if (sedeId.equals("principal", ignoreCase = true)) "Sede Principal" else sedeId
+                    fechaMs = ahoraMs,
+                    fechaLegible = fechaLegibleInicial
                 )
             )
             batch.commit().await()
@@ -499,14 +463,16 @@ class FacturacionConfigRepository(
                 val msServidor = actaFresca.getTimestamp("fecha")?.toDate()?.time ?: 0L
                 if (msServidor > 0L) {
                     actaRef.set(
-                        mapOf(
-                            "fechaMs" to msServidor,
-                            "fechaLegible" to sdfLegible.format(java.util.Date(msServidor))
+                        FacturacionContrato.actualizacionFechaServidorActa(
+                            fechaMsServidor = msServidor,
+                            fechaLegible = FacturacionContrato.formatearFechaLegible(msServidor)
                         ),
                         SetOptions.merge()
                     ).await()
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo sincronizar timestamp de servidor en acta ${actaRef.id}: ${e.message}", e)
+            }
 
             Result.success(emisorGuardar)
         } catch (e: Exception) {

@@ -22,4 +22,12 @@ object EcosistemaPaths {
     /** Ficha nacional publicada por BrixoPanel. Farmadon SOLO lee; solo PUBLICADA rige. */
     fun paises(db: FirebaseFirestore) =
         db.collection("compartido").document("ecosistema").collection("paises")
+
+    /**
+     * Solicitudes de pago (comprobantes reportados por las farmacias).
+     * Ruta canónica compartida con BrixoPanel, que aprueba u observa aquí.
+     * El id del documento es el ticket del intento de pago.
+     */
+    fun solicitudesPago(db: FirebaseFirestore) =
+        db.collection("compartido").document("ecosistema").collection("solicitudes_pago")
 }

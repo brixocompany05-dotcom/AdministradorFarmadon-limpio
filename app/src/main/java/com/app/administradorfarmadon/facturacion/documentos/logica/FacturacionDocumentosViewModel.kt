@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.facturacion.documentos.logica
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,6 +9,7 @@ import com.app.administradorfarmadon.facturacion.configuracion.datos.Facturacion
 import com.app.administradorfarmadon.facturacion.documentos.datos.FacturacionDocumentosRepository
 import com.app.administradorfarmadon.facturacion.envio.datos.FacturacionEnvioRepository
 import com.app.administradorfarmadon.facturacion.envio.datos.ResultadoEnvioFiscal
+import com.app.administradorfarmadon.facturacion.envio.worker.FacturacionEnvioWorker
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +19,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class FacturacionDocumentosViewModel(
+/**
+ * ViewModel central de la bandeja de facturación electrónica.
+ * Administra el estado reactivo bajo UDF y SSOT (R25), candados de concurrencia contra doble toque,
+ * y desacoplamiento limpio de la UI respecto a workers de contingencia.
+ */
+class FacturacionDocumentosViewModel @JvmOverloads constructor(
     private val docsRepository: FacturacionDocumentosRepository = FacturacionDocumentosRepository(),
     private val configRepository: FacturacionConfigRepository = FacturacionConfigRepository(),
     private val envioRepository: FacturacionEnvioRepository = FacturacionEnvioRepository()
@@ -97,14 +104,9 @@ class FacturacionDocumentosViewModel(
                 }
                 .collect { lista ->
                     _uiState.update { current ->
-                        val docSeleccionadoActualizado = if (current.documentoSeleccionado != null) {
-                            lista.firstOrNull { it.id == current.documentoSeleccionado.id } ?: current.documentoSeleccionado
-                        } else null
-
                         current.copy(
                             cargando = false,
                             documentos = lista,
-                            documentoSeleccionado = docSeleccionadoActualizado,
                             error = null
                         )
                     }
@@ -146,10 +148,14 @@ class FacturacionDocumentosViewModel(
         _uiState.update { it.copy(busquedaTexto = texto) }
     }
 
+    /**
+     * Selecciona un comprobante fiscal para inspección de detalle y carga su venta asociada.
+     * Almacena únicamente el [docId] bajo el modelo SSOT (R25).
+     */
     fun seleccionarDocumento(doc: FacturacionDocumento?) {
         _uiState.update {
             it.copy(
-                documentoSeleccionado = doc,
+                documentoSeleccionadoId = doc?.id,
                 ventaVinculada = null,
                 cargandoVentaVinculada = doc != null && doc.ventaId.isNotBlank()
             )
@@ -159,46 +165,82 @@ class FacturacionDocumentosViewModel(
         }
     }
 
+    /**
+     * Carga la venta asociada al comprobante fiscal desde Firestore.
+     * Previene condiciones de carrera verificando que el comprobante siga seleccionado al responder.
+     */
     private fun cargarVentaVinculada(doc: FacturacionDocumento) {
         viewModelScope.launch {
             val venta = docsRepository.obtenerVentaVinculada(farmaciaId, doc.sucursalId, doc.ventaId)
-            _uiState.update {
-                it.copy(
-                    ventaVinculada = venta,
-                    cargandoVentaVinculada = false
-                )
+            _uiState.update { current ->
+                if (current.documentoSeleccionadoId == doc.id) {
+                    current.copy(
+                        ventaVinculada = venta,
+                        cargandoVentaVinculada = false
+                    )
+                } else {
+                    current
+                }
             }
         }
     }
 
+    /**
+     * Abre el modal de confirmación para el envío fiscal individual de un comprobante.
+     */
     fun solicitarConfirmacionEnvio(doc: FacturacionDocumento) {
-        _uiState.update { it.copy(documentoAConfirmarEnvio = doc) }
+        _uiState.update { it.copy(documentoAConfirmarEnvioId = doc.id) }
     }
 
+    /**
+     * Cierra el modal de confirmación individual protegiendo contra cierres prematuros en pleno envío.
+     */
     fun cancelarConfirmacionEnvio() {
-        _uiState.update { it.copy(documentoAConfirmarEnvio = null) }
+        if (_uiState.value.enviandoDocId != null) return
+        _uiState.update { it.copy(documentoAConfirmarEnvioId = null) }
     }
 
+    /**
+     * Abre el diálogo de confirmación para el envío en lote de todos los comprobantes pendientes.
+     */
     fun solicitarConfirmacionLote() {
         _uiState.update { it.copy(mostrarDialogoConfirmarLote = true) }
     }
 
+    /**
+     * Cancela el diálogo de lote verificando que no haya transmisión en curso.
+     */
     fun cancelarConfirmacionLote() {
+        if (_uiState.value.enviandoLote) return
         _uiState.update { it.copy(mostrarDialogoConfirmarLote = false) }
     }
 
+    /**
+     * Cierra el diálogo con el resumen de la transmisión de comprobantes en lote.
+     */
     fun cerrarDialogoResultadoLote() {
         _uiState.update { it.copy(resultadoLoteReciente = null) }
     }
 
-    fun enviarDocumento(docId: String, onFallaRed: (() -> Unit)? = null) {
-        if (docId.isBlank() || farmaciaId.isBlank()) return
+    /**
+     * Transmite un comprobante fiscal individual a SUNAT con candados estrictos contra doble toque (R25).
+     * Encola en segundo plano el worker de contingencia ante fallas de red sin acoplar la UI a SessionManager.
+     *
+     * @param docId Identificador único del comprobante a transmitir.
+     * @param context Contexto de Android opcional para registrar el WorkManager de reintento en contingencia.
+     * @param onFallaRed Callback opcional invocado al presentarse fallo de red transitorio.
+     */
+    fun enviarDocumento(
+        docId: String,
+        context: Context? = null,
+        onFallaRed: (() -> Unit)? = null
+    ) {
+        if (docId.isBlank() || farmaciaId.isBlank() || _uiState.value.enviandoDocId != null || _uiState.value.enviandoLote) return
 
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     enviandoDocId = docId,
-                    documentoAConfirmarEnvio = null,
                     mensajeError = null,
                     mensajeExito = null
                 )
@@ -209,6 +251,7 @@ class FacturacionDocumentosViewModel(
                     _uiState.update {
                         it.copy(
                             enviandoDocId = null,
+                            documentoAConfirmarEnvioId = null,
                             mensajeExito = "Comprobante aceptado por SUNAT con CDR firmado."
                         )
                     }
@@ -217,6 +260,7 @@ class FacturacionDocumentosViewModel(
                     _uiState.update {
                         it.copy(
                             enviandoDocId = null,
+                            documentoAConfirmarEnvioId = null,
                             mensajeError = "Comprobante rechazado por SUNAT (número quemado): ${res.motivo}"
                         )
                     }
@@ -225,6 +269,7 @@ class FacturacionDocumentosViewModel(
                     _uiState.update {
                         it.copy(
                             enviandoDocId = null,
+                            documentoAConfirmarEnvioId = null,
                             mensajeError = "Excepción técnica en SUNAT: ${res.motivo}. La numeración no se quemó."
                         )
                     }
@@ -233,6 +278,7 @@ class FacturacionDocumentosViewModel(
                     _uiState.update {
                         it.copy(
                             enviandoDocId = null,
+                            documentoAConfirmarEnvioId = null,
                             mensajeExito = "Comprobante en trámite ante SUNAT (ID: ${res.docIdProveedor}). Esperando CDR."
                         )
                     }
@@ -241,8 +287,12 @@ class FacturacionDocumentosViewModel(
                     _uiState.update {
                         it.copy(
                             enviandoDocId = null,
+                            documentoAConfirmarEnvioId = null,
                             mensajeError = "Sin conexión: el comprobante quedó en cola de contingencia para reintento automático."
                         )
+                    }
+                    context?.let { ctx ->
+                        FacturacionEnvioWorker.encolarReintento(ctx.applicationContext, farmaciaId)
                     }
                     onFallaRed?.invoke()
                 }
@@ -250,6 +300,7 @@ class FacturacionDocumentosViewModel(
                     _uiState.update {
                         it.copy(
                             enviandoDocId = null,
+                            documentoAConfirmarEnvioId = null,
                             mensajeError = res.motivo
                         )
                     }
@@ -258,14 +309,24 @@ class FacturacionDocumentosViewModel(
         }
     }
 
-    fun enviarLotePendientes(onFallaRed: (() -> Unit)? = null) {
-        if (farmaciaId.isBlank() || _uiState.value.enviandoLote) return
+    /**
+     * Transmite de manera secuencial todos los comprobantes pendientes a SUNAT.
+     * Posee candados estrictos contra ejecuciones paralelas o solapadas.
+     * Mantiene el diálogo de confirmación abierto con estado de carga hasta finalizar la operación.
+     *
+     * @param context Contexto de Android opcional para registrar el WorkManager si quedan fallas de red.
+     * @param onFallaRed Callback opcional invocado si se registran fallas de red durante el lote.
+     */
+    fun enviarLotePendientes(
+        context: Context? = null,
+        onFallaRed: (() -> Unit)? = null
+    ) {
+        if (farmaciaId.isBlank() || _uiState.value.enviandoLote || _uiState.value.enviandoDocId != null) return
 
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     enviandoLote = true,
-                    mostrarDialogoConfirmarLote = false,
                     mensajeError = null,
                     mensajeExito = null
                 )
@@ -278,12 +339,17 @@ class FacturacionDocumentosViewModel(
             _uiState.update {
                 it.copy(
                     enviandoLote = false,
+                    mostrarDialogoConfirmarLote = false,
                     resultadoLoteReciente = reporte,
                     mensajeExito = if (exitosos > 0) "Envío completado: $exitosos aceptados por SUNAT con CDR." else if (enTramite > 0) "$enTramite comprobantes quedaron en trámite." else null,
                     mensajeError = if (exitosos == 0 && fallidos > 0) "$fallidos comprobantes requieren atención." else null
                 )
             }
-            if (fallidos > 0) {
+            val tieneFallasRed = reporte.requierenAtencion.any { it.estado == "FALLA_RED" || it.estado == "EXCEPCIÓN" }
+            if (tieneFallasRed) {
+                context?.let { ctx ->
+                    FacturacionEnvioWorker.encolarReintento(ctx.applicationContext, farmaciaId)
+                }
                 onFallaRed?.invoke()
             }
         }

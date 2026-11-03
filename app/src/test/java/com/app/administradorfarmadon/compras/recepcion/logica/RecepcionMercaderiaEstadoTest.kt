@@ -206,8 +206,8 @@ class RecepcionMercaderiaEstadoTest {
         filaAdicional.loteNumero = "LOTE-ALC"
         filaAdicional.vencimiento = "12/2028"
 
-        // saldoPendiente es 0 para un adicional, pero no debe considerarse sobrante
-        assertEquals(0, filaAdicional.saldoPendiente)
+        // cantidadPendiente es 0 para un adicional, pero no debe considerarse sobrante
+        assertEquals(0, filaAdicional.cantidadPendiente)
         assertTrue("itemsConSobrante debe estar vacío para adicionales", estado.itemsConSobrante.isEmpty())
         assertEquals(0, estado.productosConSobrante)
     }
@@ -376,8 +376,8 @@ class RecepcionMercaderiaEstadoTest {
         // La deuda sigue el PAPEL (decisión del dueño), no la suma de filas
         assertEquals(100.0, estado.totalFacturaFinal, 0.001)
         assertTrue(estado.hayDescuadrePapel)
-        // El descuadre es papel − filas = 100 − 50 = 50
-        assertEquals(50.0, estado.descuadrePapelVsFilas, 0.001)
+        // El descuadre es |papel − filas| = |100 − 50| = 50
+        assertEquals(50.0, kotlin.math.abs(estado.verdadFactura.diferencia), 0.001)
         val notas = estado.notasActaDescuadre("S/")
         assertTrue("La constancia debe nombrar el papel", notas.contains("papel"))
         assertTrue("La constancia debe nombrar las filas", notas.contains("filas"))

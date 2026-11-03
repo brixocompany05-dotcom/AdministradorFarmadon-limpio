@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.expediente.datos.ConsultarExpedienteUseCase
 import com.app.administradorfarmadon.autenticacion.expediente.datos.ConsultarExpedienteUseCaseImpl
+import com.app.administradorfarmadon.compartido.normalizarDocumento
 import com.app.administradorfarmadon.autenticacion.expediente.datos.ResultadoExpediente
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +19,7 @@ data class ConsultarExpedienteUiState(
     val errorValidacion: String? = null
 )
 
-class ConsultarExpedienteViewModel(
+class ConsultarExpedienteViewModel @JvmOverloads constructor(
     private val useCase: ConsultarExpedienteUseCase = ConsultarExpedienteUseCaseImpl()
 ) : ViewModel() {
 
@@ -30,11 +31,11 @@ class ConsultarExpedienteViewModel(
     fun onRucChanged(ruc: String) {
         escuchaJob?.cancel()
         escuchaJob = null
-        _state.update { it.copy(ruc = ruc.filter { char -> char.isDigit() }, resultado = null, errorValidacion = null) }
+        _state.update { it.copy(ruc = ruc.normalizarDocumento(), resultado = null, errorValidacion = null) }
     }
 
     fun consultar() {
-        val ruc = _state.value.ruc.trim()
+        val ruc = _state.value.ruc.normalizarDocumento()
         if (ruc.length < 8) {
             _state.update { it.copy(errorValidacion = "Ingresa tu RUC o DNI válido") }
             return

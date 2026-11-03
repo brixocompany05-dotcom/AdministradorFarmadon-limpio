@@ -18,7 +18,13 @@ data class BorradorVentaLocal(
     val tipoComprobante: String = "BOLETA",
     val descuento: Double = 0.0,
     val confirmoReceta: Boolean = false,
-    val timestamp: Long = 0L
+    val timestamp: Long = 0L,
+    /**
+     * Pausa de origen cuando esta canasta nació de reanudar una venta suspendida.
+     * Al abrir la app se usa para confirmar que esa pausa quede consumida aunque
+     * el borrado en la nube haya fallado (R3/R9).
+     */
+    val pausaOrigenId: String = ""
 )
 
 object VentaBorradorLocalStore {
@@ -72,22 +78,22 @@ object VentaBorradorLocalStore {
         sucursalId: String,
         cajeroId: String = "",
         borrador: BorradorVentaLocal
-    ) {
+    ): Boolean {
         if (context != null) init(context)
-        val sp = prefs ?: return
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
+        val sp = prefs ?: return false
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return false
         if (borrador.items.isEmpty()) {
-            limpiarBorrador(context, farmaciaId, sucursalId, cajeroId)
-            return
+            return limpiarBorrador(context, farmaciaId, sucursalId, cajeroId)
         }
 
-        try {
+        return try {
             val json = JSONObject()
             json.put("idempotenciaId", borrador.idempotenciaId)
             json.put("tipoComprobante", borrador.tipoComprobante)
             json.put("descuento", borrador.descuento)
             json.put("confirmoReceta", borrador.confirmoReceta)
             json.put("timestamp", borrador.timestamp)
+            json.put("pausaOrigenId", borrador.pausaOrigenId)
 
             val clienteObj = JSONObject()
             clienteObj.put("tipoDocumento", borrador.cliente.tipoDocumento)
@@ -121,6 +127,7 @@ object VentaBorradorLocalStore {
             sp.edit().putString(clave(farmaciaId, sucursalId, cajeroId), json.toString()).commit()
         } catch (e: Exception) {
             android.util.Log.e("VentaBorradorLocalStore", "Error guardando borrador: ${e.message}", e)
+            false
         }
     }
 
@@ -146,6 +153,7 @@ object VentaBorradorLocalStore {
             val descuento = json.optDouble("descuento", 0.0)
             val confirmoReceta = json.optBoolean("confirmoReceta", false)
             val timestamp = json.optLong("timestamp", 0L)
+            val pausaOrigenId = json.optString("pausaOrigenId", "")
 
             val clienteObj = json.optJSONObject("cliente")
             val cliente = if (clienteObj != null) {
@@ -192,7 +200,8 @@ object VentaBorradorLocalStore {
                 tipoComprobante = tipoComprobante,
                 descuento = descuento,
                 confirmoReceta = confirmoReceta,
-                timestamp = timestamp
+                timestamp = timestamp,
+                pausaOrigenId = pausaOrigenId
             )
         } catch (e: Exception) {
             android.util.Log.e("VentaBorradorLocalStore", "Error obteniendo borrador: ${e.message}", e)
@@ -200,15 +209,20 @@ object VentaBorradorLocalStore {
         }
     }
 
+    /**
+     * Borra el borrador de esta tablet. Devuelve true solo si el cambio quedó
+     * confirmado en disco: así quien limpia al pausar sabe si el carrito viejo
+     * puede revivir al reiniciar (R9/R14).
+     */
     fun limpiarBorrador(
         context: Context? = null,
         farmaciaId: String,
         sucursalId: String,
         cajeroId: String = ""
-    ) {
+    ): Boolean {
         if (context != null) init(context)
-        val sp = prefs ?: return
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
+        val sp = prefs ?: return false
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return false
         val editor = sp.edit()
         if (cajeroId.isNotBlank()) {
             editor.remove(clave(farmaciaId, sucursalId, cajeroId))
@@ -216,7 +230,76 @@ object VentaBorradorLocalStore {
         }
         editor.remove(clave(farmaciaId, sucursalId))
         editor.remove(claveBase(farmaciaId, sucursalId))
-        editor.commit()
+        return try {
+            editor.commit()
+        } catch (e: Exception) {
+            android.util.Log.e("VentaBorradorLocalStore", "Error limpiando borrador: ${e.message}", e)
+            false
+        }
+    }
+
+    /**
+     * Pausas propias cuyo cierre en la nube falló por red después de que el
+     * carrito ya quedó guardado. Se reintentan al abrir la app para que una
+     * pausa vendida no reviva ni se reanude dos veces (R9/R26).
+     */
+    fun agregarPausaPendienteConsumo(
+        farmaciaId: String,
+        sucursalId: String,
+        cajeroId: String,
+        pausaId: String
+    ): Boolean {
+        val sp = prefs ?: return false
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || cajeroId.isBlank() || pausaId.isBlank()) return false
+        val clave = clavePausasPendientes(farmaciaId, sucursalId, cajeroId)
+        val actuales = sp.getStringSet(clave, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (!actuales.add(pausaId.trim())) return true
+        return try {
+            sp.edit().putStringSet(clave, actuales).commit()
+        } catch (e: Exception) {
+            android.util.Log.e("VentaBorradorLocalStore", "Error guardando pausa pendiente: ${e.message}", e)
+            false
+        }
+    }
+
+    /** Pausas pendientes de cierre en la nube para este cajero y esta tablet. */
+    fun obtenerPausasPendientesConsumo(
+        farmaciaId: String,
+        sucursalId: String,
+        cajeroId: String
+    ): Set<String> {
+        val sp = prefs ?: return emptySet()
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || cajeroId.isBlank()) return emptySet()
+        return sp.getStringSet(clavePausasPendientes(farmaciaId, sucursalId, cajeroId), emptySet())
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    /** Quita una pausa de la cola porque su cierre en la nube ya se confirmó. */
+    fun quitarPausaPendienteConsumo(
+        farmaciaId: String,
+        sucursalId: String,
+        cajeroId: String,
+        pausaId: String
+    ): Boolean {
+        val sp = prefs ?: return false
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || cajeroId.isBlank() || pausaId.isBlank()) return false
+        val clave = clavePausasPendientes(farmaciaId, sucursalId, cajeroId)
+        val actuales = sp.getStringSet(clave, emptySet())?.toMutableSet() ?: return true
+        if (!actuales.remove(pausaId.trim())) return true
+        return try {
+            if (actuales.isEmpty()) sp.edit().remove(clave).commit()
+            else sp.edit().putStringSet(clave, actuales).commit()
+        } catch (e: Exception) {
+            android.util.Log.e("VentaBorradorLocalStore", "Error quitando pausa pendiente: ${e.message}", e)
+            false
+        }
+    }
+
+    private fun clavePausasPendientes(farmaciaId: String, sucursalId: String, cajeroId: String): String {
+        val base = "pausas_pendientes_${farmaciaId}_${sucursalId}_${cajeroId.trim()}"
+        val dev = idDispositivo()
+        return if (dev.isBlank()) base else "${base}_d_$dev"
     }
 
     /**

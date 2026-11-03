@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
 import com.app.administradorfarmadon.compras.pagos.datos.PagoDetalle
 import java.util.Locale
 
@@ -138,12 +139,12 @@ class PagosMixtosEditorState(
     val algunaPorcionExcede: Boolean
         get() = filas.any { fila ->
             val montoFila = fila.montoTexto.replace(',', '.').toDoubleOrNull() ?: 0.0
-            montoFila > montoMaximoActual + 0.01
+            montoFila > montoMaximoActual + CalculoFinancieroFactura.TOLERANCIA_CENTIMOS
         }
 
     /** La suma de porciones jamás puede exceder el total. */
     val sumaExcedeTotal: Boolean
-        get() = sumaPorciones > montoMaximoActual + 0.01
+        get() = sumaPorciones > montoMaximoActual + CalculoFinancieroFactura.TOLERANCIA_CENTIMOS
 
     /** El pago es válido cuando hay al menos un método con monto y nada se pasa del tope. */
     val cuadra: Boolean
@@ -175,13 +176,13 @@ class PagosMixtosEditorState(
                 return "✓ Pago total al contado con ${filas[0].metodo}: " + formatear(montoMaximoActual)
             }
             if (algunaPorcionExcede) {
-                val fila = filas.firstOrNull { (it.montoTexto.replace(',', '.').toDoubleOrNull() ?: 0.0) > montoMaximoActual + 0.01 }
+                val fila = filas.firstOrNull { (it.montoTexto.replace(',', '.').toDoubleOrNull() ?: 0.0) > montoMaximoActual + CalculoFinancieroFactura.TOLERANCIA_CENTIMOS }
                 if (fila != null) return "El monto en ${fila.metodo} supera el total (${formatear(montoMaximoActual)})"
             }
             if (sumaExcedeTotal) return "El pago excede el total por " + formatear(sumaPorciones - montoMaximoActual)
             if (sumaPorciones <= 0.0) return "Escribe el monto para cada método elegido"
             val restante = montoMaximoActual - sumaPorciones
-            if (restante > 0.01) {
+            if (restante > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) {
                 return "Distribuido: " + formatear(sumaPorciones) + " · Falta asignar: " + formatear(restante)
             }
             return "✓ Total distribuido correctamente (" + formatear(sumaPorciones) + ")"

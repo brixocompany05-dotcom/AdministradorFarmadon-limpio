@@ -3,9 +3,7 @@ package com.app.administradorfarmadon.analitica_reportes.compras.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -15,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -24,13 +21,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes.KpiFacturaMini
 import com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes.TabPagosFacturaCompra
 import com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes.TabProductosFacturaCompra
+import com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes.TabUnderlineItem
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
+import com.app.administradorfarmadon.compras.ui.componentes.cuentas.rotuloYColorEstadoFactura
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import java.util.Locale
 
@@ -39,14 +39,19 @@ import java.util.Locale
  *
  * Arquitectura modular y limpia:
  *  1. Cabecera con datos fiscales del comprobante y proveedor emisor.
- *  2. Resumen financiero contable (Total, Base imponible, IGV 18%, Abonado y Saldo).
+ *  2. Resumen financiero contable (Total, Base imponible, IGV, Abonado y Saldo).
  *  3. Pestaña de Productos ([TabProductosFacturaCompra]).
  *  4. Pestaña de Pagos y Abonos ([TabPagosFacturaCompra]).
+ *
+ * @param factura Factura de compra a auditar.
+ * @param onDismiss Callback para cerrar el diálogo.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
  */
 @Composable
 fun DialogoDetalleFacturaCompra(
     factura: FacturaCompra,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    monedaSimbolo: String = "S/"
 ) {
     val s = recordarMedidaAdaptativa()
     val focusManager = LocalFocusManager.current
@@ -68,21 +73,9 @@ fun DialogoDetalleFacturaCompra(
     val esContado = factura.esContado
     val esPagada = factura.esTotalmentePagada
     val saldoRestante = factura.saldoPendienteReal
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
 
-    val colorEstado = when {
-        factura.esAnulada -> FDColors.Error
-        esPagada -> FDColors.Success
-        factura.totalAbonadoReal > 0.01 -> FDColors.Primary
-        else -> FDColors.Warning
-    }
-
-    val textoEstado = when {
-        factura.esAnulada -> "ANULADA"
-        esPagada -> if (esContado) "CONTADO · PAGADA" else "CRÉDITO · LIQUIDADA"
-        factura.totalAbonadoReal > 0.01 -> "ABONO PARCIAL"
-        else -> "PENDIENTE DE PAGO"
-    }
+    val (textoEstado, colorEstado) = rotuloYColorEstadoFactura(factura)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -271,9 +264,15 @@ fun DialogoDetalleFacturaCompra(
                             .fillMaxWidth()
                     ) {
                         if (tabSeleccionado == 0) {
-                            TabProductosFacturaCompra(factura = factura)
+                            TabProductosFacturaCompra(
+                                factura = factura,
+                                monedaSimbolo = sim
+                            )
                         } else {
-                            TabPagosFacturaCompra(factura = factura)
+                            TabPagosFacturaCompra(
+                                factura = factura,
+                                monedaSimbolo = sim
+                            )
                         }
                     }
 
@@ -293,90 +292,5 @@ fun DialogoDetalleFacturaCompra(
                 }
             }
         }
-    }
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-// COMPONENTES AUXILIARES: KPI MINI Y PESTAÑA UNDERLINE
-// ═════════════════════════════════════════════════════════════════════════════
-
-@Composable
-private fun KpiFacturaMini(
-    titulo: String,
-    valor: String,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = FDColors.InputBackground.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(0.6.dp, FDColors.Border.copy(alpha = 0.3f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = titulo,
-                style = FDType.Label.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                color = FDColors.TextTertiary,
-                maxLines = 1
-            )
-            Text(
-                text = valor,
-                style = FDType.Numeric.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Black),
-                color = color,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun TabUnderlineItem(
-    texto: String,
-    conteo: Int,
-    seleccionado: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .padding(bottom = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = texto,
-                style = FDType.Heading2.copy(
-                    fontSize = 12.sp,
-                    fontWeight = if (seleccionado) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (seleccionado) FDColors.Primary else FDColors.TextSecondary
-            )
-            Surface(
-                color = if (seleccionado) FDColors.Primary.copy(alpha = 0.12f) else FDColors.SurfaceElevated,
-                shape = RoundedCornerShape(4.dp)
-            ) {
-                Text(
-                    text = "[ $conteo ]",
-                    style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                    color = if (seleccionado) FDColors.Primary else FDColors.TextTertiary,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .height(2.5.dp)
-                .fillMaxWidth(if (seleccionado) 0.9f else 0f)
-                .background(if (seleccionado) FDColors.Primary else Color.Transparent, CircleShape)
-        )
     }
 }

@@ -1,6 +1,5 @@
 package com.app.administradorfarmadon.analitica_reportes.ventas.ui.componentes
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,19 +17,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MAXIMO_FILAS_ANALITICA
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.PieListaAcotada
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TarjetaPanelAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TituloPanelAnalytics
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import java.util.Locale
 
+/**
+ * Panel de análisis de horarios punta y concentración horaria de transacciones (Enterprise SaaS 2026).
+ *
+ * @param ventasPorHora Montos netos cobrados por hora del día.
+ * @param ticketsPorHora Cantidad de tickets por hora del día.
+ * @param totalNeto Monto neto total vendido.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelHorariosPunta(
     ventasPorHora: Map<Int, Double>,
     ticketsPorHora: Map<Int, Int>,
     totalNeto: Double,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
-    val scrollBlocker = rememberScrollPadreBloqueado()
+    val sim = monedaSimbolo
     val horasActivas = remember(ventasPorHora) {
         ventasPorHora.filter { it.value > 0.0 }.entries.sortedByDescending { it.value }
     }
@@ -42,50 +55,47 @@ fun PanelHorariosPunta(
         "🔥 %02d:00 - %02d:00 (%d ops)".format(Locale.US, h, (h + 1) % 24, ticketsPorHora[h] ?: 0)
     } else "Sin concentración"
 
-    Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.5f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    TarjetaPanelAnalytics(modifier = modifier) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Schedule, null, tint = FDColors.Success, modifier = Modifier.size(16.dp))
-                    Text("Horas de Mayor Demanda", style = FDType.Heading2.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold), color = FDColors.TextPrimary)
-                }
+                TituloPanelAnalytics(
+                    modifier = Modifier.weight(1f),
+                    texto = "Horas de mayor demanda",
+                    icono = Icons.Default.Schedule,
+                    colorIcono = EstiloApple.verde
+                )
                 Text(
                     text = horaPicoTag,
-                    style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.Success,
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EstiloApple.verde
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
+            LineaFina()
 
             if (horasActivas.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Sin horas con actividad", style = FDType.Caption, color = FDColors.TextTertiary)
+                    Text(
+                        text = "Sin horas con actividad",
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                        color = FDColors.TextTertiary
+                    )
                 }
             } else {
+                val ordenados = remember(horasActivas) { horasActivas }
+
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .nestedScroll(scrollBlocker)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    horasActivas.forEachIndexed { idx, entry ->
+                    ordenados.take(MAXIMO_FILAS_ANALITICA).forEachIndexed { idx, entry ->
                         val h = entry.key
                         val monto = entry.value
                         val tickets = ticketsPorHora[h] ?: 0
@@ -93,7 +103,7 @@ fun PanelHorariosPunta(
                         val ratioPico = (monto / maxMontoHora).coerceIn(0.0, 1.0).toFloat()
                         val franjaStr = "%02d:00 - %02d:00".format(Locale.US, h, (h + 1) % 24)
 
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -101,41 +111,60 @@ fun PanelHorariosPunta(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Surface(
-                                        color = if (idx == 0) FDColors.Success.copy(alpha = 0.15f) else FDColors.Border.copy(alpha = 0.3f),
-                                        shape = RoundedCornerShape(3.dp)
+                                        color = if (idx == 0) EstiloApple.verde.copy(alpha = 0.14f) else EstiloApple.fondoPista,
+                                        shape = RoundedCornerShape(50)
                                     ) {
                                         Text(
-                                            text = "#${idx + 1}",
-                                            style = FDType.Caption.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
-                                            color = if (idx == 0) FDColors.Success else FDColors.TextSecondary,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            text = "${idx + 1}",
+                                            style = EstiloApple.cuerpoPequeno.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (idx == 0) EstiloApple.verde else FDColors.TextSecondary
+                                            ),
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
                                     Text(
                                         text = franjaStr,
-                                        style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                                        color = FDColors.TextPrimary
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = FDColors.TextPrimary
+                                        )
                                     )
                                 }
                                 Text(
                                     text = "${sim} %.2f (%d ops · %.0f%%)".format(Locale.US, monto, tickets, pct),
-                                    style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                                    color = FDColors.TextSecondary
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = FDColors.TextSecondary
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             LinearProgressIndicator(
                                 progress = { ratioPico },
-                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                                color = if (idx == 0) FDColors.Success else FDColors.Success.copy(alpha = 0.65f),
-                                trackColor = FDColors.Border.copy(alpha = 0.3f)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = if (idx == 0) EstiloApple.verde else EstiloApple.verde.copy(alpha = 0.6f),
+                                trackColor = EstiloApple.fondoPista,
+                                gapSize = 0.dp,
+                                drawStopIndicator = {}
                             )
                         }
                     }
+
+                    if (ordenados.size > MAXIMO_FILAS_ANALITICA) {
+                        PieListaAcotada("y ${ordenados.size - MAXIMO_FILAS_ANALITICA} horas más con actividad")
+                    }
                 }
             }
-        }
     }
 }

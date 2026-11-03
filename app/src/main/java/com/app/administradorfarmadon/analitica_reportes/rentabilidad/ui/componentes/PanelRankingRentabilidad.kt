@@ -1,10 +1,13 @@
 package com.app.administradorfarmadon.analitica_reportes.rentabilidad.ui.componentes
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -14,11 +17,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TarjetaPanelAnalytics
 import com.app.administradorfarmadon.analitica_reportes.modelo.MargenProductoItem
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MAXIMO_FILAS_ANALITICA
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.PieListaAcotada
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import java.util.Locale
 
+/**
+ * Ranking de rentabilidad por producto, con el aspecto de iOS.
+ *
+ * Filas limpias separadas por líneas de pelo (sin cajas grises apiladas) y la
+ * cifra de utilidad o margen como protagonista de cada línea.
+ *
+ * @param titulo Nombre del ranking.
+ * @param subtitulo Explicación bajo el título.
+ * @param tagConteo Texto del contador (por ejemplo, "10 productos").
+ * @param colorAcento Color con el que se resalta la cifra del ranking.
+ * @param items Productos ordenados por el criterio del ranking.
+ * @param criterioEsDinero true si la cifra protagonista es dinero.
+ * @param colorMargenBajo true si los márgenes bajos deben pintarse en ámbar.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelRankingRentabilidad(
     titulo: String,
@@ -28,97 +51,134 @@ fun PanelRankingRentabilidad(
     items: List<MargenProductoItem>,
     criterioEsDinero: Boolean,
     colorMargenBajo: Boolean = false,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
-    Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.5f)),
-        modifier = modifier
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+    val sim = monedaSimbolo
+
+    TarjetaPanelAnalytics(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Text(
+                text = titulo,
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = FDColors.TextPrimary
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = tagConteo,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorAcento
+                ),
+                maxLines = 1
+            )
+        }
+
+        Text(
+            text = subtitulo,
+            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+            color = FDColors.TextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        LineaFina()
+
+        if (items.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = titulo,
-                    style = FDType.Heading2.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextPrimary
-                )
-                Text(
-                    text = tagConteo,
-                    style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                    color = colorAcento
+                    text = "Sin datos para este ranking",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                    color = FDColors.TextTertiary
                 )
             }
-            Text(
-                text = subtitulo,
-                style = FDType.Caption.copy(fontSize = 9.5.sp),
-                color = FDColors.TextSecondary
-            )
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
-
-            if (items.isEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    Text("Sin datos para este ranking", style = FDType.Caption, color = FDColors.TextTertiary)
-                }
-            } else {
-                items.forEach { p ->
-                    Surface(
-                        color = FDColors.InputBackground.copy(alpha = 0.4f),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.fillMaxWidth()
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                items.take(MAXIMO_FILAS_ANALITICA).forEach { p ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = p.nombre,
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = FDColors.TextPrimary
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${p.unidadesEfectivas} uds · Ventas: ${sim} %.2f · Costo: ${sim} %.2f".format(Locale.US, p.ventasNetas, p.costoNeto),
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.5.sp),
+                                color = FDColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (criterioEsDinero) {
                                 Text(
-                                    text = p.nombre,
-                                    style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                    color = FDColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "+${sim} %.2f".format(Locale.US, p.utilidad),
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = EstiloApple.verde
+                                    ),
+                                    maxLines = 1
                                 )
                                 Text(
-                                    text = "${p.unidadesEfectivas} uds · Ventas: ${sim} %.2f · Costo: ${sim} %.2f".format(Locale.US, p.ventasNetas, p.costoNeto),
-                                    style = FDType.Caption.copy(fontSize = 9.sp),
-                                    color = FDColors.TextSecondary
+                                    text = "%.1f%% margen".format(Locale.US, p.margenPorcentaje),
+                                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+                                    color = FDColors.TextTertiary,
+                                    maxLines = 1
                                 )
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            Column(horizontalAlignment = Alignment.End) {
-                                if (criterioEsDinero) {
-                                    Text(
-                                        text = "+${sim} %.2f".format(Locale.US, p.utilidad),
-                                        style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                                        color = FDColors.Success
-                                    )
-                                    Text(
-                                        text = "%.1f%% margen".format(Locale.US, p.margenPorcentaje),
-                                        style = FDType.Caption.copy(fontSize = 8.5.sp),
-                                        color = FDColors.TextTertiary
-                                    )
-                                } else {
-                                    Text(
-                                        text = "%.1f%%".format(Locale.US, p.margenPorcentaje),
-                                        style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                                        color = if (colorMargenBajo) FDColors.Warning else FDColors.Success
-                                    )
-                                    Text(
-                                        text = "+${sim} %.2f".format(Locale.US, p.utilidad),
-                                        style = FDType.Caption.copy(fontSize = 8.5.sp),
-                                        color = FDColors.TextTertiary
-                                    )
-                                }
+                            } else {
+                                Text(
+                                    text = "%.1f%%".format(Locale.US, p.margenPorcentaje),
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (colorMargenBajo) EstiloApple.ambar else EstiloApple.verde
+                                    ),
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "+${sim} %.2f".format(Locale.US, p.utilidad),
+                                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+                                    color = FDColors.TextTertiary,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
+
+                    LineaFina()
+                }
+
+                if (items.size > MAXIMO_FILAS_ANALITICA) {
+                    PieListaAcotada("y ${items.size - MAXIMO_FILAS_ANALITICA} productos más")
                 }
             }
         }

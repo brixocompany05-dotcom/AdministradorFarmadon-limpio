@@ -35,4 +35,21 @@ object PuertaDueno {
         val r = rolNombre.trim().lowercase()
         return r == "administrador" || r == "supervisor"
     }
+
+    /**
+     * Frena cualquier edición, suspensión o baja sobre la cuenta del dueño.
+     *
+     * Única definición del freno y de su mensaje: los manejadores de personal
+     * leen los dos datos de la ficha y delegan aquí, sin copiar la regla.
+     *
+     * @param esDueno Sello de dueño de la ficha.
+     * @param rolNombre Nombre de rol de la ficha.
+     */
+    fun exigirNoEsDueno(esDueno: Boolean, rolNombre: String) {
+        if (esDueno(esDueno = esDueno, rolNombre = rolNombre)) {
+            throw IllegalArgumentException(
+                "La cuenta del dueño es intocable: no se puede editar, suspender ni dar de baja."
+            )
+        }
+    }
 }

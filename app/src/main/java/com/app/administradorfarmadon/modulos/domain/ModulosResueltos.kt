@@ -30,7 +30,7 @@ data class ModuloResuelto(
 )
 
 /**
- * íšNICA fuente de verdad de "qué puede usar este cliente".
+ * ÚNICA fuente de verdad de "qué puede usar este cliente".
  *
  * Se calcula SIEMPRE en tiempo real desde 3 datos:
  *  - catálogo (herramientas activas),
@@ -87,5 +87,40 @@ object ModulosResueltos {
                 )
             }
             .sortedBy { it.orden }
+    }
+
+    /**
+     * Filtra lo resuelto del plan por las herramientas asignadas a la persona.
+     *
+     * Regla BRIXO (14/10): al crear un usuario se le asigna qué herramientas
+     * puede usar y el menú obedece esa asignación; solo el dueño ve todo.
+     * Tres casos, sin inventos:
+     *  1. Dueño → ve todo lo resuelto, sin filtro.
+     *  2. Mapa vacío (usuario migrado sin asignación) → ve todo lo resuelto:
+     *     no se deja huérfano a nadie por un dato que nunca se le pidió (la
+     *     misma filosofía del formulario de personal al editar un migrado).
+     *  3. Con asignación → solo lo marcado `true` por código de módulo. Una
+     *     herramienta nueva del plan que la asignación no trae se oculta hasta
+     *     que se asigne: nada se regala solo.
+     *
+     * Las llaves son siempre códigos (`modulo`): el formulario las guarda
+     * así, sin nombres. Los overrides de BRIXO ya pasaron antes: el dueño
+     * tampoco ve lo que BRIXO apagó para su farmacia.
+     *
+     * Es lógica pura: no toca Firebase. 100% testeable.
+     *
+     * @param resueltos Módulos que el plan deja usar.
+     * @param permisos Asignación de la persona (código → habilitado).
+     * @param esDueno Si es la cuenta dueña de la farmacia.
+     * @return Módulos visibles para esta persona.
+     */
+    fun filtrarPorPermisos(
+        resueltos: List<ModuloResuelto>,
+        permisos: Map<String, Boolean>,
+        esDueno: Boolean
+    ): List<ModuloResuelto> {
+        if (esDueno) return resueltos
+        if (permisos.isEmpty()) return resueltos
+        return resueltos.filter { permisos[it.modulo] == true }
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.GppBad
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WifiOff
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RegistroIncidenteTipo
@@ -13,9 +14,10 @@ import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.Reg
 
 internal fun mapearIncidente(
     tipo: RegistroIncidenteTipo,
-    customMensaje: String? = null
+    customMensaje: String? = null,
+    codigo: String? = null
 ): RegistroIncidenteUi {
-    return when (tipo) {
+    val aviso = when (tipo) {
         RegistroIncidenteTipo.CORREO_EXISTENTE -> RegistroIncidenteUi(
             tipo = tipo,
             titulo = "Correo registrado",
@@ -95,5 +97,17 @@ internal fun mapearIncidente(
             accionPrincipal = RegistroIncidenteAccion.RecargarSolicitud,
             accionSecundaria = RegistroIncidenteAccion.IrALogin
         )
+        RegistroIncidenteTipo.SOLICITUD_YA_GUARDADA -> RegistroIncidenteUi(
+            tipo = tipo,
+            titulo = "Tu solicitud sí quedó guardada",
+            mensaje = "Tu solicitud llegó a la central antes del corte. Inicia sesión con tu correo y contraseña para ver su estado. No crees otra cuenta.",
+            icono = Icons.Default.Info,
+            accionPrincipal = RegistroIncidenteAccion.IrALogin,
+            accionSecundaria = RegistroIncidenteAccion.ContactarSoporte
+        )
     }
+    // El mensaje siempre es propio y claro; el código corto es para soporte.
+    // El texto técnico en inglés nunca llega a la pantalla.
+    if (codigo.isNullOrBlank()) return aviso
+    return aviso.copy(mensaje = aviso.mensaje + "\n\nCódigo para soporte: $codigo")
 }

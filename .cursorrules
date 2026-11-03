@@ -1,0 +1,10 @@
+# MANDATO SUPREMO: CLEAN ARCHITECTURE OBLIGATORIA (FARMADON)
+
+Toda IA (Antigravity, Cursor, Claude, Copilot, ChatGPT, etc.) o desarrollador que genere, modifique o refactorice código en este repositorio DEBE SEGUIR ESTRICTAMENTE AGENTS.md y la arquitectura limpia en 3 capas:
+
+1. **Capa `ui/`:** Solo presentación visual en Jetpack Compose. Prohibido terminantemente llamar a Firebase, Firestore o Storage desde un Composable. Dividir pantallas complejas en piezas modulares en `ui/componentes/`.
+2. **Capa `logica/` y `modelo/`:** Validaciones de negocio puras (100% JVM independientes de Android y Compose), Comandos de intención DTO (ej. `...Comando`) y orquestación reactiva mediante ViewModel y StateFlow inmutable (UDF/SSOT).
+3. **Capa `datos/`:** Una única puerta canónica por operación de negocio (`Repository` - R5.1) y DataSources dedicados para SDKs externos (ej. Storage).
+
+PROHIBIDO TERMINANTEMENTE EL CÓDIGO ESPAGUETI Y LOS MONOLITOS.
+Ningún cambio es aceptable si mezcla responsabilidades o llama a Firebase desde la UI.

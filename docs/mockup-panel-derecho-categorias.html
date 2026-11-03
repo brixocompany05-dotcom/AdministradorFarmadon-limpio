@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup · El catálogo vive en el panel derecho</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --accent:#007aff;
+    --accent-soft:rgba(0,122,255,.09);
+    --ink:#1c1c1e;
+    --ink-2:#48484a;
+    --muted:#8e8e93;
+    --line:#e6e6ea;
+    --line-soft:#f0f0f4;
+    --canvas:#f4f4f7;
+    --card:#ffffff;
+    --field:#f6f6f9;
+    --danger:#ff3b30;
+    --radius:14px;
+    --shadow:0 10px 30px -12px rgba(0,0,0,.18);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:'Outfit',sans-serif;
+    background:var(--canvas);
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:48px 24px 80px}
+
+  header.lead{margin-bottom:34px}
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:8px;
+    font-size:12.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--accent);background:var(--accent-soft);
+    padding:6px 12px;border-radius:999px;margin-bottom:16px;
+  }
+  h1{
+    font-size:clamp(30px,4.2vw,44px);line-height:1.08;font-weight:600;
+    letter-spacing:-.02em;margin:0 0 12px;
+  }
+  h1 em{font-style:normal;color:var(--accent)}
+  .sub{font-size:17px;line-height:1.6;color:var(--ink-2);max-width:70ch;margin:0}
+
+  /* ───────── Stage: the tablet mockup ───────── */
+  .stage{background:var(--card);border:1px solid var(--line);border-radius:22px;
+         box-shadow:var(--shadow);overflow:hidden;margin-bottom:14px}
+  .stage-bar{
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:12px 18px;border-bottom:1px solid var(--line);background:#fbfbfd;
+  }
+  .stage-bar .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);opacity:.5}
+  .stage-title{font-size:13px;font-weight:600;color:var(--ink-2)}
+  .seg{display:inline-flex;background:var(--field);border-radius:10px;padding:3px;gap:3px;margin-left:auto}
+  .seg button{
+    font-family:inherit;font-size:12.5px;font-weight:500;color:var(--ink-2);
+    background:transparent;border:0;border-radius:8px;padding:6px 12px;cursor:pointer;
+    transition:background .18s,color .18s;
+  }
+  .seg button:hover{background:#e9e9ef}
+  .seg button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+  .stage-hint{font-size:12px;color:var(--muted);padding:0 18px 12px;background:#fbfbfd;
+               display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+  .stage-hint kbd{
+    font-family:inherit;font-size:11.5px;background:var(--field);border:1px solid var(--line);
+    border-radius:6px;padding:2px 7px;color:var(--ink-2);
+  }
+
+  .tablet{display:grid;grid-template-columns:1.35fr .95fr;min-height:640px}
+  @media (max-width:900px){.tablet{grid-template-columns:1fr}}
+
+  /* ── Left: the form ── */
+  .form{padding:22px 24px;background:#fbfbfd;border-right:1px solid var(--line)}
+  @media (max-width:900px){.form{border-right:0;border-bottom:1px solid var(--line)}}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+  .back{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--accent);font-weight:500}
+  .save{
+    font-size:13.5px;font-weight:600;color:#fff;background:var(--accent);
+    padding:9px 20px;border-radius:11px;border:0;cursor:pointer;transition:filter .18s;
+  }
+  .save:hover{filter:brightness(1.07)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+  .row{display:flex;align-items:center;gap:12px;padding:13px 16px;border-bottom:1px solid var(--line-soft)}
+  .row:last-child{border-bottom:0}
+  .row.is-focus{background:var(--accent-soft)}
+  .ico{
+    width:32px;height:32px;border-radius:9px;display:grid;place-items:center;flex:none;
+    background:#eef3ff;color:var(--accent);
+  }
+  .ico.amber{background:#fff4e6;color:#d97706}
+  .ico.green{background:#e8f8f2;color:#0f766e}
+  .ico.purple{background:#f5edff;color:#7c3aed}
+  .ico.pink{background:#ffeef4;color:#db2777}
+  .lbl{font-size:14px;color:var(--ink);width:132px;flex:none}
+  .val{
+    flex:1;min-width:0;font-size:14.5px;color:var(--ink);
+    border:1px solid var(--line);background:var(--field);border-radius:10px;
+    padding:9px 12px;display:flex;align-items:center;gap:8px;
+    cursor:pointer;transition:border-color .18s,background .18s;
+  }
+  .val:hover{border-color:#cfcfd6}
+  .val .txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .val .txt.empty{color:var(--muted)}
+  .val .caret{color:var(--muted);flex:none;display:grid;place-items:center}
+  .val.on{background:#fff;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .plain{flex:1;font-size:14.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sub-val{
+    flex:none;min-width:92px;max-width:120px;font-size:14px;color:var(--ink);text-align:center;
+    border:1px solid var(--line);background:var(--field);border-radius:10px;padding:9px 10px;
+    display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;
+  }
+  .sub-val:hover{border-color:#cfcfd6}
+
+  /* ── Right: the panel ── */
+  .panel{
+    background:var(--card);padding:18px 18px 20px;display:flex;flex-direction:column;gap:12px;
+  }
+  .p-head{display:flex;align-items:center;gap:9px}
+  .p-head .pip{width:9px;height:9px;border-radius:50%;background:var(--accent);flex:none}
+  .p-head h3{margin:0;font-size:15px;font-weight:700;color:var(--accent);flex:1}
+  .p-clear{
+    font-size:12px;font-weight:600;color:var(--danger);background:#fff1f0;border:0;
+    padding:6px 11px;border-radius:9px;cursor:pointer;transition:filter .18s;
+  }
+  .p-clear:hover{filter:brightness(.97)}
+
+  .p-search{
+    border:1px solid var(--line);background:var(--field);border-radius:11px;padding:10px 12px;
+    display:flex;align-items:center;gap:9px;color:var(--muted);font-size:14px;
+  }
+  .p-search b{color:var(--ink);font-weight:500}
+  .p-search .caret{color:var(--accent);font-weight:700}
+
+  .p-list{flex:1;min-height:0;display:flex;flex-direction:column;gap:5px}
+  .p-list.scroll{overflow-y:auto;padding-right:2px}
+  .p-list.scroll::-webkit-scrollbar{width:8px}
+  .p-list.scroll::-webkit-scrollbar-thumb{background:#dcdce3;border-radius:8px}
+  .item{
+    display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:10px;cursor:pointer;
+    font-size:14.5px;color:var(--ink);border:1px solid transparent;transition:background .15s;
+  }
+  .item:hover{background:var(--line-soft)}
+  .item.sel{background:var(--accent-soft);border-color:rgba(0,122,255,.25);color:var(--accent);font-weight:600}
+  .item .tick{margin-left:auto;color:var(--accent);display:grid;place-items:center}
+  .p-empty{padding:22px 12px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.6}
+  .p-note{
+    margin-top:auto;font-size:12px;color:var(--muted);line-height:1.5;
+    border-top:1px dashed var(--line);padding-top:10px;
+  }
+
+  .keys{display:grid;gap:6px;margin-top:2px}
+  .keys .krow{display:grid;gap:6px}
+  .key{
+    background:#e6e6ec;border-radius:9px;padding:9px 0;text-align:center;font-size:15px;font-weight:500;
+    color:var(--ink);cursor:pointer;user-select:none;transition:background .12s,transform .08s;
+  }
+  .key:hover{background:#dcdce4}
+  .key:active{transform:scale(.97)}
+  .key.fn{background:#d1d1da}
+  .key.sp{background:#dcdce4}
+  .krow.nums{grid-template-columns:repeat(10,1fr)}
+  .krow.q{grid-template-columns:repeat(10,1fr)}
+  .krow.a{grid-template-columns:repeat(9,1fr)}
+  .krow.z{grid-template-columns:repeat(7,1fr) 1.4fr}
+  .krow.bottom{grid-template-columns:1fr 3fr 1.5fr}
+  .key.sm{font-size:12.5px;font-weight:600}
+
+  /* ───────── Rules ───────── */
+  .rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:52px}
+  .rule{
+    background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;
+  }
+  .rule h2{font-size:17px;font-weight:600;margin:0 0 8px;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+  .rule h2 svg{color:var(--accent);flex:none}
+  .rule p{margin:0;font-size:14px;line-height:1.62;color:var(--ink-2)}
+  .rule .mini{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:#fbfbfd;padding:12px}
+
+  .m-list{display:grid;gap:5px}
+  .m-item{
+    display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink);
+    background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 10px;
+  }
+  .m-item.sel{background:var(--accent-soft);border-color:rgba(0,122,255,.3);color:var(--accent);font-weight:600}
+  .m-search{
+    display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);
+    background:var(--field);border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin-bottom:8px;
+  }
+  .m-keys{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin-top:8px}
+  .m-keys i{height:13px;background:#e2e2e9;border-radius:4px;display:block}
+  .m-keys i.fn{background:#d3d3dc}
+
+  .mini-app{display:grid;grid-template-columns:1.2fr .8fr;gap:8px;height:132px}
+  .mini-form{background:#fff;border:1px solid var(--line);border-radius:9px;padding:8px;position:relative;overflow:hidden}
+  .mini-row{height:9px;border-radius:4px;background:var(--line-soft);margin-bottom:6px}
+  .mini-row.w60{width:60%}
+  .mini-pop{
+    position:absolute;right:10px;top:34px;background:#fff;border:1px solid var(--line);
+    border-radius:9px;box-shadow:0 8px 20px -8px rgba(0,0,0,.28);padding:7px;width:132px;z-index:2;
+  }
+  .mini-pop i{display:block;height:7px;border-radius:3px;background:var(--line-soft);margin-bottom:4px}
+  .mini-panel{background:#fff;border:1px solid var(--line);border-radius:9px;padding:8px}
+  .mini-panel i{display:block;height:8px;border-radius:4px;background:var(--line-soft);margin-bottom:5px}
+  .mini-panel i.hi{background:var(--accent);opacity:.35}
+
+  /* ───────── Compare ───────── */
+  .compare{margin-top:52px}
+  .compare h2{font-size:clamp(22px,2.6vw,30px);font-weight:600;letter-spacing:-.015em;margin:0 0 18px}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  th,td{text-align:left;padding:14px 18px;font-size:14.5px;vertical-align:top;border-bottom:1px solid var(--line-soft)}
+  th{font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:600;background:#fbfbfd}
+  tr:last-child td{border-bottom:0}
+  td:first-child{font-weight:600;color:var(--ink);width:26%}
+  td.old{color:var(--muted)}
+  td.new{color:var(--ink)}
+  .tag{
+    display:inline-block;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;
+    background:#fff1f0;color:var(--danger);margin-left:8px;
+  }
+  .tag.ok{background:#e9f8f1;color:#0f766e}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="lead">
+    <span class="eyebrow">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01"/></svg>
+      Propuesta de pantalla
+    </span>
+    <h1>El catálogo vive en el panel derecho,<br>y el <em>buscador solo aparece si hay muchos</em>.</h1>
+    <p class="sub">Nada de popovers flotando encima del formulario. La categoría, el principio activo y el proveedor se eligen en el panel, que ya es el teclado de la app. Si la lista es corta, se elige con un toque; si es larga, el panel se convierte en buscador y escribes ahí mismo.</p>
+  </header>
+
+  <!-- ───────── Interactive mockup ───────── -->
+  <div class="stage">
+    <div class="stage-bar">
+      <span class="dot"></span>
+      <span class="stage-title">Crear producto · tablet horizontal</span>
+      <div class="seg" role="group" aria-label="Tamaño del catálogo de prueba">
+        <button id="seg-short" aria-pressed="true">Catálogo corto (6)</button>
+        <button id="seg-long" aria-pressed="false">Catálogo largo (30)</button>
+      </div>
+    </div>
+    <div class="stage-hint">
+      <span><kbd>Toca</kbd> la fila <strong>Categoría</strong> y mira el panel de la derecha.</span>
+      <span><kbd>Escribe</kbd> en el teclado del panel para filtrar (solo en el catálogo largo).</span>
+    </div>
+
+    <div class="tablet">
+      <!-- FORM -->
+      <div class="form">
+        <div class="topbar">
+          <span class="back">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            Nuevo producto
+          </span>
+          <button class="save">Guardar</button>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <span class="ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg></span>
+            <span class="lbl">Nombre</span>
+            <span class="plain">Amoxicilina 500 mg cápsula</span>
+          </div>
+
+          <div class="row">
+            <span class="ico purple"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l1 4 4 4v10H4V11l4-4 1-4z"/></svg></span>
+            <span class="lbl">Principio activo</span>
+            <span class="val"><span class="txt">Amoxicilina</span><span class="caret"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+          </div>
+
+          <div class="row">
+            <span class="ico amber"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v8l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V2"/><path d="M8 2h8"/></svg></span>
+            <span class="lbl">Concentración</span>
+            <span class="plain">500</span>
+            <span class="sub-val">mg<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+          </div>
+
+          <div class="row">
+            <span class="ico pink"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="18" height="11" rx="3"/><path d="M12 9V5"/></svg></span>
+            <span class="lbl">Forma farmacéutica</span>
+            <span class="plain">Cápsula</span>
+          </div>
+
+          <!-- the row that opens the panel -->
+          <div class="row is-focus" id="row-categoria" style="cursor:pointer">
+            <span class="ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 12h18M3 17h18"/></svg></span>
+            <span class="lbl">Categoría</span>
+            <span class="val on"><span class="txt" id="val-categoria">Cremas Dentales</span><span class="caret"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+          </div>
+
+          <div class="row">
+            <span class="ico green"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M9 13h1M9 17h1M14 9h1M14 13h1M14 17h1"/></svg></span>
+            <span class="lbl">Laboratorio</span>
+            <span class="val"><span class="txt">Genfar</span><span class="caret"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+          </div>
+
+          <div class="row">
+            <span class="ico amber"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v8H8l-5 4V8a2 2 0 012-2h14a2 2 0 012 2z"/></svg></span>
+            <span class="lbl">Presentación</span>
+            <span class="plain">Caja x 20 cápsulas</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANEL -->
+      <div class="panel" id="panel"></div>
+    </div>
+  </div>
+
+  <!-- ───────── Rules ───────── -->
+  <section class="rules">
+    <article class="rule">
+      <h2><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg> Pocas: solo la lista</h2>
+      <p>Con seis categorías no hay nada que buscar. El panel muestra la lista completa y se elige con un toque. Sin buscador, sin teclado, sin ruido.</p>
+      <div class="mini">
+        <div class="m-list">
+          <div class="m-item sel">Cremas Dentales</div>
+          <div class="m-item">Antibióticos</div>
+          <div class="m-item">Analgésicos</div>
+          <div class="m-item">Vitaminas</div>
+        </div>
+      </div>
+    </article>
+
+    <article class="rule">
+      <h2><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg> Muchas: el panel busca</h2>
+      <p>Con treinta categorías, buscar es necesario. El teclado del panel escribe el filtro y la lista se acota en vivo, sin popover encima del formulario.</p>
+      <div class="mini">
+        <div class="m-search">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <span><b>crem</b></span>
+        </div>
+        <div class="m-list">
+          <div class="m-item">Cremas Dentales</div>
+          <div class="m-item">Cremas corporales</div>
+          <div class="m-item">Crema antifúngica</div>
+        </div>
+        <div class="m-keys"><i></i><i></i><i></i><i></i><i></i><i class="fn"></i></div>
+      </div>
+    </article>
+
+    <article class="rule">
+      <h2><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 21V9"/></svg> El formulario nunca se tapa</h2>
+      <p>El popover flotaba sobre la ficha y tapaba justo la fila que estabas editando. Con el catálogo en el panel, la ficha queda siempre limpia y legible.</p>
+      <div class="mini">
+        <div class="mini-app">
+          <div class="mini-form">
+            <div class="mini-row w60"></div>
+            <div class="mini-row"></div>
+            <div class="mini-row w60"></div>
+            <div class="mini-pop"><i></i><i></i><i></i><i></i></div>
+          </div>
+          <div class="mini-panel"><i class="hi"></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <!-- ───────── Compare ───────── -->
+  <section class="compare">
+    <h2>Antes y después, campo por campo</h2>
+    <table>
+      <thead>
+        <tr><th>Campo</th><th>Antes</th><th>Después</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Categoría</td>
+          <td class="old">Popover con teclado propio sobre el formulario<span class="tag">tapa la ficha</span></td>
+          <td class="new">Se elige en el panel derecho. Con pocas: lista. Con muchas: el panel escribe el filtro.</td>
+        </tr>
+        <tr>
+          <td>Principio activo</td>
+          <td class="old">Popover con buscador que no dejaba escribir (botón sin teclado detrás)</td>
+          <td class="new">Igual que la categoría, en el panel: se elige con un toque o se busca escribiendo en el panel.</td>
+        </tr>
+        <tr>
+          <td>Proveedor</td>
+          <td class="old">Popover con teclado propio, en una pantalla que ni siquiera lo usaba</td>
+          <td class="new">El mismo panel, con la misma regla de muchas vs. pocas. Si se decide mostrarlo, entra en la lista de la ficha.</td>
+        </tr>
+        <tr>
+          <td>Laboratorio</td>
+          <td class="old">Escribir en el campo abría el desplegable encima</td>
+          <td class="new">Se escribe en el panel y el catálogo se abre con la flecha. El campo nunca se entromete.</td>
+        </tr>
+        <tr>
+          <td>Teclados</td>
+          <td class="old">Tres teclados táctiles flotantes repartidos por la app</td>
+          <td class="new">Un teclado por pantalla: el panel derecho de Crear Producto y el de cada flujo.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+</div>
+
+<script>
+(function(){
+  const CORTAS = ["Cremas Dentales","Antibióticos","Analgésicos","Vitaminas","Dermatología","Higiene Personal"];
+  const LARGS = ["Analgésicos","Antiinflamatorios","Antihistamínicos","Antibióticos","Antiparasitarios","Cardiovascular","Cataratas y glaucoma","Cremas corporales","Cremas Dentales","Crema antifúngica","Dermatología","Diarrea y estreñimiento","Endocrinología","Enfermedades urinarias","Espejos y cuidado facial","Gastrointestinal","Ginecología","Higiene Personal","Oftalmología","Otorrinolaringología","Pediatría","Psicológicos","Respiratorio","Suplementos","Terapia alternativa","Urgencias","Vitaminas","Vitalidad y energía","Alimentación infantil","Aparato auditivo"];
+
+  const panel = document.getElementById('panel');
+  const rowCat = document.getElementById('row-categoria');
+  const valCat = document.getElementById('val-categoria');
+  const segShort = document.getElementById('seg-short');
+  const segLong = document.getElementById('seg-long');
+
+  let largo = false;
+  let abierto = false;      // ¿el panel está en modo categoría?
+  let busqueda = '';
+  let elegida = 'Cremas Dentales';
+
+  const svg = {
+    check:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>',
+    search:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>',
+    back:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>'
+  };
+
+  const TECLAS = {
+    nums:['1','2','3','4','5','6','7','8','9','0'],
+    q:['Q','W','E','R','T','Y','U','I','O','P'],
+    a:['A','S','D','F','G','H','J','K','L','Ñ'],
+    z:['Z','X','C','V','B','N','M'],
+    bottom:['.','espacio','⌫']
+  };
+
+  function teclado(destino){
+    const k = (t,cls)=>'<div class="key '+(cls||'')+'" data-k="'+t+'">'+t+'</div>';
+    return '<div class="keys">'+
+      '<div class="krow nums">'+TECLAS.nums.map(t=>k(t)).join('')+'</div>'+
+      '<div class="krow q">'+TECLAS.q.map(t=>k(t)).join('')+'</div>'+
+      '<div class="krow a">'+TECLAS.a.map(t=>k(t)).join('')+'</div>'+
+      '<div class="krow z">'+TECLAS.z.map(t=>k(t)).join('')+k('⌫','fn')+'</div>'+
+      '<div class="krow bottom">'+k('.','fn')+k('espacio','sp')+k('Cerrar','fn sm')+'</div>'+
+    '</div>';
+  }
+
+  function lista(){
+    const base = largo ? LARGS : CORTAS;
+    const q = busqueda.trim().toLowerCase();
+    const items = q ? base.filter(c=>c.toLowerCase().includes(q)) : base;
+    if(!items.length){
+      return '<div class="p-empty">Sin coincidencias con “'+busqueda.trim()+'”.<br><strong>Crear “'+busqueda.trim()+'”</strong> al guardar el producto.</div>';
+    }
+    return items.map(c=>
+      '<div class="item'+(c===elegida?' sel':'')+'" data-cat="'+c+'"><span>'+c+'</span>'+(c===elegida?'<span class="tick">'+svg.check+'</span>':'')+'</div>'
+    ).join('');
+  }
+
+  function render(){
+    if(!abierto){
+      panel.innerHTML =
+        '<div class="p-head"><span class="pip"></span><h3>Escribiendo en: Nombre</h3>'+
+        '<button class="p-clear" data-clear>Borrar todo</button></div>'+
+        '<div class="p-search">'+svg.search+'<span>Escribe para buscar…</span></div>'+
+        teclado('nombre')+
+        '<p class="p-note">El panel es el teclado de la app. Toca <strong>Categoría</strong> y elige aquí, sin que nada se monte encima de la ficha.</p>';
+      return;
+    }
+    const muchos = largo;
+    panel.innerHTML =
+      '<div class="p-head"><span class="pip"></span><h3>'+(muchos?'Buscando en: Categoría':'Elige del catálogo: Categoría')+'</h3>'+
+      (muchos?'<button class="p-clear" data-clear>Limpiar</button>':'')+'</div>'+
+      (muchos
+        ? '<div class="p-search">'+svg.search+'<span>'+(busqueda.trim()? '<b>'+busqueda.trim()+'</b><span class="caret">▏</span>' : 'Escribe para buscar…')+'</span></div>'
+        : '')+
+      '<div class="p-list'+(muchos?' scroll':'')+'">'+lista()+'</div>'+
+      (muchos ? teclado('busqueda') : '<p class="p-note">Son pocas categorías: se elige con un toque. No hace falta buscar.</p>');
+  }
+
+  panel.addEventListener('click', function(e){
+    const cat = e.target.closest('[data-cat]');
+    if(cat){
+      elegida = cat.getAttribute('data-cat');
+      valCat.textContent = elegida;
+      abierto = false; busqueda = '';
+      render();
+      return;
+    }
+    const key = e.target.closest('[data-k]');
+    if(key){
+      const t = key.getAttribute('data-k');
+      if(t==='Cerrar'){ abierto=false; busqueda=''; render(); return; }
+      if(t==='⌫'){ busqueda = busqueda.slice(0,-1); render(); return; }
+      if(t==='espacio'){ busqueda += ' '; render(); return; }
+      busqueda += t.toLowerCase();
+      render();
+      return;
+    }
+    if(e.target.closest('[data-clear]')){ busqueda=''; render(); }
+  });
+
+  rowCat.addEventListener('click', function(){
+    abierto = !abierto;
+    busqueda = '';
+    render();
+  });
+
+  segShort.addEventListener('click', function(){
+    largo=false; segShort.setAttribute('aria-pressed','true'); segLong.setAttribute('aria-pressed','false');
+    render();
+  });
+  segLong.addEventListener('click', function(){
+    largo=true; segShort.setAttribute('aria-pressed','false'); segLong.setAttribute('aria-pressed','true');
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

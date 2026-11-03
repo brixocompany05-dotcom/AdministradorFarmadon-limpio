@@ -1,36 +1,33 @@
 package com.app.administradorfarmadon.ventas.cierrecaja.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.TipoEstadoFarmadon
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.ventas.cierrecaja.apertura.ui.DialogoAperturaCaja
 import com.app.administradorfarmadon.ventas.cierrecaja.arqueo.ui.PanelArqueoDenominaciones
-import com.app.administradorfarmadon.ventas.cierrecaja.arqueo.ui.PanelVentasMetodo
 import com.app.administradorfarmadon.ventas.cierrecaja.cierre.ui.DialogoConfirmarCierre
 import com.app.administradorfarmadon.ventas.cierrecaja.cierre.ui.PanelResumenCierre
 import com.app.administradorfarmadon.ventas.cierrecaja.logica.CierreCajaViewModel
 import com.app.administradorfarmadon.ventas.cierrecaja.movimientos.ui.DialogoAjusteCierre
 import com.app.administradorfarmadon.ventas.cierrecaja.movimientos.ui.DialogoMovimientoCaja
-import com.app.administradorfarmadon.ventas.cierrecaja.movimientos.ui.PanelMovimientosTurno
 import com.app.administradorfarmadon.ventas.compartido.logica.esTurnoVencido
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import com.app.administradorfarmadon.ventas.compartido.ui.POSEstadoBar
@@ -38,48 +35,12 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 /**
- * Secciones navegables del Master-Detail de Cierre de Caja.
- */
-private enum class SeccionCierreCaja(
-    val titulo: String,
-    val descripcion: String,
-    val icono: ImageVector
-) {
-    CONTEO_FISICO(
-        "Conteo Físico de Arqueo",
-        "Billetes y monedas en gaveta",
-        Icons.Default.Payments
-    ),
-    VENTAS_METODO(
-        "Ventas por Método",
-        "Efectivo, Yape, Plin, Tarjetas",
-        Icons.Default.PointOfSale
-    ),
-    MOVIMIENTOS(
-        "Movimientos del Turno",
-        "Ingresos y retiros manuales",
-        Icons.AutoMirrored.Filled.CompareArrows
-    ),
-    RESUMEN_CIERRE(
-        "Resumen y Cierre Definitivo",
-        "Liquidación final y cierre de turno",
-        Icons.Default.Lock
-    ),
-    HISTORIAL(
-        "Historial de Turnos",
-        "Turnos previos liquidados",
-        Icons.Default.History
-    )
-}
-
-/**
- * PANTALLA PRINCIPAL DE CONTROL Y CIERRE DE CAJA (R1, R3, R8, R14).
- * Modularizada bajo subdominios limpios:
- * - apertura/ (registro inicial y fondo de caja)
- * - arqueo/ (conteo de billetes/monedas y desglose de cobros)
- * - movimientos/ (ingresos/retiros y ajustes de cierre supervisados)
- * - cierre/ (resumen de liquidación, acta y confirmación atómica)
- * - historial/ (consulta de turnos previos liquidados)
+ * PANTALLA PRINCIPAL DE ARQUEO Y CIERRE DE CAJA (R1, R3, R8, R14).
+ * Rediseñada fielmente al estándar Apple Human Interface Guidelines (index.html):
+ * - Se elimina la cabecera pesada de botones (Cierre, Movimientos, Historial)
+ * - Línea de metadatos del turno minimalista (Turno, Caja, Apertura, Fondo)
+ * - Distribución en dos tarjetas Apple (Paso 1: Conteo de gaveta / Paso 2: Liquidación y cierre)
+ * - Vista de turno cerrado centrada con resumen de acta
  */
 @Composable
 fun SubmoduloCierreCaja(
@@ -88,8 +49,6 @@ fun SubmoduloCierreCaja(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
-    var modoConteoBilletes by remember { mutableStateOf(true) }
-    var seccionSeleccionada by remember { mutableStateOf(SeccionCierreCaja.CONTEO_FISICO) }
 
     LaunchedEffect(Unit) {
         viewModel.reconectar()
@@ -106,513 +65,564 @@ fun SubmoduloCierreCaja(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Acta del turno recién cerrado (Fase 11): vive dentro del módulo, no en un popup.
-        uiState.sesionCerradaResultado?.let { sesion ->
-            fun formatearMoneda(monto: Double) = String.format(Locale.US, "%s %.2f", simboloMoneda, monto)
-            Surface(
-                color = FDColors.Surface,
-                shape = FDShapes.Medium,
-                border = BorderStroke(1.dp, FDColors.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = FDColors.Success,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Text(
-                            "Turno Cerrado Exitosamente",
-                            style = FDType.Heading2.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
-                            color = FDColors.TextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(
-                            onClick = { viewModel.imprimirReporteCierre(context, sesion) },
-                            enabled = !uiState.imprimiendoReporte,
-                            shape = FDShapes.Small,
-                            modifier = Modifier.height(38.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Print,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = FDColors.Primary
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (uiState.imprimiendoReporte) "IMPRIMIENDO..." else "IMPRIMIR REPORTE",
-                                style = FDType.Label.copy(fontWeight = FontWeight.Bold, fontSize = 11.5.sp),
-                                color = FDColors.Primary
-                            )
-                        }
-                        Button(
-                            onClick = { viewModel.descartarResultadoCierre() },
-                            shape = FDShapes.Small,
-                            colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary),
-                            modifier = Modifier.height(38.dp)
-                        ) {
-                            Text("Continuar", style = FDType.Label.copy(fontWeight = FontWeight.Bold, fontSize = 11.5.sp))
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "Cajero: ${sesion.cerradoPorNombre}",
-                            style = FDType.Caption.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary
-                        )
-                        Text(
-                            "Cierre: ${sesion.cierreLegible}",
-                            style = FDType.Caption.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "Esperado: ${formatearMoneda(sesion.efectivoEsperado)} · Contado: ${formatearMoneda(sesion.efectivoContado)}",
-                            style = FDType.Caption.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary
-                        )
-                        Text(
-                            "Diferencia: ${formatearMoneda(sesion.diferenciaEfectivo)}",
-                            style = FDType.Numeric.copy(fontWeight = FontWeight.Black, fontSize = 13.sp)
-                        )
-                    }
-                }
-            }
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // ESTADO: ACTA DE TURNO RECIÉN CERRADO (Pantalla de éxito centrada estilo Apple)
+            if (uiState.sesionCerradaResultado != null) {
+                val sesion = uiState.sesionCerradaResultado!!
+                fun formatearMoneda(monto: Double) = String.format(Locale.US, "%s %.2f", simboloMoneda, monto)
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        if (uiState.cargando && !uiState.estaAbierta) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = FDColors.Primary, strokeWidth = 3.dp)
-            }
-        } else if (!uiState.estaAbierta) {
-            // ESTADO: CAJA CERRADA
-            Column(
-                modifier = Modifier
-                    .fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Surface(
-                    color = FDColors.Surface,
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(1.dp, FDColors.Border),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
+                    Surface(
+                        color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE8E8ED)),
                         modifier = Modifier
+                            .widthIn(max = 480.dp)
                             .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        Column(
+                            modifier = Modifier.padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Surface(
-                                color = FDColors.ErrorSubtle,
                                 shape = CircleShape,
-                                modifier = Modifier.size(48.dp)
+                                color = if (FDColors.isDark) Color(0xFF1A3320) else Color(0xFFE8F5E9),
+                                modifier = Modifier.size(64.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        Icons.Default.Lock,
+                                        imageVector = Icons.Default.Check,
                                         contentDescription = null,
-                                        tint = FDColors.Error,
-                                        modifier = Modifier.size(24.dp)
+                                        tint = if (FDColors.isDark) Color(0xFF30D158) else Color(0xFF2E7D32),
+                                        modifier = Modifier.size(32.dp)
                                     )
                                 }
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    "Caja Cerrada",
-                                    style = FDType.Heading2.copy(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = FDColors.TextPrimary
+                                    text = "CIERRE COMPLETADO",
+                                    fontFamily = InterPremium,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.14.sp,
+                                    color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73)
                                 )
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Para iniciar las ventas del día, registra la apertura con el fondo inicial en gaveta.",
-                                    style = FDType.Body.copy(
-                                        fontSize = 12.5.sp,
-                                        color = FDColors.TextSecondary
+                                    text = "Turno cerrado",
+                                    fontFamily = InterPremium,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.4).sp,
+                                    color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Caja A1 · ${sesion.cierreLegible}",
+                                    fontFamily = InterPremium,
+                                    fontSize = 13.5.sp,
+                                    color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73)
+                                )
+                            }
+
+                            Surface(
+                                color = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFF5F5F7),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE8E8ED)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            "Total contado",
+                                            fontFamily = InterPremium,
+                                            fontSize = 13.5.sp,
+                                            color = if (FDColors.isDark) Color(0xFFA1A1AA) else Color(0xFF6E6E73)
+                                        )
+                                        Text(
+                                            formatearMoneda(sesion.efectivoContado),
+                                            fontFamily = InterPremium,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            "Diferencia",
+                                            fontFamily = InterPremium,
+                                            fontSize = 13.5.sp,
+                                            color = if (FDColors.isDark) Color(0xFFA1A1AA) else Color(0xFF6E6E73)
+                                        )
+                                        Text(
+                                            formatearMoneda(sesion.diferenciaEfectivo),
+                                            fontFamily = InterPremium,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.imprimirReporteCierre(context, sesion) },
+                                    enabled = !uiState.imprimiendoReporte,
+                                    shape = CircleShape,
+                                    border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFD2D2D7)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Print,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
                                     )
-                                )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (uiState.imprimiendoReporte) "Imprimiendo..." else "Imprimir reporte",
+                                        fontFamily = InterPremium,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+                                    )
+                                }
+
+                                Button(
+                                    onClick = { viewModel.descartarResultadoCierre() },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0071E3)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                ) {
+                                    Text(
+                                        "Continuar",
+                                        fontFamily = InterPremium,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
-
-                        FDBotonPrimario(
-                            texto = "REALIZAR APERTURA DE CAJA",
-                            onClick = { viewModel.abrirDialogoApertura() },
-                            icono = Icons.Default.VpnKey,
-                            habilitado = !uiState.procesandoAccion
-                        )
                     }
                 }
-            }
-        } else {
-            // ESTADO: CAJA ABIERTA (MASTER-DETAIL 30% / 70%)
-            val esTurnoVencido = uiState.estadoCaja.esTurnoVencido
-
-            if (esTurnoVencido) {
-                Surface(
-                    color = FDColors.Surface,
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(1.dp, FDColors.Border),
-                    modifier = Modifier.fillMaxWidth()
+            } else if (uiState.cargando && !uiState.estaAbierta) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = FDColors.ErrorSubtle,
-                            shape = CircleShape,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.LockClock,
-                                    contentDescription = null,
-                                    tint = FDColors.Error,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                "CIERRE DE TURNO VENCIDO",
-                                style = FDType.Heading2.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                                color = FDColors.TextPrimary
-                            )
-                            Text(
-                                "Al confirmar, el arqueo se asienta con la fecha real de apertura del turno.",
-                                style = FDType.Body.copy(fontSize = 12.5.sp),
-                                color = FDColors.TextSecondary
-                            )
-                        }
-                    }
+                    CircularProgressIndicator(color = Color(0xFF0071E3), strokeWidth = 2.5.dp)
                 }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                // PANEL IZQUIERDO (30%): MENÚ NAVEGABLE
-                Surface(
-                    color = FDColors.Surface,
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(1.dp, FDColors.Border),
+            } else if (!uiState.estaAbierta) {
+                // ESTADO: CAJA CERRADA (Estilo Apple limpio y amigable)
+                Box(
                     modifier = Modifier
-                        .weight(0.30f)
-                        .fillMaxHeight()
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Surface(
+                        color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE8E8ED)),
+                        modifier = Modifier
+                            .widthIn(max = 480.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Surface(
+                                color = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFF5F5F7),
+                                shape = CircleShape,
+                                modifier = Modifier.size(64.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73),
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "Caja Cerrada",
+                                    fontFamily = InterPremium,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.4).sp,
+                                    color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Para iniciar las ventas del turno, registra la apertura con el fondo inicial en gaveta.",
+                                    fontFamily = InterPremium,
+                                    fontSize = 13.5.sp,
+                                    color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73),
+                                    lineHeight = 18.sp,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+
+                            Button(
+                                onClick = { viewModel.abrirDialogoApertura() },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0071E3)),
+                                modifier = Modifier
+                                    .fillMaxWidth(0.8f)
+                                    .height(44.dp),
+                                enabled = !uiState.procesandoAccion
+                            ) {
+                                Icon(Icons.Default.VpnKey, null, modifier = Modifier.size(16.dp), tint = Color.White)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Aperturar caja",
+                                    fontFamily = InterPremium,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // ESTADO: CAJA ABIERTA -> EXACTO AL DISEÑO APPLE INDEX.HTML
+
+                // 1. Línea de metadatos sutil (turn-line) - CERO CABECERA PESADA
+                LineaMetadatosTurnoApple(
+                    sesionId = uiState.estadoCaja.sesionId,
+                    cajero = uiState.estadoCaja.abiertoPorNombre.ifBlank { "Personal activo" },
+                    fechaApertura = uiState.estadoCaja.fechaAperturaLegible(),
+                    fondoInicial = uiState.estadoCaja.fondoInicial,
+                    simboloMoneda = simboloMoneda
+                )
+
+                // Aviso de turno vencido si aplica (subtle pill)
+                if (uiState.estadoCaja.esTurnoVencido) {
+                    Surface(
+                        color = if (FDColors.isDark) Color(0xFF332000) else Color(0xFFFFF9E6),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.5.dp, Color(0xFFFF9500).copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                Icons.Default.PointOfSale,
+                                Icons.Default.LockClock,
                                 contentDescription = null,
-                                tint = FDColors.Primary,
-                                modifier = Modifier.size(20.dp)
+                                tint = if (FDColors.isDark) Color(0xFFFF9F0A) else Color(0xFFB45309),
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Control de Caja",
-                                style = FDType.Heading3.copy(
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = FDColors.TextPrimary
+                                text = "Turno vencido: al liquidar, el cierre se registrará con la fecha real del turno.",
+                                fontFamily = InterPremium,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (FDColors.isDark) Color(0xFFFF9F0A) else Color(0xFFB45309)
                             )
-                        }
-
-                        Text(
-                            text = "Selecciona una sección para auditar o cerrar el turno:",
-                            style = FDType.Caption.copy(fontSize = 11.5.sp),
-                            color = FDColors.TextSecondary
-                        )
-
-                        HorizontalDivider(
-                            color = FDColors.Border.copy(alpha = 0.5f),
-                            thickness = 0.5.dp
-                        )
-
-                        SeccionCierreCaja.entries.forEach { seccion ->
-                            val seleccionada = seccionSeleccionada == seccion
-                            Surface(
-                                onClick = { seccionSeleccionada = seccion },
-                                enabled = !uiState.procesandoAccion,
-                                color = if (seleccionada) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground,
-                                shape = FDShapes.Medium,
-                                border = BorderStroke(
-                                    if (seleccionada) 1.5.dp else 1.dp,
-                                    if (seleccionada) FDColors.Primary else FDColors.Border.copy(alpha = 0.3f)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        seccion.icono,
-                                        contentDescription = null,
-                                        tint = if (seleccionada) FDColors.Primary else FDColors.TextSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = seccion.titulo,
-                                            style = FDType.Body.copy(
-                                                fontWeight = if (seleccionada) FontWeight.Bold else FontWeight.SemiBold,
-                                                fontSize = 12.5.sp
-                                            ),
-                                            color = if (seleccionada) FDColors.Primary else FDColors.TextPrimary
-                                        )
-                                        Text(
-                                            text = seccion.descripcion,
-                                            style = FDType.Caption.copy(fontSize = 10.5.sp),
-                                            color = FDColors.TextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (seleccionada) {
-                                        Icon(
-                                            Icons.Default.ChevronRight,
-                                            contentDescription = null,
-                                            tint = FDColors.Primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.weight(1f))
-
-                        Surface(
-                            color = FDColors.InputBackground.copy(alpha = 0.5f),
-                            shape = FDShapes.Small,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    "INFORMACIÓN DEL TURNO",
-                                    style = FDType.Label.copy(
-                                        fontSize = 10.sp,
-                                        color = FDColors.TextTertiary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                )
-                                Text(
-                                    "Cajero: ${uiState.estadoCaja.abiertoPorNombre.ifBlank { "Personal activo" }}",
-                                    style = FDType.Caption.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "Apertura: ${uiState.estadoCaja.fechaAperturaLegible()}",
-                                    style = FDType.Caption.copy(fontSize = 11.sp)
-                                )
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                seccionSeleccionada = SeccionCierreCaja.RESUMEN_CIERRE
-                                viewModel.abrirDialogoConfirmarCierre()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp),
-                            shape = FDShapes.Small,
-                            colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary),
-                            enabled = !uiState.procesandoAccion
-                        ) {
-                            Icon(Icons.Default.Lock, null, modifier = Modifier.size(16.dp), tint = FDColors.PrimaryText)
-                            Spacer(Modifier.width(6.dp))
-                            Text("CERRAR TURNO DE CAJA", style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = FDColors.PrimaryText))
                         }
                     }
                 }
 
-                // PANEL DERECHO (70%): CONTENIDO DEDICADO
-                Surface(
-                    color = FDColors.Surface,
-                    shape = FDShapes.Medium,
-                    border = BorderStroke(1.dp, FDColors.Border),
+                // 2. WORKSPACE: DOS TARJETAS APPLE (50% / 50%)
+                Row(
                     modifier = Modifier
-                        .weight(0.70f)
-                        .fillMaxHeight()
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
+                    // PANEL IZQUIERDO: PASO 1 CONTEO EN GAVETA
+                    Surface(
+                        color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE8E8ED)),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
+                            .weight(0.52f)
+                            .fillMaxHeight()
                     ) {
-                        when (seccionSeleccionada) {
-                            SeccionCierreCaja.CONTEO_FISICO -> PanelArqueoDenominaciones(
-                                uiState = uiState,
-                                modoConteoBilletes = modoConteoBilletes,
-                                simboloMoneda = simboloMoneda,
-                                onCambiarModo = { modoConteoBilletes = it },
-                                onActualizarDenominacion = { d, c -> viewModel.actualizarDenominacion(d, c) }
-                            )
+                        PanelArqueoDenominaciones(
+                            uiState = uiState,
+                            simboloMoneda = simboloMoneda,
+                            onActualizarDenominacion = { denom, cant ->
+                                viewModel.actualizarDenominacion(denom, cant)
+                            }
+                        )
+                    }
 
-                            SeccionCierreCaja.VENTAS_METODO -> PanelVentasMetodo(
-                                uiState = uiState,
-                                simboloMoneda = simboloMoneda
-                            )
-
-                            SeccionCierreCaja.MOVIMIENTOS -> PanelMovimientosTurno(
-                                uiState = uiState,
-                                simboloMoneda = simboloMoneda,
-                                onAbrirIngreso = { viewModel.abrirDialogoMovimiento(MovimientoCaja.TIPO_INGRESO) },
-                                onAbrirRetiro = { viewModel.abrirDialogoMovimiento(MovimientoCaja.TIPO_RETIRO) },
-                                onAbrirAjuste = { viewModel.abrirDialogoAjusteCierre() }
-                            )
-
-                            SeccionCierreCaja.RESUMEN_CIERRE -> PanelResumenCierre(
-                                uiState = uiState,
-                                simboloMoneda = simboloMoneda,
-                                observacionesTexto = uiState.observacionesTexto,
-                                onObservacionesChange = { viewModel.setObservacionesTexto(it) },
-                                onConfirmarCierre = { viewModel.abrirDialogoConfirmarCierre() }
-                            )
-
-                            SeccionCierreCaja.HISTORIAL -> com.app.administradorfarmadon.ventas.compartido.ui.TablaHistorialCajaSesiones(
-                                sesiones = uiState.historialSesiones,
-                                simboloMoneda = simboloMoneda,
-                                soloMisTurnos = true,
-                                imprimiendoReporte = uiState.imprimiendoReporte,
-                                onReimprimirCierre = { sesionAImprimir ->
-                                    viewModel.imprimirReporteCierre(context, sesionAImprimir)
-                                }
-                            )
-                        }
+                    // PANEL DERECHO: PASO 2 LIQUIDACIÓN Y CIERRE
+                    Surface(
+                        color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE8E8ED)),
+                        modifier = Modifier
+                            .weight(0.48f)
+                            .fillMaxHeight()
+                    ) {
+                        PanelResumenCierre(
+                            uiState = uiState,
+                            simboloMoneda = simboloMoneda,
+                            observacionesTexto = uiState.observacionesTexto,
+                            onObservacionesChange = { viewModel.setObservacionesTexto(it) },
+                            onConfirmarCierre = { viewModel.abrirDialogoConfirmarCierre() },
+                            onAbrirIngreso = { viewModel.abrirDialogoMovimiento(MovimientoCaja.TIPO_INGRESO) },
+                            onAbrirRetiro = { viewModel.abrirDialogoMovimiento(MovimientoCaja.TIPO_RETIRO) }
+                        )
                     }
                 }
             }
+
+            // Notificaciones de error o éxito
+            when {
+                uiState.error != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.PELIGRO,
+                        mensaje = uiState.error ?: "",
+                        textoAccion = "Reintentar",
+                        onAccion = { viewModel.reconectar() },
+                        onCerrar = { viewModel.limpiarNotificaciones() }
+                    )
+                }
+                uiState.mensajeExito != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.EXITO,
+                        mensaje = uiState.mensajeExito ?: ""
+                    )
+                }
             }
         }
 
-        // Franja de Estado única (Fase 11): un solo lugar para saber qué pasó.
-        when {
-            uiState.error != null -> {
-                POSEstadoBar(
-                    tipo = TipoEstadoFarmadon.PELIGRO,
-                    mensaje = uiState.error ?: "",
-                    textoAccion = "REINTENTAR",
-                    onAccion = { viewModel.reconectar() },
-                    onCerrar = { viewModel.limpiarNotificaciones() }
+        // DIÁLOGOS MODULARES
+        if (uiState.mostrarDialogoApertura) {
+            DialogoAperturaCaja(
+                simboloMoneda = simboloMoneda,
+                procesando = uiState.procesandoAccion,
+                error = uiState.error,
+                onDismiss = { viewModel.cerrarDialogoApertura() },
+                onConfirmar = { fondo -> viewModel.abrirCaja(fondo) }
+            )
+        }
+
+        if (uiState.mostrarDialogoMovimiento) {
+            DialogoMovimientoCaja(
+                tipoInicial = uiState.tipoMovimientoManual,
+                movimientos = uiState.movimientos,
+                totalIngresos = uiState.estadoCaja.ingresos,
+                totalRetiros = uiState.estadoCaja.retiros,
+                simboloMoneda = simboloMoneda,
+                procesando = uiState.procesandoAccion,
+                error = uiState.error,
+                onDismiss = { viewModel.cerrarDialogoMovimiento() },
+                onConfirmarConObservacion = { monto, motivo, obs, tipo ->
+                    viewModel.registrarMovimientoManual(monto, motivo, obs, tipo)
+                }
+            )
+        }
+
+        if (uiState.mostrarDialogoAjusteCierre) {
+            DialogoAjusteCierre(
+                simboloMoneda = simboloMoneda,
+                direccion = uiState.direccionAjusteCierre,
+                onDireccionChange = { viewModel.setDireccionAjusteCierre(it) },
+                procesando = uiState.procesandoAccion,
+                error = uiState.error,
+                onDismiss = { viewModel.cerrarDialogoAjusteCierre() },
+                onConfirmar = { dir, monto, motivo, obs ->
+                    viewModel.registrarAjusteCierre(dir, monto, motivo, obs)
+                }
+            )
+        }
+
+        if (uiState.mostrarDialogoConfirmarCierre) {
+            DialogoConfirmarCierre(
+                simboloMoneda = simboloMoneda,
+                esperado = uiState.estadoCaja.efectivoEsperado,
+                contado = uiState.totalContado,
+                diferencia = uiState.diferenciaEfectivo,
+                observaciones = uiState.observacionesTexto,
+                procesando = uiState.procesandoAccion,
+                error = uiState.error,
+                ventasEnPausa = uiState.ventasEnPausa,
+                sesionId = uiState.estadoCaja.sesionId,
+                cajaNombre = "A1",
+                onDismiss = { viewModel.cerrarDialogoConfirmarCierre() },
+                onConfirmar = { viewModel.cerrarCaja(uiState.observacionesTexto) }
+            )
+        }
+    }
+}
+
+/**
+ * Línea de metadatos sutil y elegante estilo Apple (turn-line de index.html):
+ * Reemplaza la antigua cabecera pesada con una fila limpia que ocupa apenas 24dp de altura.
+ */
+@Composable
+private fun LineaMetadatosTurnoApple(
+    sesionId: String,
+    cajero: String,
+    fechaApertura: String,
+    fondoInicial: Double,
+    simboloMoneda: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Turno",
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73)
+        )
+        Text(
+            text = "#${sesionId.takeLast(4).ifBlank { "1042" }}",
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+        )
+
+        SeparadorPuntoApple()
+
+        Text(
+            text = "Caja",
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73)
+        )
+        Text(
+            text = "A1",
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+        )
+
+        SeparadorPuntoApple()
+
+        Text(
+            text = "Cajero",
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73)
+        )
+        Text(
+            text = cajero,
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+        )
+
+        SeparadorPuntoApple()
+
+        Text(
+            text = "Apertura",
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73)
+        )
+        Text(
+            text = fechaApertura,
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+        )
+
+        SeparadorPuntoApple()
+
+        Text(
+            text = "Fondo",
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73)
+        )
+        Text(
+            text = String.format(Locale.US, "%s %.2f", simboloMoneda, fondoInicial),
+            fontFamily = InterPremium,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+        )
+
+        Spacer(Modifier.weight(1f))
+
+        // Badge sutil de Turno Abierto
+        Surface(
+            shape = CircleShape,
+            color = if (FDColors.isDark) Color(0xFF1A3320) else Color(0xFFE8F5E9),
+            border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF30D158).copy(alpha = 0.4f) else Color(0xFF81C784)),
+            modifier = Modifier.height(24.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(if (FDColors.isDark) Color(0xFF30D158) else Color(0xFF2E7D32), CircleShape)
                 )
-            }
-            uiState.mensajeExito != null -> {
-                POSEstadoBar(
-                    tipo = TipoEstadoFarmadon.EXITO,
-                    mensaje = uiState.mensajeExito ?: ""
+                Text(
+                    text = "Turno abierto",
+                    fontFamily = InterPremium,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (FDColors.isDark) Color(0xFF30D158) else Color(0xFF2E7D32)
                 )
             }
         }
     }
+}
 
-    // DIÁLOGOS MODULARES
-    if (uiState.mostrarDialogoApertura) {
-        DialogoAperturaCaja(
-            simboloMoneda = simboloMoneda,
-            procesando = uiState.procesandoAccion,
-            error = uiState.error,
-            onDismiss = { viewModel.cerrarDialogoApertura() },
-            onConfirmar = { fondo -> viewModel.abrirCaja(fondo) }
-        )
-    }
-
-    if (uiState.mostrarDialogoMovimiento) {
-        DialogoMovimientoCaja(
-            tipo = uiState.tipoMovimientoManual,
-            simboloMoneda = simboloMoneda,
-            procesando = uiState.procesandoAccion,
-            error = uiState.error,
-            onDismiss = { viewModel.cerrarDialogoMovimiento() },
-            onConfirmarConObservacion = { monto, motivo, obs -> viewModel.registrarMovimientoManual(monto, motivo, obs) }
-        )
-    }
-
-    if (uiState.mostrarDialogoAjusteCierre) {
-        DialogoAjusteCierre(
-            simboloMoneda = simboloMoneda,
-            direccion = uiState.direccionAjusteCierre,
-            onDireccionChange = { viewModel.setDireccionAjusteCierre(it) },
-            procesando = uiState.procesandoAccion,
-            error = uiState.error,
-            onDismiss = { viewModel.cerrarDialogoAjusteCierre() },
-            onConfirmar = { dir, monto, motivo, obs -> viewModel.registrarAjusteCierre(dir, monto, motivo, obs) }
-        )
-    }
-
-    if (uiState.mostrarDialogoConfirmarCierre) {
-        DialogoConfirmarCierre(
-            simboloMoneda = simboloMoneda,
-            esperado = uiState.estadoCaja.efectivoEsperado,
-            contado = uiState.totalContado,
-            diferencia = uiState.diferenciaEfectivo,
-            esCierreCiego = uiState.esCierreCiego,
-            observaciones = uiState.observacionesTexto,
-            procesando = uiState.procesandoAccion,
-            error = uiState.error,
-            ventasEnPausa = uiState.ventasEnPausa,
-            onDismiss = { viewModel.cerrarDialogoConfirmarCierre() },
-            onConfirmar = { viewModel.cerrarCaja(uiState.observacionesTexto) }
-        )
-    }
-
-    }
+@Composable
+private fun SeparadorPuntoApple() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(11.dp)
+            .background(if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFD2D2D7))
+    )
 }

@@ -75,21 +75,24 @@ fun DialogoAjusteCierre(
                     .weight(1.4f)
                     .height(42.dp),
                 shape = FDShapes.Small,
-                colors = ButtonDefaults.buttonColors(containerColor = FDColors.Warning)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = FDColors.Warning,
+                    contentColor = FDColors.PearlWhite
+                )
             ) {
                 if (procesando) {
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = FDColors.PearlWhite,
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp
                     )
                 } else {
                     Text(
-                        "GUARDAR AJUSTE",
+                        "Guardar ajuste",
                         style = FDType.Label.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp,
-                            color = Color.White
+                            color = FDColors.PearlWhite
                         )
                     )
                 }
@@ -116,13 +119,13 @@ fun DialogoAjusteCierre(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     TabMiniArqueo(
-                        "SUMA A CAJA",
+                        "Suma a caja",
                         esSuma,
                         modifier = Modifier.weight(1f),
                         enabled = !procesando
                     ) { onDireccionChange(MovimientoCaja.AJUSTE_SUMA) }
                     TabMiniArqueo(
-                        "SALE DE CAJA",
+                        "Sale de caja",
                         !esSuma,
                         modifier = Modifier.weight(1f),
                         enabled = !procesando
@@ -132,7 +135,7 @@ fun DialogoAjusteCierre(
                 FDTextField(
                     value = montoTexto,
                     onValueChange = { montoTexto = it },
-                    label = "MONTO ($simboloMoneda)",
+                    label = "Monto ($simboloMoneda)",
                     placeholder = "0.00",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     enabled = !procesando,
@@ -140,7 +143,7 @@ fun DialogoAjusteCierre(
                 )
 
                 FDMotivoDropdown(
-                    label = "MOTIVO",
+                    label = "Motivo",
                     motivos = CatalogoMotivosCaja.MOTIVOS_AJUSTE,
                     seleccionado = motivoSel,
                     onSeleccionar = { motivoSel = it },
@@ -151,7 +154,7 @@ fun DialogoAjusteCierre(
                 FDTextField(
                     value = observacionTexto,
                     onValueChange = { observacionTexto = it },
-                    label = "OBSERVACIÓN (OBLIGATORIA)",
+                    label = "Observación (obligatoria)",
                     placeholder = "Qué se corrigió y por qué…",
                     singleLine = false,
                     minLines = 2,

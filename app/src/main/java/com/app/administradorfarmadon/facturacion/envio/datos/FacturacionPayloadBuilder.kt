@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.facturacion.envio.datos
 
 import com.app.administradorfarmadon.facturacion.configuracion.datos.EmisorFiscal
+import com.app.administradorfarmadon.organizacion.datos.CatalogoPaises
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
@@ -170,7 +171,12 @@ object FacturacionPayloadBuilder {
         val divisorVigente = 1.0 + (tasaVigente / 100.0)
         val porcentajeEntero = tasaVigente.toInt()
         // Moneda congelada en la venta; el papel usa ESTA, no la sesión actual.
-        val monedaDoc = venta?.monedaCodigo?.ifBlank { null } ?: "PEN"
+        // Si la venta no la tiene, se deduce del país congelado. Sin país ni moneda, no se emite el comprobante.
+        val monedaDeVenta = venta?.monedaCodigo?.trim()?.ifBlank { null }
+        val paisVenta = venta?.paisIso?.trim()?.ifBlank { null }
+        val (monedaPais, _) = if (paisVenta != null) CatalogoPaises.monedaDe(paisVenta) else ("" to "")
+        val monedaDoc = monedaDeVenta ?: monedaPais.ifBlank { null }
+            ?: throw IllegalArgumentException("No se puede emitir el comprobante fiscal: la venta no registra moneda ni país válido para determinar la moneda.")
 
         // Ítems reales (sin líneas artificiales ITEM-01 / CONSUMO EN FARMACIA)
         val detalles = if (tipoCodigo == "07") {

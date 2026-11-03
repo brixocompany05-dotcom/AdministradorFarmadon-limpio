@@ -1,19 +1,24 @@
 package com.app.administradorfarmadon.autenticacion.registro.paso1_datos.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,13 +27,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
 /**
- * Tarjeta de Acción Geográfica para Selección de Dirección.
- * Elimina la estética de "campo de texto" y destaca la importancia de la ubicación.
+ * Tarjeta de acción geográfica para elegir la dirección, con el aspecto de
+ * Ajustes de iOS.
+ *
+ * No parece un campo de texto: es una fila con icono en círculo, el nombre de
+ * la acción y su explicación. Cuando ya hay dirección, muestra la dirección
+ * real y el visto bueno verde de "ubicación verificada".
  */
 @Composable
 fun FDTarjetaDireccionProfesional(
@@ -40,133 +49,135 @@ fun FDTarjetaDireccionProfesional(
     advertencia: String? = null,
     s: MedidaAdaptativa
 ) {
-    val colores = TokensFarmadon.colores
     val estaVacia = direccion.isBlank()
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(s.gapTiny)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
-            text = "DIRECCIÓN DE LA FARMACIA",
-            style = TokensFarmadon.tipografia.etiqueta.copy(
-                letterSpacing = 1.sp,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp
-            ),
-            color = if (error != null) colores.estadoPeligro else colores.textoTerciario
+            text = "Dirección de la farmacia",
+            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+            color = if (error != null) EstiloApple.rojo else FDColors.TextSecondary
         )
 
-        Surface(
-            onClick = onClick,
-            enabled = habilitado,
-            shape = TokensFarmadon.formas.grande,
-            color = when {
-                !habilitado -> colores.superficieDefecto.copy(alpha = 0.5f)
-                !estaVacia -> colores.botonPrimarioFondo.copy(alpha = 0.04f)
-                else -> colores.inputFondo
-            },
-            border = BorderStroke(
-                width = 0.5.dp,                color = when {
-                    error != null -> colores.estadoPeligro
-                    advertencia != null -> colores.estadoAlerta
-                    !estaVacia -> colores.botonPrimarioFondo.copy(alpha = 0.3f)
-                    else -> colores.inputBorde.copy(alpha = 0.5f)                }
-            ),
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .bounceClick()
-        ) {
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = s.padCard, vertical = s.padCardLarge * 0.9f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                // Icono representativo (Mapa o Ubicación)
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (estaVacia) Icons.Default.Map else Icons.Default.LocationOn,
-                        contentDescription = null,
-                        tint = if (estaVacia) colores.textoTerciario else colores.botonPrimarioFondo,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (estaVacia) {
-                        Text(
-                            text = "Tocar para ubicar en el mapa",
-                            style = TokensFarmadon.tipografia.titulo3.copy(fontSize = 16.sp),
-                            color = if (habilitado) colores.textoPrincipal else colores.textoTerciario
-                        )
-                        Text(
-                            text = "Selecciona la posición exacta de tu negocio",
-                            style = TokensFarmadon.tipografia.leyenda,
-                            color = colores.textoTerciario
+                .background(
+                    if (!habilitado) {
+                        EstiloApple.fondoCampo.copy(alpha = 0.4f)
+                    } else {
+                        EstiloApple.fondoCampo
+                    },
+                    RoundedCornerShape(EstiloApple.radioCampo)
+                )
+                .then(
+                    if (error != null) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = EstiloApple.rojo.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(EstiloApple.radioCampo)
                         )
                     } else {
-                        Text(
-                            text = direccion,
-                            style = TokensFarmadon.tipografia.cuerpo.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            ),
-                            color = colores.textoPrincipal,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                        Modifier
+                    }
+                )
+                .clickable(enabled = habilitado) { onClick() }
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(
+                        if (estaVacia) EstiloApple.fondoPista else EstiloApple.verde.copy(alpha = 0.16f),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (estaVacia) Icons.Default.Map else Icons.Default.LocationOn,
+                    contentDescription = null,
+                    tint = if (estaVacia) EstiloApple.grisIcono else EstiloApple.verde,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.size(12.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (estaVacia) {
+                    Text(
+                        text = "Tocar para ubicar en el mapa",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary
+                    )
+                    Text(
+                        text = "Selecciona la posición exacta de tu negocio",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = FDColors.TextTertiary
+                    )
+                } else {
+                    Text(
+                        text = direccion,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = FDColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = colores.estadoExito,
+                                tint = EstiloApple.verde,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Ubicación Verificada",
-                                style = TokensFarmadon.tipografia.leyenda.copy(fontWeight = FontWeight.Bold),
-                                color = colores.estadoExito
+                                text = "Ubicación verificada",
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = EstiloApple.verde
                             )
                         }
                     }
                 }
 
-                if (habilitado) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = null,
-                        tint = if (estaVacia) colores.textoTerciario.copy(alpha = 0.3f) else colores.botonPrimarioFondo,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+            if (habilitado) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = EstiloApple.grisGrupo,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
 
         if (error != null) {
             Text(
                 text = error,
-                style = TokensFarmadon.tipografia.leyenda,
-                color = colores.estadoPeligro,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                color = EstiloApple.rojo
             )
         } else if (advertencia != null) {
             Text(
                 text = advertencia,
-                style = TokensFarmadon.tipografia.leyenda,
-                color = colores.estadoAlerta,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                color = EstiloApple.ambar
             )
         }
     }

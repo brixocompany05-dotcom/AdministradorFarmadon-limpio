@@ -2,27 +2,8 @@ package com.app.administradorfarmadon.configuracion.plan.datos
 
 import androidx.compose.runtime.Immutable
 
-@Immutable
-data class MetodoPagoBrixoItem(
-    val id: String = "",
-    val bancoNombre: String = "",
-    val tipoCuenta: String = "CORRIENTE",
-    val moneda: String = "PEN",
-    val numeroCuenta: String = "",
-    val numeroCci: String = "",
-    val titular: String = "",
-    val iconoKey: String = ""
-)
-
-@Immutable
-data class BrixoCanalesPagoInfo(
-    val razonSocial: String = "",
-    val ruc: String = "",
-    val whatsappCobranzas: String = "",
-    val emailCobranzas: String = "",
-    val mensajePrellenado: String = "Hola BRIXO, adjunto comprobante de pago de mi farmacia.",
-    val metodosActivos: List<MetodoPagoBrixoItem> = emptyList()
-)
+typealias MetodoPagoBrixoItem = com.app.administradorfarmadon.suscripcion.reportepago.modelo.MetodoPagoBrixoItem
+typealias BrixoCanalesPagoInfo = com.app.administradorfarmadon.suscripcion.reportepago.modelo.BrixoCanalesPagoInfo
 
 @Immutable
 data class PlanCatalogoItem(
@@ -84,6 +65,7 @@ data class PlanFacturacionInfo(
 data class HistorialPagoItem(
     val id: String = "",
     val fecha: String = "",
+    val fechaMs: Long = 0L,
     val accion: String = "PAGO_REGISTRADO",
     val concepto: String = "Mensualidad de Servicio",
     val monto: Double = 0.0,

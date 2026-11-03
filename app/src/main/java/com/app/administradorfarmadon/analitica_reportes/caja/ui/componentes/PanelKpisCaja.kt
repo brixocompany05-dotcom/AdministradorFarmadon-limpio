@@ -16,12 +16,23 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import java.util.Locale
 
+/**
+ * Panel de KPIs ejecutivos de sesiones de caja y arqueo de turnos (Enterprise SaaS 2026).
+ *
+ * @param metricas Métricas de ventas y cobros por método.
+ * @param sesiones Lista de sesiones/turnos de caja del período.
+ * @param movimientos Movimientos de ingresos/egresos de caja.
+ * @param periodo Etiqueta legible del período.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelKpisCaja(
     metricas: MetricasVentas,
     sesiones: List<CajaSesion>,
     movimientos: List<MovimientoCaja>,
     periodo: String,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
     val cobrosNetos = metricas.ventasPorMetodo
@@ -30,7 +41,7 @@ fun PanelKpisCaja(
     val totalEgresos = movimientos.filter { it.tipo.trim().lowercase(Locale.ROOT) == "egreso" || it.tipo.trim().lowercase(Locale.ROOT) == "retiro" }
         .sumOf { it.monto }
     val diferenciaTotal: Double = sesiones.sumOf { it.diferenciaEfectivo }
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
 
     Row(
         modifier = modifier.fillMaxWidth(),

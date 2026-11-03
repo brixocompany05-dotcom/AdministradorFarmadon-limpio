@@ -38,6 +38,7 @@ import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.lo
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
 
 @Composable
@@ -230,7 +231,7 @@ internal fun EnterpriseInfoRow(
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = valueColor,
-                fontFamily = if (isMonospace) FontFamily.Monospace else FontFamily.Default
+                fontFamily = if (isMonospace) FontFamily.Monospace else InterPremium
             )
         )
     }
@@ -277,6 +278,7 @@ internal fun EnterpriseModalShell(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .imePadding()
                         .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {

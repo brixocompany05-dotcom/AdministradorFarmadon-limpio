@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.app.administradorfarmadon.appconexioninternet.NetworkHealthMonitor
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.configuracion.usuarios.datos.UsuarioFarmacia
 import com.app.administradorfarmadon.configuracion.usuarios.datos.UsuariosRepository
@@ -26,6 +27,8 @@ class UsuariosViewModel @JvmOverloads constructor(
     private val TAG = "UsuariosViewModel"
 
     private var usuarioPendiente: UsuarioFarmacia? = null
+    private var recontratacionPendiente: Boolean = false
+    private var alternarBajasPendiente: Boolean = false
     private var accionPendienteVolver: (() -> Unit)? = null
     private var observadoresJob: Job? = null
     private var jobHerramientas: Job? = null
@@ -34,6 +37,10 @@ class UsuariosViewModel @JvmOverloads constructor(
         iniciarObservadores()
     }
 
+    /**
+     * Pone en marcha las escuchas en vivo de la pantalla (red, roles, plan,
+     * sedes y colaboradores). Se cancela y relanza al reintentar la carga.
+     */
     private fun iniciarObservadores() {
         observadoresJob?.cancel()
         observadoresJob = viewModelScope.launch {
@@ -47,6 +54,14 @@ class UsuariosViewModel @JvmOverloads constructor(
                 Log.w(TAG, "No se encontró clienteId para el usuario actual.")
                 _uiState.update { it.copy(cargando = false, mensajeError = "No se pudo identificar la farmacia activa.") }
                 return@launch
+            }
+
+            // 0. Red en vivo (precedente: LoginViewModel): alimenta el candado
+            // de guardado para no intentar escrituras sin salida real.
+            launch {
+                NetworkHealthMonitor.status.collect { status ->
+                    _uiState.update { it.copy(estadoRed = status) }
+                }
             }
 
             // 1. Escuchar Roles de Farmacia (Excluyendo Dueño)
@@ -99,7 +114,24 @@ class UsuariosViewModel @JvmOverloads constructor(
                         _uiState.update { it.copy(mensajeError = "No se pudieron cargar las sedes: ${e.message}", cargando = false) }
                     }
                     .collect { sucursales ->
-                        _uiState.update { it.copy(sucursales = sucursales) }
+                        _uiState.update { actual ->
+                            val conSedes = actual.copy(sucursales = sucursales)
+                            // Vigía de sede viva: si la sede elegida desapareció de la
+                            // lista en vivo, se advierte en el campo antes de guardar.
+                            // Solo gobierna su caso; con sede en blanco o itinerante
+                            // no toca los errores (pertenecen a otras validaciones).
+                            if (conSedes.formSucursalId.isBlank() || conSedes.formSucursalId == "todas") {
+                                conSedes
+                            } else {
+                                val avisoSede = UsuarioValidador.validarSedeSigueViva(
+                                    conSedes.formSucursalId,
+                                    sucursales
+                                )
+                                val errores = conSedes.formErrores.toMutableMap()
+                                if (avisoSede != null) errores["sucursal"] = avisoSede else errores.remove("sucursal")
+                                conSedes.copy(formErrores = errores)
+                            }
+                        }
                     }
             }
 
@@ -126,7 +158,7 @@ class UsuariosViewModel @JvmOverloads constructor(
                             mensajeError = if (usuarios.isNotEmpty() && currentState.mensajeError?.contains("cargar", ignoreCase = true) == true) null else currentState.mensajeError
                         )
 
-                        val erroresActualizados = revalidarDuplicadosEnTiempoReal(actualizado)
+                        val erroresActualizados = UsuarioValidador.revalidarDuplicadosEnTiempoReal(actualizado)
                         val conErroresReactivos = actualizado.copy(
                             formErrores = actualizado.formErrores.filterKeys { it !in setOf("dni", "telefono", "email") } + erroresActualizados
                         )
@@ -252,7 +284,8 @@ class UsuariosViewModel @JvmOverloads constructor(
                 esModoCreacion = false,
                 usuarioSeleccionado = null,
                 formPassword = "",
-                formErrores = emptyMap()
+                formErrores = emptyMap(),
+                pestanaActiva = 0
             )
         }
     }
@@ -265,10 +298,22 @@ class UsuariosViewModel @JvmOverloads constructor(
             accionVolver()
             return
         }
+        if (alternarBajasPendiente) {
+            alternarBajasPendiente = false
+            usuarioPendiente = null
+            recontratacionPendiente = false
+            toggleVerDadasDeBaja()
+            return
+        }
         val pendiente = usuarioPendiente
         if (pendiente != null) {
             usuarioPendiente = null
-            seleccionarUsuario(pendiente)
+            if (recontratacionPendiente) {
+                recontratacionPendiente = false
+                abrirRecontratacion(pendiente)
+            } else {
+                seleccionarUsuario(pendiente)
+            }
         } else {
             cerrarPanel()
         }
@@ -288,7 +333,8 @@ class UsuariosViewModel @JvmOverloads constructor(
                 formPassword = "",
                 formErrores = emptyMap(),
                 mensajeExito = null,
-                mensajeError = null
+                mensajeError = null,
+                pestanaActiva = 0
             )
             cargarFormularioDesdeUsuario(updated, usuario)
         }
@@ -321,45 +367,15 @@ class UsuariosViewModel @JvmOverloads constructor(
                 formErrores = emptyMap(),
                 mensajeExito = null,
                 mensajeError = null,
-                formPermisosModulos = permisosIniciales
+                formPermisosModulos = permisosIniciales,
+                pestanaActiva = 0
             )
         }
     }
 
     fun onFieldChanged(field: String, value: String) {
         _uiState.update { currentState ->
-            val nextErrors = currentState.formErrores.toMutableMap().apply { remove(field) }
-            val usuarioActualId = currentState.usuarioSeleccionado?.id ?: ""
-            val normalizedState = when (field) {
-                "nombre" -> currentState.copy(formNombre = value.take(60), formErrores = nextErrors, mensajeError = null)
-                "dni" -> {
-                    val dni = normalizarDni(value)
-                    val duplicate = if (dni.isNotBlank() && currentState.usuarios.any { it.dni == dni && it.id != usuarioActualId }) {
-                        "Ya existe un usuario registrado con este DNI"
-                    } else null
-                    val errors = nextErrors.apply { if (duplicate != null) put("dni", duplicate) else remove("dni") }
-                    currentState.copy(formDni = dni, formErrores = errors, mensajeError = null)
-                }
-                "telefono" -> {
-                    val telefono = normalizarTelefono(value)
-                    val duplicate = if (telefono.isNotBlank() && currentState.usuarios.any { normalizarTelefono(it.telefono) == telefono && it.id != usuarioActualId }) {
-                        "Este teléfono ya está registrado con otro usuario"
-                    } else null
-                    val errors = nextErrors.apply { if (duplicate != null) put("telefono", duplicate) else remove("telefono") }
-                    currentState.copy(formTelefono = telefono, formErrores = errors, mensajeError = null)
-                }
-                "email" -> {
-                    val email = normalizarEmail(value)
-                    val duplicate = if (email.isNotBlank() && currentState.usuarios.any { normalizarEmail(it.email) == email && it.id != usuarioActualId }) {
-                        "Ya existe un usuario registrado con este correo"
-                    } else null
-                    val errors = nextErrors.apply { if (duplicate != null) put("email", duplicate) else remove("email") }
-                    currentState.copy(formEmail = email, formErrores = errors, mensajeError = null)
-                }
-                "password" -> currentState.copy(formPassword = value.trim().take(40), formErrores = nextErrors, mensajeError = null)
-                else -> currentState
-            }
-            normalizedState
+            UsuarioValidador.procesarCambioCampo(currentState, field, value)
         }
     }
 
@@ -416,76 +432,51 @@ class UsuariosViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(busquedaQuery = query) }
     }
 
+    /**
+     * Candado de conexión antes de escribir (evita las causas 1 y 4 del alta).
+     *
+     * Si no hay salida real, devuelve la guía para la persona y la escritura no
+     * se intenta: así no se crea una clave de acceso a medias (correo huérfano).
+     * Con conexión lenta o degradada no bloquea: Firebase decide (R11).
+     *
+     * @return Guía para la persona si no hay salida, o null si se puede intentar.
+     */
+    private fun bloqueoSinConexion(): String? {
+        return if (UsuarioValidador.puedeIntentarGuardado(_uiState.value.estadoRed)) {
+            null
+        } else {
+            NetworkHealthMonitor.mensajePersonalSinConexion()
+        }
+    }
+
+    /**
+     * Guarda la ficha del colaborador (crear o editar).
+     *
+     * Orden: candado de conexión primero (no se regaña por campos cuando nada
+     * se puede guardar), luego validación del formulario y finalmente la
+     * escritura por la puerta canónica. Si falla, el formulario se conserva.
+     * Si la validación falla, sugiere la primera pestaña con pendiente para que
+     * la UI salte sola hasta el problema.
+     */
     fun guardarUsuario() {
         val s = _uiState.value
         if (s.guardando) return
         if (!s.esModoCreacion && !s.hayCambiosSinGuardar) return
 
-        val errores = mutableMapOf<String, String>()
-        val nombreTrim = s.formNombre.trim()
-        val dniTrim = normalizarDni(s.formDni)
-        val emailTrim = normalizarEmail(s.formEmail)
-        val passTrim = s.formPassword.trim()
-        val idAguardar = if (s.esModoCreacion) "" else (s.usuarioSeleccionado?.id ?: "")
-
-        val nombreSanitizado = nombreTrim.split("\\s+".toRegex())
-            .filter { it.isNotBlank() }
-            .joinToString(" ") { palabra ->
-                palabra.lowercase().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-            }
-
-        if (nombreSanitizado.isBlank()) {
-            errores["nombre"] = "El nombre y apellidos son obligatorios"
-        } else if (nombreSanitizado.length < 3) {
-            errores["nombre"] = "El nombre debe tener al menos 3 caracteres"
+        val bloqueoRed = bloqueoSinConexion()
+        if (bloqueoRed != null) {
+            _uiState.update { it.copy(mensajeError = bloqueoRed) }
+            return
         }
 
-        if (dniTrim.isBlank()) {
-            errores["dni"] = "El DNI o documento es obligatorio"
-        } else if (dniTrim.length < 6) {
-            errores["dni"] = "El documento debe tener al menos 6 dígitos"
-        } else if (s.usuarios.any { it.dni.trim() == dniTrim && it.id != idAguardar }) {
-            errores["dni"] = "Ya existe un usuario registrado con este DNI"
-        }
-
-        val telefonoTrim = normalizarTelefono(s.formTelefono)
-        if (telefonoTrim.isBlank()) {
-            errores["telefono"] = "El teléfono móvil es obligatorio"
-        } else if (s.usuarios.any { it.telefono.trim().filter { c -> c.isDigit() || c == '+' } == telefonoTrim && it.id != idAguardar }) {
-            errores["telefono"] = "Este teléfono ya está registrado con otro usuario"
-        }
-
-        if (emailTrim.isBlank()) {
-            errores["email"] = "El correo electrónico es obligatorio para el acceso"
-        } else if (!android.util.Patterns.EMAIL_ADDRESS.matcher(emailTrim).matches()) {
-            errores["email"] = "Ingresa un correo válido (ej. usuario@gmail.com)"
-        } else if (s.usuarios.any { it.email.trim().equals(emailTrim, ignoreCase = true) && it.id != idAguardar }) {
-            errores["email"] = "Ya existe un usuario registrado con este correo"
-        }
-
-        // Validación de Contraseña de Acceso (Solo en creación)
-        if (s.esModoCreacion) {
-            if (passTrim.isBlank()) {
-                errores["password"] = "Define una contraseña de acceso para el colaborador"
-            } else if (passTrim.length < 6) {
-                errores["password"] = "La contraseña debe tener al menos 6 caracteres"
-            }
-        }
-
-        if (s.formRolId.isBlank()) {
-            errores["rol"] = "Selecciona un rol para el colaborador"
-        }
-
-        // R1: la sede es obligatoria y "todas" exige plan multi. Sin camino
-        // alternativo: no se defaultea en silencio a Principal al guardar.
-        if (s.formSucursalId.isBlank()) {
-            errores["sucursal"] = "Asigna una sede al colaborador"
-        } else if (s.formSucursalId == "todas" && !s.planPermiteMultiSede) {
-            errores["sucursal"] = "Tu plan actual solo permite operar en una sede. Asigna una sede fija."
-        }
-
+        val errores = UsuarioValidador.validarFormulario(s)
         if (errores.isNotEmpty()) {
-            _uiState.update { it.copy(formErrores = errores) }
+            _uiState.update {
+                it.copy(
+                    formErrores = errores,
+                    pestanaSugerida = UsuarioValidador.primeraPestanaConError(errores)
+                )
+            }
             return
         }
 
@@ -509,13 +500,14 @@ class UsuariosViewModel @JvmOverloads constructor(
                 // Filtrar permisos solo a módulos del plan (raíz: no guardar basura)
                 val permisosFiltrados = s.formPermisosModulos.filterKeys { k -> s.herramientasPlan.any { it.modulo == k } }
                 val eraCreacion = s.esModoCreacion
+                val passTrim = s.formPassword.trim()
                 repository.guardarUsuario(
                     clienteId = s.clienteId,
                     usuarioId = if (s.esModoCreacion) null else s.usuarioSeleccionado?.id,
-                    nombre = nombreSanitizado,
-                    dni = dniTrim,
-                    telefono = s.formTelefono.trim().filter { it.isDigit() || it == '+' },
-                    email = emailTrim,
+                    nombre = UsuarioValidador.sanitizarNombre(s.formNombre),
+                    dni = UsuarioValidador.normalizarDni(s.formDni),
+                    telefono = UsuarioValidador.normalizarTelefono(s.formTelefono),
+                    email = UsuarioValidador.normalizarEmail(s.formEmail),
                     password = passTrim.ifBlank { null },
                     rolId = s.formRolId,
                     rolNombre = s.formRolNombre,
@@ -535,17 +527,18 @@ class UsuariosViewModel @JvmOverloads constructor(
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error guardando colaborador: ${e.message}", e)
-                val erroresDeCampo = mapearErrorDeCampo(e)
+                val erroresDeCampo = UsuarioValidador.mapearErrorDeCampo(e)
                 val mensaje = if (erroresDeCampo.isNotEmpty()) {
                     erroresDeCampo.values.first()
                 } else {
-                    traducirError(e, "Error al guardar colaborador.")
+                    UsuarioValidador.traducirError(e, "Error al guardar colaborador.")
                 }
                 _uiState.update {
                     it.copy(
                         guardando = false,
                         formErrores = if (erroresDeCampo.isNotEmpty()) it.formErrores + erroresDeCampo else it.formErrores,
-                        mensajeError = mensaje
+                        mensajeError = mensaje,
+                        pestanaSugerida = UsuarioValidador.primeraPestanaConError(erroresDeCampo)
                     )
                 }
             }
@@ -557,7 +550,31 @@ class UsuariosViewModel @JvmOverloads constructor(
     }
 
     fun solicitarEliminar() {
-        _uiState.update { it.copy(mostrarDialogoEliminar = true) }
+        _uiState.update { it.copy(mostrarDialogoEliminar = true, motivoBaja = "") }
+    }
+
+    fun setMotivoBaja(motivo: String) {
+        _uiState.update { it.copy(motivoBaja = motivo) }
+    }
+
+    fun setPestanaActiva(pestana: Int) {
+        _uiState.update { it.copy(pestanaActiva = pestana) }
+    }
+
+    /**
+     * Pide cambiar a la pestaña DADOS DE BAJA (o volver) protegiendo lo escrito.
+     *
+     * Si el formulario tiene cambios sin guardar, pregunta con el mismo diálogo
+     * de descarte que usan volver y cambiar de usuario, en vez de cerrar en seco.
+     */
+    fun solicitarToggleDadasDeBaja() {
+        if (_uiState.value.guardando) return
+        if (_uiState.value.hayCambiosSinGuardar) {
+            alternarBajasPendiente = true
+            _uiState.update { it.copy(mostrarDialogoDescartar = true) }
+        } else {
+            toggleVerDadasDeBaja()
+        }
     }
 
     fun toggleVerDadasDeBaja() {
@@ -580,6 +597,21 @@ class UsuariosViewModel @JvmOverloads constructor(
      */
     fun recontratarUsuario(usuario: UsuarioFarmacia) {
         if (_uiState.value.guardando) return
+        if (_uiState.value.hayCambiosSinGuardar && _uiState.value.usuarioSeleccionado?.id != usuario.id) {
+            usuarioPendiente = usuario
+            recontratacionPendiente = true
+            _uiState.update { it.copy(mostrarDialogoDescartar = true) }
+            return
+        }
+        abrirRecontratacion(usuario)
+    }
+
+    /**
+     * Abre la ficha sellada en modo edición, sin preguntar (la confirmación de
+     * descarte, si hacía falta, ya se resolvió antes de llegar aquí).
+     */
+    private fun abrirRecontratacion(usuario: UsuarioFarmacia) {
+        if (_uiState.value.guardando) return
         if (usuario.esDueno) {
             _uiState.update {
                 it.copy(mensajeError = "La cuenta del dueño es intocable: no se puede editar, suspender ni dar de baja.")
@@ -592,15 +624,23 @@ class UsuariosViewModel @JvmOverloads constructor(
                 formAcceso = true,
                 verDadasDeBaja = true,
                 mensajeError = null,
-                mensajeExito = "Modo recontratación: actualiza los datos y guarda para reactivar su acceso. Usa el envío de restablecimiento si no recuerda su clave."
+                mensajeExito = null,
             )
         }
     }
 
-    fun confirmarEliminar(motivo: String) {
+    /**
+     * Confirma la baja del colaborador seleccionado con su motivo.
+     *
+     * Respeta el candado de conexión como los demás caminos de escritura: sin
+     * salida no se intenta y se guía a la persona.
+     *
+     * @param motivo Motivo de la baja escrito en el diálogo.
+     */
+    fun confirmarEliminar(motivo: String = _uiState.value.motivoBaja) {
         val s = _uiState.value
         val usuario = s.usuarioSeleccionado ?: return
-        val motivoLimpio = motivo.trim()
+        val motivoLimpio = motivo.trim().ifBlank { s.motivoBaja.trim() }
         if (motivoLimpio.isBlank()) return
 
         if (s.guardando) return
@@ -615,6 +655,11 @@ class UsuariosViewModel @JvmOverloads constructor(
         }
 
         viewModelScope.launch {
+            val bloqueoRed = bloqueoSinConexion()
+            if (bloqueoRed != null) {
+                _uiState.update { it.copy(mostrarDialogoEliminar = false, mensajeError = bloqueoRed) }
+                return@launch
+            }
             _uiState.update { it.copy(guardando = true, mostrarDialogoEliminar = false, mensajeError = null, mensajeExito = null) }
             try {
                 repository.darDeBajaUsuario(
@@ -629,6 +674,7 @@ class UsuariosViewModel @JvmOverloads constructor(
                         guardando = false,
                         esModoCreacion = false,
                         usuarioSeleccionado = null,
+                        motivoBaja = "",
                         mensajeError = null,
                         mensajeExito = "${usuario.nombre} fue dado de baja. Puedes recontratarlo desde la sección DADOS DE BAJA."
                     )
@@ -639,13 +685,21 @@ class UsuariosViewModel @JvmOverloads constructor(
                     it.copy(
                         guardando = false,
                         mensajeExito = null,
-                        mensajeError = traducirError(e, "Error al dar de baja al colaborador.")
+                        mensajeError = UsuarioValidador.traducirError(e, "Error al dar de baja al colaborador.")
                     )
                 }
             }
         }
     }
 
+    /**
+     * Confirma suspender o reactivar el acceso del colaborador seleccionado.
+     *
+     * Respeta el candado de conexión como los demás caminos de escritura: sin
+     * salida no se intenta y se guía a la persona.
+     *
+     * @param nuevoAcceso true para reactivar, false para suspender.
+     */
     fun confirmarCambioAcceso(nuevoAcceso: Boolean) {
         val s = _uiState.value
         val usuario = s.usuarioSeleccionado ?: return
@@ -662,6 +716,11 @@ class UsuariosViewModel @JvmOverloads constructor(
         }
 
         viewModelScope.launch {
+            val bloqueoRed = bloqueoSinConexion()
+            if (bloqueoRed != null) {
+                _uiState.update { it.copy(mostrarDialogoSuspender = false, mensajeError = bloqueoRed) }
+                return@launch
+            }
             _uiState.update { it.copy(guardando = true, mostrarDialogoSuspender = false, mensajeError = null, mensajeExito = null) }
             try {
                 val motivo = if (nuevoAcceso) "Reactivación de acceso por administración" else "Suspensión de acceso al punto de venta"
@@ -681,7 +740,7 @@ class UsuariosViewModel @JvmOverloads constructor(
                     it.copy(
                         guardando = false,
                         mensajeExito = null,
-                        mensajeError = traducirError(e, "Error al cambiar estado de acceso.")
+                        mensajeError = UsuarioValidador.traducirError(e, "Error al cambiar estado de acceso.")
                     )
                 }
             }
@@ -689,13 +748,16 @@ class UsuariosViewModel @JvmOverloads constructor(
     }
 
     fun cerrarDialogos() {
+        recontratacionPendiente = false
+        alternarBajasPendiente = false
         usuarioPendiente = null
         accionPendienteVolver = null
         _uiState.update {
             it.copy(
                 mostrarDialogoSuspender = false,
                 mostrarDialogoEliminar = false,
-                mostrarDialogoDescartar = false
+                mostrarDialogoDescartar = false,
+                motivoBaja = ""
             )
         }
     }
@@ -721,11 +783,17 @@ class UsuariosViewModel @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Envía el correo de restablecimiento de clave al colaborador.
+     *
+     * Respeta el candado de conexión como los demás caminos de escritura: sin
+     * salida no se intenta y se guía a la persona.
+     */
     fun solicitarEnviarRestablecimiento() {
         val s = _uiState.value
         if (s.guardando) return
         val email = s.formEmail.trim().lowercase()
-        if (email.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+        if (email.isBlank() || !UsuarioValidador.esEmailValido(email)) {
             _uiState.update { it.copy(mensajeError = "Ingresa un correo electrónico válido para enviar el restablecimiento.") }
             return
         }
@@ -733,6 +801,11 @@ class UsuariosViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(guardando = true, mensajeError = null) }
             try {
+                val bloqueoRed = bloqueoSinConexion()
+                if (bloqueoRed != null) {
+                    _uiState.update { it.copy(guardando = false, mensajeError = bloqueoRed) }
+                    return@launch
+                }
                 repository.enviarRestablecimientoPassword(email)
                 _uiState.update {
                     it.copy(
@@ -745,58 +818,23 @@ class UsuariosViewModel @JvmOverloads constructor(
                 _uiState.update {
                     it.copy(
                         guardando = false,
-                        mensajeError = traducirError(e, "No se pudo enviar el correo de restablecimiento.")
+                        mensajeError = UsuarioValidador.traducirError(e, "No se pudo enviar el correo de restablecimiento.")
                     )
                 }
             }
         }
     }
 
-    private fun normalizarDni(value: String): String = value.filter { it.isDigit() }.take(12)
-    private fun normalizarTelefono(value: String): String = value.filter { it.isDigit() || it == '+' }.take(15)
-    private fun normalizarEmail(value: String): String = value.trim().lowercase().take(60)
-
-    private fun mapearErrorDeCampo(e: Exception): Map<String, String> {
-        val msg = e.message ?: ""
-        return when {
-            msg.contains("DNI", ignoreCase = true) -> mapOf("dni" to msg)
-            msg.contains("teléfono", ignoreCase = true) || msg.contains("telefono", ignoreCase = true) -> mapOf("telefono" to msg)
-            msg.contains("correo", ignoreCase = true) || msg.contains("email", ignoreCase = true) -> mapOf("email" to msg)
-            else -> emptyMap()
-        }
-    }
-
-    private fun revalidarDuplicadosEnTiempoReal(state: UsuariosUiState): Map<String, String> {
-        val usuarioActualId = state.usuarioSeleccionado?.id ?: ""
-        val errores = mutableMapOf<String, String>()
-
-        val dni = normalizarDni(state.formDni)
-        if (dni.isNotBlank() && state.usuarios.any { normalizarDni(it.dni) == dni && it.id != usuarioActualId }) {
-            errores["dni"] = "Ya existe un usuario registrado con este DNI"
-        }
-
-        val telefono = normalizarTelefono(state.formTelefono)
-        if (telefono.isNotBlank() && state.usuarios.any { normalizarTelefono(it.telefono) == telefono && it.id != usuarioActualId }) {
-            errores["telefono"] = "Este teléfono ya está registrado con otro usuario"
-        }
-
-        val email = normalizarEmail(state.formEmail)
-        if (email.isNotBlank() && state.usuarios.any { normalizarEmail(it.email) == email && it.id != usuarioActualId }) {
-            errores["email"] = "Ya existe un usuario registrado con este correo"
-        }
-
-        return errores
-    }
-
-    private fun traducirError(e: Exception, accionDefecto: String): String {
-        val msg = e.message ?: ""
-        return when {
-            msg.contains("PERMISSION_DENIED", ignoreCase = true) ->
-                "No tienes permisos suficientes para realizar esta acción. Tus permisos fueron actualizados por la administración."
-            msg.contains("UNAVAILABLE", ignoreCase = true) || msg.contains("offline", ignoreCase = true) ->
-                "Sin conexión con el servidor. Verifica tu conexión a internet."
-            msg.isNotBlank() -> msg
-            else -> accionDefecto
+    /**
+     * Consume el salto sugerido de pestaña.
+     *
+     * La UI lo llama después de saltar, para que la sugerencia sea de un solo
+     * uso y no reaparezca en cada recomposición.
+     */
+    fun consumirPestanaSugerida() {
+        val sugerida = _uiState.value.pestanaSugerida
+        if (sugerida != null) {
+            _uiState.update { it.copy(pestanaSugerida = null, pestanaActiva = sugerida) }
         }
     }
 
@@ -813,25 +851,6 @@ class UsuariosViewModel @JvmOverloads constructor(
     }
 
     private fun cargarFormularioDesdeUsuario(state: UsuariosUiState, usuario: UsuarioFarmacia): UsuariosUiState {
-        // RAÍZ: si usuario ya tiene mapa explícito, es la verdad. Si está vacío (migrado),
-        // NO inventar todo true —” dejar vacío para heredar del rol (coherente con Sidebar).
-        // El UI mostrará switches según efectivo (ver onPermisoModuloChanged).
-        val permisosInit = if (usuario.permisosModulos.isNotEmpty()) {
-            usuario.permisosModulos
-        } else emptyMap()
-        return state.copy(
-            formNombre = usuario.nombre,
-            formDni = usuario.dni,
-            formTelefono = usuario.telefono,
-            formEmail = usuario.email,
-            formPassword = "",
-            formRolId = usuario.rolId,
-            formRolNombre = usuario.rolNombre,
-            formSucursalId = usuario.sucursalId,
-            formSucursalNombre = usuario.sucursalNombre,
-            formAcceso = usuario.acceso,
-            formErrores = emptyMap(),
-            formPermisosModulos = permisosInit
-        )
+        return UsuarioValidador.mapearFormularioDesdeUsuario(state, usuario)
     }
 }

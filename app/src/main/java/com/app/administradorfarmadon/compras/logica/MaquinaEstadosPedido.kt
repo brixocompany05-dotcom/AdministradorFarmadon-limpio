@@ -103,6 +103,33 @@ object MaquinaEstadosPedido {
     }
 
     /**
+     * Valida de forma canónica el estado de la orden antes de asentar recepción en inventario.
+     * Lanza IllegalStateException con mensaje honesto si la orden no existe, no es legible o no admite recepción.
+     */
+    class OrdenCerradaPorOtroUsuarioException(mensaje: String) : IllegalStateException(mensaje)
+
+    fun validarEstadoParaRecepcion(rawEstado: String?): EstadoPedidoCompra {
+        val limpio = rawEstado?.trim()
+        if (limpio.isNullOrBlank()) {
+            throw IllegalStateException("La orden no tiene estado legible; no se asienta nada.")
+        }
+        val estado = desdeString(limpio)
+        if (estado == EstadoPedidoCompra.DESCONOCIDO || !puedeRecibir(estado.id)) {
+            val msj = when (estado) {
+                EstadoPedidoCompra.CANCELADO -> "La orden fue CANCELADA por otro usuario mientras preparabas la recepción. No se asentó nada."
+                EstadoPedidoCompra.RECIBIDO -> "Esta orden ya fue RECIBIDA por completo por otro usuario en otra terminal. No se puede duplicar el ingreso."
+                EstadoPedidoCompra.COMPLETADA_AJUSTE -> "Esta orden ya fue CERRADA con ajuste por otro usuario en otra terminal."
+                else -> "Esta orden no permite recibir mercadería en su estado actual ($limpio)."
+            }
+            if (estado == EstadoPedidoCompra.RECIBIDO || estado == EstadoPedidoCompra.COMPLETADA_AJUSTE || estado == EstadoPedidoCompra.CANCELADO) {
+                throw OrdenCerradaPorOtroUsuarioException(msj)
+            }
+            throw IllegalStateException(msj)
+        }
+        return estado
+    }
+
+    /**
      * Determina si la orden puede ser cancelada.
      * Solo órdenes enviadas que no han recibido ningún paquete físico pueden cancelarse.
      * Estado desconocido no puede cancelarse.
@@ -132,13 +159,13 @@ object MaquinaEstadosPedido {
 
     /**
      * Filtro oficial para la pestaña "Historial de Pedidos".
-     * Incluye órdenes concluidas (recibidas, con ajuste, canceladas) Y parciales,
-     * así como órdenes con estado desconocido para auditoría y revisión.
+     * El Historial es el archivo de órdenes concluidas (recibidas completas,
+     * cerradas con ajuste o canceladas) más las dañadas para auditoría.
+     * Las abiertas viven en En camino.
      */
     fun perteneceAHistorial(estado: String): Boolean {
         val st = EstadoPedidoCompra.desdeString(estado)
         return st in listOf(
-            EstadoPedidoCompra.ENTREGA_PARCIAL,
             EstadoPedidoCompra.RECIBIDO,
             EstadoPedidoCompra.COMPLETADA_AJUSTE,
             EstadoPedidoCompra.CANCELADO,

@@ -11,20 +11,22 @@ El usuario define el objetivo. El agente descubre el camino necesario, lo ejecut
 
 Esta skill coordina el método. Las reglas de Firebase, concurrencia, arquitectura, diseño, mutaciones, prevención y auditoría viven en sus propias skills.
 
-## Orden de trabajo
+## Orden de trabajo (Proporcional al Riesgo)
 
-1. Comprender la intención y el resultado esperado.
-2. Inspeccionar el código real y sus consumidores.
-3. Determinar el alcance, los riesgos y la evidencia necesaria.
-4. Planificar los cambios mínimos.
-5. Implementar de extremo a extremo cuando el encargo autorice cambios.
-6. Validar la integración, los datos, los estados y la experiencia.
-7. Intentar romper la solución.
-8. Corregir lo encontrado dentro del alcance.
-9. Hacer una revisión adicional cuando el impacto o el riesgo lo justifique.
-10. Cerrar con hechos, no con promesas.
+El protocolo se adapta al impacto del cambio; no toda modificación requiere la misma carga de pasos:
 
-Se continúa hasta cerrar razonablemente el trabajo o hasta encontrar un bloqueo real y documentado.
+- **Para cambios visuales o ajustes menores:** Comprender el objetivo ➔ aplicar el cambio mínimo limpio ➔ verificar interfaz y compilación ➔ cerrar con honestidad.
+- **Para cambios críticos (datos, dinero, inventario, permisos, sucursales o concurrencia):** Ejecutar el ciclo completo con rigor:
+  1. Comprender la intención y el resultado esperado.
+  2. Inspeccionar el código real, dependencias directas y contratos (R25).
+  3. Determinar el alcance y riesgos de concurrencia/persistencia.
+  4. Planificar los cambios mínimos.
+  5. Implementar de extremo a extremo respetando Clean Architecture.
+  6. Validar integración, estados y datos.
+  7. Revisión adversarial (intentar romper la solución: dos actores, desconexión, reintentos).
+  8. Corregir dentro del alcance.
+  9. Validar con pruebas unitarias o compilación limpia.
+  10. Cerrar con hechos y evidencia verificada.
 
 ## Antes de preguntar
 
@@ -52,12 +54,13 @@ No se inventan nombres de archivos, campos, métodos, reglas o datos. Primero se
 
 ## Reglas de ejecución
 
+- **Clean Architecture Obligatoria (R5):** Toda IA o desarrollador DEBE implementar o modificar código respetando las 3 capas: `ui/` (desacoplada de Firebase y dividida en `ui/componentes/`), `logica/` (validaciones puras y UDF), y `datos/` (puerta canónica R5.1 y DataSources). Prohibido crear monolitos o código espagueti.
+- **Inspección Quirúrgica Obligatoria (R24):** Toda IA o desarrollador DEBE inspeccionar única y exclusivamente la tarea asignada. Prohibido escanear el proyecto completo, explorar carpetas ajenas o refactorizar código fuera del alcance específico (dueña: `16-inspeccion-quirurgica`).
 - Se reutiliza lo existente cuando resuelve el problema.
 - Se cambia lo mínimo necesario y se evita el refactor oportunista.
-- Una separación de responsabilidades se crea cuando existe una responsabilidad real, no para cumplir una estructura.
 - No se agregan pantallas, permisos, reglas, colores, datos ni valores por defecto sin necesidad aprobada.
-- Los cambios que tocan datos, dinero, stock, usuarios o sucursales siguen las skills `firebase-android`, `blindaje-concurrencia` y `estado-post-mutacion`.
-- Un problema relacionado que bloquea la tarea se corrige. Una mejora independiente se anota, no se mezcla.
+- Los cambios que tocan datos, dinero, stock, usuarios o sucursales siguen las skills `08-firebase-android`, `11-blindaje-concurrencia` y `05-estado-post-mutacion`.
+- Un problema relacionado que bloquea la tarea se corrige, salvo que ese problema viva en trabajo de otro dueño: ahí rige `12-no-pisar-trabajo-ajeno` (detenerse y explicar). Una mejora independiente se anota, no se mezcla.
 - No se cambian reglas del servidor, permisos o planes sin aprobación expresa.
 
 ## Decisiones y bloqueos

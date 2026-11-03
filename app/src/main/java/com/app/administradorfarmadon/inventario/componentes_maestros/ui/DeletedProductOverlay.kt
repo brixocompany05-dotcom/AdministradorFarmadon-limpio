@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.inventario.componentes_maestros.ui
+package com.app.administradorfarmadon.inventario.componentes_maestros.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 
 /**
@@ -34,7 +35,7 @@ fun DeletedProductOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0A0B)) // Negro OLED de fondo
+            .background(FDColors.Background)
             .padding(32.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -46,7 +47,7 @@ fun DeletedProductOverlay(
             Icon(
                 imageVector = Icons.Outlined.ErrorOutline,
                 contentDescription = null,
-                tint = Color(0xFFEF4444), // Rojo Alerta
+                tint = FDColors.Error,
                 modifier = Modifier.size(64.dp)
             )
 
@@ -55,11 +56,11 @@ fun DeletedProductOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "PRODUCTO ELIMINADO",
+                    text = "Producto eliminado",
                     style = FDType.Heading1.copy(
-                        color = Color(0xFFEF4444),
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Black
+                        color = FDColors.Error,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
                     ),
                     textAlign = TextAlign.Center
                 )
@@ -77,7 +78,7 @@ fun DeletedProductOverlay(
                         }
                     } else "Este registro ya no existe en el sistema. Es probable que haya sido eliminado por otro administrador.",
                     style = FDType.Body.copy(
-                        color = Color.White.copy(alpha = 0.6f),
+                        color = FDColors.TextSecondary,
                         fontSize = 14.sp
                     ),
                     textAlign = TextAlign.Center
@@ -87,15 +88,15 @@ fun DeletedProductOverlay(
             Button(
                 onClick = onBack,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFEF4444),
+                    containerColor = FDColors.Error,
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) {
                 Text(
-                    "REGRESAR AL INVENTARIO",
-                    style = FDType.Label.copy(fontWeight = FontWeight.Black, fontSize = 14.sp)
+                    "Regresar al inventario",
+                    style = FDType.Label.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 )
             }
         }

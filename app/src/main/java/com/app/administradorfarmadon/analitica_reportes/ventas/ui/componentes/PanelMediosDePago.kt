@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.analitica_reportes.ventas.ui.componentes
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,8 +22,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MAXIMO_FILAS_ANALITICA
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.PieListaAcotada
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TarjetaPanelAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TituloPanelAnalytics
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import java.util.Locale
 
 internal fun formatearNombreMetodoPago(raw: String): String {
@@ -42,77 +47,67 @@ internal fun formatearNombreMetodoPago(raw: String): String {
     }
 }
 
-@Composable
-internal fun rememberScrollPadreBloqueado(): NestedScrollConnection {
-    return remember {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                return available
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                return available
-            }
-        }
-    }
-}
-
+/**
+ * Panel de desglose y participación porcentual por medio de pago (Enterprise SaaS 2026).
+ *
+ * @param ventasPorMetodo Mapa de montos netos cobrados por método.
+ * @param ticketsPorMetodo Conteo de operaciones por método.
+ * @param totalNeto Monto total neto cobrado.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelMediosDePago(
     ventasPorMetodo: Map<String, Double>,
     ticketsPorMetodo: Map<String, Int> = emptyMap(),
     totalNeto: Double,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
-    val scrollBlocker = rememberScrollPadreBloqueado()
+    val sim = monedaSimbolo
 
-    Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.5f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    TarjetaPanelAnalytics(modifier = modifier) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Payments, null, tint = FDColors.Primary, modifier = Modifier.size(16.dp))
-                    Text("Métodos de Cobro", style = FDType.Heading2.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold), color = FDColors.TextPrimary)
-                }
-                Text("[ ${ventasPorMetodo.size} canales ]", style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = FDColors.Primary)
+                TituloPanelAnalytics(
+                    modifier = Modifier.weight(1f),
+                    texto = "Métodos de cobro",
+                    icono = Icons.Default.Payments,
+                    colorIcono = EstiloApple.acento
+                )
+                Text(
+                    text = "${ventasPorMetodo.size} canales",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = FDColors.TextSecondary
+                )
             }
-            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
+            LineaFina()
 
             if (ventasPorMetodo.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Sin datos de métodos de pago", style = FDType.Caption, color = FDColors.TextTertiary)
+                    Text(
+                        text = "Sin datos de métodos de pago",
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                        color = FDColors.TextTertiary
+                    )
                 }
             } else {
+                val ordenados = remember(ventasPorMetodo) {
+                    ventasPorMetodo.entries.sortedByDescending { it.value }
+                }
+
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .nestedScroll(scrollBlocker)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ventasPorMetodo.entries.sortedByDescending { it.value }.forEachIndexed { idx, (metodo, monto) ->
+                    ordenados.take(MAXIMO_FILAS_ANALITICA).forEachIndexed { idx, (metodo, monto) ->
                         val nombreHumano = formatearNombreMetodoPago(metodo)
                         val ops = ticketsPorMetodo[metodo] ?: 0
                         val pct = if (totalNeto > 0.0) ((monto / totalNeto) * 100.0).coerceIn(0.0, 100.0) else 0.0
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -120,24 +115,30 @@ fun PanelMediosDePago(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f, fill = false)
                                 ) {
                                     Surface(
-                                        color = if (idx == 0) FDColors.Primary.copy(alpha = 0.15f) else FDColors.Border.copy(alpha = 0.3f),
-                                        shape = RoundedCornerShape(3.dp)
+                                        color = if (idx == 0) EstiloApple.acento.copy(alpha = 0.14f) else EstiloApple.fondoPista,
+                                        shape = RoundedCornerShape(50)
                                     ) {
                                         Text(
-                                            text = "#${idx + 1}",
-                                            style = FDType.Caption.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
-                                            color = if (idx == 0) FDColors.Primary else FDColors.TextSecondary,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            text = "${idx + 1}",
+                                            style = EstiloApple.cuerpoPequeno.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (idx == 0) EstiloApple.acento else FDColors.TextSecondary
+                                            ),
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
                                     Text(
                                         text = nombreHumano,
-                                        style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                                        color = FDColors.TextPrimary,
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = FDColors.TextPrimary
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -145,20 +146,33 @@ fun PanelMediosDePago(
                                 Text(
                                     text = if (ops > 0) "${sim} %.2f (%d ops · %.0f%%)".format(Locale.US, monto, ops, pct)
                                     else "${sim} %.2f (%.0f%%)".format(Locale.US, monto, pct),
-                                    style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                                    color = FDColors.TextSecondary
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = FDColors.TextSecondary
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             LinearProgressIndicator(
                                 progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                                color = if (idx == 0) FDColors.Primary else FDColors.Primary.copy(alpha = 0.65f),
-                                trackColor = FDColors.Border.copy(alpha = 0.3f)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = if (idx == 0) EstiloApple.acento else EstiloApple.acento.copy(alpha = 0.6f),
+                                trackColor = EstiloApple.fondoPista,
+                                gapSize = 0.dp,
+                                drawStopIndicator = {}
                             )
                         }
                     }
+
+                    if (ordenados.size > MAXIMO_FILAS_ANALITICA) {
+                        PieListaAcotada("y ${ordenados.size - MAXIMO_FILAS_ANALITICA} canales más")
+                    }
                 }
             }
-        }
     }
 }

@@ -74,6 +74,21 @@ fun resolverProveedorUnico(
 ): Proveedor? = resolverProveedorConAviso(id, ruc, nombre, proveedores).first
 
 /**
+ * ¿El nombre del proveedor identifica una única ficha activa?
+ * Solo entonces el borrador legado guardado por nombre pertenece sin duda a esa
+ * ficha y puede absorberse/sumarse a su carrito por id. Con homónimos el legado
+ * es inatribuible y no se toca (R1).
+ */
+fun nombreIdentificaUnicamenteA(
+    idFicha: String,
+    nombre: String,
+    proveedores: List<Proveedor>
+): Boolean {
+    if (idFicha.isBlank() || nombre.isBlank()) return false
+    return resolverProveedorUnico(id = null, ruc = null, nombre = nombre, proveedores = proveedores)?.id == idFicha
+}
+
+/**
  * PIEZA 1: Una sola verdad para la pertenencia y resolución de proveedores.
  * La llave que manda en la base de datos es proveedorId.
  * Fallback honesto: si el producto no tiene proveedorId registrado (producto legado),
@@ -219,19 +234,19 @@ fun agruparProductosPorProveedor(
 
 /** Órdenes ENVIADO/PARCIAL por producto: escudo anti doble pedido. */
 fun pedidosEnCaminoPorProducto(
-    pedidosGuardados: List<PedidoCompra>
+    pedidosAbiertos: List<PedidoCompra>
 ): Map<String, ProductoEnCamino> {
     val unidades = mutableMapOf<String, Int>()
     val ordenes = mutableMapOf<String, MutableSet<String>>()
     // Desglose por orden: el aviso debe decir de DÓNDE viene cada parte del total.
     val detalle = mutableMapOf<String, MutableMap<String, Triple<String, String, Int>>>()
-    pedidosGuardados
+    pedidosAbiertos
         .filter { it.estado == "ENVIADO" || it.estado == "ENTREGA_PARCIAL" }
         .forEach { orden ->
             val numOrden = orden.numeroOrden.ifBlank { "S/N" }
             val provNombre = orden.proveedorNombre.ifBlank { "Sin proveedor" }
             orden.items.forEach { item ->
-                val saldo = item.saldoPendiente
+                val saldo = item.cantidadPendiente
                 if (saldo > 0) {
                     unidades[item.productoId] = (unidades[item.productoId] ?: 0) + saldo
                     ordenes.getOrPut(item.productoId) { mutableSetOf() }.add(numOrden)
@@ -257,20 +272,46 @@ fun enCaminoDeProducto(enCaminoPorProducto: Map<String, ProductoEnCamino>, produ
     enCaminoPorProducto[producto.id]?.unidades ?: 0
 
 // ── PEDIDOS ACTIVOS EN PREPARACIÓN (UN PEDIDO POR PROVEEDOR) ──
+/**
+ * Un borrador por ficha, no por documento: las claves que resuelven a la misma
+ * ficha (id y legado por nombre) se fusionan sumando cantidades por producto.
+ * Las claves que no resuelven (Sin Proveedor, nombre ambiguo) conservan su
+ * grupo propio sin atribuirse a ninguna ficha (R1).
+ */
 fun pedidosActivosPorProveedor(
     pedidosPorProveedor: Map<String, Map<String, Int>>,
     todosLosProductos: List<PharmProduct>,
     proveedores: List<Proveedor>
 ): List<PedidoProveedor> {
-    val resultado = mutableListOf<PedidoProveedor>()
-    pedidosPorProveedor.forEach { (provNombre, carro) ->
-        val provEntidad = resolverProveedorUnico(id = provNombre, ruc = provNombre, nombre = provNombre, proveedores = proveedores)
+    data class GrupoActivo(
+        val ficha: Proveedor?,
+        val clavePropia: String,
+        val cantidades: MutableMap<String, Int> = mutableMapOf()
+    )
+
+    val grupos = LinkedHashMap<String, GrupoActivo>()
+    pedidosPorProveedor.forEach { (clave, carro) ->
+        val ficha = resolverProveedorUnico(id = clave, ruc = clave, nombre = clave, proveedores = proveedores)
+        val idGrupo = ficha?.id ?: clave
+        val grupo = grupos.getOrPut(idGrupo) { GrupoActivo(ficha, clave) }
         val prodsProv = todosLosProductos.filter { p ->
-            if (provEntidad != null) perteneceAProveedor(p, provEntidad, proveedores)
-            else resolverProveedorProducto(p, proveedores) == provNombre
+            if (ficha != null) perteneceAProveedor(p, ficha, proveedores)
+            else resolverProveedorProducto(p, proveedores) == clave
         }
-        val items = prodsProv.mapNotNull { p ->
+        prodsProv.forEach { p ->
             val cant = carro[p.id] ?: 0
+            if (cant > 0) grupo.cantidades[p.id] = (grupo.cantidades[p.id] ?: 0) + cant
+        }
+    }
+
+    val resultado = mutableListOf<PedidoProveedor>()
+    grupos.forEach { (_, grupo) ->
+        val ficha = grupo.ficha
+        val items = todosLosProductos.mapNotNull { p ->
+            val pertenece = if (ficha != null) perteneceAProveedor(p, ficha, proveedores)
+            else resolverProveedorProducto(p, proveedores) == grupo.clavePropia
+            if (!pertenece) return@mapNotNull null
+            val cant = grupo.cantidades[p.id] ?: 0
             if (cant > 0) {
                 ItemPedidoCompra(
                     productoId = p.id,
@@ -286,10 +327,10 @@ fun pedidosActivosPorProveedor(
         if (items.isNotEmpty()) {
             resultado.add(
                 PedidoProveedor(
-                    proveedorId = provEntidad?.id ?: provNombre,
-                    proveedorNombre = provEntidad?.nombre ?: provNombre,
-                    proveedorRuc = provEntidad?.idFiscal ?: "",
-                    proveedorTelefono = provEntidad?.telefono ?: "",
+                    proveedorId = ficha?.id ?: grupo.clavePropia,
+                    proveedorNombre = ficha?.nombre ?: grupo.clavePropia,
+                    proveedorRuc = ficha?.idFiscal ?: "",
+                    proveedorTelefono = ficha?.telefono ?: "",
                     items = items
                 )
             )
@@ -366,6 +407,43 @@ fun sugerirSiguienteNumeroDoc(existentes: List<String>): String {
 fun montoSugeridoPorSalida(cantidad: Double, costoUnitario: Double): Double =
     Math.round(cantidad * costoUnitario * 100.0) / 100.0
 
+/**
+ * Indica si el número de nota de crédito ya fue usado **por el mismo proveedor**.
+ *
+ * La numeración de una nota de crédito pertenece a quien la emite: dos proveedores
+ * distintos pueden tener el mismo número sin que exista duplicado. Solo cuenta como
+ * repetido el número que ya vive en una nota del mismo proveedor (R3, R28).
+ *
+ * @param numeroDocumento Número dictado o sugerido; se compara sin espacios ni mayúsculas.
+ * @param facturas Facturas cargadas en pantalla (todas las del proveedor y de otros).
+ * @param facturaObjetivo Factura que se está ajustando: define el proveedor de referencia.
+ */
+fun numeroNotaYaRegistrada(
+    numeroDocumento: String,
+    facturas: List<FacturaCompra>,
+    facturaObjetivo: FacturaCompra
+): Boolean {
+    val buscado = numeroDocumento.trim()
+    if (buscado.isBlank()) return false
+    return facturas.any { otra ->
+        esDelMismoProveedor(otra, facturaObjetivo) &&
+            otra.ajustesFactura.any { it.numeroDocumento.trim().equals(buscado, ignoreCase = true) }
+    }
+}
+
+/**
+ * Dos facturas son del mismo proveedor por identificador y, en facturas antiguas sin
+ * identificador, por nombre exacto (nunca por nombre vacío: ahí no se afirma nada).
+ */
+private fun esDelMismoProveedor(a: FacturaCompra, b: FacturaCompra): Boolean {
+    val idA = a.proveedorId.trim()
+    val idB = b.proveedorId.trim()
+    if (idA.isNotBlank() && idB.isNotBlank()) return idA == idB
+    val nombreA = a.proveedorNombre.trim()
+    val nombreB = b.proveedorNombre.trim()
+    return nombreA.isNotBlank() && nombreA.equals(nombreB, ignoreCase = true)
+}
+
 /** Texto corto para cantidades/montos autocompletados ("20" en vez de "20.00"). */
 fun textoDecimalCorto(valor: Double): String =
     if (valor % 1.0 == 0.0) valor.toInt().toString()
@@ -407,6 +485,11 @@ fun mensajeFalloDeLote(
         "Error en lote 1 de $totalLotes: $causaLimpia. No se modificó ningún producto."
     }
 }
+
+/**
+ * Rótulo descriptivo para la cantidad de pedidos en camino al intentar archivar o dar de baja un proveedor.
+ */
+fun formatearCantidadPedidosEnCamino(cant: Int): String = if (cant >= 51) "más de 50" else "$cant"
 
 /**
  * Antecedentes para decidir si una ficha es basura elegible.

@@ -5,7 +5,26 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
+enum class EstadoVencimientoLote {
+    VIGENTE,
+    POR_VENCER,
+    VENCIDO,
+    FECHA_ILEGIBLE,
+    SIN_FECHA
+}
+
 object FechaVencimientoHelper {
+
+    fun clasificarLote(vencimiento: String, diasAlerta: Int = AlertaVencimiento.DIAS_AVISO_DEFECTO): EstadoVencimientoLote {
+        val v = vencimiento.trim()
+        if (v.isBlank() || v == "—" || v == "—”") return EstadoVencimientoLote.SIN_FECHA
+        val dias = diasHastaVencer(v) ?: return EstadoVencimientoLote.FECHA_ILEGIBLE
+        return when {
+            dias < 0 -> EstadoVencimientoLote.VENCIDO
+            dias <= diasAlerta -> EstadoVencimientoLote.POR_VENCER
+            else -> EstadoVencimientoLote.VIGENTE
+        }
+    }
 
     fun formatear(mes: Int, anio: Int): String = String.format("%02d/%d", mes.coerceIn(1, 12), anio)
 
@@ -92,12 +111,25 @@ object FechaVencimientoHelper {
         }
     }
 
+    /**
+     * Día de HOY según el reloj blindado del servidor, jamás el de la tablet.
+     *
+     * Dueño único de "qué día es hoy" para todo el vencimiento del inventario:
+     * los días que faltan para vencer, la fecha en que se activa una alerta y
+     * las validaciones de fecha deben salir del MISMO reloj, o una tablet
+     * desajustada pinta un lote vigente como vencido (o al revés).
+     *
+     * @return Fecha de hoy del servidor en la zona horaria del negocio.
+     */
+    fun hoyServidor(): LocalDate =
+        java.time.Instant.ofEpochMilli(HoraServidor.ahoraMs())
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+
     fun diasHastaVencer(vencimiento: String): Int? {
         if (vencimiento.isBlank()) return null
         return try {
             // Hora blindada del servidor (nunca el reloj de la tablet)
-            val hoy = java.time.Instant.ofEpochMilli(HoraServidor.ahoraMs())
-                .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            val hoy = hoyServidor()
             val v = vencimiento.trim()
             if (v.contains("-")) {
                 val parts = v.split("-")
@@ -106,14 +138,18 @@ object FechaVencimientoHelper {
                         if (parts[0].length == 4) {
                             LocalDate.of(parts[0].toInt(), parts[1].toInt(), parts[2].toInt())
                         } else {
-                            LocalDate.of(parts[2].toInt(), parts[1].toInt(), parts[0].toInt())
+                            val anio = if (parts[2].length == 2) 2000 + parts[2].toInt() else parts[2].toInt()
+                            LocalDate.of(anio, parts[1].toInt(), parts[0].toInt())
                         }
                     }
 
                     2 -> {
-                        if (parts[0].length == 4) YearMonth.of(parts[0].toInt(), parts[1].toInt())
-                            .atEndOfMonth()
-                        else YearMonth.of(parts[1].toInt(), parts[0].toInt()).atEndOfMonth()
+                        if (parts[0].length == 4) {
+                            YearMonth.of(parts[0].toInt(), parts[1].toInt()).atEndOfMonth()
+                        } else {
+                            val anio = if (parts[1].length == 2) 2000 + parts[1].toInt() else parts[1].toInt()
+                            YearMonth.of(anio, parts[0].toInt()).atEndOfMonth()
+                        }
                     }
 
                     else -> return null
@@ -281,4 +317,55 @@ object FechaVencimientoHelper {
             0L
         }
     }
+
+    /**
+     * Valida de raíz una fecha para corrección de lote según reglas farmacéuticas SaaS:
+     * 1. Formato válido y normalizable (MM/yyyy o AAAA-MM-DD).
+     * 2. No se permiten fechas ya vencidas (debe ser mayor o igual al mes en curso con reloj del servidor).
+     * 3. No se permiten fechas incoherentes (> 5 años en el futuro o años absurdos).
+     * 4. No se permite la misma fecha que ya tiene actualmente el lote.
+     *
+     * @return Result.success con la fecha normalizada MM/yyyy o Result.failure con causa en lenguaje humano.
+     */
+    fun validarFechaVencimientoCorreccion(
+        fechaNuevaRaw: String,
+        fechaActualRaw: String,
+        ahoraMs: Long = HoraServidor.ahoraMs()
+    ): Result<String> {
+        val vtoNorm = normalizar(fechaNuevaRaw.trim())
+            ?: return Result.failure(IllegalArgumentException("Fecha no válida. Selecciona un mes y año válidos."))
+
+        val parts = vtoNorm.split("/")
+        if (parts.size != 2) {
+            return Result.failure(IllegalArgumentException("Formato no reconocido. Se requiere mes y año (MM/AAAA)."))
+        }
+
+        val mesNueva = parts[0].toIntOrNull()
+        val anioNueva = parts[1].toIntOrNull()
+        if (mesNueva == null || anioNueva == null || mesNueva !in 1..12) {
+            return Result.failure(IllegalArgumentException("El mes o año seleccionado es incoherente."))
+        }
+
+        val hoyYM = YearMonth.from(
+            java.time.Instant.ofEpochMilli(ahoraMs).atZone(java.time.ZoneId.systemDefault())
+        )
+        val targetYM = YearMonth.of(anioNueva, mesNueva)
+
+        if (targetYM.isBefore(hoyYM)) {
+            return Result.failure(IllegalArgumentException("No se permite registrar una fecha ya vencida ($vtoNorm). Si el lote caducó físicamente, debe registrarse como baja por vencimiento o merma."))
+        }
+
+        val mesesFuturo = ChronoUnit.MONTHS.between(hoyYM, targetYM)
+        if (mesesFuturo > 60) {
+            return Result.failure(IllegalArgumentException("La fecha de vencimiento no puede ser mayor a 5 años en el futuro ($vtoNorm)."))
+        }
+
+        val vtoActualNorm = normalizar(fechaActualRaw.trim()) ?: fechaActualRaw.trim()
+        if (vtoNorm.equals(vtoActualNorm, ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("La fecha seleccionada ($vtoNorm) ya es la que tiene registrada el lote."))
+        }
+
+        return Result.success(vtoNorm)
+    }
 }
+

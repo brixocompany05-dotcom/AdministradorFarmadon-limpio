@@ -8,9 +8,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,10 +31,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Calendar
+import java.util.Locale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.datos.TecladoPrefs
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.visibleSobreTeclado
 
 /**
  *                                                                                
@@ -124,6 +138,7 @@ fun FDCampoTexto(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
+                .visibleSobreTeclado(48.dp)
         )
 
         // Texto de Error o de Ayuda
@@ -347,10 +362,12 @@ fun FDDialogoContenedor(
         onDismissRequest = { if (!bloqueado) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        AplicarBloqueoTecladoVentana()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
+                // Velo de iOS: la app se intuye detrás, sin taparla de negro.
+                .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.55f else 0.25f))
                 .windowInsetsPadding(WindowInsets.systemBars)
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = 16.dp),
@@ -359,84 +376,102 @@ fun FDDialogoContenedor(
             Surface(
                 modifier = modifier
                     .widthIn(min = 560.dp, max = anchoMaximo)
-                    .fillMaxWidth(0.92f)
-                    .heightIn(max = 680.dp),
+                    .fillMaxWidth(0.95f)
+                    .heightIn(min = 520.dp, max = 680.dp)
+                    .fillMaxHeight(0.90f),
                 shape = RoundedCornerShape(22.dp),
-                color = colores.fondoModal,
-                border = BorderStroke(1.dp, colores.cardBorde)
+                color = EstiloApple.fondoTarjeta,
+                border = BorderStroke(0.5.dp, if (FDColors.isDark) FDColors.BorderStrong else FDColors.Border),
+                shadowElevation = 0.dp
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 28.dp, vertical = 20.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
-                    // Cabecera Estandarizada
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                        // Cabecera Estandarizada
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.weight(1f).padding(end = 16.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f).padding(end = 16.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(EstiloApple.acento),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = iconoCabecera,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = titulo,
+                                        style = TokensFarmadon.tipografia.titulo1.copy(
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = colores.textoPrincipal,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = subtitulo,
+                                        style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 13.sp),
+                                        color = colores.textoSecundario,
+                                        maxLines = 2
+                                    )
+                                }
+                            }
+
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(colores.botonPrimarioFondo.copy(alpha = 0.12f)),
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(EstiloApple.fondoPista)
+                                    .clickable(enabled = !bloqueado) { onDismiss() },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = iconoCabecera,
-                                    contentDescription = null,
-                                    tint = colores.botonPrimarioFondo,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = titulo,
-                                    style = TokensFarmadon.tipografia.titulo1.copy(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Black
-                                    ),
-                                    color = colores.textoPrincipal,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = subtitulo,
-                                    style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 12.sp),
-                                    color = colores.textoTerciario,
-                                    maxLines = 1
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Cerrar",
+                                    tint = colores.textoSecundario,
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
 
-                        IconButton(
-                            onClick = onDismiss,
-                            enabled = !bloqueado,
-                            modifier = Modifier.size(36.dp)
+                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(color = colores.divisor.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(16.dp))
+
+                        // Contenido del Diálogo con altura flexible y garantizada.
+                        // Column (y no Box): el contenido es un ColumnScope y dentro de
+                        // un Box sus hijos se apilan unos sobre otros (el buscador se
+                        // montaba encima del primer ítem de la lista).
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Cerrar",
-                                tint = colores.textoTerciario
-                            )
+                            // Se invoca SIN receiver explícito: así el contenido hereda
+                            // el ColumnScope de esta columna y su weight(1f) reparte el
+                            // alto sobrante, no el de la columna exterior.
+                            contenido()
                         }
                     }
-
-                    Spacer(Modifier.height(14.dp))
-                    HorizontalDivider(color = colores.divisor.copy(alpha = 0.5f))
-                    Spacer(Modifier.height(16.dp))
-
-                    // Contenido del Diálogo
-                    contenido()
                 }
             }
         }
-    }
 }
 
 /**
@@ -449,6 +484,23 @@ enum class TipoEstadoFarmadon {
     NEUTRO
 }
 
+/**
+ * Color de texto de un estado semántico (dueño único, F1).
+ *
+ * Lo usan el badge del sistema de diseño y las cápsulas de estilo iOS: así
+ * "exito", "alerta", "peligro" y "neutro" significan lo mismo en toda la app.
+ *
+ * @param tipo Estado semántico.
+ * @return Color con el que se pinta el texto del estado.
+ */
+@Composable
+fun colorDeEstado(tipo: TipoEstadoFarmadon): Color = when (tipo) {
+    TipoEstadoFarmadon.EXITO -> TokensFarmadon.colores.estadoExito
+    TipoEstadoFarmadon.ALERTA -> TokensFarmadon.colores.estadoAlerta
+    TipoEstadoFarmadon.PELIGRO -> TokensFarmadon.colores.estadoPeligro
+    TipoEstadoFarmadon.NEUTRO -> TokensFarmadon.colores.estadoNeutral
+}
+
 @Composable
 fun FDBadgeEstado(
     texto: String,
@@ -458,10 +510,10 @@ fun FDBadgeEstado(
 ) {
     val colores = TokensFarmadon.colores
     val (colorFondo, colorTexto) = when (tipo) {
-        TipoEstadoFarmadon.EXITO -> colores.exitoSutil to colores.estadoExito
-        TipoEstadoFarmadon.ALERTA -> colores.alertaSutil to colores.estadoAlerta
-        TipoEstadoFarmadon.PELIGRO -> colores.peligroSutil to colores.estadoPeligro
-        TipoEstadoFarmadon.NEUTRO -> colores.neutroSutil to colores.estadoNeutral
+        TipoEstadoFarmadon.EXITO -> colores.exitoSutil to colorDeEstado(tipo)
+        TipoEstadoFarmadon.ALERTA -> colores.alertaSutil to colorDeEstado(tipo)
+        TipoEstadoFarmadon.PELIGRO -> colores.peligroSutil to colorDeEstado(tipo)
+        TipoEstadoFarmadon.NEUTRO -> colores.neutroSutil to colorDeEstado(tipo)
     }
 
     Surface(
@@ -489,3 +541,4 @@ fun FDBadgeEstado(
         }
     }
 }
+

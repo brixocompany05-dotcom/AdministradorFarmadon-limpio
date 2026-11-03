@@ -1,16 +1,18 @@
 package com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -18,17 +20,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.DisponibilidadItemCarrito
 import com.app.administradorfarmadon.ventas.nuevaventa.ui.componentes.GloboAlertaFlotante
 import java.util.Locale
 
 /**
- * Fila de ítem en el carrito con altura fija, uniforme y sobria (Enterprise SaaS).
- * Elimina distorsiones verticales, acordeones y colores alarmistas; ofrece acciones directas
- * de cambio de presentación en modal centrado cuando no hay existencias físicas.
+ * Fila de ítem en el carrito con estética Apple nativa ultra-desahogada:
+ * - Cero cajas grises pesadas: trazabilidad médica mostrada como subtítulo limpio y compacto.
+ * - Stepper táctil unificado en cápsula ovalada (999dp).
+ * - Altura reducida en un 40% para visualizar el doble de productos sin scroll.
  */
 @Composable
 fun FilaCarritoItem(
@@ -37,145 +40,261 @@ fun FilaCarritoItem(
     simbolo: String,
     alertaFlotante: String? = null,
     alertaTimestamp: Long = 0L,
+    presentacionesDisponibles: List<PresentacionProducto> = emptyList(),
     onSumar: () -> Unit,
     onRestar: () -> Unit,
     onClickCantidad: () -> Unit,
     onSolicitarCambiarPresentacion: () -> Unit,
+    onCambiarPresentacionDirecta: ((String) -> Unit)? = null,
     onEliminar: () -> Unit,
     onDismissAlerta: () -> Unit = {},
     onToggleReceta: (Boolean) -> Unit = {}
 ) {
-    val partesTrazabilidad = remember(item.loteSugerido, item.loteVencimientoSugerido, item.ubicacionAnaquel) {
-        val lista = mutableListOf<String>()
-        if (item.loteSugerido.isNotBlank()) {
-            lista.add("Lote ${item.loteSugerido.trim()}")
-        }
-        if (item.loteVencimientoSugerido.isNotBlank()) {
-            lista.add("Vence ${item.loteVencimientoSugerido.trim()}")
-        }
-        val estante = item.ubicacionAnaquel
-            .replace(Regex("^(anaquel:?|estante:?)\\s*", RegexOption.IGNORE_CASE), "")
+    var menuPresentacionesExpandido by remember { mutableStateOf(false) }
+    val textoTrazabilidad = remember(item.loteSugerido, item.loteVencimientoSugerido, item.ubicacionAnaquel) {
+        val partes = mutableListOf<String>()
+        val estanteLimpio = item.ubicacionAnaquel
+            .replace(Regex("^(anaquel:?|estante:?|pasillo:?)\\s*", RegexOption.IGNORE_CASE), "")
             .trim()
-        if (estante.isNotBlank()) {
-            lista.add("Estante $estante")
+        if (estanteLimpio.isNotBlank()) {
+            partes.add("Estante $estanteLimpio")
         }
-        lista
-    }
-
-    val textoTrazabilidad = remember(partesTrazabilidad) {
-        if (partesTrazabilidad.isNotEmpty()) {
-            partesTrazabilidad.joinToString("  ·  ")
-        } else {
-            "Lote y estante por asignar"
+        if (item.loteSugerido.isNotBlank()) {
+            val vence = if (item.loteVencimientoSugerido.isNotBlank()) " (vence ${item.loteVencimientoSugerido.trim()})" else ""
+            partes.add("Lote ${item.loteSugerido.trim()}$vence")
+        } else if (item.loteVencimientoSugerido.isNotBlank()) {
+            partes.add("Vence ${item.loteVencimientoSugerido.trim()}")
         }
+        if (partes.isNotEmpty()) partes.joinToString(" · ") else "Ubicación y lote automático"
     }
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Fila 1: Nombre del producto + Botón Quitar discreto
+            // Fila 1: Título del producto + Micro-trazabilidad + Botón Quitar discreto
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = buildString {
-                        append(item.nombreProducto)
-                        if (item.presentacionNombre.isNotBlank() && !item.nombreProducto.contains(item.presentacionNombre, ignoreCase = true)) {
-                            append(" · ")
-                            append(item.presentacionNombre)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = buildString {
+                            append(item.nombreProducto)
+                            if (item.presentacionNombre.isNotBlank() && !item.nombreProducto.contains(item.presentacionNombre, ignoreCase = true)) {
+                                append(" · ")
+                                append(item.presentacionNombre)
+                            }
+                        },
+                        style = EstiloApple.cuerpo.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        ),
+                        color = EstiloApple.textoTitulo,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    // Subtítulo limpio: Cero caja gris pesada
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Text(
+                            text = textoTrazabilidad,
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Normal
+                            ),
+                            color = EstiloApple.textoSecundario,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+
+                        if (item.requiereReceta) {
+                            val verificada = item.recetaVerificada
+                            Surface(
+                                onClick = { onToggleReceta(!verificada) },
+                                color = if (verificada) EstiloApple.verde.copy(alpha = 0.12f) else EstiloApple.ambar.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(0.5.dp, if (verificada) EstiloApple.verde.copy(alpha = 0.4f) else EstiloApple.ambar.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (verificada) Icons.Default.CheckCircle else Icons.Default.MedicalServices,
+                                        contentDescription = null,
+                                        tint = if (verificada) EstiloApple.verde else EstiloApple.ambar,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = if (verificada) "Receta ✓" else "Receta",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = if (verificada) EstiloApple.verde else EstiloApple.ambar
+                                    )
+                                }
+                            }
                         }
-                    },
-                    style = FDType.Body.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    ),
-                    color = FDColors.TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                // Botón Quitar Apple circular discreto
                 IconButton(
                     onClick = onEliminar,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(EstiloApple.fondoPista.copy(alpha = 0.6f))
                 ) {
                     Icon(
-                        Icons.Default.Close,
+                        imageVector = Icons.Default.Close,
                         contentDescription = "Quitar del carrito",
-                        modifier = Modifier.size(16.dp),
-                        tint = FDColors.TextTertiary
+                        modifier = Modifier.size(13.dp),
+                        tint = EstiloApple.textoSecundario
                     )
                 }
             }
 
-            // Fila 2: Cuadro de Trazabilidad Unificado: Lote · Vence · Estante + Receta Neutral
-            Surface(
-                color = FDColors.InputBackground.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.3f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            // Fila Intermedia: Selector de Presentación Apple Pull-Down Menu (Solo si hay más de 1 presentación)
+            if (presentacionesDisponibles.size > 1) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(EstiloApple.fondoPista.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .border(BorderStroke(0.5.dp, EstiloApple.bordeTarjeta), RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            Icons.Default.Inventory2,
-                            contentDescription = null,
-                            tint = FDColors.Primary,
-                            modifier = Modifier.size(13.dp)
+                    Text(
+                        text = "Presentación:",
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = EstiloApple.textoSecundario
                         )
-                        Text(
-                            text = textoTrazabilidad,
-                            style = FDType.Caption.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = FDColors.TextSecondary
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
 
-                    if (item.requiereReceta) {
-                        val verificada = item.recetaVerificada
+                    Box {
                         Surface(
-                            onClick = { onToggleReceta(!verificada) },
-                            color = if (verificada) FDColors.Success.copy(alpha = 0.14f) else FDColors.Warning.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (verificada) FDColors.Success.copy(alpha = 0.45f) else FDColors.Warning.copy(alpha = 0.45f))
+                            onClick = { menuPresentacionesExpandido = true },
+                            color = EstiloApple.fondoTarjeta,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                            shadowElevation = 1.dp
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
+                                Text(
+                                    text = "${item.presentacionNombre} · $simbolo ${String.format(Locale.US, "%.2f", item.precioUnitario)}",
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = EstiloApple.textoTitulo
+                                )
                                 Icon(
-                                    if (verificada) Icons.Default.CheckCircle else Icons.Default.MedicalServices,
-                                    contentDescription = if (verificada) "Receta verificada, toca para quitar la marca" else "Toca para marcar receta verificada",
-                                    tint = if (verificada) FDColors.Success else FDColors.Warning,
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Cambiar presentación",
+                                    tint = EstiloApple.acento,
                                     modifier = Modifier.size(15.dp)
                                 )
-                                Text(
-                                    text = if (verificada) "Verificada" else "Ver receta",
-                                    style = FDType.Caption.copy(
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (verificada) FDColors.Success else FDColors.Warning
-                                    )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = menuPresentacionesExpandido,
+                            onDismissRequest = { menuPresentacionesExpandido = false },
+                            modifier = Modifier
+                                .background(EstiloApple.fondoTarjeta)
+                                .widthIn(min = 230.dp, max = 290.dp)
+                        ) {
+                            Text(
+                                text = "FORMATO DE VENTA",
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.5.sp,
+                                    color = EstiloApple.textoMuted
+                                ),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                            HorizontalDivider(color = EstiloApple.bordeTarjeta.copy(alpha = 0.5f), thickness = 0.5.dp)
+
+                            presentacionesDisponibles.forEach { pres ->
+                                val esActiva = pres.presentacionId == item.presentacionId
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = pres.nombre,
+                                                    style = EstiloApple.cuerpo.copy(
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = if (esActiva) FontWeight.Bold else FontWeight.SemiBold
+                                                    ),
+                                                    color = if (esActiva) EstiloApple.acento else EstiloApple.textoTitulo,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (pres.cantidad > 0) {
+                                                    Text(
+                                                        text = "${pres.cantidad.toInt()} ${pres.unidadMedida}",
+                                                        style = EstiloApple.cuerpo.copy(fontSize = 10.5.sp),
+                                                        color = EstiloApple.textoSecundario
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    text = "$simbolo ${String.format(Locale.US, "%.2f", pres.precioventa)}",
+                                                    style = EstiloApple.cuerpo.copy(
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = if (esActiva) EstiloApple.acento else EstiloApple.textoTitulo
+                                                )
+                                                if (esActiva) {
+                                                    Text(
+                                                        text = "✓ Activo",
+                                                        style = EstiloApple.cuerpo.copy(
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = EstiloApple.acento
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        menuPresentacionesExpandido = false
+                                        if (pres.presentacionId != item.presentacionId) {
+                                            onCambiarPresentacionDirecta?.invoke(pres.presentacionId)
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -183,13 +302,11 @@ fun FilaCarritoItem(
                 }
             }
 
-            // Fila 3: Controles de cantidad o Acción de sustitución según Disponibilidad
+            // Fila 2: Stepper Apple en Cápsula Ovalada + Subtotal numérico a la derecha
             when (disponibilidad) {
                 is DisponibilidadItemCarrito.PresentacionAgotada -> {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -198,89 +315,87 @@ fun FilaCarritoItem(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
-                                color = FDColors.InputBackground.copy(alpha = 0.5f),
+                                color = EstiloApple.fondoPista,
                                 shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.4f))
+                                border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta)
                             ) {
                                 Text(
                                     text = "Sin stock",
-                                    style = FDType.Caption.copy(
+                                    style = EstiloApple.cuerpo.copy(
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = FDColors.TextSecondary
+                                        fontWeight = FontWeight.Bold
                                     ),
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    color = EstiloApple.textoSecundario,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
 
                             OutlinedButton(
                                 onClick = onSolicitarCambiarPresentacion,
-                                shape = FDShapes.Small,
-                                border = BorderStroke(1.dp, FDColors.BorderStrong),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = FDColors.TextPrimary),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.5.dp, EstiloApple.acento.copy(alpha = 0.4f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = EstiloApple.acento),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 modifier = Modifier.height(30.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.SwapHoriz,
+                                    imageVector = Icons.Default.SwapHoriz,
                                     contentDescription = null,
-                                    tint = FDColors.Primary,
+                                    tint = EstiloApple.acento,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     "Cambiar presentación",
-                                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    style = EstiloApple.cuerpo.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                 )
                             }
                         }
 
                         Text(
                             text = "—",
-                            style = FDType.Numeric.copy(
+                            style = EstiloApple.cuerpo.copy(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Black
                             ),
-                            color = FDColors.TextTertiary
+                            color = EstiloApple.textoMuted
                         )
                     }
                 }
 
                 is DisponibilidadItemCarrito.ProductoAgotado -> {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Surface(
-                            color = FDColors.InputBackground.copy(alpha = 0.5f),
+                            color = EstiloApple.fondoPista,
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.4f))
+                            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta)
                         ) {
                             Text(
                                 text = "Agotado en farmacia",
-                                style = FDType.Caption.copy(
+                                style = EstiloApple.cuerpo.copy(
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FDColors.TextSecondary
+                                    fontWeight = FontWeight.Bold
                                 ),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                color = EstiloApple.textoSecundario,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
 
                         OutlinedButton(
                             onClick = onEliminar,
-                            shape = FDShapes.Small,
-                            border = BorderStroke(1.dp, FDColors.BorderStrong),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = FDColors.TextSecondary),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.5.dp, EstiloApple.rojo.copy(alpha = 0.35f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = EstiloApple.rojo),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier.height(30.dp)
                         ) {
                             Text(
                                 "Retirar",
-                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                style = EstiloApple.cuerpo.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             )
                         }
                     }
@@ -291,103 +406,112 @@ fun FilaCarritoItem(
                     val puedeSumar = item.cantidad < maxStock
 
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Stepper: −  [cantidad]  +
+                        // Stepper Táctil Apple en Cápsula Ovalada: ( − | Cantidad | + )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // Botón Menos [ − ]
                             Surface(
-                                onClick = onRestar,
-                                shape = CircleShape,
-                                color = FDColors.SurfaceElevated,
-                                border = BorderStroke(1.dp, FDColors.Border),
-                                modifier = Modifier.size(36.dp)
+                                shape = RoundedCornerShape(999.dp),
+                                color = EstiloApple.fondoPista,
+                                border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.Remove,
-                                        contentDescription = "Disminuir",
-                                        tint = FDColors.TextPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-
-                            // Cantidad numérica (clic para escribir)
-                            Surface(
-                                onClick = onClickCantidad,
-                                shape = RoundedCornerShape(8.dp),
-                                color = FDColors.InputBackground.copy(alpha = 0.5f),
-                                border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.4f)),
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .widthIn(min = 40.dp)
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                Row(
+                                    modifier = Modifier.padding(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "${item.cantidad}",
-                                        style = FDType.Numeric.copy(
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Black
-                                        ),
-                                        color = FDColors.TextPrimary
-                                    )
-                                }
-                            }
+                                    // Botón Menos [ − ]
+                                    Surface(
+                                        onClick = onRestar,
+                                        shape = CircleShape,
+                                        color = EstiloApple.fondoTarjeta,
+                                        shadowElevation = 1.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Remove,
+                                                contentDescription = "Disminuir",
+                                                tint = EstiloApple.textoTitulo,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
 
-                            // Botón Más [ + ]
-                            Surface(
-                                onClick = onSumar,
-                                enabled = puedeSumar,
-                                shape = CircleShape,
-                                color = if (puedeSumar) FDColors.Primary else FDColors.InputBackground.copy(alpha = 0.5f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (puedeSumar) FDColors.Primary else FDColors.Border.copy(alpha = 0.4f)
-                                ),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.Add,
-                                        contentDescription = "Aumentar",
-                                        tint = if (puedeSumar) Color.White else FDColors.TextTertiary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    // Cantidad numérica táctil (tocar abre modal para cantidades grandes)
+                                    Surface(
+                                        onClick = onClickCantidad,
+                                        color = Color.Transparent,
+                                        modifier = Modifier
+                                            .height(28.dp)
+                                            .widthIn(min = 34.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "${item.cantidad}",
+                                                style = EstiloApple.cuerpo.copy(
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = EstiloApple.textoTitulo
+                                            )
+                                        }
+                                    }
+
+                                    // Botón Más [ + ]
+                                    Surface(
+                                        onClick = onSumar,
+                                        enabled = puedeSumar,
+                                        shape = CircleShape,
+                                        color = if (puedeSumar) EstiloApple.fondoTarjeta else EstiloApple.fondoPista,
+                                        shadowElevation = if (puedeSumar) 1.dp else 0.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Add,
+                                                contentDescription = "Aumentar",
+                                                tint = if (puedeSumar) EstiloApple.textoTitulo else EstiloApple.textoMuted,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
                             if (maxStock != Int.MAX_VALUE) {
                                 Text(
                                     text = "Stock: $maxStock",
-                                    style = FDType.Caption.copy(fontSize = 11.5.sp, color = FDColors.TextSecondary, fontWeight = FontWeight.Medium)
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 11.5.sp,
+                                        color = EstiloApple.textoSecundario,
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 )
                             } else if (item.cantidad > 1) {
                                 Text(
                                     text = "($simbolo ${String.format(Locale.US, "%.2f", item.precioUnitario)} c/u)",
-                                    style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextTertiary)
+                                    style = EstiloApple.cuerpo.copy(fontSize = 11.sp),
+                                    color = EstiloApple.textoMuted
                                 )
                             }
                         }
 
-                        // Subtotal a la derecha
+                        // Subtotal de la línea a la derecha
                         Text(
                             text = "$simbolo ${String.format(Locale.US, "%.2f", item.subtotal)}",
-                            style = FDType.Numeric.copy(
-                                fontSize = 16.sp,
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 16.5.sp,
                                 fontWeight = FontWeight.Black
                             ),
-                            color = FDColors.TextPrimary
+                            color = EstiloApple.textoTitulo
                         )
                     }
                 }

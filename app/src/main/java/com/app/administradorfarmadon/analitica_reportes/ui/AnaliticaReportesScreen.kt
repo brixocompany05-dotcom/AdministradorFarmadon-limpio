@@ -1,16 +1,37 @@
 package com.app.administradorfarmadon.analitica_reportes.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.app.administradorfarmadon.analitica_reportes.comunes.ui.DialogoDetalleVenta
 import com.app.administradorfarmadon.analitica_reportes.logica.AnaliticaUiState
@@ -19,16 +40,25 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.PeriodoAnalitica
 import com.app.administradorfarmadon.analitica_reportes.ui.componentes.CabeceraAnaliticaReportes
 import com.app.administradorfarmadon.analitica_reportes.ui.componentes.DialogoSelectorMes
 import com.app.administradorfarmadon.analitica_reportes.ui.componentes.PestanaAnalitica
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AvisoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /**
- * PANTALLA PRINCIPAL DE ANALÍTICA — Enterprise SaaS 2026.
+ * PANTALLA PRINCIPAL DE ANALÍTICA Y REPORTES, con el lenguaje visual de iOS.
  *
- * Arquitectura mínima y limpia conectada al ViewModel real (R4/R8/R12).
+ * Fondo gris agrupado, cabecera con título grande y una barra de selectores
+ * (sección, sede y período) que se abren en menús flotantes. Debajo, la
+ * sección elegida: cada una es un tablero de tarjetas blancas con sus datos
+ * reales, sin recargones ni cajas de Android.
+ *
+ * @param onVolver Aviso al cerrar el módulo.
+ * @param modifier Modificador del contenedor.
+ * @param viewModel ViewModel de analítica.
  */
 @Composable
 fun AnaliticaReportesScreen(
@@ -36,30 +66,22 @@ fun AnaliticaReportesScreen(
     modifier: Modifier = Modifier,
     viewModel: AnaliticaViewModel = viewModel()
 ) {
-    val currentDensity = LocalDensity.current
-    val scaledDensity = remember(currentDensity) {
-        Density(
-            density = currentDensity.density * 0.85f,
-            fontScale = currentDensity.fontScale * 0.85f
-        )
-    }
+    val s = recordarMedidaAdaptativa()
 
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
-        val s = recordarMedidaAdaptativa()
-
-    val uiState by viewModel.uiState.collectAsState()
-    val periodoActivo by viewModel.periodoSeleccionado.collectAsState()
-    val mesSeleccionado by viewModel.mesSeleccionado.collectAsState()
-    val rangoPersonalizado by viewModel.rangoPersonalizado.collectAsState()
-    val sucursalesDisponibles by viewModel.sucursalesDisponibles.collectAsState()
-    val sedeSeleccionada by viewModel.sedeSeleccionada.collectAsState()
-    val sedeOperativa by viewModel.sedeOperativa.collectAsState()
-    val puedeVerMultisede by viewModel.puedeVerMultisede.collectAsState()
-    val ventaDetalle by viewModel.ventaSeleccionada.collectAsState()
-    val feedbackMsg by viewModel.mensajeFeedback.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val periodoActivo by viewModel.periodoSeleccionado.collectAsStateWithLifecycle()
+    val mesSeleccionado by viewModel.mesSeleccionado.collectAsStateWithLifecycle()
+    val rangoPersonalizado by viewModel.rangoPersonalizado.collectAsStateWithLifecycle()
+    val sucursalesDisponibles by viewModel.sucursalesDisponibles.collectAsStateWithLifecycle()
+    val sedeSeleccionada by viewModel.sedeSeleccionada.collectAsStateWithLifecycle()
+    val sedeOperativa by viewModel.sedeOperativa.collectAsStateWithLifecycle()
+    val puedeVerMultisede by viewModel.puedeVerMultisede.collectAsStateWithLifecycle()
+    val ventaDetalle by viewModel.ventaSeleccionada.collectAsStateWithLifecycle()
+    val feedbackMsg by viewModel.mensajeFeedback.collectAsStateWithLifecycle()
 
     var subSeccionSeleccionada by rememberSaveable { mutableStateOf("RESUMEN") }
     var dialogoMesAbierto by remember { mutableStateOf(false) }
+    var avisoFeedback by remember { mutableStateOf<String?>(null) }
 
     val textoPeriodo = when (periodoActivo) {
         PeriodoAnalitica.MES -> {
@@ -88,12 +110,13 @@ fun AnaliticaReportesScreen(
     val nombreSedeOperativa =
         sucursalesDisponibles.find { it.id == sedeOperativa }?.nombre ?: "tu sede"
 
-    val snackbarHostState = remember { SnackbarHostState() }
-
+    // El aviso informa y se va solo: no persigue ni tapa la pantalla.
     LaunchedEffect(feedbackMsg) {
         feedbackMsg?.let {
-            snackbarHostState.showSnackbar(it)
+            avisoFeedback = it
             viewModel.limpiarFeedback()
+            delay(4000)
+            avisoFeedback = null
         }
     }
 
@@ -101,17 +124,15 @@ fun AnaliticaReportesScreen(
         onVolver()
     }
 
-    Scaffold(
-        containerColor = FDColors.Background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            // ── 1. CABECERA CON SELECTORES ───────────────────────────
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(EstiloApple.fondoAgrupado)
+            .windowInsetsPadding(WindowInsets.systemBars)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+
+            // ── 1. CABECERA iOS ──
             val fuentesFallidas = (uiState as? AnaliticaUiState.Exito)?.fuentesFallidas ?: emptyMap()
             CabeceraAnaliticaReportes(
                 nombreSedeActiva = nombreSedeActiva,
@@ -131,33 +152,48 @@ fun AnaliticaReportesScreen(
                 onReintentar = { viewModel.recargar() }
             )
 
-            HorizontalDivider(
-                color = FDColors.Border.copy(alpha = 0.3f),
-                thickness = s.separatorH
-            )
+            // ── 2. AVISO DE LA OPERACIÓN ──
+            AnimatedVisibility(
+                visible = avisoFeedback != null,
+                enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(140)) + shrinkVertically(tween(140)),
+                modifier = Modifier.padding(horizontal = 20.dp)
+            ) {
+                avisoFeedback?.let { mensaje ->
+                    AvisoApple(
+                        icono = Icons.Default.CheckCircle,
+                        colorIcono = EstiloApple.verde,
+                        titulo = mensaje
+                    )
+                }
+            }
 
+            // ── 3. BARRA DE ACTUALIZACIÓN (solo si hay algo nuevo) ──
             val exitoActual = uiState as? AnaliticaUiState.Exito
             if (exitoActual?.estaActualizando == true) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.5.dp),
-                    color = FDColors.Primary,
-                    trackColor = FDColors.Primary.copy(alpha = 0.12f)
+                        .height(2.dp),
+                    color = EstiloApple.acento,
+                    trackColor = EstiloApple.acento.copy(alpha = 0.12f)
                 )
             }
 
-            // ── 2. WORKSPACE PRINCIPAL ESPACIOSO Y DE ALTA DENSIDAD ─────────────
+            // ── 4. CONTENIDO DE LA SECCIÓN ──
             Box(
                 modifier = Modifier
-                    .weight(1f)
                     .fillMaxWidth()
-                    .background(FDColors.Background)
+                    .weight(1f)
                     .padding(horizontal = 20.dp, vertical = 16.dp)
             ) {
-                val etiquetaPeriodoVigente = if (uiState is AnaliticaUiState.Exito && (uiState as AnaliticaUiState.Exito).periodoEtiqueta.isNotBlank()) {
-                    (uiState as AnaliticaUiState.Exito).periodoEtiqueta
-                } else textoPeriodo
+                val etiquetaPeriodoVigente = if (exitoActual != null && exitoActual.periodoEtiqueta.isNotBlank()) {
+                    exitoActual.periodoEtiqueta
+                } else {
+                    textoPeriodo
+                }
+
+                val monedaSimbolo = exitoActual?.monedaSimbolo ?: "S/"
 
                 PestanaAnalitica(
                     uiState = uiState,
@@ -166,16 +202,19 @@ fun AnaliticaReportesScreen(
                     onSeleccionarSubSeccion = { subSeccionSeleccionada = it },
                     sedeNombre = nombreSedeActiva,
                     s = s,
+                    monedaSimbolo = monedaSimbolo,
                     onBuscarComprobante = { numero -> viewModel.buscarVentaParaDrillDown(numero) },
                     onVerDetalleVenta = { venta -> viewModel.seleccionarVenta(venta) },
                     onReintentar = { viewModel.recargar() },
-                    onSeleccionarSede = { sedeId -> viewModel.seleccionarSede(sedeId) }
+                    onSeleccionarSede = { sedeId -> viewModel.seleccionarSede(sedeId) },
+                    onSeleccionarFacturaCompra = { factura -> viewModel.seleccionarFacturaCompra(factura.id) },
+                    onCerrarDetalleFacturaCompra = { viewModel.cerrarDetalleFacturaCompra() }
                 )
             }
         }
     }
 
-    // ── 3. DIÁLOGOS SELECTORES DE FECHA ────────────────────────────────────────
+    // ── 5. DIÁLOGO SELECTOR DE MES (tarjeta flotante de iPadOS) ──
     if (dialogoMesAbierto) {
         DialogoSelectorMes(
             anioInicial = mesSeleccionado?.first ?: 0,
@@ -188,16 +227,17 @@ fun AnaliticaReportesScreen(
         )
     }
 
-    // ── 4. MODAL DE AUDITORÍA / DRILL-DOWN DE VENTA EN VIVO ───────────────────
+    // ── 6. DETALLE DE LA VENTA (auditoría en vivo) ──
     if (ventaDetalle != null) {
         val devolucionesActuales = (uiState as? AnaliticaUiState.Exito)?.listaDevoluciones ?: emptyList()
         val listaViva = (uiState as? AnaliticaUiState.Exito)?.listaVentas
         val ventaViva = ventaDetalle?.let { sel -> listaViva?.firstOrNull { it.id == sel.id } } ?: ventaDetalle!!
+        val monedaSimbolo = (uiState as? AnaliticaUiState.Exito)?.monedaSimbolo ?: "S/"
         DialogoDetalleVenta(
             venta = ventaViva,
             devoluciones = devolucionesActuales,
+            monedaSimbolo = monedaSimbolo,
             onCerrar = { viewModel.cerrarDetalleVenta() }
         )
     }
-}
 }

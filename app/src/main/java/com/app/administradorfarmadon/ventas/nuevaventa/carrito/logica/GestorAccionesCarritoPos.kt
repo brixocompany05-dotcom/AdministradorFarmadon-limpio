@@ -23,6 +23,7 @@ object GestorAccionesCarritoPos {
         origen: OrigenAlertaProducto = OrigenAlertaProducto.BUSCADOR,
         productosEnCarrito: MutableMap<String, MoldeProductos>
     ): Pair<NuevaVentaUiState, Boolean> {
+        if (estado.ventaEnDuda) return estado to false
         val maxDisponible = DisponibilidadStockPos.calcularStockMaximoPresentacion(
             producto = producto,
             presentacionId = res.presentacionId
@@ -77,13 +78,24 @@ object GestorAccionesCarritoPos {
                     estado.alertaItemProducto
                 }
 
+                val nuevasPres = if (producto.presentaciones.isNotEmpty()) {
+                    estado.presentacionesPorProducto + (producto.indice to producto.presentaciones)
+                } else {
+                    estado.presentacionesPorProducto
+                }
+
                 val nuevoEstado = ValidadorCobroPos.autoAjustarLineasPago(
                     estado.copy(
                         carrito = resCarrito.nuevoCarrito,
                         mapaDisponibilidad = nuevoMapa,
+                        presentacionesPorProducto = nuevasPres,
                         idempotenciaIdActual = idActual,
                         alertaItemProducto = alerta,
-                        error = null
+                        error = null,
+                        ventaExitosa = null,
+                        mensajeExito = null,
+                        errorImpresion = null,
+                        mensajeImpresion = null
                     )
                 )
                 nuevoEstado to true
@@ -99,6 +111,7 @@ object GestorAccionesCarritoPos {
         origen: OrigenAlertaProducto = OrigenAlertaProducto.CARRITO,
         productosEnCarrito: MutableMap<String, MoldeProductos>
     ): NuevaVentaUiState {
+        if (estado.ventaEnDuda) return estado
         val producto = productosEnCarrito[productoId]
             ?: estado.resultadosBusqueda.firstOrNull { it.indice == productoId }
         val maxDisponible = if (producto != null) {
@@ -158,6 +171,7 @@ object GestorAccionesCarritoPos {
         origen: OrigenAlertaProducto = OrigenAlertaProducto.CARRITO,
         productosEnCarrito: MutableMap<String, MoldeProductos>
     ): NuevaVentaUiState {
+        if (estado.ventaEnDuda) return estado
         val producto = productosEnCarrito[productoId]
             ?: estado.resultadosBusqueda.firstOrNull { it.indice == productoId }
         val maxDisponible = if (producto != null) {

@@ -43,7 +43,7 @@ object ReglaCambioPos {
                 sePuedeAgregar = false,
                 stockVendible = stockMaximo,
                 motivoInsignia = "SIN PRECIO",
-                mensajeHumano = "La presentación '${presentacion.nombre}' tiene precio $simboloMoneda 0.00 y no se puede vender."
+                mensajeHumano = "La presentación '${presentacion.nombre}' no tiene precio de venta en $simboloMoneda. Avisa al administrador."
             )
         }
 

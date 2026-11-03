@@ -1,49 +1,53 @@
 package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoAppleControl
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.comunes.SaaSBackground
 
 /**
- * Barra superior de Inventario — Buscador con Ancho Fijo Estándar Tablet/PC (380.dp).
- * Herramientas secundarias (Filtros, Alertas, Mantenimiento) reunidas dentro de un solo bloque estético.
- * Sigue la regla R6: UI modular con responsabilidad clara y limitada.
+ * Barra de herramientas de Inventario — Estándar Nativo Apple iPadOS Pro.
+ *
+ * Arquitectura de dos filas limpias y estables (R18, R22):
+ * 1. Fila de herramientas: Buscador con escáner + Botones de acción con ancho garantizado
+ *    (Alertas, Filtros, Catálogo, + Nuevo producto), que NUNCA se aplastan ni se cortan.
+ * 2. Fila de triage: Control segmentado Apple holgado (Todos, Por reponer, Por vencer, Pausados)
+ *    sin textos truncados por elipsis (...).
  */
 @Composable
 fun InventarioHeaderToolbar(
@@ -55,12 +59,19 @@ fun InventarioHeaderToolbar(
     onOpenFilters: () -> Unit,
     hayAlertasActivas: Boolean,
     hayCriticas: Boolean = false,
+    unreadAlertsCount: Int = 0,
     onOpenAlerts: () -> Unit,
     onNavigateToCrearProducto: () -> Unit,
     s: MedidaAdaptativa,
     modifier: Modifier = Modifier,
     puedeMantenimiento: Boolean = false,
-    onOpenMantenimiento: () -> Unit = {}
+    onOpenMantenimiento: () -> Unit = {},
+    estadoTab: String = "TODOS",
+    onSelectTab: (String) -> Unit = {},
+    totalProductosCount: Int = 0,
+    porReponerCount: Int = 0,
+    porVencerCount: Int = 0,
+    pausadosCount: Int = 0
 ) {
     Column(
         modifier = modifier
@@ -75,197 +86,183 @@ fun InventarioHeaderToolbar(
                     strokeWidth = s.separatorH.toPx()
                 )
             }
+            .padding(horizontal = s.padScreenH)
+            .padding(top = 10.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // ── 1. FILA DE HERRAMIENTAS Y ACCIONES (NUNCA SE APLASTAN) ──
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = s.padScreenH, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(s.xs)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val interactionSource = remember { MutableInteractionSource() }
-            val isFocused by interactionSource.collectIsFocusedAsState()
+            // Buscador integrado con ancho desahogado
+            BuscadorApple(
+                texto = searchQuery,
+                onTextoCambiado = onSearchQueryChange,
+                marcador = "Buscar producto o código…",
+                onEnviar = onSearchSubmit,
+                focusRequester = focusRequester,
+                modifier = Modifier.widthIn(min = 200.dp, max = 340.dp)
+            )
 
-            // 1. Buscador con ancho fijo estándar Tablet/PC (380.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(s.inputMinH)
-                    .clip(RoundedCornerShape(s.radiusInput))
-                    .background(FDColors.InputBackground)
-                    .border(
-                        width = if (isFocused) s.borderWidth * 1.4f else s.borderWidth,
-                        color = if (isFocused) FDColors.Primary else FDColors.InputBorder,
-                        shape = RoundedCornerShape(s.radiusInput)
-                    )
-                    .padding(horizontal = s.padCard),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(s.xs)
-                ) {
-                    Icon(
-                        Icons.Default.Search, null,
-                        tint = if (isFocused) FDColors.Primary else FDColors.TextTertiary,
-                        modifier = Modifier.size(s.iconSmall)
-                    )
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        interactionSource = interactionSource,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
-                        textStyle = FDType.Body.copy(
-                            color = FDColors.TextPrimary,
-                            fontSize = s.textBody.value.sp,
-                            letterSpacing = 0.1.sp
-                        ),
-                        cursorBrush = SolidColor(FDColors.Primary),
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester),
-                        singleLine = true,
-                        decorationBox = { inner ->
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    "Buscar por nombre, código o lote…",
-                                    style = FDType.Body.copy(
-                                        color = FDColors.InputPlaceholder,
-                                        fontSize = s.textBody.value.sp * 0.92f
-                                    ),
-                                    maxLines = 1
-                                )
-                            }
-                            inner()
-                        }
-                    )
-                    if (searchQuery.isNotEmpty()) {
-                        Icon(
-                            Icons.Default.Close, null,
-                            tint = FDColors.TextTertiary,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable { onSearchQueryChange("") }
-                        )
-                    }
-                }
-            }
-
-            // 2, 3, 4. Bloque Unificado de Herramientas (Filtros + Alertas + Mantenimiento)
-            Surface(
-                shape = RoundedCornerShape(s.radiusButton),
-                color = FDColors.InputBackground,
-                border = BorderStroke(s.borderWidth * 0.8f, FDColors.InputBorder)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.height(s.inputMinH)
-                ) {
-                    // Elemento 1: Filtros
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .clickable { onOpenFilters() }
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.FilterList,
-                                contentDescription = "Filtros",
-                                tint = if (activeFiltersCount > 0) FDColors.Primary else FDColors.TextPrimary,
-                                modifier = Modifier.size(s.iconSmall)
-                            )
-                            Text(
-                                if (activeFiltersCount > 0) "Filtros ($activeFiltersCount)" else "Filtros",
-                                color = if (activeFiltersCount > 0) FDColors.Primary else FDColors.TextPrimary,
-                                fontSize = s.textLabel.value.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.3.sp
-                            )
-                        }
-                    }
-
-                    // Divisor 1
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .fillMaxHeight(0.5f)
-                            .background(FDColors.Border.copy(alpha = 0.6f))
-                    )
-
-                    // Elemento 2: Auditoría / Estado del Catálogo (Shield)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .clickable { onOpenAlerts() }
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Shield,
-                            contentDescription = "Estado del catálogo",
-                            tint = FDColors.TextSecondary,
-                            modifier = Modifier.size(s.iconSmall)
-                        )
-                    }
-
-                    // Elemento 3: Mantenimiento (si aplica)
-                    if (puedeMantenimiento) {
-                        // Divisor 2
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .fillMaxHeight(0.5f)
-                                .background(FDColors.Border.copy(alpha = 0.6f))
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .clickable { onOpenMantenimiento() }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.MoreVert,
-                                contentDescription = "Mantenimiento del catálogo",
-                                tint = FDColors.TextSecondary,
-                                modifier = Modifier.size(s.iconSmall)
-                            )
-                        }
-                    }
-                }
-            }
-
+            // Espaciador flexible que absorbe el ancho sin mover los botones
             Spacer(modifier = Modifier.weight(1f))
 
-            // 5. Botón Primario: Nuevo Producto (al extremo derecho)
-            Button(
-                onClick = onNavigateToCrearProducto,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = FDColors.Primary,
-                    contentColor = FDColors.PrimaryText
-                ),
-                shape = RoundedCornerShape(s.radiusButton),
-                modifier = Modifier.height(s.inputMinH),
-                contentPadding = PaddingValues(horizontal = s.padCard)
-            ) {
-                Icon(Icons.Default.Add, null, modifier = Modifier.size(s.iconTiny))
-                Spacer(Modifier.width(s.xs * 0.7f))
-                Text(
-                    "NUEVO",
-                    style = FDType.Label.copy(
-                        color = FDColors.PrimaryText,
-                        fontSize = s.textLabel.value.sp,
-                        fontWeight = FontWeight.Black
-                    )
+            // Botón Alertas (Neutral Apple + badge numérico)
+            BotonAccionApple(
+                emoji = "🔔",
+                texto = "Alertas",
+                onClick = onOpenAlerts,
+                badge = if (unreadAlertsCount > 0) unreadAlertsCount else null,
+                badgeCritico = hayCriticas,
+                puntoActivo = hayAlertasActivas && unreadAlertsCount == 0
+            )
+
+            // Botón Filtros (Ícono lógico de filtros)
+            BotonAccionApple(
+                icono = Icons.Default.FilterList,
+                texto = if (activeFiltersCount > 0) "Filtros ($activeFiltersCount)" else "Filtros",
+                onClick = onOpenFilters,
+                destacado = activeFiltersCount > 0
+            )
+
+            // Botón Catálogo (Administradores)
+            if (puedeMantenimiento) {
+                BotonAccionApple(
+                    icono = Icons.Outlined.Category,
+                    texto = "Catálogo",
+                    onClick = onOpenMantenimiento
                 )
             }
+
+            // Botón Principal: Nuevo producto (Azul Apple oficial, ancho completo y protegido)
+            Row(
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(EstiloApple.acento)
+                    .toqueApple(onClick = onNavigateToCrearProducto)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "＋",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Nuevo producto",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // ── 2. FILA DE TRIAGE: CONTROL SEGMENTADO APPLE (ESPACIOSO Y COMPLETO) ──
+        val segmentos = listOf(
+            SegmentoApple(
+                clave = "TODOS",
+                etiqueta = "Todos",
+                conteo = totalProductosCount
+            ),
+            SegmentoApple(
+                clave = "POR_REPONER",
+                etiqueta = "Por reponer",
+                conteo = porReponerCount,
+                colorAlerta = if (porReponerCount > 0) FDColors.Warning else null
+            ),
+            SegmentoApple(
+                clave = "POR_VENCER",
+                etiqueta = "Por vencer",
+                conteo = porVencerCount,
+                colorAlerta = if (porVencerCount > 0) FDColors.Error else null
+            ),
+            SegmentoApple(
+                clave = "PAUSADOS",
+                etiqueta = "Pausados",
+                conteo = pausadosCount
+            )
+        )
+
+        SegmentoAppleControl(
+            segmentos = segmentos,
+            seleccionado = if (estadoTab == "PAUSADO") "PAUSADOS" else estadoTab,
+            onSeleccion = onSelectTab,
+            modifier = Modifier.widthIn(min = 440.dp, max = 520.dp)
+        )
+    }
+}
+
+/**
+ * Botón tipo pastilla Apple unificado con fondo gris suave neutral.
+ * Evita la sobrecarga de colores contrastantes en la barra superior.
+ */
+@Composable
+private fun BotonAccionApple(
+    texto: String,
+    onClick: () -> Unit,
+    emoji: String? = null,
+    icono: ImageVector? = null,
+    destacado: Boolean = false,
+    badge: Int? = null,
+    badgeCritico: Boolean = false,
+    puntoActivo: Boolean = false
+) {
+    val fondo = if (destacado) EstiloApple.acento.copy(alpha = 0.10f) else EstiloApple.fondoPista
+    val colorTexto = if (destacado) EstiloApple.acento else FDColors.TextPrimary
+
+    Row(
+        modifier = Modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(fondo)
+            .toqueApple(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (emoji != null) {
+            Text(text = emoji, fontSize = 14.sp)
+        } else if (icono != null) {
+            Icon(
+                imageVector = icono,
+                contentDescription = texto,
+                tint = if (destacado) EstiloApple.acento else FDColors.TextSecondary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+
+        Text(
+            text = texto,
+            color = colorTexto,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        if (badge != null && badge > 0) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (badgeCritico) FDColors.Error else FDColors.Warning)
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = badge.toString(),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else if (puntoActivo) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(FDColors.Warning, CircleShape)
+            )
         }
     }
 }

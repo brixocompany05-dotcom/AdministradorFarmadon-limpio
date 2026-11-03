@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.facturacion.configuracion.logica
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
@@ -14,7 +15,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class FacturacionConfigViewModel(
+/**
+ * ViewModel encargado de la configuración fiscal del emisor y sincronización de credenciales APISUNAT.
+ * Aplica UDF estricto, candado de concurrencia contra doble guardado y reporte transparente de errores (R3, R19).
+ */
+class FacturacionConfigViewModel @JvmOverloads constructor(
     private val configRepository: FacturacionConfigRepository = FacturacionConfigRepository(),
     private val sucursalesRepository: SucursalesRepository = SucursalesRepository()
 ) : ViewModel() {
@@ -92,7 +97,9 @@ class FacturacionConfigViewModel(
         // 2. Iniciar observación de sucursales en paralelo
         viewModelScope.launch {
             sucursalesRepository.observarSucursales(farmaciaId)
-                .catch { /* Falla tolerada en sedes */ }
+                .catch { e ->
+                    Log.w("FacturacionConfigVM", "Advertencia al sincronizar sedes: ${e.message}")
+                }
                 .collect { sedesList ->
                     _uiState.update { it.copy(sedes = sedesList) }
                 }
@@ -104,8 +111,8 @@ class FacturacionConfigViewModel(
                 if (farmaciaId.isNotBlank()) {
                     sucursalesRepository.asegurarSeriesFaltantes(farmaciaId)
                 }
-            } catch (_: Exception) {
-                // Falla tolerada en backfill
+            } catch (e: Exception) {
+                Log.w("FacturacionConfigVM", "Advertencia en backfill de series fiscales: ${e.message}")
             }
         }
 
@@ -188,11 +195,16 @@ class FacturacionConfigViewModel(
         }
     }
 
+    /**
+     * Guarda la configuración del emisor fiscal y verifica credenciales con APISUNAT de forma atómica.
+     * Incorpora candado de concurrencia contra doble pulsación [guardando] y validaciones exhaustivas.
+     */
     fun guardarYVerificar() {
         val state = _uiState.value
+        if (state.guardando) return // Candado estricto anti-doble toque
         if (!state.puedeEditar) {
             _uiState.update {
-                it.copy(mensajeError = "Acceso restringido: Solo el Administrador o Dueño desde la Sede Principal puede guardar la configuración fiscal.")
+                it.copy(mensajeError = "Solo el Administrador o Dueño desde la Sede Principal puede guardar la configuración fiscal.")
             }
             return
         }
@@ -244,33 +256,46 @@ class FacturacionConfigViewModel(
                 )
             }
 
-            val emailUsuario = SessionManager.email.ifBlank { SessionManager.nombreUsuario.ifBlank { SessionManager.idCajera } }
-            val res = configRepository.guardarYVerificarEmisor(farmaciaId, emisor, emailUsuario)
+            try {
+                val emailUsuario = SessionManager.email.ifBlank { SessionManager.nombreUsuario.ifBlank { SessionManager.idCajera } }
+                val res = configRepository.guardarYVerificarEmisor(farmaciaId, emisor, emailUsuario)
 
-            res.fold(
-                onSuccess = { emisorGuardado ->
-                    _uiState.update {
-                        it.copy(
-                            guardando = false,
-                            emisor = emisorGuardado,
-                            verificadoOk = emisorGuardado.verificadoOk,
-                            ultimoError = "",
-                            formularioModificado = false,
-                            mensajeExito = "Configuración fiscal guardada y verificada exitosamente con APISUNAT."
-                        )
+                res.fold(
+                    onSuccess = { emisorGuardado ->
+                        _uiState.update {
+                            it.copy(
+                                guardando = false,
+                                emisor = emisorGuardado,
+                                verificadoOk = emisorGuardado.verificadoOk,
+                                ultimoError = "",
+                                formularioModificado = false,
+                                mensajeExito = "Configuración fiscal guardada y verificada exitosamente con APISUNAT."
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        Log.e("FacturacionConfigVM", "Fallo al verificar emisor con APISUNAT: ${error.message}", error)
+                        _uiState.update {
+                            it.copy(
+                                guardando = false,
+                                verificadoOk = false,
+                                ultimoError = error.message ?: "Fallo de conexión o credenciales inválidas",
+                                mensajeError = error.message ?: "Error al verificar credenciales fiscales con APISUNAT"
+                            )
+                        }
                     }
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            guardando = false,
-                            verificadoOk = false,
-                            ultimoError = error.message ?: "Fallo de conexión",
-                            mensajeError = error.message
-                        )
-                    }
+                )
+            } catch (e: Exception) {
+                Log.e("FacturacionConfigVM", "Excepción no controlada guardando emisor: ${e.message}", e)
+                _uiState.update {
+                    it.copy(
+                        guardando = false,
+                        verificadoOk = false,
+                        ultimoError = e.message ?: "Error inesperado del sistema",
+                        mensajeError = "Error al procesar configuración fiscal: ${e.message}"
+                    )
                 }
-            )
+            }
         }
     }
 

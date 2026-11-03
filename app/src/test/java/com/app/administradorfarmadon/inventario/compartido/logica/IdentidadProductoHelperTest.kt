@@ -206,6 +206,34 @@ class IdentidadProductoHelperTest {
     }
 
     @Test
+    fun `dos laboratorios con el mismo nombre y presentacion no son la misma clave`() {
+        val genfar = IdentidadProductoHelper.claveIdentidad(
+            "Paracetamol 500 mg", "Caja", "100", "Tab", "", "Genfar"
+        )
+        val medifarma = IdentidadProductoHelper.claveIdentidad(
+            "Paracetamol 500 mg", "Caja", "100", "Tab", "", "Medifarma"
+        )
+        assertFalse(genfar == medifarma)
+        assertFalse(
+            IdentidadProductoHelper.esBloqueante(
+                IdentidadProductoHelper.clasificar(
+                    "Paracetamol 500 mg", "Caja", "100", "Tab", "",
+                    "Paracetamol 500 mg", "Caja", "100", "Tab", "",
+                    laboratorioA = "Genfar", laboratorioB = "Medifarma"
+                )
+            )
+        )
+        assertEquals(
+            IdentidadProductoHelper.ClaseIdentidad.IGUAL,
+            IdentidadProductoHelper.clasificar(
+                "Paracetamol 500 mg", "Caja", "100", "Tab", "",
+                "Paracetamol 500 mg", "Caja", "100", "Tab", "",
+                laboratorioA = "Genfar", laboratorioB = "Genfar"
+            )
+        )
+    }
+
+    @Test
     fun `mejor coincidencia prioriza el bloqueo sobre el aviso`() {
         val aviso = com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar(
             id = "a", nombre = "Amoxicilona 500mg", empaque = "Caja", contenido = "500", unidad = "mg"
@@ -219,6 +247,61 @@ class IdentidadProductoHelperTest {
         )
         assertEquals("b", mejor?.similar?.id)
         assertEquals(IdentidadProductoHelper.ClaseIdentidad.IGUAL, mejor?.clase)
+    }
+
+    // ── Dosis médica, forma y tipo dentro de la identidad ───────────
+
+    @Test
+    fun `misma presentacion con distinta dosis (500 mg vs 1 g) genera claves distintas`() {
+        val quinientos = IdentidadProductoHelper.claveIdentidad(
+            "Amoxicilina", "Caja", "16", "Tab", dosis = "500", dosisUnidad = "mg",
+            formaFarmaceutica = "Tableta", tipoProducto = "MEDICAMENTO"
+        )
+        val mil = IdentidadProductoHelper.claveIdentidad(
+            "Amoxicilina", "Caja", "16", "Tab", dosis = "1", dosisUnidad = "g",
+            formaFarmaceutica = "Tableta", tipoProducto = "MEDICAMENTO"
+        )
+        assertNotEquals(quinientos, mil)
+    }
+
+    @Test
+    fun `misma presentacion con distinta dosis no bloquea el guardado`() {
+        val clase = IdentidadProductoHelper.clasificar(
+            "Amoxicilina", "Caja", "16", "Tab", "",
+            "Amoxicilina", "Caja", "16", "Tab", "",
+            dosisA = "500", dosisUnidadA = "mg", formaA = "Tableta", tipoA = "MEDICAMENTO",
+            dosisB = "1", dosisUnidadB = "g", formaB = "Tableta", tipoB = "MEDICAMENTO"
+        )
+        assertEquals(IdentidadProductoHelper.ClaseIdentidad.DISTINTO, clase)
+        assertFalse(IdentidadProductoHelper.esBloqueante(clase))
+    }
+
+    @Test
+    fun `misma dosis, forma y tipo siguen siendo la misma identidad`() {
+        assertEquals(
+            IdentidadProductoHelper.claveIdentidad(
+                "Amoxicilina", "Caja", "16", "Tab", dosis = "500", dosisUnidad = "mg",
+                formaFarmaceutica = "Tableta", tipoProducto = "MEDICAMENTO"
+            ),
+            IdentidadProductoHelper.claveIdentidad(
+                "amoxicilina", "caja", "16", "tab", dosis = "500mg",
+                formaFarmaceutica = "tableta", tipoProducto = "medicamento"
+            )
+        )
+    }
+
+    @Test
+    fun `candidato con otra dosis no es la mejor coincidencia bloqueante`() {
+        val otraDosis = com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar(
+            id = "mil", nombre = "Amoxicilina", empaque = "Caja", contenido = "16", unidad = "Tab",
+            dosis = "1 g", formaFarmaceutica = "Tableta", tipoProducto = "MEDICAMENTO"
+        )
+        val mejor = IdentidadProductoHelper.mejorCoincidencia(
+            nombre = "Amoxicilina", empaque = "Caja", contenido = "16", unidad = "Tab", medida = "",
+            candidatos = listOf(otraDosis),
+            dosis = "500", dosisUnidad = "mg", formaFarmaceutica = "Tableta", tipoProducto = "MEDICAMENTO"
+        )
+        assertNull(mejor)
     }
 
     // ── Presentación visible del mensaje de candado ─────────────────
@@ -247,5 +330,61 @@ class IdentidadProductoHelperTest {
         val mensaje = IdentidadProductoHelper.gemeloMensaje(similar)
         assertTrue(mensaje.contains("Amoxicilina 500mg"))
         assertTrue(mensaje.contains("Caja · 500 mg"))
+    }
+
+    // ── Condición comercial (Genérico vs Comercial) ──
+
+    @Test
+    fun `misma condicion comercial es IGUAL y bloquea`() {
+        val a = DatosIdentidad(nombre = "Amoxicilina", empaque = "Caja", contenido = "500", unidad = "mg", condicionComercial = "GENERICO")
+        val b = DatosIdentidad(nombre = "Amoxicilina", empaque = "Caja", contenido = "500", unidad = "mg", condicionComercial = "GENERICO")
+        val clase = IdentidadProductoHelper.clasificar(a, b)
+        assertEquals(IdentidadProductoHelper.ClaseIdentidad.IGUAL, clase)
+        assertTrue(IdentidadProductoHelper.esBloqueante(clase))
+    }
+
+    @Test
+    fun `distinta condicion comercial es MISMO_PRODUCTO_OTRA_CONDICION y NO bloquea`() {
+        val a = DatosIdentidad(nombre = "Amoxicilina", empaque = "Caja", contenido = "500", unidad = "mg", condicionComercial = "GENERICO")
+        val b = DatosIdentidad(nombre = "Amoxicilina", empaque = "Caja", contenido = "500", unidad = "mg", condicionComercial = "COMERCIAL")
+        val clase = IdentidadProductoHelper.clasificar(a, b)
+        assertEquals(IdentidadProductoHelper.ClaseIdentidad.MISMO_PRODUCTO_OTRA_CONDICION, clase)
+        assertFalse(IdentidadProductoHelper.esBloqueante(clase))
+    }
+
+    @Test
+    fun `candidato sin condicion comercial da aviso y no bloquea`() {
+        val a = DatosIdentidad(nombre = "Amoxicilina", empaque = "Caja", contenido = "500", unidad = "mg", condicionComercial = "GENERICO")
+        val b = DatosIdentidad(nombre = "Amoxicilina", empaque = "Caja", contenido = "500", unidad = "mg", condicionComercial = "")
+        val clase = IdentidadProductoHelper.clasificar(a, b)
+        assertEquals(IdentidadProductoHelper.ClaseIdentidad.MISMO_PRODUCTO_OTRA_CONDICION, clase)
+        assertFalse(IdentidadProductoHelper.esBloqueante(clase))
+    }
+
+    @Test
+    fun `la clave de identidad distingue la condicion comercial`() {
+        // Es la clave que sellan crear y editar: si no distinguiera la
+        // condición, el candado atómico bloquearía un genérico y su comercial
+        // legítimo como si fueran el mismo producto.
+        val generico = IdentidadProductoHelper.claveIdentidad(
+            "Amoxicilina", "Caja", "500", "mg",
+            laboratorio = "Genfar", dosis = "500", dosisUnidad = "mg",
+            formaFarmaceutica = "TABLETA", tipoProducto = "MEDICAMENTO",
+            condicionComercial = "GENERICO"
+        )
+        val comercial = IdentidadProductoHelper.claveIdentidad(
+            "Amoxicilina", "Caja", "500", "mg",
+            laboratorio = "Genfar", dosis = "500", dosisUnidad = "mg",
+            formaFarmaceutica = "TABLETA", tipoProducto = "MEDICAMENTO",
+            condicionComercial = "COMERCIAL"
+        )
+        val mismoGenerico = IdentidadProductoHelper.claveIdentidad(
+            "Amoxicilina", "Caja", "500", "mg",
+            laboratorio = "Genfar", dosis = "500", dosisUnidad = "mg",
+            formaFarmaceutica = "TABLETA", tipoProducto = "MEDICAMENTO",
+            condicionComercial = "GENERICO"
+        )
+        assertNotEquals(generico, comercial)
+        assertEquals(generico, mismoGenerico)
     }
 }

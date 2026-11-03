@@ -7,9 +7,15 @@ import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.inventario.compartido.logica.BusquedaTokensHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
+import com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto
+import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.datos.PreciosEtiquetasRepository
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.datos.avisosEtiquetaVistos
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos.InventarioFirestoreRepository
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.base_datos.AlertPersistenceManager
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.logica.InventarioAlertasLogic
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +31,9 @@ class InventarioViewModel(
 ) : AndroidViewModel(application) {
 
     private val repository = InventarioFirestoreRepository()
+    // Puerta canónica de las etiquetas de la ficha: el panel la usa para cerrar
+    // de una vez la tanda de precios que acaba de imprimirse (una sola regla).
+    private val preciosEtiquetasRepo = PreciosEtiquetasRepository()
     private val calculator = InventoryMetricsCalculator()
 
     private val _readAlerts =
@@ -35,46 +44,18 @@ class InventarioViewModel(
     )
     val uiState: StateFlow<InventarioUiState> = _uiState.asStateFlow()
 
-    @Suppress("unused")
-    val uiStateCompat: StateFlow<InventarioUIStateLegacy> get() = _uiStateCompat
-    private val _uiStateCompat: StateFlow<InventarioUIStateLegacy> = _uiState.map { s ->
-        InventarioUIStateLegacy(
-            isLoading = s.isLoading,
-            isNextPageLoading = s.isNextPageLoading,
-            isLoadingMore = s.isLoadingMore,
-            ultimoDoc = s.ultimoDoc,
-            ultimoDocumento = s.ultimoDocumento,
-            listaAcumulada = s.listaAcumulada,
-            productsList = s.productsList,
-            filteredProducts = s.filteredProducts,
-            pagedProducts = s.pagedProducts,
-            estadoCarga = s.estadoCarga,
-            searchQuery = s.searchQuery,
-            categories = s.categories,
-            totalProductsCount = s.totalProductsCount,
-            totalInventoryValue = s.totalInventoryValue,
-            lowStockCount = s.lowStockCount,
-            nearExpiryCount = s.nearExpiryCount,
-            activeProductsCount = s.activeProductsCount,
-            currentPage = s.currentPage,
-            itemsPerPage = s.itemsPerPage,
-            totalPages = s.totalPages,
-            errorMessage = s.errorMessage,
-            endOfListReached = s.endOfListReached,
-            busquedaEstado = s.busquedaEstado,
-            isEnBusqueda = s.isEnBusqueda,
-            resultadosBusqueda = s.resultadosBusqueda,
-            busquedaError = s.busquedaError
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), InventarioUIStateLegacy())
-
     private val _filterState = MutableStateFlow(InventarioFilterState())
     val filterState: StateFlow<InventarioFilterState> = _filterState.asStateFlow()
 
     private val _estadoTab = MutableStateFlow("TODOS")
     val estadoTab: StateFlow<String> = _estadoTab.asStateFlow()
 
-    // Cursor paginación silenciosa — último DocumentSnapshot para startAfter()
+    /**
+     * Cursor opaco de la paginación silenciosa (último visto, para startAfter).
+     *
+     * El VM lo guarda y lo devuelve al repositorio tal cual, sin inspeccionar
+     * jamás su contenido: es un boleto de "dónde quedé", no un dato.
+     */
     private var ultimoDoc: DocumentSnapshot? = null
     private var finListaAlcanzado = false
     /** Solo la ÚLTIMA página viva puede mover el cursor: una actualización de la
@@ -82,69 +63,156 @@ class InventarioViewModel(
      * de páginas ya entregadas). */
     private var ultimaPaginaViva = 0
     private var jobPagina: Job? = null
-    private val jobsPaginaExtra = mutableListOf<Job>()
-    private var jobCargarMas: Job? = null
+    /**
+     * Dueña única de las escuchas de las páginas extra (2..N).
+     *
+     * Cada página cargada conserva su conexión en vivo: si el encargado baja
+     * hasta la página 3, la 2 sigue actualizándose (una venta en caja no deja
+     * stock viejo arriba en la lista). Todas se cierran juntas al recargar,
+     * cambiar de sede o salir de la pantalla.
+     */
+    private val paginasExtraVivas = EscuchasPaginasExtra()
+    /** Fichas que trajo la última emisión de la primera página (para fusionar sin tirar las páginas 2..N). */
+    private var idsPaginaInicial: Set<String> = emptySet()
     private var debounceMasJob: Job? = null
 
-    // Búsqueda server-side silenciosa — cursor y estado honesto
+    /**
+     * Cursor opaco de la búsqueda paginada (estable en el VM, no en el estado).
+     *
+     * Igual que [ultimoDoc]: se guarda y se devuelve al repositorio sin
+     * inspeccionar jamás su contenido.
+     */
     private var cursorBusqueda: DocumentSnapshot? = null
     private var finBusqueda = false
     private var jobBusqueda: Job? = null
-    private var textoBusquedaActual: String = ""
     private var busquedaRequestId: Long = 0L
     private var cargaSucursalGeneration: Long = 0L
     private var metricasJob: Job? = null
-    private var conteoGlobalProductos: Int = 0
-    private var conteoGlobalActivos: Int = 0
+    /** Turno de la foto completa: una foto vieja que llega tarde no se pinta. */
+    private var fotoGeneration: Long = 0L
+    /** Marcas de "visto" que fallaron y el reintento del panel reintenta. */
+    private var vistosPendientes: List<VistoPendiente>? = null
 
-    // Filtrado base SIN búsqueda (búsqueda es 100% server, no depende de los 50 cargados)
+    /**
+     * Filtra la lista por pestaña con los predicados únicos (R25).
+     *
+     * "Por reponer" es stock bajo o agotado; "por vencer" es aviso o
+     * vencido: la pestaña muestra exactamente lo que el filtro y los
+     * botones cuentan. La búsqueda es 100% server (no depende de los 50).
+     *
+     * @param lista Productos cargados en pantalla.
+     * @param tab Pestaña vigente.
+     * @return Lista de la pestaña.
+     */
     private fun aplicarTab(lista: List<PharmProduct>, tab: String): List<PharmProduct> {
         return when (tab) {
             "TODOS" -> lista
-            "POR_REPONER" -> lista.filter { it.status == "Stock bajo" || it.status == "Agotado" || (it.minStock > 0 && (it.stockFisico <= it.minStock || it.stock <= it.minStock)) }
-            "POR_VENCER" -> lista.filter {
-                (it.stockFisico > 0.001 || it.stock > 0 || it.stockBloqueado > 0) && it.expiryDate != "—" && (
-                    it.status == "Por vencer" || it.status == "Vencido" ||
-                    (it.expiryTimestamp in 1L..com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs() + (it.diasAlertaVencimiento.toLong().coerceIn(15L, 365L) * 86_400_000L) && it.expiryDate.isNotBlank())
-                )
-            }
+            "POR_REPONER" -> lista.filter { InventarioFilterLogic.esPorReponer(it) }
+            "POR_VENCER" -> lista.filter { InventarioFilterLogic.esPorVencer(it) || InventarioFilterLogic.esVencido(it) }
             "PAUSADOS", "PAUSADO" -> lista.filter { !it.activo }
             "ACTIVO" -> lista.filter { it.activo }
             else -> lista
         }
     }
 
-    // Filtrado base SIN búsqueda (búsqueda es 100% server, no depende de los 50 cargados)
-    // Debounce 300ms para filtros locales suaves, pero búsqueda tiene su propio debounce 300 server
+    // El orden vive en ordenarProductosInventario (fuente única al pie del archivo):
+    // aquí no se duplica esa responsabilidad.
+
+    /**
+     * Foto completa de la sede: TODAS las fichas, no solo las páginas visibles.
+     *
+     * Es la base del universo [productosSede] y de las tarjetas superiores.
+     * Solo lectura y cálculo por id: jamás duplica, pisa ni escribe datos.
+     */
+    private val _productosTodaLaSede = MutableStateFlow<List<PharmProduct>?>(null)
+
+    /**
+     * true mientras la foto completa de la sede está en viaje.
+     *
+     * Sin este estado, el panel de alertas no puede distinguir "todavía no
+     * hay foto" de "hay una foto vieja que se está refrescando": en el segundo
+     * caso pintaba el dato viejo como si fuera el final (y celebraba "TODO EN
+     * ORDEN" con datos caducados). Con él, el panel avisa que está
+     * actualizando en vez de afirmar una verdad que aún no conoce.
+     */
+    private val _fotoEnViaje = MutableStateFlow(false)
+
+    /**
+     * Universo único de la sede: la foto completa pisada por lo fresco (R25).
+     *
+     * Es la ÚNICA fuente de "todos los productos de la sede": de aquí salen las
+     * alertas, las opciones y los conteos del panel de filtros y la tabla cuando
+     * hay pestaña o filtros activos. Por eso las tarjetas de arriba, las
+     * píldoras del filtro y las filas de la tabla cuentan lo mismo.
+     * Mientras la foto viaja devuelve lo cargado en pantalla: parcial, y quién
+     * lo pinta lo avisa ([OpcionesFiltrosInventario.completas]).
+     */
+    val productosSede: StateFlow<List<PharmProduct>> =
+        combine(
+            _productosTodaLaSede,
+            _uiState.map { it.productsList }.distinctUntilChanged()
+        ) { foto, frescas -> fusionarUniversoAlertas(foto, frescas) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Filtrado base SIN aplicar la búsqueda (la búsqueda se resuelve después, combinando
+    // memoria + servidor con su propio debounce).
+    //
+    /**
+     * Búsqueda amortiguada para el filtrado en memoria:
+     * - Si se limpia el buscador (queda en blanco), reacciona de inmediato (0 ms) para restaurar la lista base.
+     * - Si se está escribiendo o escaneando con pistola, espera 150 ms para permitir que la ráfaga
+     *   del lector o las pulsaciones rápidas entren de golpe sin recalcular miles de productos en cada tecla.
+     */
+    private val _searchQueryFiltrado = _uiState.map { it.searchQuery }
+        .distinctUntilChanged()
+        .debounce { query ->
+            if (query.isBlank()) 0.milliseconds else 150.milliseconds
+        }
+
+    // La fuente la decide filtrarSobreTodaLaSede (dueña única, al pie del archivo):
+    // sin pestaña ni filtros manda la página cargada (paginación viva, abrir la
+    // pantalla no pinta miles de filas); con pestaña, con filtros activos o con
+    // una búsqueda escrita manda la sede completa, para que "Por reponer", la
+    // categoría "Jarabes" o un texto contenido en la ubicación ("Estante 4")
+    // encuentren todo lo que existe y no solo las primeras 50 fichas.
     private val _filtradoBase = combine(
         _uiState.map { it.productsList }.distinctUntilChanged(),
+        productosSede,
         _filterState,
         _estadoTab,
-        _uiState.map { it.selectedSortOption }.distinctUntilChanged()
-    ) { products, filter, tab, sortOption ->
-        val conFiltros = InventarioFilterLogic.applyFilters(products, filter)
+        _uiState.map { it.sortColumn }.distinctUntilChanged(),
+        _uiState.map { it.sortDirection }.distinctUntilChanged(),
+        _searchQueryFiltrado
+    ) { args: Array<Any?> ->
+        @Suppress("UNCHECKED_CAST")
+        val pagina = args[0] as List<PharmProduct>
+        @Suppress("UNCHECKED_CAST")
+        val sede = args[1] as List<PharmProduct>
+        val filter = args[2] as InventarioFilterState
+        val tab = args[3] as String
+        val sortCol = args[4] as InventarioSortColumn
+        val sortDir = args[5] as InventarioSortDirection
+        val busqueda = args[6] as String
+
+        val fuente = if (filtrarSobreTodaLaSede(tab, filter, busqueda.isNotBlank())) sede else pagina
+        val conFiltros = InventarioFilterLogic.applyFilters(fuente, filter)
         val base = aplicarTab(conFiltros, tab)
-        when (sortOption) {
-            SortOption.ALFABETICO_AZ -> base.sortedBy { it.name.lowercase() }
-            SortOption.FECHA_ANTIGUOS -> base.sortedWith(
-                compareBy(
-                    { it.createdAtTimestamp },
-                    { it.name.lowercase() })
-            )
-            else -> base.sortedWith(compareByDescending<PharmProduct> { it.createdAtTimestamp }.thenBy { it.name.lowercase() })
-        }
+        ordenarProductosInventario(base, sortCol, sortDir)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Búsqueda Híbrida en Tiempo Real: combina filtrado local instantáneo (desde 1era letra: "c", "col", "cola") + servidor
+    // Búsqueda Híbrida en Tiempo Real: combina filtrado local amortiguado + servidor.
+    // La lista visible ES este cálculo (R25/UDF): se expone directo, cero copia sincronizada a mano.
     private val _filteredProducts = combine(
         _filtradoBase,
         _filterState,
         _estadoTab,
-        _uiState.map { it.searchQuery }.distinctUntilChanged(),
+        _searchQueryFiltrado,
         _uiState.map { it.busquedaEstado }.distinctUntilChanged(),
         _uiState.map { it.isEnBusqueda }.distinctUntilChanged(),
-        _uiState.map { it.resultadosBusqueda }.distinctUntilChanged()
+        _uiState.map { it.resultadosBusqueda }.distinctUntilChanged(),
+        _uiState.map { it.sortColumn }.distinctUntilChanged(),
+        _uiState.map { it.sortDirection }.distinctUntilChanged()
     ) { args: Array<Any?> ->
         @Suppress("UNCHECKED_CAST")
         val base = args[0] as List<PharmProduct>
@@ -155,24 +223,13 @@ class InventarioViewModel(
         val enBusqueda = args[5] as Boolean
         @Suppress("UNCHECKED_CAST")
         val resultadosBusqueda = args[6] as List<PharmProduct>
+        val sortCol = args[7] as InventarioSortColumn
+        val sortDir = args[8] as InventarioSortDirection
 
         val queryLimpia = searchQuery.trim().lowercase()
-        if (enBusqueda && queryLimpia.isNotBlank()) {
+        if (queryLimpia.isNotBlank()) {
             // 1. Filtrado instantáneo local en memoria (funciona desde la 1era letra "c", "col", "cola" con o sin tildes)
-            val querySinAcentos = BusquedaTokensHelper.quitarAcentos(queryLimpia)
-            val locales = base.filter { prod ->
-                val nomNorm = BusquedaTokensHelper.quitarAcentos(prod.name.lowercase())
-                val catNorm = BusquedaTokensHelper.quitarAcentos(prod.category.lowercase())
-                val presNorm = BusquedaTokensHelper.quitarAcentos(prod.presentation.lowercase())
-                val concNorm = BusquedaTokensHelper.quitarAcentos(prod.concentration.lowercase())
-                val contNorm = BusquedaTokensHelper.quitarAcentos(prod.content.lowercase())
-                nomNorm.contains(querySinAcentos) || prod.name.lowercase().contains(queryLimpia) ||
-                prod.code.lowercase().contains(queryLimpia) ||
-                catNorm.contains(querySinAcentos) ||
-                presNorm.contains(querySinAcentos) ||
-                concNorm.contains(querySinAcentos) ||
-                contNorm.contains(querySinAcentos)
-            }
+            val locales = base.filter { prod -> coincideBusquedaLocal(prod, queryLimpia) }
 
             // 2. Resultados devueltos por la consulta al servidor Firestore, filtrados por la pestaña y filtros vigentes
             val servidor = if (busquedaEstado is InventarioBusquedaEstado.Exito) {
@@ -180,60 +237,169 @@ class InventarioViewModel(
                 aplicarTab(srvFiltrado, tab)
             } else emptyList()
 
-            // 3. Combinación por ID único para no repetir elementos
-            val combinados = (locales + servidor).distinctBy { it.id }
-
-            when (_uiState.value.selectedSortOption) {
-                SortOption.ALFABETICO_AZ -> combinados.sortedBy { it.name.lowercase() }
-                SortOption.FECHA_ANTIGUOS -> combinados.sortedWith(
-                    compareBy({ it.createdAtTimestamp }, { it.name.lowercase() })
-                )
-                else -> combinados.sortedWith(compareByDescending<PharmProduct> { it.createdAtTimestamp }.thenBy { it.name.lowercase() })
-            }
+            // 3. Combinación por ID único (en viaje conserva los locales: sin vacíos por tecla).
+            combinarResultadosBusqueda(locales, servidor, busquedaEstado, sortCol, sortDir)
         } else {
             base
         }
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val filteredProducts: StateFlow<List<PharmProduct>> = _filteredProducts
+    /**
+     * Lista visible ya filtrada, ordenada y combinada: la UI pinta esta.
+     *
+     * Es el cálculo derivado mismo, expuesto directo: imposible que discrepe
+     * de sus fuentes porque no hay copia que sincronizar (R25).
+     */
+    val listaVisible: StateFlow<List<PharmProduct>> = _filteredProducts
 
     /**
-     * Alertas con la verdad COMPLETA y FRESCA de la sede (R1/R8).
-     * Base: foto completa (cubre las 1.000+ fichas, no solo páginas visibles).
-     * Frescura: la lista viva acumulada pisa por id lo que cambió tras la foto
-     * (ej: una venta que agota stock mientras miras la pantalla).
-     * Solo lectura y cálculo por id: jamás duplica, pisa ni escribe datos.
+     * true si lo que se ve de la sede NO es todavía el dato final: o no ha
+     * llegado ninguna foto, o la que hay está siendo refrescada.
      */
-    private val _productosTodaLaSede = MutableStateFlow<List<PharmProduct>?>(null)
-
-    val estaCargandoAlertasGlobales: StateFlow<Boolean> = _productosTodaLaSede.map { it == null }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val estaCargandoAlertasGlobales: StateFlow<Boolean> =
+        combine(_productosTodaLaSede, _fotoEnViaje) { foto, enViaje -> foto == null || enViaje }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val alertas: StateFlow<List<InventarioAlertasLogic.AlertaProducto>> =
-        combine(_productosTodaLaSede, _uiState) { todaLaSede, ui ->
-            val base = todaLaSede ?: emptyList()
-            val frescasPorId = ui.productsList.associateBy { it.id }
-            val universo: List<PharmProduct> = if (base.isEmpty()) {
-                ui.productsList
-            } else {
-                val merged = LinkedHashMap<String, PharmProduct>(base.size + frescasPorId.size)
-                base.forEach { merged[it.id] = frescasPorId[it.id] ?: it }
-                frescasPorId.forEach { (id, f) -> merged.putIfAbsent(id, f) }
-                merged.values.toList()
-            }
-            InventarioAlertasLogic.calcularAlertas(
-                universo,
-                SessionManager.monedaSimbolo.ifBlank { "S/" }
-            )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        productosSede
+            // Sin foto, lo que se ve es parcial y el panel lo avisa (nunca final).
+            .map { InventarioAlertasLogic.calcularAlertas(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**
-     * Lee TODA la sede una vez para las alertas y métricas en un solo viaje atómico.
+     * Pide una foto fresca de TODA la sede (alertas + métricas) en un viaje.
+     *
+     * La usa el centro de alertas al abrirse: la persona merece la verdad de
+     * este instante. La entrada a la pantalla NO lo repite: esa foto ya la pide
+     * [cargarPaginaInicial], y pedirla dos veces cancelaba la primera lectura.
      */
     fun cargarAlertasTodaLaSede() {
         refrescarMetricasYAlertas()
     }
+
+    private val _etiquetasPendientes = MutableStateFlow(EtiquetasPendientesSede())
+
+    /**
+     * Tanda de etiquetas por reimprimir de toda la sede (R14).
+     *
+     * El panel de alertas la pide al abrirse: ahí la persona ve cuántas
+     * etiquetas quedaron pendientes de los cambios de precio y las manda a la
+     * impresora de una sola vez, sin entrar ficha por ficha.
+     */
+    val etiquetasPendientes: StateFlow<EtiquetasPendientesSede> = _etiquetasPendientes.asStateFlow()
+
+    /**
+     * Lee de la sede las fichas con etiquetas pendientes de reimprimir.
+     *
+     * Una sola consulta acotada al campo que ya marca la ficha. Si falla, la
+     * causa real queda en [etiquetasPendientes] con su reintento: nunca se
+     * disfraza de "no hay etiquetas pendientes" (R28).
+     */
+    fun cargarEtiquetasPendientes() {
+        if (_etiquetasPendientes.value.cargando) return
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) {
+            _etiquetasPendientes.update {
+                it.copy(cargando = false, error = TraductorErroresHumanos.sesionNoValida())
+            }
+            return
+        }
+        // La tanda impresa sin marcar se conserva: volver a imprimirla gastaría papel.
+        _etiquetasPendientes.update { it.copy(cargando = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val fichas = repository.leerProductosConEtiquetasPendientes(farmaciaId, sucursalId)
+                _etiquetasPendientes.update { it.copy(cargando = false, fichas = fichas, error = null) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.e("InventarioViewModel", "Error leyendo etiquetas pendientes: ${e.message}", e)
+                _etiquetasPendientes.update {
+                    it.copy(
+                        cargando = false,
+                        error = TraductorErroresHumanos.traducir(e, "leer las etiquetas pendientes")
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Marca como impresas las etiquetas de la tanda que acaba de salir.
+     *
+     * Cada ficha se cierra por su puerta canónica ([PreciosEtiquetasRepository.marcarEtiquetaImpresa])
+     * con los avisos que esta terminal vio impresos: el aviso de otra terminal
+     * sobrevive. Al terminar se vuelve a leer la tanda, para que el botón diga
+     * la verdad nueva (0 = ya no hay nada pendiente).
+     *
+     * @param fichas Fichas cuyas etiquetas salieron en esta tanda.
+     */
+    fun marcarEtiquetasPendientesImpresas(fichas: List<MoldeProductos>) {
+        if (fichas.isEmpty()) return
+        val clienteId = SessionManager.clienteIdGarantizado
+        if (clienteId.isBlank()) {
+            _etiquetasPendientes.value = _etiquetasPendientes.value.copy(
+                error = TraductorErroresHumanos.sesionNoValida()
+            )
+            return
+        }
+        val usuarioEmail = FirebaseAuth.getInstance().currentUser?.email.orEmpty()
+        _etiquetasPendientes.update { it.copy(cargando = true, error = null) }
+        viewModelScope.launch {
+            var fallidas = 0
+            var ultimaFalla: Exception? = null
+            for (ficha in fichas) {
+                val resultado = preciosEtiquetasRepo.marcarEtiquetaImpresa(
+                    clienteId = clienteId,
+                    productId = ficha.indice,
+                    usuarioEmail = usuarioEmail,
+                    presentacionIdsImpresas = avisosEtiquetaVistos(ficha)
+                )
+                if (resultado.isFailure) {
+                    fallidas++
+                    ultimaFalla = resultado.exceptionOrNull() as? Exception
+                }
+            }
+            if (fallidas > 0) {
+                Log.e("InventarioViewModel", "No se pudieron marcar $fallidas fichas con etiquetas impresas", ultimaFalla)
+                // El papel ya salió: se conserva la tanda para reintentar SOLO el
+                // marcado. Volver a imprimir duplicaría etiquetas por un fallo de red.
+                _etiquetasPendientes.value = EtiquetasPendientesSede(
+                    fichas = fichas,
+                    error = TraductorErroresHumanos.traducir(
+                        ultimaFalla,
+                        "marcar como impresas las etiquetas"
+                    ),
+                    impresasSinMarcar = fichas
+                )
+                return@launch
+            }
+            _etiquetasPendientes.value = EtiquetasPendientesSede()
+            cargarEtiquetasPendientes()
+        }
+    }
+
+    /**
+     * Opciones del desplegable de ubicaciones con la verdad de TODA la sede.
+     *
+     * Derivan del universo único [productosSede], no de la página parcial: una
+     * ubicación o categoría existe aunque sus productos aún no estén cargados en
+     * la lista. Sin foto, [OpcionesFiltrosInventario.completas] avisa que las
+     * opciones son parciales.
+     */
+    val opcionesFiltros: StateFlow<OpcionesFiltrosInventario> =
+        combine(
+            productosSede,
+            _productosTodaLaSede.map { it != null }.distinctUntilChanged()
+        ) { universo, fotoCompleta ->
+            OpcionesFiltrosInventario(
+                ubicaciones = InventarioFilterLogic.getUbicaciones(universo),
+                categorias = InventarioFilterLogic.getCategorias(universo),
+                proveedores = InventarioFilterLogic.getProveedores(universo),
+                completas = fotoCompleta
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OpcionesFiltrosInventario())
 
     val unreadAlertsCount: StateFlow<Int> = combine(alertas, _readAlerts) { a, r ->
         a.count { al ->
@@ -253,34 +419,91 @@ class InventarioViewModel(
         m.mapValues { (_, rec) -> formatReadTimestamp(rec.timestamp) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    /**
+     * Dueña del organizador de categorías: vive en el scope del ViewModel para
+     * que renombrar o fusionar en todas las sucursales no se corte si la tablet
+     * gira o la ventana se reacomoda (R5/R25).
+     */
+    private val mantenimientoCategorias = MantenimientoCategoriasLogica(viewModelScope)
+
+    /** Diccionario de categorías en vivo mientras el organizador está abierto. */
+    val catalogoCategorias: StateFlow<List<CategoriaProducto>> = mantenimientoCategorias.catalogo
+
+    /** Causa en palabras simples si el diccionario no se pudo leer. */
+    val errorCatalogoCategorias: StateFlow<String?> = mantenimientoCategorias.errorCatalogo
+
+    /** Progreso y resultado de la operación de categorías en curso o recién cerrada. */
+    val operacionCategoria: StateFlow<EstadoProgresoOperacion?> = mantenimientoCategorias.operacion
+
+    /**
+     * Dueña de la verificación de identidad del catálogo (mismo blindaje ante el giro).
+     */
+    private val reparacionIdentidad = ReparacionIdentidadLogica(viewModelScope)
+
+    /** Estado vigente de la verificación de identidad. */
+    val estadoReparacionIdentidad: StateFlow<EstadoReparacionIdentidad> = reparacionIdentidad.estado
+
+    /** Abre el organizador y empieza a escuchar el diccionario de categorías. */
+    fun abrirMantenimientoCategorias(categoriasEnMemoria: List<String>) {
+        mantenimientoCategorias.abrir(categoriasEnMemoria)
+    }
+
+    /** Apaga la escucha del diccionario al salir del organizador. */
+    fun cerrarMantenimientoCategorias() {
+        mantenimientoCategorias.cerrar()
+    }
+
+    /** Renombra (o unifica) la categoría con el nombre que escribió la persona. */
+    fun renombrarCategoria(origen: CategoriaProducto, nuevoNombre: String) {
+        mantenimientoCategorias.renombrar(origen, nuevoNombre)
+    }
+
+    /** Fusiona la categoría origen dentro de la receptora elegida. */
+    fun fusionarCategorias(origen: CategoriaProducto, destino: CategoriaProducto) {
+        mantenimientoCategorias.fusionar(origen, destino)
+    }
+
+    /** Cuenta los productos vinculados a una categoría en toda la farmacia. */
+    suspend fun contarProductosDeCategoria(categoria: CategoriaProducto): Int =
+        mantenimientoCategorias.contarProductos(categoria)
+
+    /** Reintenta exactamente la operación de categorías que falló. */
+    fun reintentarOperacionCategoria() {
+        mantenimientoCategorias.reintentar()
+    }
+
+    /** Cierra la ventana de progreso de categorías. */
+    fun cerrarOperacionCategoria() {
+        mantenimientoCategorias.cerrarOperacion()
+    }
+
+    /** Lanza la verificación de identidad del catálogo. */
+    fun iniciarReparacionIdentidad() {
+        reparacionIdentidad.iniciar()
+    }
+
+    /** Vuelve la verificación a su estado inicial (al abrirla de nuevo). */
+    fun reiniciarReparacionIdentidad() {
+        reparacionIdentidad.reiniciar()
+    }
+
     init {
         SessionManager.init(application)
         viewModelScope.launch {
+            // UNA sola carga al entrar: cargarPaginaInicial ya pide la foto
+            // completa de la sede (refrescarMetricasYAlertas). Repetirla aquí
+            // cancelaba esa foto y volvía a leer todo el catálogo sin motivo.
             cargarPaginaInicial()
             loadReadAlerts()
-            cargarAlertasTodaLaSede()
             observarBusquedaServerSide()
         }
-        // Sincroniza pagedProducts y filteredProducts con la lista visible calculada en tiempo real
-        _filteredProducts.onEach { visible ->
-            _uiState.update { current ->
-                if (current.pagedProducts == visible && current.filteredProducts == visible) {
-                    current
-                } else {
-                    current.copy(
-                        pagedProducts = visible,
-                        filteredProducts = visible,
-                        totalProductsCount = if (current.isEnBusqueda) {
-                            visible.size
-                        } else if (conteoGlobalProductos > 0 && _estadoTab.value == "TODOS" && !_filterState.value.hayFiltrosActivos) {
-                            conteoGlobalProductos
-                        } else {
-                            visible.size
-                        }
-                    )
-                }
-            }
-        }.launchIn(viewModelScope)
+        // Los totales de arriba se miden sobre el universo VIVO (foto de la sede
+        // pisada por las páginas escuchadas), no sobre una foto congelada: si
+        // alguien registra una entrada, vende o elimina una ficha desde el
+        // detalle, la cinta cambia en el acto (R14/R25).
+        viewModelScope.launch {
+            productosSede.collect { universo -> aplicarMetricas(universo) }
+        }
     }
 
     // La hora del servidor la sincroniza RelojServidorSincronizador (fuente única
@@ -295,22 +518,17 @@ class InventarioViewModel(
                 // Reset paginación búsqueda
                 cursorBusqueda = null
                 finBusqueda = false
-                textoBusquedaActual = query
                 jobBusqueda?.cancel()
                 if (query.isEmpty()) {
                     // Salir de búsqueda: estados honestos Idle, volver a lista base infinita
                     _uiState.update {
                         it.copy(
                             isEnBusqueda = false,
-                            endOfListReached = finListaAlcanzado,
+                            finListaBase = finListaAlcanzado,
                             busquedaEstado = InventarioBusquedaEstado.Idle,
                             resultadosBusqueda = emptyList(),
-                            busquedaError = null,
                             isLoading = false,
-                            isLoadingMore = false,
-                            isNextPageLoading = false,
-                            estadoCarga = if (it.productsList.isEmpty()) InventarioCargaEstado.Vacio else InventarioCargaEstado.Listo,
-                            errorMessage = null
+                            isLoadingMore = false
                         )
                     }
                     return@onEach
@@ -330,12 +548,10 @@ class InventarioViewModel(
             it.copy(
                 isEnBusqueda = true,
                 busquedaEstado = InventarioBusquedaEstado.Cargando,
-                busquedaError = null,
                 isLoading = true,
                 isLoadingMore = false,
-                isNextPageLoading = false,
-                errorMessage = null,
-                estadoCarga = InventarioCargaEstado.Cargando
+                finListaBusqueda = false,
+                errorCargarMas = null
             )
         }
         jobBusqueda?.cancel()
@@ -347,11 +563,8 @@ class InventarioViewModel(
                         if (farmaciaId.isBlank() || sucursalId.isBlank()) {
                             _uiState.update {
                                 it.copy(
-                                    busquedaEstado = InventarioBusquedaEstado.Error("Sesión no válida"),
-                                    busquedaError = "Sesión no válida",
-                                    isLoading = false,
-                                    estadoCarga = InventarioCargaEstado.Error("Sesión no válida"),
-                                    errorMessage = "Sesión no válida"
+                                    busquedaEstado = InventarioBusquedaEstado.Error(TraductorErroresHumanos.sesionNoValida()),
+                                    isLoading = false
                                 )
                             }
                             return@launch
@@ -373,69 +586,53 @@ class InventarioViewModel(
                         val resultadosServer = pagina.productos
 
                         val queryLimpia = query.trim().lowercase()
-                        val coincidenciasLocales = _uiState.value.productsList.filter { prod ->
-                            prod.name.lowercase().contains(queryLimpia) ||
-                            prod.code.lowercase().contains(queryLimpia) ||
-                            prod.category.lowercase().contains(queryLimpia) ||
-                            prod.presentation.lowercase().contains(queryLimpia) ||
-                            prod.concentration.lowercase().contains(queryLimpia) ||
-                            prod.content.lowercase().contains(queryLimpia)
+                        // Mismo predicado que la lista visible: si aquí no hay nada,
+                        // la lista visible tampoco muestra nada (cero contradicciones).
+                        // Se busca en el universo de la SEDE (foto + fresco), no en la
+                        // página cargada: una coincidencia por ubicación, lote o
+                        // palabra intermedia que vive más abajo del puesto 50 también
+                        // aparece, aunque Firestore no la devuelva por prefijo.
+                        val universoSede = productosSede.value.ifEmpty { _uiState.value.productsList }
+                        val coincidenciasLocales = universoSede.filter { prod ->
+                            coincideBusquedaLocal(prod, queryLimpia)
                         }
 
                         val resultadosFinales = (resultadosServer + coincidenciasLocales).distinctBy { it.id }
 
                         if (resultadosFinales.isEmpty()) {
-                            // Estado honesto BusquedaVacia solo si NI en servidor NI en memoria hay coincidencias
+                            // Estado honesto BusquedaVacia solo si NI en servidor NI en memoria hay coincidencias.
+                            // La lista visible la escribe el cálculo derivado (único escritor): aquí no se toca.
                             _uiState.update {
                                 it.copy(
                                     busquedaEstado = InventarioBusquedaEstado.BusquedaVacia,
                                     resultadosBusqueda = emptyList(),
-                                    pagedProducts = emptyList(),
-                                    filteredProducts = emptyList(),
-                                    totalProductsCount = 0,
+                                    finListaBusqueda = true,
                                     isLoading = false,
-                                    isLoadingMore = false,
-                                    isNextPageLoading = false,
-                                    estadoCarga = InventarioCargaEstado.Vacio,
-                                    errorMessage = null
+                                    isLoadingMore = false
                                 )
                             }
                         } else {
-                            // Éxito: actualiza resultados
+                            // Éxito: actualiza resultados (la lista visible la deriva el único escritor).
                             _uiState.update {
                                 it.copy(
-                                    busquedaEstado = InventarioBusquedaEstado.Exito(resultadosFinales),
+                                    busquedaEstado = InventarioBusquedaEstado.Exito,
                                     resultadosBusqueda = resultadosFinales,
-                                    pagedProducts = resultadosFinales,
-                                    filteredProducts = resultadosFinales,
-                                    totalProductsCount = resultadosFinales.size,
+                                    finListaBusqueda = finBusqueda,
                                     isLoading = false,
-                                    isLoadingMore = false,
-                                    isNextPageLoading = false,
-                                    estadoCarga = InventarioCargaEstado.Listo,
-                                    endOfListReached = finBusqueda,
-                                    errorMessage = null
+                                    isLoadingMore = false
                                 )
                             }
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         Log.e("InventarioViewModel", "Error búsqueda server-side: ${e.message}", e)
-                        val msg = when {
-                            e.message?.contains("offline", ignoreCase = true) == true -> "Sin conexión. Verifica tu internet."
-                            e.message?.contains("UNAVAILABLE", ignoreCase = true) == true -> "Sin conexión con inventario. Verifica internet."
-                            e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true -> "No tienes permiso para buscar en este inventario."
-                            else -> e.message ?: "Error buscando inventario"
-                        }
                         _uiState.update {
                             it.copy(
-                                busquedaEstado = InventarioBusquedaEstado.Error(msg),
-                                busquedaError = msg,
+                                busquedaEstado = InventarioBusquedaEstado.Error(
+                                    TraductorErroresHumanos.traducir(e, "buscar en tu inventario")
+                                ),
                                 isLoading = false,
-                                isLoadingMore = false,
-                                isNextPageLoading = false,
-                                estadoCarga = InventarioCargaEstado.Error(msg),
-                                errorMessage = msg
+                                isLoadingMore = false
                             )
                         }
                     }
@@ -455,23 +652,38 @@ class InventarioViewModel(
         ejecutarBusquedaServer(query)
     }
 
-    private fun actualizarMetricasDesdeProductos(productos: List<PharmProduct>) {
-        val total = productos.size
-        val activos = calculator.calculateActiveProductsCount(productos)
-        val valorTotal = calculator.calculateTotalValue(productos)
-        val stockBajo = calculator.calculateLowStockCount(productos)
-        val porVencer = calculator.calculateNearExpiryCount(productos)
-        conteoGlobalProductos = total
-        conteoGlobalActivos = activos
+    /**
+     * Escribe los totales del inventario desde el universo que se está viendo (R25).
+     *
+     * ÚNICO escritor de los números de la cinta: corre cada vez que cambia el
+     * universo vivo, no solo al entrar o al volver a primer plano. Así una
+     * entrada, una venta o una eliminación hecha dentro del detalle se ven en
+     * las tarjetas de arriba en el acto (R14), sin depender de un ON_RESUME que
+     * la capa del detalle nunca dispara.
+     *
+     * No decide si los totales son completos: de eso es dueño
+     * [refrescarMetricasYAlertas] con [InventarioUiState.metricasCompletas], que
+     * la cinta usa para pintar "…" mientras la foto viaja.
+     *
+     * @param universo Universo vivo de la sede (foto + páginas escuchadas).
+     */
+    private fun aplicarMetricas(universo: List<PharmProduct>) {
+        // Sin foto y sin página todavía no hay nada que medir (la cinta muestra "…").
+        if (universo.isEmpty() && _productosTodaLaSede.value == null) return
         _uiState.update { current ->
             current.copy(
-                totalProductsCount = total,
-                activeProductsCount = activos,
-                totalInventoryValue = valorTotal,
-                lowStockCount = stockBajo,
-                nearExpiryCount = porVencer,
-                metricasCompletas = true,
-                metricasError = null
+                totalProductsCount = universo.size,
+                activeProductsCount = calculator.calculateActiveProductsCount(universo),
+                totalInventoryValue = calculator.calculateTotalValue(universo),
+                outOfStockCount = calculator.calculateOutOfStockCount(universo),
+                lowStockCount = calculator.calculateLowStockCount(universo),
+                porReponerCount = calculator.calculatePorReponerCount(universo),
+                nearExpiryCount = calculator.calculateNearExpiryCount(universo),
+                expiredCount = calculator.calculateExpiredCount(universo),
+                expiredUnits = calculator.calculateExpiredUnits(universo),
+                expiredLoss = calculator.calculateExpiredLoss(universo),
+                illegibleDateCount = calculator.calculateIllegibleDateCount(universo),
+                totalPresentacionesCount = calculator.calculatePresentationsCount(universo)
             )
         }
     }
@@ -484,24 +696,128 @@ class InventarioViewModel(
     fun refrescarMetricasYAlertas() {
         val farmaciaId = SessionManager.clienteIdGarantizado
         val sucursalId = SessionManager.sucursalIdEfectiva
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) {
+            _uiState.update {
+                it.copy(metricasCompletas = false, errorMetricas = TraductorErroresHumanos.sesionNoValida())
+            }
+            return
+        }
+        _uiState.update { it.copy(errorMetricas = null) }
         metricasJob?.cancel()
+        val generacionFoto = ++fotoGeneration
+        val sedeEsperada = SessionManager.sucursalIdEfectiva
+        _fotoEnViaje.value = true
         metricasJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val productos = repository.leerTodosLosProductos(farmaciaId, sucursalId)
+                // Correlación: si mientras viajaba la foto cambió la sede (o
+                // arrancó otra foto), esta respuesta vieja se tira sin pintar
+                // datos de otra sede (R1).
+                if (generacionFoto != fotoGeneration || sedeEsperada != SessionManager.sucursalIdEfectiva) {
+                    return@launch
+                }
                 _productosTodaLaSede.value = productos
-                actualizarMetricasDesdeProductos(productos)
+                // La foto ya está: los totales de la cinta son completos. Los números
+                // los recalcula el observador del universo vivo (escritor único).
+                _uiState.update { it.copy(metricasCompletas = true, errorMetricas = null) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e("InventarioViewModel", "No se pudieron calcular las métricas completas del inventario: ${e.message}", e)
                 _uiState.update {
                     it.copy(
                         metricasCompletas = false,
-                        metricasError = e.localizedMessage ?: e.message ?: "No se pudieron calcular las métricas."
+                        errorMetricas = TraductorErroresHumanos.traducir(e, "calcular los totales de tu sede")
                     )
                 }
+            } finally {
+                // Solo la foto vigente apaga la señal: una foto vieja que llega
+                // tarde no puede dejar "actualizando" apagado.
+                if (generacionFoto == fotoGeneration) _fotoEnViaje.value = false
             }
         }
+    }
+
+    /**
+     * Reintento visible de la foto completa de la sede (métricas + alertas).
+     *
+     * Es el mismo camino que la carga normal: si la foto había fallado, la
+     * cinta y el panel mostraban la causa con este reintento en vez de un
+     * "…" eterno sin explicación.
+     */
+    fun reintentarMetricas() {
+        refrescarMetricasYAlertas()
+    }
+
+    /**
+     * Deja la ficha que acaba de cerrarse como verdad vigente (R14/R8).
+     *
+     * Mientras el detalle está abierto se pueden registrar entradas, corregir
+     * lotes, cambiar precios o eliminar el producto. Ese detalle es una capa
+     * dentro de esta misma pantalla: cerrarlo NO dispara ON_RESUME, así que la
+     * lista y las tarjetas se quedaban con la foto vieja.
+     *
+     * Aquí se relee SOLO esa ficha (una lectura puntual, no la sede entera) y
+     * se deja como verdad donde ya estaba: si sigue existiendo, entra fresca en
+     * la lista, en los resultados de búsqueda y en la foto de la sede; si ya no
+     * existe, sale de las tres (el universo vivo la descarta en el acto).
+     *
+     * @param productId Producto que estaba abierto en el detalle.
+     */
+    fun sincronizarFichaDelDetalle(productId: String) {
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || productId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val fresca = try {
+                repository.leerFicha(farmaciaId, sucursalId, productId)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // No es una falla visible: la lista sigue con la escucha en vivo y la
+                // próxima foto de la sede corrige cualquier resto (R19: nada mudo).
+                Log.w("InventarioViewModel", "No se pudo releer la ficha cerrada: ${e.message}")
+                return@launch
+            }
+            // Correlación de sede: nada de pintar la ficha de una sede que ya cambió (R1).
+            if (sucursalId != SessionManager.sucursalIdEfectiva) return@launch
+            if (fresca != null) {
+                _uiState.update { estado ->
+                    estado.copy(
+                        productsList = estado.productsList.reemplazandoSiExiste(fresca),
+                        resultadosBusqueda = estado.resultadosBusqueda.reemplazandoSiExiste(fresca)
+                    )
+                }
+                _productosTodaLaSede.update { foto -> foto?.reemplazandoSiExiste(fresca) }
+            } else {
+                _uiState.update { estado ->
+                    estado.copy(
+                        productsList = estado.productsList.filterNot { it.id == productId },
+                        resultadosBusqueda = estado.resultadosBusqueda.filterNot { it.id == productId }
+                    )
+                }
+                _productosTodaLaSede.update { foto -> foto?.filterNot { it.id == productId } }
+            }
+        }
+    }
+
+    /**
+     * Reinicia el contexto al cambiar de sede y recarga la lista nueva.
+     *
+     * La sede anterior no deja rastros: búsqueda, filtros, pestaña, orden,
+     * lista, foto completa, métricas y errores se sueltan antes de pedir lo
+     * nuevo (ver [reiniciarEstadoPorSede]). El detalle abierto lo cierra la
+     * pantalla, dueña de ese estado local.
+     */
+    fun alCambiarSede() {
+        jobBusqueda?.cancel()
+        busquedaRequestId++
+        cursorBusqueda = null
+        finBusqueda = false
+        _productosTodaLaSede.value = null
+        vistosPendientes = null
+        _estadoTab.value = "TODOS"
+        _filterState.value = InventarioFilterState()
+        _uiState.update { reiniciarEstadoPorSede(it) }
+        cargarPaginaInicial()
     }
 
     // ── Paginación silenciosa: primera página (limit 50) ──
@@ -512,8 +828,7 @@ class InventarioViewModel(
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    estadoCarga = InventarioCargaEstado.Error("Sesión no iniciada"),
-                    errorMessage = "Sesión no iniciada"
+                    errorCargaInicial = TraductorErroresHumanos.sesionNoValida()
                 )
             }
             return
@@ -523,18 +838,17 @@ class InventarioViewModel(
         finListaAlcanzado = false
         ultimoDoc = null
         ultimaPaginaViva = 0
-        jobsPaginaExtra.forEach { it.cancel() }
-        jobsPaginaExtra.clear()
-        jobCargarMas?.cancel()
-        jobCargarMas = null
+        paginasExtraVivas.cancelarTodas()
+        // La primera emisión suelta todo lo viejo (como un reemplazo) y las
+        // siguientes fusionan: así nunca se mezcla lo de otra sede o carga.
+        idsPaginaInicial = _uiState.value.productsList.map { it.id }.toSet()
         _uiState.update {
             it.copy(
                 isLoading = true,
                 isLoadingMore = false,
-                isNextPageLoading = false,
-                endOfListReached = false,
-                errorMessage = null,
-                estadoCarga = InventarioCargaEstado.Cargando
+                finListaBase = false,
+                errorCargaInicial = null,
+                errorCargarMas = null
             )
         }
         jobPagina?.cancel()
@@ -557,19 +871,11 @@ class InventarioViewModel(
             .catch { e ->
                 if (e is CancellationException) throw e
                 Log.e("InventarioViewModel", "Error cargando página inicial: ${e.message}", e)
-                val msg = when {
-                    e.message?.contains("offline", ignoreCase = true) == true -> "Sin conexión. Verifica tu internet."
-                    e.message?.contains("UNAVAILABLE", ignoreCase = true) == true -> "Servidor no disponible temporalmente. Verifica tu internet."
-                    e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true -> "No tienes permiso para acceder a este inventario."
-                    else -> e.localizedMessage ?: e.message ?: "Error al cargar inventario"
-                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isLoadingMore = false,
-                        isNextPageLoading = false,
-                        estadoCarga = InventarioCargaEstado.Error(msg),
-                        errorMessage = msg
+                        errorCargaInicial = TraductorErroresHumanos.traducir(e, "cargar tu inventario")
                     )
                 }
             }.flowOn(Dispatchers.Default).launchIn(viewModelScope)
@@ -590,21 +896,44 @@ class InventarioViewModel(
 
     private fun cargarMasBusqueda() {
         if (_uiState.value.isLoading || _uiState.value.isLoadingMore || finBusqueda) return
-        if (textoBusquedaActual.isBlank() || cursorBusqueda == null) return
+        if (_uiState.value.searchQuery.trim().isBlank() || cursorBusqueda == null) return
         debounceMasJob?.cancel()
         debounceMasJob = viewModelScope.launch {
             delay(300)
-            _uiState.update { it.copy(isLoadingMore = true, isNextPageLoading = true) }
+            // La consulta vigente vive en el estado (fuente única): se lee tras
+            // el debounce y el cursor nulo frena si el texto cambió a mitad.
+            val textoVigente = _uiState.value.searchQuery.trim()
+            val reqIdCapturado = busquedaRequestId
+            val sucursalCapturada = SessionManager.sucursalIdEfectiva
+            if (textoVigente.isBlank() || cursorBusqueda == null) return@launch
+            _uiState.update { it.copy(isLoadingMore = true, errorCargarMas = null) }
             try {
                 val farmaciaId = SessionManager.clienteIdGarantizado
                 val sucursalId = SessionManager.sucursalIdEfectiva
                 val pagina = repository.buscarInventarioPaginado(
                     farmaciaId = farmaciaId,
                     sucursalId = sucursalId,
-                    texto = textoBusquedaActual,
+                    texto = textoVigente,
                     limit = 50,
                     startAfterDoc = cursorBusqueda
                 )
+                // Correlación: si mientras viajaba la página arrancó otra búsqueda
+                // (o cambió la sede), esta página vieja se tira sin tocar lo nuevo.
+                val decision = resolverPaginaBusqueda(
+                    reqIdCapturado = reqIdCapturado,
+                    reqIdVigente = busquedaRequestId,
+                    textoCapturado = textoVigente,
+                    textoVigente = _uiState.value.searchQuery.trim(),
+                    sucursalCapturada = sucursalCapturada,
+                    sucursalVigente = SessionManager.sucursalIdEfectiva,
+                    enBusqueda = _uiState.value.isEnBusqueda
+                )
+                if (decision != DecisionPaginaBusqueda.APLICAR) {
+                    if (decision == DecisionPaginaBusqueda.DESCARTAR_LIBERAR_CARGA) {
+                        _uiState.update { it.copy(isLoadingMore = false) }
+                    }
+                    return@launch
+                }
                 cursorBusqueda = pagina.ultimoDocumento
                 finBusqueda = pagina.esUltimaPagina
                 val actuales = _uiState.value.resultadosBusqueda
@@ -612,32 +941,23 @@ class InventarioViewModel(
                 pagina.productos.forEach { mapa[it.id] = it }
                 val acumulados = mapa.values.sortedBy { it.name.lowercase() }
                 val estado: InventarioBusquedaEstado =
-                    if (acumulados.isEmpty()) InventarioBusquedaEstado.BusquedaVacia else InventarioBusquedaEstado.Exito(
-                        acumulados
-                    )
+                    if (acumulados.isEmpty()) InventarioBusquedaEstado.BusquedaVacia else InventarioBusquedaEstado.Exito
                 _uiState.update {
                     it.copy(
                         isLoadingMore = false,
-                        isNextPageLoading = false,
-                        endOfListReached = finBusqueda,
+                        finListaBusqueda = finBusqueda,
                         resultadosBusqueda = acumulados,
-                        pagedProducts = acumulados,
-                        filteredProducts = acumulados,
-                        totalProductsCount = acumulados.size,
                         busquedaEstado = estado,
-                        estadoCarga = if (acumulados.isEmpty()) InventarioCargaEstado.Vacio else InventarioCargaEstado.Listo
+                        errorCargarMas = null
                     )
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e("InventarioViewModel", "Error paginando búsqueda: ${e.message}", e)
-                val msg = e.message ?: "Error cargando más resultados"
                 _uiState.update {
                     it.copy(
                         isLoadingMore = false,
-                        isNextPageLoading = false,
-                        busquedaEstado = InventarioBusquedaEstado.Error(msg),
-                        busquedaError = msg
+                        errorCargarMas = TraductorErroresHumanos.traducir(e, "cargar más resultados")
                     )
                 }
             }
@@ -652,7 +972,7 @@ class InventarioViewModel(
         val currentGen = cargaSucursalGeneration
         val sucursalEsperada = sucursalId
         val indicePagina = ++ultimaPaginaViva
-        _uiState.update { it.copy(isLoadingMore = true, isNextPageLoading = true) }
+        _uiState.update { it.copy(isLoadingMore = true, errorCargarMas = null) }
         // Acumulativo: cada página mantiene su radio vivo; solo la última mueve el cursor
         val nuevoJob = repository.observarInventarioPaginado(
             farmaciaId,
@@ -672,21 +992,16 @@ class InventarioViewModel(
             .catch { e ->
                 if (e is CancellationException) throw e
                 Log.e("InventarioViewModel", "Error cargando más: ${e.message}", e)
-                val msg = when {
-                    e.message?.contains("offline", ignoreCase = true) == true -> "Sin conexión para cargar más productos."
-                    e.message?.contains("UNAVAILABLE", ignoreCase = true) == true -> "Servidor no disponible al cargar más productos."
-                    else -> e.localizedMessage ?: e.message ?: "Error al cargar más productos"
-                }
                 _uiState.update {
                     it.copy(
                         isLoadingMore = false,
-                        isNextPageLoading = false,
-                        estadoCarga = InventarioCargaEstado.Error(msg)
+                        errorCargarMas = TraductorErroresHumanos.traducir(e, "cargar más productos")
                     )
                 }
             }.flowOn(Dispatchers.Default).launchIn(viewModelScope)
-        jobsPaginaExtra.add(nuevoJob)
-        jobCargarMas = nuevoJob
+        // Cada página conserva su escucha en vivo (no se pisa la de la anterior):
+        // todas las fichas cargadas se refrescan mientras la persona sigue bajando.
+        paginasExtraVivas.agregar(indicePagina, nuevoJob)
     }
 
     private fun onPagina(
@@ -700,100 +1015,147 @@ class InventarioViewModel(
             // Descartar página de generación o sede obsoleta
             return
         }
-        // Solo la ÚLTIMA página viva mueve el cursor y decide el fin de lista;
-        // las emisiones de páginas antiguas solo refrescan su propio contenido.
-        if (indicePagina >= ultimaPaginaViva) {
+        // Solo la ÚLTIMA página pedida mueve el cursor, decide el fin de lista y
+        // apaga el "cargando más": una actualización en vivo de una página
+        // anterior refresca su contenido, pero no habilita otro pedido encima.
+        val esUltimaPaginaPedida = indicePagina >= ultimaPaginaViva
+        if (esUltimaPaginaPedida) {
             ultimoDoc = pagina.ultimoDocumento
             finListaAlcanzado = pagina.esUltimaPagina
         }
-        val actual = _uiState.value.productsList
-        val combinada = if (esInicial) {
-            pagina.productos
-        } else {
-            val mapa = actual.associateBy { it.id }.toMutableMap()
-            pagina.productos.forEach { mapa[it.id] = it }
-            mapa.values.sortedBy { it.name.lowercase() }
-        }
-        val estado: InventarioCargaEstado = when {
-            combinada.isEmpty() -> InventarioCargaEstado.Vacio
-            else -> InventarioCargaEstado.Listo
-        }
-        val cats = listOf("Todos") + combinada.flatMap {
-            it.categories + it.category.split(",").map { c -> c.trim() }
-        }.distinct().filter { it.isNotBlank() }.sorted()
-        val catsWithCounts =
-            combinada.flatMap { it.categories + it.category.split(",").map { c -> c.trim() } }
-                .filter { it.isNotBlank() }.groupBy { it }.map { Pair(it.key, it.value.size) }
-                .sortedByDescending { it.second }
-        _uiState.update {
-            it.copy(
-                isLoading = false, isLoadingMore = false, isNextPageLoading = false,
-                endOfListReached = finListaAlcanzado, lastLoadedKey = ultimoDoc?.id,
-                ultimoDoc = ultimoDoc, ultimoDocumento = ultimoDoc,
-                productsList = combinada, listaAcumulada = combinada,
-                categories = cats, categoriesWithCounts = catsWithCounts,
-                totalProductsCount = if (it.isEnBusqueda) it.totalProductsCount else maxOf(conteoGlobalProductos, combinada.size),
-                totalInventoryValue = if (it.metricasCompletas) it.totalInventoryValue else calculator.calculateTotalValue(combinada),
-                lowStockCount = if (it.metricasCompletas) it.lowStockCount else calculator.calculateLowStockCount(combinada),
-                nearExpiryCount = if (it.metricasCompletas) it.nearExpiryCount else calculator.calculateNearExpiryCount(combinada),
-                activeProductsCount = if (it.isEnBusqueda) it.activeProductsCount else maxOf(conteoGlobalActivos, calculator.calculateActiveProductsCount(combinada)),
-                estadoCarga = if (it.isEnBusqueda) it.estadoCarga else estado,
-                errorMessage = null, isRealtimeConnected = true
+        // Con varias páginas escuchando a la vez, la fusión vive DENTRO del update
+        // atómico: dos emisiones simultáneas no pueden pisarse la una a la otra
+        // (ninguna página se pierde de la lista).
+        val idsPreviosPaginaInicial = idsPaginaInicial
+        _uiState.update { estado ->
+            // La primera página se FUSIONA (nunca reemplaza): refresca sus fichas y
+            // suelta las que ya no existen, pero conserva las páginas 2..N acumuladas.
+            val combinada = if (esInicial) {
+                fusionarPaginaInicial(estado.productsList, idsPreviosPaginaInicial, pagina.productos)
+            } else {
+                val mapa = estado.productsList.associateBy { it.id }.toMutableMap()
+                pagina.productos.forEach { mapa[it.id] = it }
+                mapa.values.sortedBy { it.name.lowercase() }
+            }
+            // Los totales NO se escriben aquí: los mide el observador del universo
+            // vivo sobre foto + páginas (escritor único, R25). Pintar la página
+            // parcial como total era lo que dejaba la cinta desactualizada tras
+            // editar o eliminar una ficha en el detalle (R14).
+            estado.copy(
+                isLoading = false,
+                isLoadingMore = if (esUltimaPaginaPedida) false else estado.isLoadingMore,
+                errorCargaInicial = if (esInicial) null else estado.errorCargaInicial,
+                errorCargarMas = if (esInicial) estado.errorCargarMas else null,
+                finListaBase = finListaAlcanzado,
+                productsList = combinada
             )
+        }
+        if (esInicial) {
+            val idsFrescos = pagina.productos.map { it.id }.toSet()
+            // Lo que ya no existe no puede seguir vivo en la foto: una ficha
+            // eliminada (aquí o en otra terminal) sale del universo, de las
+            // alertas y de los totales en el acto, no hasta la próxima foto.
+            val eliminados = idsPaginaInicial - idsFrescos
+            if (eliminados.isNotEmpty()) {
+                _productosTodaLaSede.update { foto -> foto?.filterNot { it.id in eliminados } }
+            }
+            idsPaginaInicial = idsFrescos
         }
     }
 
     fun onSearchQueryChanged(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
+        val queryTrimmed = query.trim()
+        if (queryTrimmed.isEmpty()) {
+            jobBusqueda?.cancel()
+            cursorBusqueda = null
+            finBusqueda = false
+            _uiState.update {
+                it.copy(
+                    searchQuery = query,
+                    isEnBusqueda = false,
+                    finListaBase = finListaAlcanzado,
+                    busquedaEstado = InventarioBusquedaEstado.Idle,
+                    resultadosBusqueda = emptyList(),
+                    isLoading = false,
+                    isLoadingMore = false
+                )
+            }
+        } else {
+            _uiState.update { it.copy(searchQuery = query) }
+        }
+    }
+
+    /**
+     * Resuelve el código que acaba de disparar la pistola lectora.
+     *
+     * Mira el universo vivo de la sede ([productosSede]: foto completa pisada
+     * por lo fresco), así encuentra fichas que están más abajo del puesto 50.
+     * Devuelve null cuando ninguna ficha lo tiene o cuando dos lo comparten:
+     * en ese caso no se abre nada y la lista sigue contando la verdad.
+     *
+     * @param codigo Código tal como lo entregó el lector.
+     * @return La ficha única que lo tiene como código principal o alias.
+     */
+    fun productoPorCodigoEscaneado(codigo: String): PharmProduct? {
+        val universo = productosSede.value.ifEmpty { _uiState.value.productsList }
+        return productoUnicoPorCodigo(universo, codigo)
     }
 
     fun seleccionarEstadoTab(tab: String) {
         _estadoTab.value = tab
     }
 
+    /**
+     * Agrega o quita una categoría del filtro.
+     *
+     * Varias categorías pueden quedar marcadas a la vez (como los estados de
+     * stock): la insignia cuenta cada una desde el estado, sin copias.
+     *
+     * @param category Categoría a marcar o desmarcar. "Todos" limpia el filtro.
+     */
     fun toggleCategoryFilter(category: String) {
+        // Fuente única: el estado de filtros gobierna (la insignia cuenta desde ahí).
         if (category == "Todos") {
-            _filterState.update { it.copy(categorias = emptySet()) }; _uiState.update {
-                it.copy(
-                    selectedCategories = emptySet()
-                )
-            }; return
+            _filterState.update { it.copy(categorias = emptySet()) }
+            return
         }
-        _filterState.update { it.copy(categorias = setOf(category)) }
-        _uiState.update { it.copy(selectedCategories = setOf(category)) }
+        _filterState.update { c ->
+            c.copy(
+                categorias = if (c.categorias.contains(category)) {
+                    c.categorias - category
+                } else {
+                    c.categorias + category
+                }
+            )
+        }
+    }
+
+    /** Agrega o quita un proveedor del filtro múltiple de inventario. */
+    fun toggleProviderFilter(providerKey: String) {
+        _filterState.update { state ->
+            state.copy(
+                proveedores = if (providerKey in state.proveedores) {
+                    state.proveedores - providerKey
+                } else {
+                    state.proveedores + providerKey
+                }
+            )
+        }
     }
 
     fun toggleEstadoStockFilter(estado: String) {
         _filterState.update { c -> c.copy(estadoStock = if (c.estadoStock.contains(estado)) c.estadoStock - estado else c.estadoStock + estado) }
     }
 
-    fun toggleStockBajoMetric() {
+    fun toggleVencidosMetric() {
         _filterState.update { c ->
-            val s =
-                c.estadoStock.contains("Stock bajo"); c.copy(estadoStock = if (s) c.estadoStock - "Stock bajo" else c.estadoStock + "Stock bajo")
+            val s = c.estadoStock.contains("Vencido")
+            c.copy(estadoStock = if (s) c.estadoStock - "Vencido" else c.estadoStock + "Vencido")
         }
-    }
-
-    fun togglePorVencerMetric() {
-        _filterState.update { c ->
-            val s =
-                c.estadoStock.contains("Por vencer") || c.estadoStock.contains("Vencido"); c.copy(
-            estadoStock = if (s) c.estadoStock - "Por vencer" - "Vencido" else c.estadoStock + "Por vencer" + "Vencido"
-        )
-        }
-    }
-
-    fun clearMetricFilters() {
-        _filterState.update { it.copy(estadoStock = it.estadoStock - "Stock bajo" - "Por vencer" - "Vencido") }
     }
 
     fun toggleClasificacionFilter(c: String) {
         _filterState.update { it.copy(clasificacion = if (it.clasificacion.contains(c)) it.clasificacion - c else it.clasificacion + c) }
-    }
-
-    fun toggleUseCaseFilter(useCase: String) {
-        _filterState.update { it.copy(clasificacion = if (it.clasificacion.contains(useCase)) it.clasificacion - useCase else it.clasificacion + useCase) }
-        _uiState.update { it.copy(selectedUseCases = if (it.selectedUseCases.contains(useCase)) it.selectedUseCases - useCase else it.selectedUseCases + useCase) }
     }
 
     fun setFilterPanelOpen(open: Boolean) {
@@ -808,86 +1170,69 @@ class InventarioViewModel(
         _filterState.value = InventarioFilterState()
         _uiState.update {
             it.copy(
-                selectedCategories = emptySet(),
-                selectedUseCases = emptySet(),
-                selectedSortOption = SortOption.ALFABETICO_AZ,
                 sortColumn = SortOption.ALFABETICO_AZ.column,
                 sortDirection = SortOption.ALFABETICO_AZ.direction
             )
         }
     }
 
-    fun getUbicaciones(): List<String> =
-        InventarioFilterLogic.getUbicaciones(_uiState.value.productsList)
-
-    fun getCategorias(): List<String> =
-        InventarioFilterLogic.getCategorias(_uiState.value.productsList)
-
-    fun getPrecioMax(): Float = InventarioFilterLogic.getPrecioMax(_uiState.value.productsList)
-
+    /**
+     * Cambia el orden al tocar una columna del encabezado.
+     *
+     * La fuente única del orden es la pareja (columna, dirección): este es el único
+     * camino que la mueve desde el encabezado. El panel deriva su etiqueta desde
+     * esa pareja (cero espejo guardado).
+     *
+     * @param column Columna tocada por la persona (producto, stock o vencimiento).
+     */
     fun toggleSort(column: InventarioSortColumn) {
         _uiState.update { c ->
-            val (nc, nd) = when {
-                c.sortColumn == column && c.sortDirection == InventarioSortDirection.ASC -> column to InventarioSortDirection.DESC
-                c.sortColumn == column && c.sortDirection == InventarioSortDirection.DESC -> InventarioSortColumn.NONE to InventarioSortDirection.ASC
-                else -> column to InventarioSortDirection.ASC
-            }
-            val opt = SortOption.entries.firstOrNull { it.column == nc && it.direction == nd }
-            c.copy(
-                sortColumn = nc,
-                sortDirection = nd,
-                selectedSortOption = opt ?: c.selectedSortOption
-            )
+            val (nc, nd) = siguientePasoOrden(c.sortColumn, c.sortDirection, column)
+            c.copy(sortColumn = nc, sortDirection = nd)
         }
     }
 
+    /**
+     * Aplica el orden elegido en el panel de filtros.
+     *
+     * Mueve la pareja (columna, dirección), fuente única del orden real.
+     *
+     * @param option Orden elegido por la persona en el desplegable.
+     */
     fun onSortOptionSelected(option: SortOption) {
         _uiState.update {
-            it.copy(
-                selectedSortOption = option,
-                sortColumn = option.column,
-                sortDirection = option.direction
-            )
+            it.copy(sortColumn = option.column, sortDirection = option.direction)
         }
     }
 
-    fun onPageChanged(page: Int) {
-        _uiState.update { it.copy(currentPage = page) }
-    }
-
-    fun onItemsPerPageChanged(count: Int) {
-        _uiState.update { c ->
-            val tp = kotlin.math.ceil(c.totalProductsCount.toDouble() / count).toInt()
-                .coerceAtLeast(1); c.copy(itemsPerPage = count, totalPages = tp, currentPage = 1)
-        }
-    }
-
+    /**
+     * Marca como vistas las alertas que se ven en el panel.
+     *
+     * Si alguna marca falla, la falla se ve en el panel con causa y reintento
+     * (nunca queda solo en el registro): lo pendiente se guarda para que el
+     * reintento repita exactamente esas marcas.
+     */
     fun markAlertsAsRead() {
         val cur = alertas.value
         val read = _readAlerts.value
         if (cur.isEmpty()) return
         // R1: sin farmacia activa NO se escribe con otro identificador; la alerta
-        // simplemente queda pendiente hasta que la sesión sea válida.
-        val tenant = SessionManager.clienteIdGarantizado
-        if (tenant.isBlank()) {
+        // queda pendiente y la persona ve por qué (sesión) con su reintento.
+        val tenant = resolverTenantAlertasVistas(SessionManager.clienteIdGarantizado)
+        if (tenant == null) {
             Log.w("InventarioVM", "Sin farmacia activa: alertas no marcadas como vistas.")
+            vistosPendientes = cur.map { VistoPendiente(it.productId, it.tipo.name, it.mensaje, it.subclave) }
+            _uiState.update { it.copy(errorVistos = TraductorErroresHumanos.sesionNoValida()) }
             return
         }
+        val pendientes = cur.filter { al ->
+            val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name, al.subclave)
+            val r = read[key]
+            r == null || r.lastMessage != al.mensaje
+        }.map { VistoPendiente(it.productId, it.tipo.name, it.mensaje, it.subclave) }
+        if (pendientes.isEmpty()) return
         viewModelScope.launch {
-            var ch = false
-            cur.forEach { al ->
-                val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name, al.subclave)
-                val r = read[key]
-                if (r == null || r.lastMessage != al.mensaje) {
-                    try {
-                        AlertPersistenceManager.markAsRead(tenant, al.productId, al.tipo.name, al.mensaje, al.subclave)
-                        ch = true
-                    } catch (e: Exception) {
-                        Log.e("InventarioVM", "No se pudo marcar vista la alerta ${al.productId}: ${e.message}", e)
-                    }
-                }
-            }
-            if (ch) loadReadAlerts()
+            marcarVistos(tenant, pendientes)
         }
     }
 
@@ -895,42 +1240,119 @@ class InventarioViewModel(
      * Marca UNA alerta exacta (producto + tipo + detalle + mensaje).
      * Antes re-buscaba por producto+tipo y marcaba la primera: con dos
      * presentaciones del mismo producto, la segunda jamás quedaba vista.
+     *
+     * Si la marca falla, la falla se ve en el panel con causa y reintento.
      */
     fun markAsRead(productId: String, tipo: String, mensaje: String, sub: String = "") {
         val key = AlertPersistenceManager.readKey(productId, tipo, sub)
         val rec = _readAlerts.value[key]
-        val tenant = SessionManager.clienteIdGarantizado
-        if (tenant.isBlank()) {
+        val tenant = resolverTenantAlertasVistas(SessionManager.clienteIdGarantizado)
+        if (tenant == null) {
             Log.w("InventarioVM", "Sin farmacia activa: alerta no marcada como vista.")
+            vistosPendientes = listOf(VistoPendiente(productId, tipo, mensaje, sub))
+            _uiState.update { it.copy(errorVistos = TraductorErroresHumanos.sesionNoValida()) }
             return
         }
         if (rec == null || rec.lastMessage != mensaje) {
             viewModelScope.launch {
-                try {
-                    AlertPersistenceManager.markAsRead(tenant, productId, tipo, mensaje, sub)
-                } catch (e: Exception) {
-                    Log.e("InventarioVM", "No se pudo marcar vista la alerta $productId: ${e.message}", e)
-                }
-                loadReadAlerts()
-
+                marcarVistos(tenant, listOf(VistoPendiente(productId, tipo, mensaje, sub)))
             }
         }
     }
 
-    fun refrescarAlertasLeidas() {
-        viewModelScope.launch { loadReadAlerts() }
-        // Contrato de frescura: al volver a primer plano también se repite la
-        // foto completa de la sede (alertas de stock/vencimiento con verdad total).
-        cargarAlertasTodaLaSede()
+    /**
+     * Único camino que escribe marcas de "visto" (R5).
+     *
+     * Marca la lista dada; si alguna falla, guarda lo pendiente y muestra
+     * causa + reintento en el panel. Con éxito total, limpia el error.
+     *
+     * @param tenant Farmacia oficial de la sesión, ya validada.
+     * @param pendientes Marcas exactas a escribir.
+     */
+    private suspend fun marcarVistos(tenant: String, pendientes: List<VistoPendiente>) {
+        if (pendientes.isEmpty()) return
+        try {
+            val items = pendientes.map {
+                AlertPersistenceManager.MarcaVistoItem(
+                    productId = it.productId,
+                    tipo = it.tipo,
+                    message = it.mensaje,
+                    sub = it.subclave
+                )
+            }
+            AlertPersistenceManager.markAllAsReadBatch(tenant, items)
+            vistosPendientes = null
+            _uiState.update { it.copy(errorVistos = null) }
+            loadReadAlerts()
+        } catch (e: Exception) {
+            Log.e("InventarioVM", "No se pudo marcar lote de alertas vistas: ${e.message}", e)
+            vistosPendientes = pendientes
+            _uiState.update {
+                it.copy(errorVistos = TraductorErroresHumanos.traducir(e, "marcar tus alertas como vistas"))
+            }
+        }
     }
 
+    /**
+     * Reintento visible de los "vistos" que fallaron.
+     *
+     * Repite exactamente lo pendiente (las marcas que fallaron, o la lectura
+     * si lo que falló fue leer): mismo camino, verdad reconciliada.
+     */
+    fun reintentarVistos() {
+        when (val reintento = resolverReintentoVistos(vistosPendientes)) {
+            is ReintentoVistos.RecargarVistos -> viewModelScope.launch { loadReadAlerts() }
+            is ReintentoVistos.MarcarPendientes -> {
+                val tenant = resolverTenantAlertasVistas(SessionManager.clienteIdGarantizado)
+                if (tenant == null) {
+                    _uiState.update { it.copy(errorVistos = TraductorErroresHumanos.sesionNoValida()) }
+                    return
+                }
+                viewModelScope.launch { marcarVistos(tenant, reintento.pendientes) }
+            }
+        }
+    }
+
+    /**
+     * Refresca las marcas de "visto" (no vuelve a leer el catálogo).
+     *
+     * La foto completa de la sede la piden sus dueños: la entrada a la pantalla
+     * ([cargarPaginaInicial]) y el regreso a primer plano
+     * ([refrescarMetricasYAlertas]). Antes esta función también la pedía, así
+     * que cada entrada y cada vuelta leían toda la sede dos veces.
+     */
+    fun refrescarAlertasLeidas() {
+        viewModelScope.launch { loadReadAlerts() }
+    }
+
+    /**
+     * Lee las alertas ya vistas por la sede desde la farmacia oficial de la sesión (R1).
+     *
+     * La farmacia sale SIEMPRE de [SessionManager.clienteIdGarantizado] mediante la dueña
+     * única [resolverTenantAlertasVistas]: jamás se sustituye por el id de la usuaria ni
+     * por otro identificador. Sin farmacia activa no se lee nada y lo ya visto en memoria
+     * se conserva tal cual (leer con otro identificador mezclaría sedes).
+     *
+     * Si la lectura falla, la falla se ve en el panel con causa y reintento.
+     * Con éxito, limpia el error solo si no hay marcas pendientes (el error de
+     * una marca fallida lo limpia su propio éxito, no esta lectura).
+     */
     private suspend fun loadReadAlerts() {
         try {
-            _readAlerts.value = AlertPersistenceManager.getReadAlerts(
-                SessionManager.clienteIdGarantizado.ifBlank { SessionManager.idCajera }
-            )
+            val farmaciaId = resolverTenantAlertasVistas(SessionManager.clienteIdGarantizado)
+            if (farmaciaId == null) {
+                Log.w("InventarioVM", "Sin farmacia activa: no se leen alertas vistas.")
+                return
+            }
+            _readAlerts.value = AlertPersistenceManager.getReadAlerts(farmaciaId)
+            if (vistosPendientes == null) {
+                _uiState.update { it.copy(errorVistos = null) }
+            }
         } catch (e: Exception) {
             android.util.Log.e("InventarioVM", "No se pudo leer alertas vistas: ${e.message}", e)
+            _uiState.update {
+                it.copy(errorVistos = TraductorErroresHumanos.traducir(e, "leer tus alertas vistas"))
+            }
         }
     }
 
@@ -946,21 +1368,603 @@ class InventarioViewModel(
     }
 
 
-    override fun onCleared() {
-        super.onCleared()
-        jobsPaginaExtra.forEach { it.cancel() }
-        jobsPaginaExtra.clear()
+    /**
+     * Cierra todas las escuchas vivas del inventario y los debounces pendientes.
+     *
+     * Es la salida limpia única: al cerrar la pantalla no queda ninguna conexión
+     * abierta gastando lecturas ni pintando respuestas tardías (R8).
+     */
+    private fun cancelarTodasLasEscuchas() {
         jobPagina?.cancel()
-        jobCargarMas?.cancel()
+        jobPagina = null
+        paginasExtraVivas.cancelarTodas()
         jobBusqueda?.cancel()
+        jobBusqueda = null
         debounceMasJob?.cancel()
+        debounceMasJob = null
     }
 
-    fun resetAndReload() {
-        cargarPaginaInicial()
+    override fun onCleared() {
+        super.onCleared()
+        cancelarTodasLasEscuchas()
     }
 
     fun refreshInventory() {
         cargarPaginaInicial()
     }
 }
+
+// ── Reglas puras de lista y estado (fuente única de cada decisión, R25) ──
+
+/**
+ * Dice si un producto coincide con lo que la persona escribió en el buscador.
+ *
+ * Es el ÚNICO predicado de coincidencia local: lo usan tanto la lista visible
+ * como la comprobación de "sin resultados", para que nunca se contradigan.
+ * Ignora mayúsculas y tildes ("cafe" encuentra "Café") y revisa nombre, código,
+ * categoría, presentación, concentración, contenido, lote y proveedor.
+ *
+ * @param producto Ficha a revisar.
+ * @param queryLimpia Texto ya recortado y en minúsculas.
+ * @return true si el producto coincide con el texto.
+ */
+internal fun coincideBusquedaLocal(producto: PharmProduct, queryLimpia: String): Boolean {
+    if (queryLimpia.isBlank()) return false
+    val querySinAcentos = BusquedaTokensHelper.quitarAcentos(queryLimpia)
+    val nomNorm = BusquedaTokensHelper.quitarAcentos(producto.name.lowercase())
+    val labNorm = BusquedaTokensHelper.quitarAcentos(producto.laboratorio.lowercase())
+    val catNorm = BusquedaTokensHelper.quitarAcentos(producto.category.lowercase())
+    val presNorm = BusquedaTokensHelper.quitarAcentos(producto.presentation.lowercase())
+    val concNorm = BusquedaTokensHelper.quitarAcentos(producto.concentration.lowercase())
+    val contNorm = BusquedaTokensHelper.quitarAcentos(producto.content.lowercase())
+    val summaryNorm = BusquedaTokensHelper.quitarAcentos(producto.inventoryVisualSummary.lowercase())
+    val principiosNorm = BusquedaTokensHelper.quitarAcentos(
+        producto.principiosActivos.joinToString(" ") { "${it.nombre} ${it.concentracion}" }.lowercase()
+    )
+    val ubiNorm = BusquedaTokensHelper.quitarAcentos(producto.ubicacion.lowercase())
+    val empNorm = BusquedaTokensHelper.quitarAcentos(producto.empaque.lowercase())
+    val coincideLote = producto.lotes.any { it.numero.lowercase().contains(queryLimpia) }
+    val provNorm = InventarioFilterLogic.normalizarProveedor(producto.proveedor)
+    val provIdNorm = InventarioFilterLogic.normalizarProveedor(producto.proveedorId)
+    val coincideProveedor =
+        (provNorm.isNotBlank() && provNorm.contains(querySinAcentos)) ||
+            (provIdNorm.isNotBlank() && provIdNorm.contains(queryLimpia)) ||
+            producto.lotes.any { lote ->
+                val provLoteNorm = InventarioFilterLogic.normalizarProveedor(lote.proveedorNombre)
+                val provLoteIdNorm = InventarioFilterLogic.normalizarProveedor(lote.proveedorId)
+                (provLoteNorm.isNotBlank() && provLoteNorm.contains(querySinAcentos)) ||
+                    (provLoteIdNorm.isNotBlank() && provLoteIdNorm.contains(queryLimpia))
+            }
+    return nomNorm.contains(querySinAcentos) || producto.name.lowercase().contains(queryLimpia) ||
+        labNorm.contains(querySinAcentos) ||
+        producto.code.lowercase().contains(queryLimpia) ||
+        producto.secondaryCodes.any { it.lowercase().contains(queryLimpia) } ||
+        coincideLote ||
+        coincideProveedor ||
+        catNorm.contains(querySinAcentos) ||
+        presNorm.contains(querySinAcentos) ||
+        concNorm.contains(querySinAcentos) ||
+        contNorm.contains(querySinAcentos) ||
+        summaryNorm.contains(querySinAcentos) ||
+        principiosNorm.contains(querySinAcentos) ||
+        ubiNorm.contains(querySinAcentos) ||
+        empNorm.contains(querySinAcentos)
+}
+
+/**
+ * Fusiona una emisión fresca de la primera página con la lista acumulada.
+ *
+ * Refresca las fichas de la primera página y suelta las que ya no existen,
+ * pero CONSERVA las páginas 2..N ya cargadas (nunca las tira). En la primera
+ * emisión tras una recarga, [idsPreviosPaginaInicial] trae todo lo viejo, así
+ * que el resultado equivale a un reemplazo limpio sin mezclar sedes.
+ *
+ * @param acumulada Lista acumulada hasta ahora (páginas 1..N).
+ * @param idsPreviosPaginaInicial Fichas que trajo la emisión anterior de la primera página.
+ * @param paginaInicialFresca Fichas frescas de la primera página.
+ * @return Lista combinada por id único, ordenada por nombre.
+ */
+internal fun fusionarPaginaInicial(
+    acumulada: List<PharmProduct>,
+    idsPreviosPaginaInicial: Set<String>,
+    paginaInicialFresca: List<PharmProduct>
+): List<PharmProduct> {
+    val mapa = acumulada.associateBy { it.id }.toMutableMap()
+    idsPreviosPaginaInicial.forEach { mapa.remove(it) }
+    paginaInicialFresca.forEach { mapa[it.id] = it }
+    return mapa.values.sortedBy { it.name.lowercase() }
+}
+
+/**
+ * Qué hacer con una página de búsqueda que acaba de llegar del servidor.
+ */
+internal enum class DecisionPaginaBusqueda {
+    /** La página pertenece a la búsqueda vigente: se fusiona con lo acumulado. */
+    APLICAR,
+    /** La página es vieja y nadie más maneja la carga: se tira y se apaga el pie "Cargando más…". */
+    DESCARTAR_LIBERAR_CARGA,
+    /** La página es vieja pero una búsqueda más nueva ya maneja la carga: se tira sin tocar nada. */
+    DESCARTAR_SIN_TOCAR
+}
+
+/**
+ * Resuelve si una página de búsqueda recién llegada se aplica o se descarta.
+ *
+ * Correlación contra respuestas tardías: si mientras viajaba la página la persona
+ * escribió otra cosa (o cambió de sede), la página vieja se tira para no mezclar
+ * resultados de dos búsquedas distintas. Solo se apaga el pie de carga cuando
+ * ninguna búsqueda más nueva es dueña de él.
+ *
+ * @param reqIdCapturado Identificador de la búsqueda vigente cuando se pidió la página.
+ * @param reqIdVigente Identificador de la búsqueda vigente al llegar la página.
+ * @param textoCapturado Texto buscado cuando se pidió la página.
+ * @param textoVigente Texto buscado al llegar la página.
+ * @param sucursalCapturada Sede vigente cuando se pidió la página.
+ * @param sucursalVigente Sede vigente al llegar la página.
+ * @param enBusqueda true si la pantalla sigue en modo búsqueda.
+ * @return La decisión a aplicar con la página llegada.
+ */
+internal fun resolverPaginaBusqueda(
+    reqIdCapturado: Long,
+    reqIdVigente: Long,
+    textoCapturado: String,
+    textoVigente: String,
+    sucursalCapturada: String,
+    sucursalVigente: String,
+    enBusqueda: Boolean
+): DecisionPaginaBusqueda {
+    val vigente = enBusqueda &&
+        reqIdCapturado == reqIdVigente &&
+        textoCapturado.trim() == textoVigente.trim() &&
+        sucursalCapturada == sucursalVigente
+    if (vigente) return DecisionPaginaBusqueda.APLICAR
+    if (reqIdCapturado != reqIdVigente) return DecisionPaginaBusqueda.DESCARTAR_SIN_TOCAR
+    return DecisionPaginaBusqueda.DESCARTAR_LIBERAR_CARGA
+}
+
+/**
+ * Dueña única de las escuchas en vivo de las páginas extra (2..N).
+ *
+ * Cada página que la persona va cargando conserva su conexión para que sus
+ * fichas se actualicen al instante mientras sigue bajando: antes solo la última
+ * página escuchaba y las intermedias se quedaban con el dato viejo.
+ * Ninguna conexión queda huérfana: [cancelarTodas] las cierra juntas al
+ * recargar la lista, cambiar de sede o salir de la pantalla.
+ */
+internal class EscuchasPaginasExtra {
+    /** Una conexión por página cargada (el número de página es la clave). */
+    private val porPagina = mutableMapOf<Int, Job>()
+
+    /**
+     * Deja escuchando la página indicada.
+     *
+     * Si esa página ya tenía una escucha (reintento tras un fallo), la anterior
+     * se cierra: nunca quedan dos conexiones mirando la misma página.
+     *
+     * @param indicePagina Número de página cargada (2, 3, 4…).
+     * @param nuevo Trabajo de la escucha nueva.
+     */
+    fun agregar(indicePagina: Int, nuevo: Job) {
+        porPagina.remove(indicePagina)?.cancel()
+        porPagina[indicePagina] = nuevo
+    }
+
+    /** Cierra todas las escuchas extra y las olvida (recarga, cambio de sede o salida). */
+    fun cancelarTodas() {
+        porPagina.values.forEach { it.cancel() }
+        porPagina.clear()
+    }
+
+    /** Cuántas páginas extra están escuchando en este momento. */
+    val activas: Int get() = porPagina.count { it.value.isActive }
+}
+
+/**
+ * Resuelve qué fin de lista se muestra, según el modo vigente.
+ *
+ * Cada modo guarda su propio fin de lista (base y búsqueda no se pisan);
+ * esta es la ÚNICA regla que elige cuál de los dos ve la persona.
+ *
+ * @param isEnBusqueda true si la pantalla está en modo búsqueda.
+ * @param finListaBase Fin de lista guardado del modo base.
+ * @param finListaBusqueda Fin de lista guardado del modo búsqueda.
+ * @return El fin de lista del modo vigente.
+ */
+internal fun resolverFinDeListaVisible(
+    isEnBusqueda: Boolean,
+    finListaBase: Boolean,
+    finListaBusqueda: Boolean
+): Boolean = if (isEnBusqueda) finListaBusqueda else finListaBase
+
+/**
+ * Devuelve la lista con la ficha fresca en el lugar de la vieja, si estaba.
+ *
+ * Nunca inventa filas: si el producto no pertenece a esa lista (por ejemplo,
+ * no está en la página cargada ni en los resultados de búsqueda), la lista
+ * vuelve tal cual y no se gasta ni una emisión. Así la sincronización del
+ * detalle no altera lo que la paginación ya decidió mostrar.
+ *
+ * @param fresca Ficha releída del servidor.
+ * @return La misma lista si la ficha no estaba; si estaba, con la fresca.
+ */
+internal fun List<PharmProduct>.reemplazandoSiExiste(fresca: PharmProduct): List<PharmProduct> =
+    if (none { it.id == fresca.id }) this else map { if (it.id == fresca.id) fresca else it }
+
+/**
+ * Ordena productos con la ÚNICA fuente del orden: columna + dirección.
+ *
+ * - PRODUCTO: por nombre (A-Z o Z-A).
+ * - VENCE: los que tienen fecha primero (próximos o lejanos), los sin fecha al final.
+ * - STOCK: por cantidad física, desempata por nombre.
+ * - NONE/ESTADO: por fecha de creación (antiguos o recientes primero, según dirección).
+ * ESTADO no tiene botón en el encabezado: si alguna vez llega, cae a fecha de creación.
+ *
+ * @param lista Productos a ordenar (no se modifica).
+ * @param columna Columna que gobierna el orden.
+ * @param direccion Dirección ascendente o descendente.
+ * @return Nueva lista ordenada.
+ */
+internal fun ordenarProductosInventario(
+    lista: List<PharmProduct>,
+    columna: InventarioSortColumn,
+    direccion: InventarioSortDirection
+): List<PharmProduct> {
+    val asc = direccion == InventarioSortDirection.ASC
+    return when (columna) {
+        InventarioSortColumn.VENCE -> {
+            if (asc) {
+                lista.sortedWith(
+                    compareBy<PharmProduct> { if (it.expiryTimestamp > 0L) 0 else 1 }
+                        .thenBy { if (it.expiryTimestamp > 0L) it.expiryTimestamp else Long.MAX_VALUE }
+                        .thenBy { it.name.lowercase() }
+                )
+            } else {
+                lista.sortedWith(
+                    compareBy<PharmProduct> { if (it.expiryTimestamp > 0L) 0 else 1 }
+                        .thenByDescending { it.expiryTimestamp }
+                        .thenBy { it.name.lowercase() }
+                )
+            }
+        }
+        InventarioSortColumn.PRODUCTO -> {
+            if (asc) lista.sortedBy { it.name.lowercase() }
+            else lista.sortedByDescending { it.name.lowercase() }
+        }
+        InventarioSortColumn.STOCK -> {
+            if (asc) lista.sortedWith(compareBy({ it.stockFisico }, { it.name.lowercase() }))
+            else lista.sortedWith(compareByDescending<PharmProduct> { it.stockFisico }.thenBy { it.name.lowercase() })
+        }
+        InventarioSortColumn.NONE, InventarioSortColumn.ESTADO -> {
+            if (asc) lista.sortedWith(compareBy({ it.createdAtTimestamp }, { it.name.lowercase() }))
+            else lista.sortedWith(compareByDescending<PharmProduct> { it.createdAtTimestamp }.thenBy { it.name.lowercase() })
+        }
+    }
+}
+
+/**
+ * Calcula el siguiente paso del orden al tocar una columna (ciclo ASC → DESC → fecha).
+ *
+ * Tocar la misma columna avanza el ciclo; tocar otra empieza en ascendente.
+ * Es el ÚNICO camino que mueve la pareja (columna, dirección) desde el encabezado.
+ *
+ * @param columnaActual Columna vigente.
+ * @param direccionActual Dirección vigente.
+ * @param columnaTocada Columna que tocó la persona.
+ * @return Pareja (columna, dirección) resultante.
+ */
+internal fun siguientePasoOrden(
+    columnaActual: InventarioSortColumn,
+    direccionActual: InventarioSortDirection,
+    columnaTocada: InventarioSortColumn
+): Pair<InventarioSortColumn, InventarioSortDirection> = when {
+    columnaActual == columnaTocada && direccionActual == InventarioSortDirection.ASC ->
+        columnaTocada to InventarioSortDirection.DESC
+    columnaActual == columnaTocada && direccionActual == InventarioSortDirection.DESC ->
+        InventarioSortColumn.NONE to InventarioSortDirection.ASC
+    else -> columnaTocada to InventarioSortDirection.ASC
+}
+
+/**
+ * Deriva la etiqueta de orden del panel desde la fuente única (columna, dirección).
+ *
+ * Cero espejo guardado: cuando el orden real no tiene opción exacta en el
+ * desplegable (vencimiento, stock, nombre Z-A), devuelve null y el panel lo
+ * dice ("Orden de la tabla") en vez de afirmar un orden falso.
+ *
+ * @param columna Columna vigente del orden real.
+ * @param direccion Dirección vigente del orden real.
+ * @return Opción exacta si existe; null si el orden viene de la tabla.
+ */
+internal fun derivarOpcionOrden(
+    columna: InventarioSortColumn,
+    direccion: InventarioSortDirection
+): SortOption? =
+    SortOption.entries.firstOrNull { it.column == columna && it.direction == direccion }
+
+/**
+ * Combina los resultados de una búsqueda en la lista visible (dueña única, R25).
+ *
+ * Mientras la búsqueda viaja al servidor (Cargando), conserva los resultados
+ * locales instantáneos en vez de vaciar la lista: la persona sigue viendo
+ * resultados con una ruedita chica, sin esqueletos que parpadean por cada tecla.
+ * Con la respuesta del servidor (Exito), suma ambos por id único sin repetir.
+ *
+ * @param locales Coincidencias instantáneas en memoria para el texto vigente.
+ * @param servidorFiltrado Respuesta del servidor ya filtrada por pestaña y filtros.
+ * @param busquedaEstado Estado honesto vigente de la búsqueda.
+ * @param columna Columna que gobierna el orden.
+ * @param direccion Dirección ascendente o descendente.
+ * @return Lista visible ordenada, nunca vaciada por estar en viaje.
+ */
+internal fun combinarResultadosBusqueda(
+    locales: List<PharmProduct>,
+    servidorFiltrado: List<PharmProduct>,
+    busquedaEstado: InventarioBusquedaEstado,
+    columna: InventarioSortColumn,
+    direccion: InventarioSortDirection
+): List<PharmProduct> {
+    if (busquedaEstado is InventarioBusquedaEstado.Cargando) {
+        return ordenarProductosInventario(locales, columna, direccion)
+    }
+    return ordenarProductosInventario((locales + servidorFiltrado).distinctBy { it.id }, columna, direccion)
+}
+
+/**
+ * Dice si la pantalla puede pintar el estado "vacío".
+ *
+ * Una falla de carga jamás se pinta como lista vacía: si la carga falló, el
+ * aviso con causa y reintento manda sobre el cartel de vacío.
+ *
+ * @param listaVacia true si no hay filas visibles.
+ * @param cargandoInicial true si la carga inicial sigue en viaje.
+ * @param busquedaCargando true si una búsqueda sigue en viaje.
+ * @param hayErrorCarga true si la carga inicial falló.
+ * @return true solo cuando el vacío es verdad (sin carga en viaje ni error).
+ */
+internal fun debeMostrarVacioInventario(
+    listaVacia: Boolean,
+    cargandoInicial: Boolean,
+    busquedaCargando: Boolean,
+    hayErrorCarga: Boolean
+): Boolean = listaVacia && !cargandoInicial && !busquedaCargando && !hayErrorCarga
+
+/**
+ * Error que pinta el pie de la lista + de dónde vino para elegir el reintento.
+ *
+ * @param aviso Causa en palabras simples + siguiente paso (dueño: TraductorErroresHumanos).
+ * @param esDeCargaInicial true si el reintento recarga todo; false si trae más.
+ */
+internal data class ErrorPieInventario(
+    val aviso: TraductorErroresHumanos.AvisoHumano,
+    val esDeCargaInicial: Boolean
+)
+
+/**
+ * Resuelve qué error pinta el pie de la lista.
+ *
+ * El error de "cargar más" manda; el de carga inicial solo baja al pie cuando
+ * ya hay lista en pantalla (con lista vacía la falla inicial se muestra a
+ * pantalla completa, nunca escondida en el pie).
+ *
+ * @param errorCargarMas Falla al traer más productos, si la hubo.
+ * @param errorCargaInicial Falla de la carga inicial, si la hubo.
+ * @param listaVacia true si no hay filas visibles.
+ * @return El error del pie con su origen, o null si el pie descansa.
+ */
+internal fun resolverErrorPie(
+    errorCargarMas: TraductorErroresHumanos.AvisoHumano?,
+    errorCargaInicial: TraductorErroresHumanos.AvisoHumano?,
+    listaVacia: Boolean
+): ErrorPieInventario? = when {
+    errorCargarMas != null -> ErrorPieInventario(errorCargarMas, esDeCargaInicial = false)
+    errorCargaInicial != null && !listaVacia -> ErrorPieInventario(errorCargaInicial, esDeCargaInicial = true)
+    else -> null
+}
+
+/**
+ * Qué pinta el pie de la lista (una sola dueña, R25).
+ */
+internal sealed interface PieInventario {
+    /** Nada que decir: el pie descansa. */
+    data object Oculto : PieInventario
+    /** Se están trayendo más productos: pie "Cargando más…". */
+    data object CargandoMas : PieInventario
+    /** La búsqueda viaja con resultados en pantalla: ruedita chica "Buscando…". */
+    data object Buscando : PieInventario
+    /** Una carga falló: causa en palabras simples + botón Reintentar. */
+    data class Error(val error: ErrorPieInventario) : PieInventario
+}
+
+/**
+ * Resuelve qué pinta el pie de la lista.
+ *
+ * El error manda sobre todo; luego la búsqueda en curso con resultados en
+ * pantalla; luego la carga de más productos; si no, el pie descansa.
+ *
+ * @param cargandoMas true si se están trayendo más productos.
+ * @param buscandoConResultados true si una búsqueda viaja con lista en pantalla.
+ * @param errorCargarMas Falla al traer más productos, si la hubo.
+ * @param errorCargaInicial Falla de la carga inicial, si la hubo.
+ * @param listaVacia true si no hay filas visibles.
+ * @return Qué pinta el pie.
+ */
+internal fun resolverPie(
+    cargandoMas: Boolean,
+    buscandoConResultados: Boolean,
+    errorCargarMas: TraductorErroresHumanos.AvisoHumano?,
+    errorCargaInicial: TraductorErroresHumanos.AvisoHumano?,
+    listaVacia: Boolean
+): PieInventario {
+    val error = resolverErrorPie(errorCargarMas, errorCargaInicial, listaVacia)
+    return when {
+        error != null -> PieInventario.Error(error)
+        buscandoConResultados -> PieInventario.Buscando
+        cargandoMas -> PieInventario.CargandoMas
+        else -> PieInventario.Oculto
+    }
+}
+
+/**
+ * Ajusta la posición guardada de la lista al tamaño vigente.
+ *
+ * Al girar la tablet la posición sobrevive; si la lista encogió mientras
+ * tanto, el índice se recorta para no pedir una fila que ya no existe.
+ *
+ * @param indiceGuardado Fila visible guardada antes del giro.
+ * @param totalVisible Filas que tiene la lista ahora.
+ * @return Índice seguro dentro de la lista vigente.
+ */
+internal fun resolverIndiceInicialLista(indiceGuardado: Int, totalVisible: Int): Int =
+    if (totalVisible <= 0) 0 else indiceGuardado.coerceIn(0, totalVisible - 1)
+
+/**
+ * Resuelve con qué farmacia se leen y marcan las alertas vistas (dueña única, R1/R25).
+ *
+ * La farmacia llega SIEMPRE de la sesión oficial (clienteIdGarantizado): esta regla
+ * jamás la sustituye por el id de la usuaria ni por otro identificador. Sin farmacia
+ * activa devuelve null y quien llama no lee ni escribe vistos (la alerta queda
+ * pendiente hasta que la sesión sea válida), en vez de mezclar sedes.
+ *
+ * @param farmaciaIdSesion Farmacia oficial vigente de la sesión.
+ * @return La misma farmacia si es válida; null si está en blanco.
+ */
+internal fun resolverTenantAlertasVistas(farmaciaIdSesion: String): String? =
+    if (farmaciaIdSesion.isBlank()) null else farmaciaIdSesion
+
+/**
+ * Dice si la sede vigente cambió de verdad respecto a la anterior.
+ *
+ * La primera sede que se ve (sin anterior) NO es un cambio: es la entrada
+ * normal y no cierra nada ni reinicia nada. Un texto vacío tampoco es sede.
+ *
+ * @param sedeAnterior Sede que se veía, o null si es la primera vez.
+ * @param sedeActual Sede vigente ahora.
+ * @return true solo cuando hay que soltar todo y cargar la sede nueva.
+ */
+internal fun esCambioSede(sedeAnterior: String?, sedeActual: String): Boolean =
+    sedeAnterior != null && sedeActual.isNotBlank() && sedeAnterior != sedeActual
+
+/**
+ * Decide sobre qué universo se resuelve la tabla de inventario.
+ *
+ * Sin pestaña, sin filtros y sin texto escrito manda la página cargada: abrir
+ * la pantalla no pinta miles de filas y la paginación sigue viva. Con una
+ * pestaña distinta de TODOS, con cualquier filtro del panel o con una búsqueda
+ * escrita, manda la sede completa: la pestaña "Por reponer", la categoría
+ * "Jarabes" y un texto contenido en la ubicación, el lote, la concentración o
+ * la segunda palabra del nombre encuentran TODO lo que existe en la sede, no
+ * solo lo que cayó en las primeras 50 fichas por orden alfabético.
+ *
+ * @param tab Pestaña vigente del inventario.
+ * @param filtros Filtros activos del panel lateral.
+ * @param hayBusqueda true si la persona escribió algo en el buscador principal.
+ * @return true si la tabla debe leerse del universo completo de la sede.
+ */
+internal fun filtrarSobreTodaLaSede(
+    tab: String,
+    filtros: InventarioFilterState,
+    hayBusqueda: Boolean = false
+): Boolean =
+    tab != "TODOS" || InventarioFilterLogic.hayFiltrosActivos(filtros) || hayBusqueda
+
+/**
+ * Fusiona la foto completa de la sede con la lista fresca en pantalla.
+ *
+ * La foto cubre toda la sede; lo fresco en pantalla pisa por id lo que cambió
+ * tras la foto (ej: una venta que agota stock mientras se mira). Sin foto
+ * (todavía en viaje o fallida), devuelve lo fresco tal cual: eso es parcial,
+ * y quien lo pinta debe avisarlo (nunca pintarlo como final).
+ *
+ * @param fotoSede Foto completa de la sede, o null si aún no llega.
+ * @param frescas Lista viva acumulada en pantalla.
+ * @return Universo único de la sede (alertas, opciones del panel y tabla filtrada).
+ */
+internal fun fusionarUniversoAlertas(
+    fotoSede: List<PharmProduct>?,
+    frescas: List<PharmProduct>
+): List<PharmProduct> {
+    val base = fotoSede ?: return frescas
+    if (base.isEmpty()) return frescas
+    val frescasPorId = frescas.associateBy { it.id }
+    val merged = LinkedHashMap<String, PharmProduct>(base.size + frescasPorId.size)
+    base.forEach { merged[it.id] = frescasPorId[it.id] ?: it }
+    frescasPorId.forEach { (id, f) -> merged.putIfAbsent(id, f) }
+    return merged.values.toList()
+}
+
+/**
+ * Estado limpio al cambiar de sede (dueña única del reinicio, R25).
+ *
+ * La sede anterior no deja rastros en la pantalla: lista, búsqueda, orden,
+ * métricas, foto y errores se sueltan. Los filtros y la pestaña viven en sus
+ * propios flujos y los reinicia [InventarioViewModel.alCambiarSede] junto a
+ * esta regla. La lista visible se vacía aquí mismo (R1: nada de la sede
+ * anterior se pinta ni un instante); el cálculo derivado llega al mismo vacío
+ * y no lo contradice.
+ *
+ * @param estado Estado vigente de la sede anterior.
+ * @return Estado listo para pedir la sede nueva, sin nada viejo pintado.
+ */
+internal fun reiniciarEstadoPorSede(estado: InventarioUiState): InventarioUiState =
+    estado.copy(
+        isLoading = true,
+        isLoadingMore = false,
+        productsList = emptyList(),
+        searchQuery = "",
+        isEnBusqueda = false,
+        busquedaEstado = InventarioBusquedaEstado.Idle,
+        resultadosBusqueda = emptyList(),
+        finListaBase = false,
+        finListaBusqueda = false,
+        totalProductsCount = 0,
+        activeProductsCount = 0,
+        totalInventoryValue = 0.0,
+        outOfStockCount = 0,
+        lowStockCount = 0,
+        nearExpiryCount = 0,
+        expiredCount = 0,
+        expiredUnits = 0.0,
+        expiredLoss = 0.0,
+        illegibleDateCount = 0,
+        totalPresentacionesCount = 0,
+        metricasCompletas = false,
+        errorMetricas = null,
+        errorVistos = null,
+        errorCargaInicial = null,
+        errorCargarMas = null,
+        sortColumn = InventarioSortColumn.PRODUCTO,
+        sortDirection = InventarioSortDirection.ASC
+    )
+
+/**
+ * Marca de "visto" exacta pendiente de escribir (producto + tipo + mensaje).
+ */
+internal data class VistoPendiente(
+    val productId: String,
+    val tipo: String,
+    val mensaje: String,
+    val subclave: String
+)
+
+/**
+ * Qué repite el reintento de "vistos" del panel (una sola dueña, R25).
+ */
+internal sealed interface ReintentoVistos {
+    /** Lo que falló fue leer: el reintento vuelve a leer los vistos. */
+    data object RecargarVistos : ReintentoVistos
+    /** Fallaron marcas: el reintento escribe exactamente esas marcas. */
+    data class MarcarPendientes(val pendientes: List<VistoPendiente>) : ReintentoVistos
+}
+
+/**
+ * Resuelve qué repite el reintento de "vistos".
+ *
+ * Con marcas pendientes, repite esas marcas exactas; sin pendientes, lo que
+ * falló fue la lectura y el reintento vuelve a leer.
+ *
+ * @param pendientes Marcas que fallaron, o null si no hay ninguna.
+ * @return Qué hace el botón Reintentar del panel.
+ */
+internal fun resolverReintentoVistos(pendientes: List<VistoPendiente>?): ReintentoVistos =
+    if (pendientes.isNullOrEmpty()) ReintentoVistos.RecargarVistos
+    else ReintentoVistos.MarcarPendientes(pendientes)

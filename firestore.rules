@@ -15,12 +15,59 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow write: if false;
     }
+    // Catálogos globales: vocabulario clínico compartido por todas las
+    // farmacias. Cualquier sesión autenticada puede leer y crear un nombre
+    // nuevo; nadie edita ni borra desde la app (la curaduría central usa
+    // Admin SDK). No contienen stock, precios, lotes, ventas ni pacientes.
+    match /compartido/ecosistema/principios_activos/{doc} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() >= 2
+        && request.resource.data.nombreNormalizado is string
+        && request.resource.data.nombreNormalizado.size() >= 2;
+      allow update, delete: if false;
+    }
+    match /compartido/ecosistema/categorias_globales/{doc} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() >= 2;
+      allow update, delete: if false;
+    }
+    // Laboratorios y fabricantes compartidos: mismo contrato que los otros
+    // catálogos globales (se lee, se crea un nombre nuevo, nadie edita ni
+    // borra desde la app).
+    match /compartido/ecosistema/laboratorios_globales/{doc} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() >= 2
+        && request.resource.data.nombreNormalizado is string
+        && request.resource.data.nombreNormalizado.size() >= 2;
+      allow update, delete: if false;
+    }
     // Candados de unicidad + pagos + auditoría: los escribe la app en transacción
     // junto a la ficha (usuario nuevo, reportes de pago). Requieren login.
     match /compartido/ecosistema/unicidad_usuarios/{doc} {
       allow read, write: if request.auth != null;
     }
+    // Solicitudes de pago: la farmacia solo crea en PENDIENTE y solo corrige
+    // una observada pasándola a SUBSANADA (lo que la app realmente hace).
+    // Nadie se aprueba su propio pago ni toca el de otra farmacia.
     match /compartido/ecosistema/solicitudes_pago/{doc} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.estado == "PENDIENTE"
+        && request.resource.data.clienteId is string
+        && request.resource.data.clienteId.size() > 0;
+      allow update: if request.auth != null
+        && request.resource.data.estado == "SUBSANADA"
+        && resource.data.estado in ["OBSERVADO", "OBSERVADA", "RECHAZADO", "RECHAZADA"]
+        && (!("clienteId" in resource.data) || request.resource.data.clienteId == resource.data.clienteId);
+      allow delete: if false;
+    }
+    match /compartido/ecosistema/reloj_sincronizacion/{docId} {
       allow read, write: if request.auth != null;
     }
     match /compartido/ecosistema/auditoria_clientes/{doc} {
@@ -103,6 +150,12 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow write: if false;
     }
+    // Cuentas oficiales de BRIXO (ruta real que lee la app). Sin esta puerta,
+    // el botón de enviar constancia queda deshabilitado y no se puede pagar.
+    match /brixo/configuracion {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
     match /processed_requests/{requestId} {
       allow read: if request.auth != null;
       allow create: if request.auth != null;
@@ -140,11 +193,26 @@ service cloud.firestore {
     match /farmaciapp/app/farmacias/{farmaciaId}/usuarios/{uid} {
       allow read, write: if tieneAccesoFarmacia(farmaciaId);
     }
+    // Contrato: la app solo lo lee (verificado: cero escrituras desde Farmadon).
+    // Solo BrixoPanel lo escribe, por fuera de estas reglas (AdminSDK).
+    // NO desplegar este cierre si el panel escribe con SDK de cliente.
     match /farmaciapp/app/farmacias/{farmaciaId}/suscripciones/{doc} {
-      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+      allow read: if tieneAccesoFarmacia(farmaciaId);
+      allow write: if false;
     }
+    // Historial del contrato: la farmacia solo suma sus hechos (REPORTADO al
+    // reportar, SUBSANADA al corregir; el reintento reescribe el mismo hecho).
+    // Los hechos de BRIXO no se tocan: solo se reescribe lo propio.
     match /farmaciapp/app/farmacias/{farmaciaId}/suscripciones/{subId}/auditoria/{doc} {
-      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+      allow read: if tieneAccesoFarmacia(farmaciaId);
+      allow create: if tieneAccesoFarmacia(farmaciaId)
+        && request.resource.data.actor == "FARMACIA"
+        && request.resource.data.estado in ["REPORTADO", "SUBSANADA"];
+      allow update: if tieneAccesoFarmacia(farmaciaId)
+        && resource.data.actor == "FARMACIA"
+        && request.resource.data.actor == "FARMACIA"
+        && request.resource.data.estado in ["REPORTADO", "SUBSANADA"];
+      allow delete: if false;
     }
     match /farmaciapp/app/farmacias/{farmaciaId}/clientes/{doc} {
       allow read, write: if tieneAccesoFarmacia(farmaciaId);

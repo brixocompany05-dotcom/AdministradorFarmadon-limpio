@@ -26,26 +26,19 @@ object GestorClientesPos {
     private fun esPeru(pais: String = paisVigente()): Boolean = pais.isBlank() || pais == "PE"
 
     /**
+     * Nombres que cuentan como cliente genérico (dueño: [ClienteDeVenta]).
+     */
+    fun esNombreGenerico(nombre: String): Boolean = ClienteDeVenta.esNombreGenerico(nombre)
+
+    /**
      * Determina si un cliente corresponde al cliente genérico sin comprobante nominativo.
      */
-    fun esClienteGenerico(c: ClienteDeVenta): Boolean {
-        if (c.tipoDocumento == "NINGUNO") return true
-        val n = c.nombre.trim()
-        return n.isBlank() ||
-                n.equals("Consumidor Final", ignoreCase = true) ||
-                n.equals("Cliente General", ignoreCase = true)
-    }
+    fun esClienteGenerico(c: ClienteDeVenta): Boolean = c.esGenerico
 
     /**
      * Determina si un cliente tiene documento y nombre real registrado.
      */
-    fun esClienteReal(c: ClienteDeVenta): Boolean {
-        if (c.tipoDocumento == "NINGUNO") return false
-        val n = c.nombre.trim()
-        return n.isNotBlank() &&
-                !n.equals("Consumidor Final", ignoreCase = true) &&
-                !n.equals("Cliente General", ignoreCase = true)
-    }
+    fun esClienteReal(c: ClienteDeVenta): Boolean = c.esReal
 
     /**
      * Consulta el documento en el directorio local o en el padrón nacional que

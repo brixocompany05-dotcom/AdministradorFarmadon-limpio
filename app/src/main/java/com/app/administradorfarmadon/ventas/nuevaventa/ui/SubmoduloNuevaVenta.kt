@@ -21,28 +21,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.util.TiempoHumanoUtils
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.TipoEstadoFarmadon
-import com.app.administradorfarmadon.facturacion.envio.worker.FacturacionEnvioWorker
 import com.app.administradorfarmadon.inventario.compartido.modelo.calcularStockMaximoPresentacion
 import com.app.administradorfarmadon.inventario.compartido.ui.LectorCodigoBarrasCamaraDialog
 import com.app.administradorfarmadon.ventas.compartido.logica.descripcionTurnoVencido
 import com.app.administradorfarmadon.ventas.compartido.logica.esTurnoVencido
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
+import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import com.app.administradorfarmadon.ventas.compartido.ui.POSEmptyState
 import com.app.administradorfarmadon.ventas.compartido.ui.POSEstadoBar
-import com.app.administradorfarmadon.ventas.compartido.ui.POSSideSheet
 import com.app.administradorfarmadon.ventas.compartido.ui.PanelCajaCerrada
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui.DialogoCambiarPresentacion
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui.DialogoConfirmarVaciarCarrito
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui.DialogoModificarCantidad
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui.PanelCarritoPos
-import com.app.administradorfarmadon.ventas.nuevaventa.cliente.ui.DialogoCliente
 import com.app.administradorfarmadon.ventas.nuevaventa.cobro.ui.DialogoDescuento
 import com.app.administradorfarmadon.ventas.nuevaventa.cobro.ui.PanelLiquidacionPos
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.DisponibilidadItemCarrito
@@ -50,6 +48,8 @@ import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaViewMode
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.OrigenAlertaProducto
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.SugerenciaPresentacion
 import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.ui.DialogoConflictoReanudacion
+import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.ui.DialogoConfirmarEliminarSuspendidaApple
+import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.ui.DialogoVentasSuspendidasApple
 import com.app.administradorfarmadon.ventas.nuevaventa.ui.componentes.ChecklistAperturaBarra
 import com.app.administradorfarmadon.ventas.nuevaventa.ui.componentes.ChecklistAperturaOverlay
 import kotlinx.coroutines.delay
@@ -114,11 +114,9 @@ fun SubmoduloNuevaVenta(
         mostrarResultadosBusqueda = uiState.busquedaTexto.isNotBlank()
     }
 
-    // Foco automático e ininterrumpido en el buscador al iniciar o cerrar modales
+    // Ocultar resultados de búsqueda al abrir cualquier modal sin robar el foco al cerrar
     LaunchedEffect(
         uiState.mostrarOverlayCobro,
-        uiState.mostrarDialogoCliente,
-        uiState.mostrarDialogoSuspender,
         uiState.mostrarSheetSuspendidas,
         uiState.ventaPendienteReanudacion,
         mostrarCamaraEscaneo,
@@ -128,8 +126,6 @@ fun SubmoduloNuevaVenta(
         mostrarDialogoConfirmarVaciar
     ) {
         val hayModalAbierto = uiState.mostrarOverlayCobro ||
-            uiState.mostrarDialogoCliente ||
-            uiState.mostrarDialogoSuspender ||
             uiState.mostrarSheetSuspendidas ||
             uiState.ventaPendienteReanudacion != null ||
             mostrarCamaraEscaneo ||
@@ -140,11 +136,6 @@ fun SubmoduloNuevaVenta(
 
         if (hayModalAbierto) {
             mostrarResultadosBusqueda = false
-        } else if (!bloqueoMostrador) {
-            delay(120)
-            try {
-                focusRequesterBuscador.requestFocus()
-            } catch (_: Exception) {}
         }
     }
 
@@ -171,7 +162,15 @@ fun SubmoduloNuevaVenta(
                 )
             }
 
-            if (esCajaCerrada && !esTurnoVencido) {
+            if ((!uiState.cajaConsultada || !uiState.cajaLecturaVigente) && !esTurnoVencido) {
+                PanelCajaCerrada(
+                    titulo = "CONSULTANDO TURNO",
+                    descripcion = "Verificando el estado de tu turno de caja. Espera un momento.",
+                    textoBoton = "REINTENTAR",
+                    onAbrirCaja = { viewModel.reconectar() },
+                    modifier = Modifier.weight(1f)
+                )
+            } else if (esCajaCerrada && !esTurnoVencido) {
                 PanelCajaCerrada(
                     titulo = "TURNO CERRADO",
                     descripcion = "No tienes un turno de caja abierto. Ábrelo para operar en el punto de venta.",
@@ -229,6 +228,9 @@ fun SubmoduloNuevaVenta(
                     onCambiarPresentacionCarrito = { item, sugerencias ->
                         itemParaCambiarPresentacion = Pair(item, sugerencias)
                     },
+                    onCambiarPresentacionDirecto = { prodId, presIdActual, nuevaPresId ->
+                        viewModel.cambiarPresentacionItem(prodId, presIdActual, nuevaPresId)
+                    },
                     onEliminarItemCarrito = { item ->
                         viewModel.eliminarItemCarrito(item.productoId, item.presentacionId)
                     },
@@ -273,10 +275,13 @@ fun SubmoduloNuevaVenta(
                     onAbrirSheetSuspendidas = { viewModel.abrirSheetSuspendidas() },
                     onSolicitarVaciarCarrito = {
                         mostrarResultadosBusqueda = false
-                        if (uiState.carrito.isNotEmpty()) {
-                            mostrarDialogoConfirmarVaciar = true
-                        } else {
+                        val totalUnidades = uiState.carrito.sumOf { it.cantidad }
+                        val cantItems = uiState.carrito.size
+                        // Si es 1 solo producto y la cantidad es 1: NO preguntar, vaciar directo de inmediato
+                        if (cantItems <= 1 && totalUnidades <= 1) {
                             viewModel.vaciarCarrito()
+                        } else if (uiState.carrito.isNotEmpty()) {
+                            mostrarDialogoConfirmarVaciar = true
                         }
                     },
                     onNavigateCierreCaja = { onNavigate?.invoke("CIERRE DE CAJA") },
@@ -298,53 +303,152 @@ fun SubmoduloNuevaVenta(
                         onAplicarResultadoDoc = { res -> viewModel.aplicarResultadoCliente(res) },
                         onLimpiarResultadoDoc = { viewModel.limpiarResultadoConsultaDoc() },
                         onLimpiarCliente = { viewModel.limpiarCliente() },
-                        onAbrirManualCliente = { viewModel.abrirDialogoCliente() },
+                        onAsignarClienteManual = { tipo, num, nom, dir ->
+                            viewModel.asignarClienteManual(tipo, num, nom, dir)
+                        },
                         onAbrirDialogoDescuento = { viewModel.abrirDialogoDescuento() },
                         onAjustarDescuentoAlTope = { viewModel.ajustarDescuentoAlTope() },
                         onActualizarLineasPago = { viewModel.actualizarLineasPago(it) },
                         onConfirmarVenta = { viewModel.confirmarVenta(context) },
+                        onDescartarVentaExitosa = { viewModel.confirmarAvisoImpresion() },
+                        onVerVenta = { venta -> onVerVenta(venta) },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
             }
         }
 
-        // Franja de Estado única del mostrador: cuando el panel de bloqueo está visible, la franja no se muestra: una sola voz
+        // Franja de Estado única del mostrador: reservada exclusivamente para fallos críticos del sistema
         if (!bloqueoMostrador) {
-            val ventaOk = uiState.ventaExitosa
             when {
+                // Lectura de caja/métodos no vigente: banner no descartable (Punto 3).
+                (!uiState.cajaLecturaVigente || !uiState.metodosPagoLecturaVigente) && !uiState.ventaEnDuda -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.PELIGRO,
+                        mensaje = if (!uiState.cajaLecturaVigente) "El turno no está confirmado. No se puede cobrar hasta reintentar." else "Los métodos de pago no están confirmados.",
+                        textoAccion = "REINTENTAR",
+                        onAccion = { viewModel.reconectar() },
+                        onCerrar = null
+                    )
+                }
+                // Venta en duda: resultado incierto. No se puede editar el carrito.
+                // Solo reintentar la misma venta o descartar y empezar otra.
+                uiState.ventaEnDuda -> {
+                    Surface(
+                        color = FDColors.ErrorSubtle,
+                        shape = FDShapes.Small,
+                        border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = uiState.error ?: "Estamos verificando si la venta se registró.",
+                                style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                                color = FDColors.Error,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val consultando = uiState.consultandoVentaEnDuda
+                            val bloqueado = consultando || uiState.procesandoCobro
+                            TextButton(
+                                onClick = { viewModel.consultarVentaEnDuda() },
+                                enabled = !bloqueado
+                            ) {
+                                Text(
+                                    if (consultando) "CONSULTANDO..." else "CONSULTAR",
+                                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
+                                    color = if (bloqueado) FDColors.TextTertiary else FDColors.Error
+                                )
+                            }
+                            TextButton(
+                                onClick = { viewModel.descartarVentaEnDuda() },
+                                enabled = !bloqueado
+                            ) {
+                                Text(
+                                    "DESCARTAR",
+                                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
+                                    color = if (bloqueado) FDColors.TextTertiary else FDColors.Error
+                                )
+                            }
+                        }
+                    }
+                }
+                // Stock/precio sin frescura: aviso no bloqueante con reintento real (R8).
+                uiState.errorFrescura != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.ALERTA,
+                        mensaje = uiState.errorFrescura ?: "",
+                        textoAccion = "REINTENTAR",
+                        onAccion = { viewModel.reintentarFrescura() },
+                        onCerrar = { viewModel.limpiarMensajes() }
+                    )
+                }
+                // Escuchas vivas caídas: cada una muestra su aviso y reintentar (Punto 3).
+                uiState.errorCaja != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.PELIGRO,
+                        mensaje = uiState.errorCaja ?: "",
+                        textoAccion = "REINTENTAR",
+                        onAccion = { viewModel.reconectar() },
+                        onCerrar = { viewModel.limpiarMensajes() }
+                    )
+                }
+                uiState.errorMetodosPago != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.PELIGRO,
+                        mensaje = uiState.errorMetodosPago ?: "",
+                        textoAccion = "REINTENTAR",
+                        onAccion = { viewModel.reconectar() },
+                        onCerrar = { viewModel.limpiarMensajes() }
+                    )
+                }
+                uiState.errorSuspendidas != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.ALERTA,
+                        mensaje = uiState.errorSuspendidas ?: "",
+                        textoAccion = "REINTENTAR",
+                        onAccion = { viewModel.reconectar() },
+                        onCerrar = { viewModel.limpiarMensajes() }
+                    )
+                }
+                uiState.errorClientes != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.ALERTA,
+                        mensaje = uiState.errorClientes ?: "",
+                        textoAccion = "REINTENTAR",
+                        onAccion = { viewModel.reconectar() },
+                        onCerrar = { viewModel.limpiarMensajes() }
+                    )
+                }
+                uiState.errorEmisor != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.ALERTA,
+                        mensaje = uiState.errorEmisor ?: "",
+                        textoAccion = "REINTENTAR",
+                        onAccion = { viewModel.reconectar() },
+                        onCerrar = { viewModel.limpiarMensajes() }
+                    )
+                }
+                // Aviso aislado de lectura de reglas: tiene REINTENTAR real (reanuda la escucha).
+                uiState.errorLecturaPos != null -> {
+                    POSEstadoBar(
+                        tipo = TipoEstadoFarmadon.PELIGRO,
+                        mensaje = uiState.errorLecturaPos ?: "",
+                        textoAccion = "REINTENTAR",
+                        onAccion = { viewModel.reconectar() },
+                        onCerrar = { viewModel.limpiarMensajes() }
+                    )
+                }
                 uiState.error != null -> {
                     POSEstadoBar(
                         tipo = TipoEstadoFarmadon.PELIGRO,
                         mensaje = uiState.error ?: "",
                         onCerrar = { viewModel.limpiarMensajes() }
-                    )
-                }
-                ventaOk != null && uiState.imprimiendoTicket -> {
-                    POSEstadoBar(
-                        tipo = TipoEstadoFarmadon.NEUTRO,
-                        mensaje = "Enviando la boleta ${ventaOk.numeroCompleto} a la impresora…"
-                    )
-                }
-                ventaOk != null && uiState.errorImpresion == "pendiente" -> {
-                    POSEstadoBar(
-                        tipo = TipoEstadoFarmadon.ALERTA,
-                        mensaje = "Venta ${ventaOk.numeroCompleto} registrada · La boleta no salió. Reimprime desde Ventas del día.",
-                        textoAccion = "VER VENTA",
-                        onAccion = { onVerVenta(ventaOk) },
-                        onCerrar = { viewModel.confirmarAvisoImpresion() }
-                    )
-                }
-                ventaOk != null && uiState.mensajeImpresion == "ok" -> {
-                    POSEstadoBar(
-                        tipo = TipoEstadoFarmadon.EXITO,
-                        mensaje = "Venta ${ventaOk.numeroCompleto} registrada · $simboloMoneda ${String.format(Locale.US, "%.2f", ventaOk.total)}"
-                    )
-                }
-                uiState.mensajeExito != null -> {
-                    POSEstadoBar(
-                        tipo = TipoEstadoFarmadon.EXITO,
-                        mensaje = uiState.mensajeExito ?: ""
                     )
                 }
             }
@@ -428,24 +532,6 @@ fun SubmoduloNuevaVenta(
             )
         }
 
-        // Sincronización en segundo plano al registrar venta exitosa
-        uiState.ventaExitosa?.let { venta ->
-            LaunchedEffect(venta.id) {
-                val farmaciaId = SessionManager.clienteIdGarantizado
-                FacturacionEnvioWorker.encolarReintento(context, farmaciaId)
-            }
-        }
-
-        // Diálogo de Selección / Consulta de Cliente
-        if (uiState.mostrarDialogoCliente) {
-            DialogoCliente(
-                clienteActual = uiState.cliente,
-                directorioClientes = uiState.directorioClientes,
-                onDismiss = { viewModel.cerrarDialogoCliente() },
-                onGuardar = { cliente, guardarDir -> viewModel.guardarClienteYEstablecer(cliente, guardarDir) }
-            )
-        }
-
         // Diálogo de Conflicto de Reanudación de Venta Suspendida
         uiState.ventaPendienteReanudacion?.let { susp ->
             DialogoConflictoReanudacion(
@@ -460,164 +546,30 @@ fun SubmoduloNuevaVenta(
             )
         }
 
-        // SideSheet de Ventas Suspendidas
-        POSSideSheet(
-            visible = uiState.mostrarSheetSuspendidas,
-            onClose = { viewModel.cerrarSheetSuspendidas() },
-            titulo = "Ventas Suspendidas"
-        ) {
-            if (uiState.ventasSuspendidas.isEmpty()) {
-                POSEmptyState(
-                    icono = Icons.Default.PauseCircle,
-                    titulo = "Sin ventas suspendidas",
-                    subtitulo = "Las ventas que dejes en pausa aparecerán aquí para retomarlas en cualquier momento."
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "El precio y el stock reales se confirman al abrir. Nada se pierde al reanudar.",
-                        style = FDType.Caption.copy(fontSize = 11.sp),
-                        color = FDColors.TextSecondary
-                    )
-                    uiState.ventasSuspendidas.forEach { susp ->
-                        Surface(
-                            color = FDColors.InputBackground,
-                            shape = FDShapes.Small,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val tituloCard = if (susp.nota.isNotBlank()) {
-                                    susp.nota
-                                } else if (susp.cliente.nombre.isNotBlank() &&
-                                    !susp.cliente.nombre.equals("Cliente General", ignoreCase = true) &&
-                                    !susp.cliente.nombre.equals("Consumidor Final", ignoreCase = true)
-                                ) {
-                                    susp.cliente.nombre
-                                } else {
-                                    "Venta en pausa"
-                                }
-                                val mostrarNotaSeparada = susp.nota.isNotBlank() && tituloCard != susp.nota
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        tituloCard,
-                                        style = FDType.Body.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        "$simboloMoneda ${String.format(Locale.US, "%.2f", susp.total)}",
-                                        style = FDType.Numeric.copy(fontWeight = FontWeight.Black, color = FDColors.Primary)
-                                    )
-                                }
-                                Text(
-                                    "${susp.items.size} productos · ${susp.creadoPorNombre} · ${com.app.administradorfarmadon.compartido.util.TiempoHumanoUtils.formatearCorto(susp.fechaMs)}",
-                                    style = FDType.Caption,
-                                    color = FDColors.TextSecondary
-                                )
-                                if (mostrarNotaSeparada) {
-                                    Text("Nota: \"${susp.nota}\"", style = FDType.Caption.copy(color = FDColors.TextTertiary))
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    val estaBorrandoEste = uiState.descartandoVentaId == susp.id
-                                    val estaReanudandoEste = uiState.reanudandoVentaId == susp.id
-                                    val operacionEnCurso = uiState.reanudandoVentaId != null || uiState.descartandoVentaId != null || uiState.suspendiendoVenta
-
-                                    OutlinedButton(
-                                        onClick = { viewModel.solicitarDescartarSuspendida(susp.id) },
-                                        enabled = !operacionEnCurso,
-                                        shape = FDShapes.Small,
-                                        modifier = Modifier.weight(1f).height(38.dp)
-                                    ) {
-                                        if (estaBorrandoEste) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 2.dp,
-                                                color = FDColors.Error
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Borrando...", color = FDColors.Error, style = FDType.Caption.copy(fontWeight = FontWeight.Bold))
-                                        } else {
-                                            Text("Eliminar", color = if (operacionEnCurso) FDColors.TextTertiary else FDColors.Error, style = FDType.Caption)
-                                        }
-                                    }
-                                    Button(
-                                        onClick = { viewModel.solicitarReanudarVenta(susp) },
-                                        enabled = !operacionEnCurso,
-                                        shape = FDShapes.Small,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = FDColors.Primary,
-                                            disabledContainerColor = if (estaReanudandoEste) FDColors.Primary else FDColors.InputBackground.copy(alpha = 0.6f),
-                                            disabledContentColor = if (estaReanudandoEste) Color.White else FDColors.TextTertiary
-                                        ),
-                                        modifier = Modifier.weight(1.5f).height(38.dp)
-                                    ) {
-                                        if (estaReanudandoEste) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 2.dp,
-                                                color = Color.White
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Reanudando...", style = FDType.Caption.copy(fontWeight = FontWeight.Bold, color = Color.White))
-                                        } else {
-                                            Text("Reanudar", style = FDType.Caption.copy(fontWeight = FontWeight.Bold))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        // Modal Apple de Ventas en Pausa (Suspendidas)
+        if (uiState.mostrarSheetSuspendidas) {
+            DialogoVentasSuspendidasApple(
+                ventas = uiState.ventasSuspendidasVisibles,
+                simboloMoneda = simboloMoneda,
+                descartandoVentaId = uiState.descartandoVentaId,
+                reanudandoVentaId = uiState.reanudandoVentaId,
+                suspendiendoVenta = uiState.suspendiendoVenta,
+                onCerrar = { viewModel.cerrarSheetSuspendidas() },
+                onEliminar = { id -> viewModel.solicitarDescartarSuspendida(id) },
+                onReanudar = { susp -> viewModel.solicitarReanudarVenta(susp) }
+            )
         }
 
-        // Confirmación destructiva de eliminación de venta suspendida
+        // Confirmación destructiva de eliminación de venta en pausa (Apple Alert)
         uiState.confirmarEliminarSuspendidaId?.let { idAEliminar ->
             val susp = uiState.ventasSuspendidas.firstOrNull { it.id == idAEliminar }
             val estaDescartando = uiState.descartandoVentaId == idAEliminar
-            POSSideSheet(
-                visible = true,
-                onClose = { viewModel.cancelarDescartarSuspendida() },
-                cerrable = !estaDescartando,
-                titulo = "¿Eliminar esta venta en pausa?",
-                contenido = {
-                    Text(
-                        (if (susp != null) "\"${susp.nota.ifBlank { "Venta en pausa" }}\" por $simboloMoneda ${String.format(Locale.US, "%.2f", susp.total)}: " else "") +
-                            "sus productos vuelven al estante y no se puede deshacer.",
-                        style = FDType.Body,
-                        color = FDColors.TextSecondary
-                    )
-                },
-                acciones = {
-                    TextButton(
-                        onClick = { viewModel.cancelarDescartarSuspendida() },
-                        enabled = !estaDescartando,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Conservar", color = FDColors.TextSecondary, style = FDType.Label.copy(fontWeight = FontWeight.Bold))
-                    }
-                    TextButton(
-                        onClick = { viewModel.descartarVentaSuspendida(idAEliminar) },
-                        enabled = !estaDescartando,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (estaDescartando) {
-                            Text("Eliminando...", color = FDColors.Error, style = FDType.Label.copy(fontWeight = FontWeight.Bold))
-                        } else {
-                            Text("Eliminar", color = FDColors.Error, style = FDType.Label.copy(fontWeight = FontWeight.Bold))
-                        }
-                    }
-                }
+            DialogoConfirmarEliminarSuspendidaApple(
+                ventaSuspendida = susp,
+                simboloMoneda = simboloMoneda,
+                estaEliminando = estaDescartando,
+                onCancelar = { viewModel.cancelarDescartarSuspendida() },
+                onConfirmarEliminar = { viewModel.descartarVentaSuspendida(idAEliminar) }
             )
         }
 

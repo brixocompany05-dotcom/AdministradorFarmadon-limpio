@@ -1,10 +1,13 @@
 package com.app.administradorfarmadon.ventas.nuevaventa.logica
 
 import com.app.administradorfarmadon.appconexioninternet.NetworkHealthMonitor
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.clientes.modelo.ClienteFarmacia
+import com.app.administradorfarmadon.organizacion.datos.CatalogoPaises
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
 import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.ventas.compartido.logica.RedondeoPos
 import com.app.administradorfarmadon.ventas.compartido.logica.ResultadoRedondeo
 import com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja
@@ -83,7 +86,19 @@ data class AlertaItemProducto(
 data class NuevaVentaUiState(
     val carrito: List<ItemVenta> = emptyList(),
     val mapaDisponibilidad: Map<String, DisponibilidadItemCarrito> = emptyMap(),
+    val presentacionesPorProducto: Map<String, List<PresentacionProducto>> = emptyMap(),
     val isOnline: Boolean = NetworkHealthMonitor.isOnline(),
+    /**
+     * Código ISO de la moneda de la farmacia (PEN, USD, ...). Gobierna los
+     * billetes rápidos del cobro en efectivo; nunca se escriben montos a mano
+     * en la pantalla (R12/F3). Si la sesión aún no trae moneda, se usa la del
+     * país y, como último recurso legado, PEN.
+     */
+    val monedaCodigo: String = runCatching {
+        SessionManager.monedaCodigo.ifBlank {
+            CatalogoPaises.monedaDe(SessionManager.paisIso).first.ifBlank { "PEN" }
+        }
+    }.getOrDefault("PEN"),
     /**
      * Tres verdades distintas: conectividad ≠ velocidad ≠ resultado.
      * Lenta = hay conexión pero tarda (los paneles NO se ocultan, la venta
@@ -121,7 +136,8 @@ data class NuevaVentaUiState(
     // Ventas Suspendidas
     val ventasSuspendidas: List<VentaSuspendida> = emptyList(),
     val mostrarSheetSuspendidas: Boolean = false,
-    val mostrarDialogoSuspender: Boolean = false,
+    /** Pausa que originó el carrito actual (para confirmar su consumo al abrir la app). */
+    val pausaOrigenId: String = "",
     val ventaPendienteReanudacion: VentaSuspendida? = null,
     val suspendiendoVenta: Boolean = false,
     val reanudandoVentaId: String? = null,
@@ -134,6 +150,9 @@ data class NuevaVentaUiState(
     val procesandoCobro: Boolean = false,
     val ventaExitosa: Venta? = null,
     val idempotenciaIdActual: String = "",
+    val ventaEnDuda: Boolean = false,
+    /** Hay una consulta o descarte de la venta en duda en curso (evita doble toque). */
+    val consultandoVentaEnDuda: Boolean = false,
     // Boleta Bluetooth (decisión del dueño: nada de PDF).
     // La venta ya quedó guardada: esto solo dice la verdad del papel.
     // Sin impresora o con fallo, la venta NO se bloquea ni se pierde.
@@ -146,11 +165,37 @@ data class NuevaVentaUiState(
     // Consulta DNI/RUC
     val consultandoDoc: Boolean = false,
     val resultadoConsultaDoc: ResultadoDocUi? = null,
-    val mostrarDialogoCliente: Boolean = false,
     // Notificaciones
     val error: String? = null,
+    // Aviso aislado: no se pudieron LEER las reglas de la sede (red/permiso). Distinto
+    // del error de cobro: aquí SÍ aplica REINTENTAR (reanudar la lectura), no re-cobrar.
+    val errorLecturaPos: String? = null,
+    /** Aviso no bloqueante del vigía de stock/precio; tiene reintento propio (R8). */
+    val errorFrescura: String? = null,
+    // Escuchas vivas caídas: cada una tiene su propio aviso (R8/R19).
+    val errorCaja: String? = null,
+    val cajaConsultada: Boolean = false,
+    val cajaLecturaVigente: Boolean = false,
+    val errorMetodosPago: String? = null,
+    val metodosPagoLecturaVigente: Boolean = false,
+    val errorSuspendidas: String? = null,
+    val errorClientes: String? = null,
+    val errorEmisor: String? = null,
     val mensajeExito: String? = null
 ) {
+    /**
+     * Pausas que la cajera puede reanudar ahora. Se excluye la pausa que ya
+     * originó el carrito actual: sus productos ya están cargados y volver a
+     * reanudarla los duplicaría (R9/R26). Es una proyección calculada desde
+     * [ventasSuspendidas] y [pausaOrigenId], no una copia paralela del estado.
+     */
+    val ventasSuspendidasVisibles: List<VentaSuspendida>
+        get() = if (pausaOrigenId.isBlank()) {
+            ventasSuspendidas
+        } else {
+            ventasSuspendidas.filterNot { it.id == pausaOrigenId }
+        }
+
     val subtotal: Double
         get() = kotlin.math.round(carrito.sumOf { it.precioUnitario * it.cantidad } * 100.0) / 100.0
 
@@ -264,6 +309,9 @@ data class NuevaVentaUiState(
         get() {
             if (!checklist.todoListo ||
                 !ReglaBloqueoTurnoCaja.esOperativo(estadoCaja) ||
+                !cajaConsultada ||
+                !cajaLecturaVigente ||
+                !metodosPagoLecturaVigente ||
                 carrito.isEmpty() ||
                 !recetaTodoVerificado ||
                 descuentoInvalido ||

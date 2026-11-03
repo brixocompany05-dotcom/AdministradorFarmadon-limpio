@@ -62,7 +62,7 @@ fun DialogoCambiarPresentacion(
                 colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
             ) {
                 Text(
-                    "CAMBIAR PRESENTACIÓN",
+                    "Cambiar presentación",
                     style = FDType.Label.copy(fontWeight = FontWeight.Black)
                 )
             }

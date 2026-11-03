@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.analitica_reportes.inventario.ui.componentes
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,79 +12,75 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.analitica_reportes.comunes.ui.MetricKpiSaaS
 import com.app.administradorfarmadon.analitica_reportes.modelo.InventarioAnalytics
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import java.util.Locale
 
+/**
+ * Panel de KPIs ejecutivos de valorización y capital en inventario (Enterprise SaaS 2026).
+ *
+ * @param inventario Métricas consolidadas del inventario.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun PanelKpisInventario(
     inventario: InventarioAnalytics,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Alerta de Auditoría de Verdad si existen productos con stock físico pero costo S/ 0.00
         if (inventario.productosSinCostoDefinido > 0) {
-            Surface(
-                color = FDColors.Warning.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(EstiloApple.ambar.copy(alpha = 0.12f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.WarningAmber,
-                        contentDescription = null,
-                        tint = FDColors.Warning,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Auditoría de Verdad: ${inventario.productosSinCostoDefinido} producto(s) tienen existencia física pero costo de compra $sim 0.00. No sumarán al valorizado hasta registrar su factura de compra o costo base.",
-                        style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                        color = FDColors.TextPrimary
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = EstiloApple.ambar,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Auditoría de verdad: ${inventario.productosSinCostoDefinido} producto(s) tienen existencia física pero costo de compra $sim 0.00. No sumarán al valorizado hasta registrar su factura de compra o costo base.",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = FDColors.TextPrimary
+                )
             }
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Solo las dos cifras que los bloques de abajo NO repiten: el dinero
+        // inmovilizado y el riesgo de vencimiento son protagonistas de sus
+        // propios bloques.
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MetricKpiSaaS(
-                titulo = "VALORIZADO TOTAL",
+                titulo = "Valorizado total",
                 valor = "${sim} %.2f".format(Locale.US, inventario.valorInventarioTotal),
-                tag = "Costo Activo Total",
-                modifier = Modifier.weight(1.1f)
+                tag = "Costo activo de la mercadería",
+                modifier = Modifier.weight(1f)
             )
             MetricKpiSaaS(
-                titulo = "EN ROTACIÓN",
+                titulo = "En rotación",
                 valor = "${sim} %.2f".format(Locale.US, inventario.capitalEnRotacion),
-                tag = "Mercadería con Ventas",
-                colorValor = FDColors.Success,
-                modifier = Modifier.weight(1f)
-            )
-            MetricKpiSaaS(
-                titulo = "INMOVILIZADO",
-                valor = "${sim} %.2f".format(Locale.US, inventario.capitalInmovilizado),
-                tag = "Dinero Sin Rotación",
-                colorValor = if (inventario.capitalInmovilizado > 0) FDColors.Warning else FDColors.Success,
-                modifier = Modifier.weight(1f)
-            )
-            MetricKpiSaaS(
-                titulo = "RIESGO VENCIMIENTO",
-                valor = "${sim} %.2f".format(Locale.US, inventario.dineroEnRiesgoVencimiento30d),
-                tag = "Pérdida Estimada (30d)",
-                colorValor = if (inventario.dineroEnRiesgoVencimiento30d > 0) FDColors.Error else FDColors.Success,
+                tag = "Mercadería que se está vendiendo",
+                colorValor = EstiloApple.verde,
                 modifier = Modifier.weight(1f)
             )
         }

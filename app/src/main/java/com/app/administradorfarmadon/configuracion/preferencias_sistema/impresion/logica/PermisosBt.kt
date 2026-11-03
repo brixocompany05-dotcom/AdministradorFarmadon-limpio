@@ -30,10 +30,14 @@ object PermisosBt {
         }
 
     /**
-     * ¿El servicio de Ubicación (GPS) está encendido? Sin él, el barrido
-     * Bluetooth vuelve vacío en la mayoría de tablets.
+     * ¿El servicio de Ubicación (GPS) está encendido?
+     * En Android 12+ (API 31+) el permiso `BLUETOOTH_SCAN` declara `neverForLocation`
+     * en el Manifest, por lo que no se requiere Ubicación encendida para buscar impresoras.
      */
     fun servicioUbicacionEncendido(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return true
+        }
         return try {
             val lm = context.applicationContext
                 .getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager

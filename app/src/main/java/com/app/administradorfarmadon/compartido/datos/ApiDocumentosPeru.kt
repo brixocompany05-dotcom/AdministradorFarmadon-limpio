@@ -23,7 +23,11 @@ sealed interface ResultadoConsultaDoc {
         val nombreCompleto: String,
         val numero: String,
         val tipo: String,
-        val direccion: String = ""
+        val direccion: String = "",
+        /** Estado del contribuyente (ACTIVO/BAJA...) cuando el padrón lo devuelve. */
+        val estado: String = "",
+        /** Condición de domicilio (HABIDO/NO HABIDO...) cuando el padrón la devuelve. */
+        val condicion: String = ""
     ) : ResultadoConsultaDoc
 
     object NoEncontrado : ResultadoConsultaDoc
@@ -222,7 +226,14 @@ object ApiDocumentosPeru {
                         val body = resp.body()
                         val razon = body?.extraerRazonSocial().orEmpty()
                         if (razon.isNotBlank()) {
-                            return ResultadoConsultaDoc.Encontrado(nombreCompleto = razon, numero = numLimpio, tipo = "RUC", direccion = body?.direccion.orEmpty())
+                            return ResultadoConsultaDoc.Encontrado(
+                                nombreCompleto = razon,
+                                numero = numLimpio,
+                                tipo = "RUC",
+                                direccion = body?.direccion.orEmpty(),
+                                estado = body?.estado.orEmpty(),
+                                condicion = body?.condicion.orEmpty()
+                            )
                         }
                     }
                 }
@@ -243,7 +254,14 @@ object ApiDocumentosPeru {
                     val body = respV1.body()
                     val razon = body?.extraerRazonSocial().orEmpty()
                     if (razon.isNotBlank()) {
-                        return ResultadoConsultaDoc.Encontrado(nombreCompleto = razon, numero = numLimpio, tipo = "RUC", direccion = body?.direccion.orEmpty())
+                        return ResultadoConsultaDoc.Encontrado(
+                            nombreCompleto = razon,
+                            numero = numLimpio,
+                            tipo = "RUC",
+                            direccion = body?.direccion.orEmpty(),
+                            estado = body?.estado.orEmpty(),
+                            condicion = body?.condicion.orEmpty()
+                        )
                     }
                 }
             }

@@ -34,8 +34,7 @@ fun PanelVentasMetodo(
 
     val ventasMap = uiState.estadoCaja.ventasPorMetodo
     val totalVentasTodas = ventasMap.values.sum()
-    val esCiego = uiState.esCierreCiego
-    val ventasVisibles = if (esCiego) ventasMap.filterKeys { it != "EFECTIVO" } else ventasMap
+    val ventasVisibles = ventasMap
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column {
@@ -60,24 +59,16 @@ fun PanelVentasMetodo(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    "MÉTODO DE PAGO",
+                    "Método de pago",
                     style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
                     color = FDColors.TextTertiary
                 )
                 Text(
-                    "TOTAL COBRADO",
+                    "Total cobrado",
                     style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
                     color = FDColors.TextTertiary
                 )
             }
-        }
-
-        if (esCiego) {
-            Text(
-                "Efectivo oculto en conteo a ciegas: el resultado se muestra al confirmar.",
-                style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                color = FDColors.TextSecondary
-            )
         }
 
         LazyColumn(
@@ -88,9 +79,8 @@ fun PanelVentasMetodo(
                 item {
                     POSEmptyState(
                         icono = Icons.Default.PointOfSale,
-                        titulo = if (esCiego) "Efectivo oculto en conteo a ciegas" else "Sin ventas registradas",
-                        subtitulo = if (esCiego) "Los montos en efectivo se revelan al confirmar el cierre."
-                        else "Las ventas cobradas por efectivo, Yape, Plin o tarjetas aparecerán aquí."
+                        titulo = "Sin ventas registradas",
+                        subtitulo = "Las ventas cobradas por efectivo, Yape, Plin o tarjetas aparecerán aquí."
                     )
                 }
             } else {
@@ -150,7 +140,7 @@ fun PanelVentasMetodo(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "TOTAL RECAUDADO",
+                    "Total recaudado",
                     style = FDType.Label.copy(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Black,
@@ -158,11 +148,11 @@ fun PanelVentasMetodo(
                     )
                 )
                 Text(
-                    if (esCiego) "*** (Ciego)" else formatearMoneda(totalVentasTodas),
+                    formatearMoneda(totalVentasTodas),
                     style = FDType.Numeric.copy(
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Black,
-                        color = if (esCiego) FDColors.TextSecondary else FDColors.Primary
+                        color = FDColors.Primary
                     )
                 )
             }

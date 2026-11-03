@@ -3,25 +3,38 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 
 import android.util.Log
 import androidx.lifecycle.viewModelScope
-import com.app.administradorfarmadon.autenticacion.datos.AuthPaths
+import com.app.administradorfarmadon.compartido.codigoSoporte
+import com.app.administradorfarmadon.compartido.normalizarDocumento
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.ConflictoVersionException
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.LectorSolicitudRegistro
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.PlanNoDisponibleException
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RegistroIncidenteAccion
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RegistroIncidenteTipo
+import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RegistroIncidenteUi
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RucDuplicadoEnColaException
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.datos.RucDuplicadoException
+import com.app.administradorfarmadon.autenticacion.listanegra.datos.esFallaConexion
 import com.app.administradorfarmadon.autenticacion.registro.paso1_datos.datos.Paso1UiState
 import com.app.administradorfarmadon.autenticacion.registro.paso2_plan.datos.Paso2UiState
 import com.app.administradorfarmadon.base_datos.PlanSuscripcion
 import com.app.administradorfarmadon.organizacion.datos.CatalogoPaises
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
+/**
+ * Precarga el expediente para corregirlo: busca la solicitud viva, llena el
+ * formulario con lo que la central ya tiene y avisa con la causa real si algo
+ * no deja continuar. Las lecturas se reintentan solas (ver
+ * [LectorSolicitudRegistro]); lo que llega a la pantalla es solo lo que de
+ * verdad no se pudo resolver.
+ *
+ * @param uid RUC o auth uid del postulante (ambos caminos llevan al expediente).
+ */
 internal fun RegistroFarmaciaViewModel.precargarSolicitudCorreccionImpl(uid: String) {
     _state.update {
         it.copy(
@@ -36,26 +49,15 @@ internal fun RegistroFarmaciaViewModel.precargarSolicitudCorreccionImpl(uid: Str
     viewModelScope.launch {
         try {
             val db = FarmadonFirestore.db
-            // El documento de solicitud usa el RUC como id, pero lleva el campo "uid"
-            // (auth uid). El camino de CORRECCIÓN puede recibir el RUC (desde "consultar
-            // estado") o el auth uid (desde el login). Se busca por id del documento y,
-            // si no existe, por el campo "uid", para cubrir ambos casos sin perder al usuario.
-            var document = AuthPaths.solicitudes(db).document(uid).get().await()
-            if (document == null || !document.exists()) {
-                document = AuthPaths.solicitudes(db)
-                    .whereEqualTo("uid", uid)
-                    .limit(1)
-                    .get()
-                    .await()
-                    .documents
-                    .firstOrNull()
-            }
+            // El documento de solicitud usa el RUC como id, pero lleva el campo
+            // "uid" (auth uid). El lector busca por ambos sin perder al usuario.
+            val document = LectorSolicitudRegistro.buscarPorRucOUid(db, uid)
             if (document == null || !document.exists()) {
                 _state.update {
                     it.copy(
                         precargandoCorreccion = false,
                         cargando = false,
-                        incidenteActual = mapearIncidente(RegistroIncidenteTipo.ERROR_DESCONOCIDO)
+                        incidenteActual = avisoSolicitudNoEncontrada()
                     )
                 }
                 return@launch
@@ -71,22 +73,13 @@ internal fun RegistroFarmaciaViewModel.precargarSolicitudCorreccionImpl(uid: Str
                     (document.get("camposACorregir") as? List<*>)?.isNotEmpty() == true) &&
                     !correccionYaRespondida
             if (!tieneObservacion) {
-                // Mensaje VERAZ según el motivo real del bloqueo. Reutilizar
-                // ERROR_DESCONOCIDO sin contexto diría "error, reintenta" a
-                // alguien que simplemente ya envió su corrección (mentira + acción inútil).
-                val mensajeBloqueo = if (correccionYaRespondida) {
-                    "Ya enviamos tu corrección a la central de BRIXO. Está en cola de revisión; te avisaremos cuando haya una respuesta."
-                } else {
-                    "No encontramos una corrección pendiente para tu solicitud."
-                }
+                // Aviso VERAZ según el motivo real del bloqueo. Un "error,
+                // reintenta" aquí sería mentira: no hay nada que reintentar.
                 _state.update {
                     it.copy(
                         precargandoCorreccion = false,
                         cargando = false,
-                        incidenteActual = mapearIncidente(
-                            RegistroIncidenteTipo.ERROR_DESCONOCIDO,
-                            customMensaje = mensajeBloqueo
-                        )
+                        incidenteActual = avisoCorreccionNoPendiente(correccionYaRespondida)
                     )
                 }
                 return@launch
@@ -171,13 +164,17 @@ internal fun RegistroFarmaciaViewModel.precargarSolicitudCorreccionImpl(uid: Str
                 )
                 actualizarPlanesDisponibles(updatedState)
             }
+        } catch (error: CancellationException) {
+            // Si la persona se va a mitad de la carga, el trabajo se detiene
+            // como corresponde: no se convierte en un aviso falso.
+            throw error
         } catch (error: Exception) {
             Log.e("FARMADON_REGISTRO", "Error al precargar solicitud rechazada: ${error.message}", error)
             _state.update {
                 it.copy(
                     cargando = false,
                     precargandoCorreccion = false,
-                    incidenteActual = mapearIncidente(RegistroIncidenteTipo.ERROR_DESCONOCIDO)
+                    incidenteActual = avisoFalloPrecarga(error)
                 )
             }
         }
@@ -195,7 +192,7 @@ internal fun RegistroFarmaciaViewModel.enviarCorreccionImpl() {
 
             s.paso1.dueno.trim() == (snap["dueno"] as? String ?: "") &&
             s.paso1.telefono.trim() == (snap["telefono"] as? String ?: "") &&
-            s.paso1.ruc.trim() == (snap["ruc"] as? String ?: "") &&
+            s.paso1.ruc.normalizarDocumento() == (snap["ruc"] as? String ?: "").normalizarDocumento() &&
             s.paso1.direccion.trim() == (snap["direccion"] as? String ?: "") &&
             s.paso1.latitud == (snap["latitud"] as? Double) &&
             s.paso1.longitud == (snap["longitud"] as? Double) &&
@@ -211,7 +208,7 @@ internal fun RegistroFarmaciaViewModel.enviarCorreccionImpl() {
     }
 
     val originalRuc = snap["ruc"] as? String ?: ""
-    if (originalRuc.isNotBlank() && s.paso1.ruc.trim() != originalRuc) {
+    if (originalRuc.normalizarDocumento().isNotBlank() && s.paso1.ruc.normalizarDocumento() != originalRuc.normalizarDocumento()) {
         _state.update {
             it.copy(
                 incidenteActual = mapearIncidente(
@@ -242,13 +239,14 @@ internal fun RegistroFarmaciaViewModel.enviarCorreccionImpl() {
                 requestId = requestId,
                 versionOriginal = s.versionOriginal,
                 originalRuc = snap["ruc"] as? String ?: "",
-                nuevoPlanId = s.paso2.planSeleccionado?.id ?: "",
-                nuevoPlanNombre = s.paso2.planSeleccionado?.nombre ?: ""
+                nuevoPlanId = s.paso2.planSeleccionado?.id ?: ""
             )
             _state.update { it.copy(progresoEnvio = 0.85f, mensajeProgreso = "Finalizando sesión del expediente...") }
             FirebaseAuth.getInstance().signOut()
             borrarBorrador()
             _state.update { it.copy(cargando = false, progresoEnvio = 1.0f, mensajeProgreso = "¡Corrección enviada!", exitoso = true) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val errorMsg = e.message ?: e.toString()
             Log.e("VIORA_CORRECCION", "Error al enviar corrección: $errorMsg", e)
@@ -267,11 +265,78 @@ internal fun RegistroFarmaciaViewModel.enviarCorreccionImpl() {
             _state.update {
                 it.copy(
                     cargando = false,
-                    incidenteActual = mapearIncidente(incidente, customMensaje = errorMsg)
+                    incidenteActual = mapearIncidente(incidente, codigo = e.codigoSoporte())
                 )
             }
         } finally {
             enviando = false
         }
     }
+}
+
+/**
+ * Aviso honesto cuando la central confirma que el expediente no existe.
+ * No se ofrece "reintentar" (no hay nada que recargar): la salida es soporte
+ * o el login, para ubicar la solicitud con ayuda de BRIXO.
+ *
+ * @return aviso listo para mostrar en pantalla.
+ */
+private fun avisoSolicitudNoEncontrada(): RegistroIncidenteUi =
+    mapearIncidente(
+        RegistroIncidenteTipo.ERROR_DESCONOCIDO,
+        customMensaje = "No encontramos tu solicitud en la central. " +
+            "Puede que el enlace haya caducado o que la solicitud siga procesándose. " +
+            "Contacta a soporte para ubicarla."
+    ).copy(
+        titulo = "Solicitud no encontrada",
+        accionPrincipal = RegistroIncidenteAccion.ContactarSoporte,
+        accionSecundaria = RegistroIncidenteAccion.IrALogin
+    )
+
+/**
+ * Aviso honesto para el caso en que no hay corrección pendiente que enviar.
+ * Dice el motivo real (ya la enviaste, o no hay ninguna pedida) y la salida es
+ * ver el estado en el login o pedir ayuda: reintentar aquí no tendría sentido.
+ *
+ * @param correccionYaRespondida true si el postulante ya envió su corrección.
+ * @return aviso listo para mostrar en pantalla.
+ */
+private fun avisoCorreccionNoPendiente(correccionYaRespondida: Boolean): RegistroIncidenteUi =
+    if (correccionYaRespondida) {
+        mapearIncidente(
+            RegistroIncidenteTipo.ERROR_DESCONOCIDO,
+            customMensaje = "Ya enviamos tu corrección a la central de BRIXO. " +
+                "Está en cola de revisión; te avisaremos cuando haya una respuesta."
+        ).copy(
+            titulo = "Tu corrección ya fue enviada",
+            accionPrincipal = RegistroIncidenteAccion.IrALogin,
+            accionSecundaria = RegistroIncidenteAccion.ContactarSoporte
+        )
+    } else {
+        mapearIncidente(
+            RegistroIncidenteTipo.ERROR_DESCONOCIDO,
+            customMensaje = "No encontramos una corrección pendiente para tu solicitud."
+        ).copy(
+            titulo = "Sin corrección pendiente",
+            accionPrincipal = RegistroIncidenteAccion.IrALogin,
+            accionSecundaria = RegistroIncidenteAccion.ContactarSoporte
+        )
+    }
+
+/**
+ * Aviso honesto cuando la carga del expediente falló pese a los reintentos.
+ * Muestra la causa real (sin conexión u otra) y ofrece RECARGAR, que vuelve a
+ * buscar el expediente. Nunca "REINTENTAR": esa acción avanza de paso y a
+ * alguien sin expediente cargado solo le mostraría campos vacíos regañándolo.
+ *
+ * @param error causa real del fallo de carga.
+ * @return aviso listo para mostrar en pantalla.
+ */
+private fun avisoFalloPrecarga(error: Throwable): RegistroIncidenteUi {
+    val base = if (esFallaConexion(error)) {
+        mapearIncidente(RegistroIncidenteTipo.SIN_INTERNET, codigo = error.codigoSoporte())
+    } else {
+        mapearIncidente(RegistroIncidenteTipo.ERROR_DESCONOCIDO, codigo = error.codigoSoporte())
+    }
+    return base.copy(accionPrincipal = RegistroIncidenteAccion.RecargarSolicitud)
 }

@@ -26,12 +26,16 @@ data class ItemPedidoCompra(
     val cantidad: Int = 0,
     val cantidadRecibida: Int = 0,
     /** Costo congelado de las unidades pagadas ya recibidas. Nunca se reescribe al consolidar. */
-    val totalCostoRecibido: Double = 0.0
+    val totalCostoRecibido: Double = 0.0,
+    /** Unidades regaladas (bonificación) ya recibidas. No se pagó por ellas. */
+    val cantidadRegalada: Int = 0
 ) {
-    /** Lo pendiente de recibir (pagado). El regalo no reduce este saldo. */
-    val saldoPendiente: Int get() = (cantidad - cantidadRecibida).coerceAtLeast(0)
+    /** Lo pendiente de recibir (pagado). El regalo no reduce esta cantidad. */
+    val cantidadPendiente: Int get() = (cantidad - cantidadRecibida).coerceAtLeast(0)
+    /** Unidades pagadas recibidas = total recibido - regaladas. */
+    val cantidadPagadaRecibida: Int get() = (cantidadRecibida - cantidadRegalada).coerceAtLeast(0)
     /** Costo de lo aún no recibido, al precio actual de la línea. */
-    val totalCostoPendiente: Double get() = saldoPendiente * precioCompra
+    val totalCostoPendiente: Double get() = cantidadPendiente * precioCompra
     /** Inversión de la línea = lo ya recibido (congelado) + lo pendiente (precio actual). */
     val subtotal: Double get() = totalCostoRecibido + totalCostoPendiente
 
@@ -49,21 +53,27 @@ data class ItemPedidoCompra(
 /**
  * Cuánto dinero representó ESTA orden según lo que pasó de verdad.
  * Un pedido cancelado no costó nada; uno con ajuste costó solo lo que llegó.
+ * Si la factura se anuló y el facturado vigente quedó en 0, no se inventa el
+ * costo original como saldo: se muestra 0 como Anulado y la inversión histórica
+ * se lee aparte en la UI.
  */
-fun dineroRealDelPedido(pedido: PedidoCompra): DineroPedido = when {
-    pedido.estado.equals("CANCELADO", ignoreCase = true) ->
-        DineroPedido(costado = 0.0, etiqueta = "No se compró nada")
-    pedido.estado.equals("COMPLETADA_AJUSTE", ignoreCase = true) -> {
+fun dineroRealDelPedido(pedido: PedidoCompra): DineroPedido {
+    val tieneAnulacion = pedido.recepciones.any { it.esAnulacion }
+    if (pedido.estado.equals("CANCELADO", ignoreCase = true))
+        return DineroPedido(costado = 0.0, etiqueta = "No se compró nada")
+    if (pedido.montoFacturadoReal > 0.0)
+        return DineroPedido(costado = pedido.montoFacturadoReal, etiqueta = "Facturado")
+    // Factura anulada y sin deuda vigente: no revivir el estimado como si fuera vigente.
+    if (tieneAnulacion && pedido.recepcionesFisicas.isNotEmpty())
+        return DineroPedido(costado = 0.0, etiqueta = "Anulado")
+    if (pedido.estado.equals("COMPLETADA_AJUSTE", ignoreCase = true)) {
         val llegado = pedido.items.sumOf { it.costoDeLoRecibido }
-        DineroPedido(
+        return DineroPedido(
             costado = if (llegado > 0.0) llegado else pedido.montoFacturadoReal,
             etiqueta = "Lo que llegó"
         )
     }
-    pedido.montoFacturadoReal > 0.0 ->
-        DineroPedido(costado = pedido.montoFacturadoReal, etiqueta = "Facturado")
-    else ->
-        DineroPedido(costado = pedido.totalInversion, etiqueta = "Estimado")
+    return DineroPedido(costado = pedido.totalInversion, etiqueta = "Estimado")
 }
 
 data class DineroPedido(val costado: Double, val etiqueta: String)
@@ -116,6 +126,23 @@ data class EntradaBitacoraPedido(
 )
 
 /**
+ * Entrada en el historial físico de devoluciones al proveedor vinculadas a un pedido de compra (R25).
+ */
+data class EntradaDevolucionPedido(
+    val id: String = "",
+    val tipo: String = "DEVOLUCION_FISICA",
+    val productoId: String = "",
+    val productoNombre: String = "",
+    val loteNumero: String = "",
+    val cantidadDevuelta: Double = 0.0,
+    val guiaRetiro: String = "",
+    val motivo: String = "",
+    val fechaLegible: String = "",
+    val fechaMs: Long = 0L,
+    val usuarioEmail: String = ""
+)
+
+/**
  * Ítem recibido en una entrega contra una orden de compra.
  */
 data class ItemRecepcionEntrega(
@@ -134,6 +161,33 @@ data class ItemRecepcionEntrega(
 )
 
 /**
+ * Causa obligatoria cuando lo recibido no cuadra con el papel del proveedor.
+ * Dos opciones reales (no texto libre): cada una pide una acción opuesta.
+ * - COSTO_MAL_CAPTURADO: el stock está bien, el precio está mal. La deuda puede
+ *   estar inflada: corregir (nota de crédito según regla fiscal del país).
+ * - PROVEEDOR_ENTREGO_DE_MAS: el papel está bien. La deuda está bien: conciliar
+ *   comercialmente con el proveedor.
+ */
+object CausaDiferenciaPapel {
+    const val COSTO_MAL_CAPTURADO = "COSTO_MAL_CAPTURADO"
+    const val PROVEEDOR_ENTREGO_DE_MAS = "PROVEEDOR_ENTREGO_DE_MAS"
+
+    val OPCIONES = listOf(
+        COSTO_MAL_CAPTURADO to "Costo mal capturado (el stock está bien, el precio está mal)",
+        PROVEEDOR_ENTREGO_DE_MAS to "Proveedor entregó de más (el papel y deuda están bien)"
+    )
+
+    fun esValida(valor: String): Boolean =
+        valor == COSTO_MAL_CAPTURADO || valor == PROVEEDOR_ENTREGO_DE_MAS
+
+    fun etiqueta(valor: String): String = when (valor) {
+        COSTO_MAL_CAPTURADO -> "Costo mal capturado"
+        PROVEEDOR_ENTREGO_DE_MAS -> "Proveedor entregó de más"
+        else -> ""
+    }
+}
+
+/**
  * Entrega / recepción física de mercadería contra un pedido de compra.
  */
 data class RecepcionEntrega(
@@ -143,6 +197,8 @@ data class RecepcionEntrega(
     val usuarioNombre: String = "",
     val usuarioEmail: String = "",
     val numeroFactura: String = "",
+    /** Id del documento en compras_facturas que cubrió esta recepción S/C. Vacío = pendiente. Una sola vez. */
+    val facturaId: String = "",
     val fechaEmisionPapel: String = "",
     val condicionPago: String = "Contado",
     val fechaVencimientoPago: String = "",
@@ -154,7 +210,22 @@ data class RecepcionEntrega(
     val tipo: String = "RECEPCION",
     val motivo: String = "",
     val conDevolucion: Boolean = false,
-    val unidadesDevueltas: Int = 0
+    val unidadesDevueltas: Int = 0,
+    val unidadesYaVendidas: Int = 0,
+    // ── Diferencia papel vs recibido (dato estructurado, no texto perdido) ──
+    // papelMonto: lo que dice el comprobante. 0/ausente = sin total (la deuda
+    // crece con lo recibido). recibidoAcumulado: lo ya recibido + lo de hoy.
+    // diferenciaPapel: papel − recibido (≠0 = descuadre confirmado con causa).
+    val papelMonto: Double = 0.0,
+    val recibidoAcumulado: Double = 0.0,
+    val diferenciaPapel: Double = 0.0,
+    val causaDiferencia: String = "",
+    val detalleDiferencia: String = "",
+    /**
+     * El comprobante que amparaba esta recepción fue anulado y la mercadería sigue en
+     * el estante: la recepción vuelve a estar pendiente del comprobante correcto.
+     */
+    val comprobanteAnulado: Boolean = false
 ) {
     /**
      * Un acta de ANULACIÓN* no es entrega física, aunque diga ANULACION_SIN_DEVOLUCION.
@@ -162,8 +233,12 @@ data class RecepcionEntrega(
      * puso el tipo; aquí solo se interpreta bien.
      */
     val esAnulacion: Boolean get() = tipo.trim().startsWith("ANULACION", ignoreCase = true)
+    /** Una devolución al proveedor TAMPOCO es entrega física: la mercadería sale, no entra. */
+    val esDevolucion: Boolean get() = tipo.trim().startsWith("DEVOLUCION", ignoreCase = true)
+    /** Una nota de crédito no es entrega física: reduce deuda o acredita mercadería devuelta/faltante. */
+    val esNotaCredito: Boolean get() = tipo.trim().startsWith("NOTA_CREDITO", ignoreCase = true)
     /** Solo una recepción de mercadería cuenta como entrega física del pedido. */
-    val esEntregaFisica: Boolean get() = !esAnulacion
+    val esEntregaFisica: Boolean get() = !esAnulacion && !esDevolucion && !esNotaCredito
 }
 
 /**
@@ -191,14 +266,162 @@ data class PedidoCompra(
     val notas: String = "",
     val usuarioEmisor: String = "",
     val bitacora: List<EntradaBitacoraPedido> = emptyList(),
-    val ticketsConsolidacion: List<String> = emptyList()
+    val devoluciones: List<EntradaDevolucionPedido> = emptyList(),
+    val ticketsConsolidacion: List<String> = emptyList(),
+    val version: Long = 0L,
+    val recepcionEditandoPor: String = "",
+    val recepcionEditandoMs: Long = 0L
 ) {
     val recepcionesFisicas: List<RecepcionEntrega> get() = recepciones.filter { it.esEntregaFisica }
     val totalEntregasFisicas: Int get() = recepciones.count { it.esEntregaFisica }
     val totalUnidadesRecibidas: Int get() = items.sumOf { it.cantidadRecibida }
-    val totalUnidadesPendientes: Int get() = items.sumOf { it.saldoPendiente }
+    val totalUnidadesPendientes: Int get() = items.sumOf { it.cantidadPendiente }
     val estaCompletamenteRecibido: Boolean get() = items.isNotEmpty() && items.all { it.cantidadRecibida >= it.cantidad }
+    val tieneRecepcionSinFactura: Boolean
+        get() {
+            if (estado.equals("CANCELADO", ignoreCase = true) || estado.equals("ANULADO", ignoreCase = true)) return false
+            return recepciones.any { r ->
+                r.esEntregaFisica && (
+                    r.comprobanteAnulado ||
+                        ((r.numeroFactura.trim().uppercase() == "S/C" || r.numeroFactura.trim().uppercase().startsWith("S/C")) &&
+                            r.facturaId.trim().isBlank())
+                    )
+            }
+        }
+
+    fun presenciaActiva(ahoraMs: Long, ttlMs: Long = 120_000L): Boolean =
+        recepcionEditandoPor.isNotBlank() && esMarcaPresenciaValida(recepcionEditandoMs, ahoraMs, ttlMs)
+
+    fun presenciaAjenaActiva(miIdentificador: String, ahoraMs: Long, ttlMs: Long = 120_000L): Boolean =
+        presenciaActiva(ahoraMs, ttlMs) && !esMismaPresencia(recepcionEditandoPor, miIdentificador)
 }
+
+/**
+ * Tolerancia máxima hacia el futuro (15 segundos) para absorber pequeñas discrepancias
+ * de reloj o latencia de red entre dispositivos.
+ */
+const val MAX_DRIFT_FUTURO_PRESENCIA_MS = 15_000L
+
+/**
+ * Valida de forma unidireccional si una marca temporal de presencia sigue activa.
+ *
+ * Evita la vulnerabilidad de Math.abs que aceptaba diferencias negativas arbitrarias,
+ * permitiendo que relojes adelantados bloquearan la orden durante minutos o crearan
+ * reactivaciones fantasma en el futuro.
+ *
+ * Reglas de validez:
+ * 1. [marcaMs] debe ser mayor a 0L.
+ * 2. La marca no puede estar en el futuro más allá de [maxDriftFuturoMs] (máximo 15 s por latencia de red).
+ * 3. La antigüedad de la marca no puede superar el [ttlMs] (120 s).
+ */
+fun esMarcaPresenciaValida(
+    marcaMs: Long,
+    ahoraMs: Long,
+    ttlMs: Long = 120_000L,
+    maxDriftFuturoMs: Long = MAX_DRIFT_FUTURO_PRESENCIA_MS
+): Boolean {
+    if (marcaMs <= 0L) return false
+    val antiguedadMs = ahoraMs - marcaMs
+    return antiguedadMs >= -maxDriftFuturoMs && antiguedadMs <= ttlMs
+}
+
+/**
+ * Genera el identificador canónico para la presencia de recepción de compras.
+ * Usado para distinguir de forma idéntica al usuario y su terminal actual frente a presencia ajena.
+ * Si dos terminales usan la misma cuenta (mismo usuario/email), la terminal distingue la sesión física.
+ */
+fun identificadorPresenciaActual(
+    nombre: String = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.nombreUsuario,
+    email: String = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.email,
+    terminalId: String = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.posTerminalId
+): String {
+    val nom = nombre.trim().ifBlank { "Usuario" }
+    val em = email.trim()
+    val term = terminalId.trim()
+    val base = if (em.isNotBlank()) "$nom ($em)" else nom
+    return if (term.isNotBlank()) "$base [Terminal $term]" else base
+}
+
+/**
+ * Comprueba si una marca de presencia en Firestore pertenece a la misma sesión/terminal o es ajena.
+ * Maneja retrocompatibilidad con órdenes que tenían marcas sin etiqueta de terminal.
+ */
+fun esMismaPresencia(editandoPor: String, miIdentificador: String): Boolean {
+    val ep = editandoPor.trim()
+    val mi = miIdentificador.trim()
+    if (ep.isBlank() || mi.isBlank()) return false
+    if (ep.equals(mi, ignoreCase = true)) return true
+    val epSinTerminal = ep.substringBefore(" [Terminal ").trim()
+    val miSinTerminal = mi.substringBefore(" [Terminal ").trim()
+    return epSinTerminal.isNotBlank() &&
+            epSinTerminal.equals(miSinTerminal, ignoreCase = true) &&
+            (!ep.contains(" [Terminal ", ignoreCase = true) || !mi.contains(" [Terminal ", ignoreCase = true))
+}
+
+/**
+ * Extrae únicamente el nombre legible y humano del operador a partir del identificador técnico.
+ * Elimina correos electrónicos entre paréntesis, corchetes de terminal y códigos técnicos
+ * para que el personal de la farmacia vea una interfaz limpia, cálida y sin tecnicismos.
+ */
+fun extraerNombreOperadorHumano(identificador: String): String {
+    val limpio = identificador.trim()
+    if (limpio.isBlank()) return "Otro compañero"
+    val sinTerminal = limpio.substringBefore(" [Terminal ").trim()
+    if (sinTerminal.contains("(")) {
+        val antesDeParentesis = sinTerminal.substringBefore("(").trim()
+        if (antesDeParentesis.isNotBlank()) return antesDeParentesis
+    }
+    if (sinTerminal.contains("@")) {
+        val usuario = sinTerminal.substringBefore("@").replace(".", " ").trim()
+        if (usuario.isNotBlank()) return usuario
+    }
+    return sinTerminal.ifBlank { "Otro compañero" }
+}
+
+/**
+ * Devuelve el texto humano y amigable para el aviso de presencia en la recepción.
+ * Distingue de forma natural si es otra persona o si es la misma persona en otra tablet.
+ */
+fun describirAvisoPresenciaHumana(
+    presenciaOcupadaPor: String,
+    miIdentificador: String = identificadorPresenciaActual()
+): String {
+    val nombreOtro = extraerNombreOperadorHumano(presenciaOcupadaPor)
+    val miNombre = extraerNombreOperadorHumano(miIdentificador)
+    val esMismoOperador = nombreOtro.isNotBlank() && nombreOtro.equals(miNombre, ignoreCase = true)
+
+    return if (esMismoOperador) {
+        "Esta orden ya está abierta en tu otra tablet. Para evitar duplicar stock, continúa en esa tablet o ciérrala antes de recibir aquí."
+    } else {
+        "$nombreOtro está recibiendo esta orden ahora en otra tablet. Para evitar duplicar stock, espera a que termine o coordina con esa persona."
+    }
+}
+
+/**
+ * Devuelve el texto corto y humano para el chip o botón de la orden.
+ */
+fun describirChipPresenciaHumana(
+    presenciaOcupadaPor: String,
+    miIdentificador: String = identificadorPresenciaActual()
+): String {
+    val nombreOtro = extraerNombreOperadorHumano(presenciaOcupadaPor)
+    val miNombre = extraerNombreOperadorHumano(miIdentificador)
+    val esMismoOperador = nombreOtro.isNotBlank() && nombreOtro.equals(miNombre, ignoreCase = true)
+
+    return if (esMismoOperador) {
+        "Abierta en otra tablet"
+    } else {
+        "En recepción: $nombreOtro"
+    }
+}
+
+/**
+ * Resultado de intentar adquirir o renovar el turno de recepción en una orden.
+ */
+data class PresenciaResultado(
+    val adquirida: Boolean,
+    val ocupadaPor: String = ""
+)
 
 /**
  * Vista de un lote existente en inventario para recepción guiada.
@@ -344,6 +567,34 @@ fun esEstadoTerminalPedido(estado: String): Boolean {
 }
 
 /**
+ * Valida si un pedido de compra admite reabrir saldo o descontar facturado ante anulación.
+ */
+fun esEstadoPermitidoParaAnulacionConPedido(estadoPedido: String): Boolean {
+    val limpio = estadoPedido.trim().uppercase()
+    return limpio.isNotBlank() && !esEstadoTerminalPedido(limpio) && limpio in listOf("RECIBIDO", "ENTREGA_PARCIAL", "ENVIADO")
+}
+
+/**
+ * Resuelve la clave de agregación de un borrador de carrito sin pisar borradores legados con mismo nombre.
+ */
+fun resolverClaveBorrador(
+    provId: String?,
+    provNombre: String?,
+    docId: String,
+    docsPorFallbackNombre: MutableMap<String, String>
+): String {
+    if (!provId.isNullOrBlank()) return provId
+    val nombre = provNombre?.takeIf { it.isNotBlank() } ?: docId
+    val docPrevio = docsPorFallbackNombre[nombre]
+    return if (docPrevio != null && docPrevio != docId) {
+        "${nombre}#${docId}"
+    } else {
+        docsPorFallbackNombre[nombre] = docId
+        nombre
+    }
+}
+
+/**
  * Estado del pedido tras una DEVOLUCIÓN (anulación con retorno de stock).
  *
  * MODELO PROFESIONAL — la historia no se reescribe:
@@ -396,8 +647,9 @@ fun puedeTransicionarPedido(actual: String, nuevo: String): Boolean {
 fun puedeEnviarPedido(
     tieneItems: Boolean,
     enviandoPedido: Boolean,
-    tieneTrabajoPendiente: Boolean
-): Boolean = tieneItems && !enviandoPedido && !tieneTrabajoPendiente
+    tieneTrabajoPendiente: Boolean,
+    proveedorValido: Boolean = true
+): Boolean = tieneItems && !enviandoPedido && !tieneTrabajoPendiente && proveedorValido
 
 /**
  * ¿Esta respuesta llegó tarde, de una sede que ya no es la actual?

@@ -1,39 +1,34 @@
 package com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.datos
 
 import android.content.Context
-import android.content.SharedPreferences
-import kotlin.properties.ReadWriteProperty
-import kotlin.reflect.KProperty
-
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.logica.EstadoHardwareTeclado
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Gestión de preferencias del Teclado y Escáner Externo.
- * Submódulo: Teclado
+ * Fuente única de verdad (Padre canónico R25) del estado del teclado en pantalla.
+ *
+ * Puesto que Farmadon utiliza teclados propios y no el teclado nativo de Android,
+ * [bloquearTecladoFlow] se mantiene permanentemente en `true` para inhabilitar el
+ * teclado virtual de Android en toda la aplicación.
  */
 object TecladoPrefs {
-    private const val PREF_NAME = "pref_sistema_teclado"
-    private var prefs: SharedPreferences? = null
+    private val _estadoHardwareFlow = MutableStateFlow(EstadoHardwareTeclado())
+    val estadoHardwareFlow: StateFlow<EstadoHardwareTeclado> = _estadoHardwareFlow.asStateFlow()
 
-    private val _bloquearTecladoFlow = MutableStateFlow(false)
-    val bloquearTecladoFlow: StateFlow<Boolean> = _bloquearTecladoFlow
-
+    private val _bloquearTecladoFlow = MutableStateFlow(true)
     /**
-     * Si es TRUE, el teclado del dispositivo NUNCA debe abrirse en toda la app
-     * (ventana principal y diálogos). Ideal para uso con pistolas de escaneo físicas.
+     * Decisión unificada que indica si el teclado de Android debe mantenerse oculto (`true`).
      */
-    var bloquearTeclado: Boolean
-        get() = prefs?.getBoolean("bloquear_teclado", false) ?: false
-        set(value) {
-            prefs?.edit()?.putBoolean("bloquear_teclado", value)?.apply()
-            _bloquearTecladoFlow.value = value
-        }
+    val bloquearTecladoFlow: StateFlow<Boolean> = _bloquearTecladoFlow.asStateFlow()
 
+    @Suppress("UNUSED_PARAMETER")
     fun init(context: Context) {
-        if (prefs == null) {
-            prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            _bloquearTecladoFlow.value = bloquearTeclado
-        }
+        // Inicialización ligera
+    }
+
+    fun reevaluarDispositivos() {
+        _bloquearTecladoFlow.value = true
     }
 }

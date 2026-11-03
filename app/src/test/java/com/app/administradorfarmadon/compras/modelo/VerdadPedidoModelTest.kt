@@ -256,19 +256,14 @@ class VerdadPedidoModelTest {
             items = listOf(ItemPedidoCompra(productoId = "p", cantidad = 1, cantidadRecibida = 1))
         )
         val fechas = com.app.administradorfarmadon.compras.logica.fechasParaFiltroPedido(pedidoViejoConNotaHoy, zona)
+        val calHoy = java.util.Calendar.getInstance(zona).apply { timeInMillis = hoy }
         val enHoy = com.app.administradorfarmadon.compras.logica.coincideFechaHistorial(
             timestamps = fechas,
-            filtro = "HOY",
-            hoyInicioMs = hoy - 60_000,
-            hoyFinMs = hoy + 60_000,
-            semanaInicioMs = hoy - 7L * 24 * 60 * 60 * 1000,
-            anioActual = 2000,
-            mesActual = 0,
-            anioSel = null,
-            mesSel = null,
+            anioSel = calHoy.get(java.util.Calendar.YEAR),
+            mesSel = calHoy.get(java.util.Calendar.MONTH),
             zona = zona
         )
-        assertFalse("Un pedido emitido hace 8 meses NO debe salir en Hoy", enHoy)
+        assertFalse("Un pedido emitido hace 8 meses NO debe salir en el mes actual", enHoy)
     }
 
     @Test

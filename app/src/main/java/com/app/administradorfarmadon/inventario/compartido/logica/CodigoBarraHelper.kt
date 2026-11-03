@@ -85,36 +85,72 @@ object CodigoBarraHelper {
         excludeId: String = "",
         sucursalId: String = SessionManager.sucursalIdEfectiva
     ): Pair<String, String>? {
+        val ficha = buscarFichaPorCodigo(db, clienteId, codigoRaw, excludeId, sucursalId) ?: return null
+        return Pair(ficha.productoId, ficha.nombreParaAviso())
+    }
+
+    /**
+     * Ficha concreta de una sede que corresponde a un código, y cómo se resolvió.
+     *
+     * @param documento Documento real del inventario de esa sede.
+     * @param codigoBase Código base del que esta ficha es una fracción ("" si no lo es).
+     */
+    data class FichaPorCodigo(
+        val documento: DocumentSnapshot,
+        val codigoBase: String = ""
+    ) {
+        val productoId: String get() = documento.id
+
+        val nombre: String get() = documento.getString("nombre") ?: "otro producto"
+
+        /** Nombre honesto para un aviso: dice si es una fracción de otro código. */
+        fun nombreParaAviso(): String =
+            if (codigoBase.isBlank()) nombre else "$nombre (Fracción de $codigoBase)"
+    }
+
+    /**
+     * Busca la ficha que corresponde a un código dentro de UNA sede.
+     *
+     * Es la única regla de resolución del catálogo: código de barras, código
+     * interno, códigos secundarios y, al final, la fracción del código base.
+     * La usan el aviso de duplicado de esta sede y la búsqueda de la misma
+     * ficha en las demás sedes del negocio: un solo criterio para todos.
+     *
+     * @param db Firestore.
+     * @param clienteId Farmacia dueña del inventario.
+     * @param codigoRaw Código tal como llegó (se limpia aquí).
+     * @param excludeId Producto que no cuenta como coincidencia (su propia ficha).
+     * @param sucursalId Sede donde se busca.
+     * @return La ficha encontrada, o null si el código está libre en esa sede.
+     */
+    suspend fun buscarFichaPorCodigo(
+        db: FirebaseFirestore,
+        clienteId: String,
+        codigoRaw: String,
+        excludeId: String = "",
+        sucursalId: String = SessionManager.sucursalIdEfectiva
+    ): FichaPorCodigo? {
         val codLimpio = limpiar(codigoRaw)
         if (codLimpio.isBlank() || clienteId.isBlank()) return null
 
         val inv = FarmadonPaths.inventario(db, clienteId, sucursalId)
 
-        val snap1 = inv.whereEqualTo("codigoBarras", codLimpio).limit(5).get().await()
-        snap1.documents.firstOrNull { it.id != excludeId }?.let {
-            return Pair(it.id, it.getString("nombre") ?: "otro producto")
-        }
+        inv.whereEqualTo("codigoBarras", codLimpio).limit(5).get().await()
+            .documents.firstOrNull { it.id != excludeId }?.let { return FichaPorCodigo(it) }
 
-        val snap2 = inv.whereEqualTo("codigo", codLimpio).limit(5).get().await()
-        snap2.documents.firstOrNull { it.id != excludeId }?.let {
-            return Pair(it.id, it.getString("nombre") ?: "otro producto")
-        }
+        inv.whereEqualTo("codigo", codLimpio).limit(5).get().await()
+            .documents.firstOrNull { it.id != excludeId }?.let { return FichaPorCodigo(it) }
 
-        val snap3 = inv.whereArrayContains("codigosSecundarios", codLimpio).limit(5).get().await()
-        snap3.documents.firstOrNull { it.id != excludeId }?.let {
-            return Pair(it.id, it.getString("nombre") ?: "otro producto")
-        }
+        inv.whereArrayContains("codigosSecundarios", codLimpio).limit(5).get().await()
+            .documents.firstOrNull { it.id != excludeId }?.let { return FichaPorCodigo(it) }
 
         val base = baseSinSufijo(codLimpio)
         if (base.isNotBlank() && base != codLimpio) {
-            val base1 = inv.whereEqualTo("codigoBarras", base).limit(5).get().await()
+            val deBase = inv.whereEqualTo("codigoBarras", base).limit(5).get().await()
                 .documents.firstOrNull { it.id != excludeId }
                 ?: inv.whereEqualTo("codigo", base).limit(5).get().await()
                     .documents.firstOrNull { it.id != excludeId }
-            if (base1 != null) {
-                val nombre = base1.getString("nombre") ?: "otro producto"
-                return Pair(base1.id, "$nombre (Fracción de $base)")
-            }
+            if (deBase != null) return FichaPorCodigo(deBase, codigoBase = base)
         }
         return null
     }
@@ -156,29 +192,43 @@ object CodigoBarraHelper {
         }
     }
 
-    suspend fun generarCodigoInternoUnico(db: FirebaseFirestore, clienteId: String): String {
-        val random = Random()
-        for (intento in 1..10) {
-            val numero = random.nextInt(900000) + 100000
-            val candidato = "FMD-$numero"
-            if (buscarDuplicadoOutside(db, clienteId, candidato) == null) {
-                return candidato
-            }
-        }
-        return "FMD-${System.currentTimeMillis().toString().takeLast(8)}"
-    }
+    suspend fun generarCodigoInternoUnico(
+        db: FirebaseFirestore,
+        clienteId: String,
+        sucursalId: String = SessionManager.sucursalIdEfectiva
+    ): String = sortearCodigoFmdUnico(db, clienteId, sucursalId, intentos = 10, revisarIndice = false)
 
     suspend fun generarCodigoPresentacionUnico(
         db: FirebaseFirestore,
         clienteId: String,
         sucursalId: String = SessionManager.sucursalIdEfectiva
+    ): String = sortearCodigoFmdUnico(db, clienteId, sucursalId, intentos = 50, revisarIndice = true)
+
+    /**
+     * Sorteo único de códigos "FMD-######" (R25: un solo generador).
+     *
+     * Prueba candidatos al azar hasta hallar uno libre contra Firestore; si se
+     * acaban los intentos, usa la hora como último recurso. La presentación
+     * además revisa el índice atómico porque su código vive ahí.
+     *
+     * @param intentos cuántos candidatos se prueban antes del último recurso.
+     * @param revisarIndice true si el candidato también debe estar libre en el índice.
+     * @return código libre (o con hora si se agotaron los intentos).
+     */
+    private suspend fun sortearCodigoFmdUnico(
+        db: FirebaseFirestore,
+        clienteId: String,
+        sucursalId: String,
+        intentos: Int,
+        revisarIndice: Boolean
     ): String {
         val random = Random()
-        repeat(50) {
+        repeat(intentos) {
             val numero = random.nextInt(900000) + 100000
             val candidato = "FMD-$numero"
-            val ref = indiceRef(db, clienteId, sucursalId, candidato)
-            if (!ref.get().await().exists() &&
+            val libreEnIndice = !revisarIndice ||
+                !indiceRef(db, clienteId, sucursalId, candidato).get().await().exists()
+            if (libreEnIndice &&
                 buscarDuplicadoOutside(db, clienteId, candidato, "", sucursalId) == null
             ) {
                 return candidato

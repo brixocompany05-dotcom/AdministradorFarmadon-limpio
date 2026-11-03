@@ -2,41 +2,93 @@ package com.app.administradorfarmadon.analitica_reportes.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.analitica_reportes.modelo.PeriodoAnalitica
 import com.app.administradorfarmadon.analitica_reportes.modelo.SucursalInfo
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.FilaPopoverApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.PopoverAncladoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SuperficieVidrioApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.anclaMenu
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 
+/**
+ * Una de las secciones del módulo de analítica (las que se pueden ver).
+ */
 private data class OpcionSeccionAnalitica(
     val clave: String,
     val titulo: String
 )
 
 private val OPCIONES_SECCION = listOf(
-    OpcionSeccionAnalitica("RESUMEN", "Resumen General"),
-    OpcionSeccionAnalitica("VENTAS", "Ventas y Facturación"),
+    OpcionSeccionAnalitica("RESUMEN", "Resumen general"),
+    OpcionSeccionAnalitica("VENTAS", "Ventas y facturación"),
     OpcionSeccionAnalitica("RENTABILIDAD", "Rentabilidad"),
-    OpcionSeccionAnalitica("INVENTARIO", "Inventario y Stock"),
+    OpcionSeccionAnalitica("INVENTARIO", "Inventario y stock"),
     OpcionSeccionAnalitica("COMPRAS", "Compras"),
     OpcionSeccionAnalitica("CLIENTES", "Clientes"),
-    OpcionSeccionAnalitica("CAJA", "Caja y Movimientos")
+    OpcionSeccionAnalitica("CAJA", "Caja y movimientos")
 )
 
+/**
+ * Cabecera de iOS del módulo de Analítica y Reportes.
+ *
+ * Título grande arriba con su subtítulo y, debajo, una barra de selectores
+ * (sección, sede y período) con forma de píldora y su menú flotante. Nada de
+ * cajas con borde azul ni de menús cuadrados: se abre, se elige y se cierra.
+ *
+ * @param nombreSedeActiva Nombre de la sede que se está viendo.
+ * @param sedeSeleccionada Id de la sede elegida.
+ * @param sucursalesDisponibles Sedes reales a las que se puede mirar.
+ * @param mostrarSelectorSede true si de verdad hay más de una sede.
+ * @param viendoOtraSede true si se mira una sede distinta a la operativa.
+ * @param nombreSedeOperativa Nombre de la sede donde se opera.
+ * @param onSeleccionarSede Aviso al cambiar de sede.
+ * @param subSeccionSeleccionada Sección visible activa.
+ * @param onSeleccionarSubSeccion Aviso al cambiar de sección.
+ * @param periodoActivo Período vigente.
+ * @param textoPeriodo Texto legible del período.
+ * @param onSeleccionarPeriodo Aviso al cambiar de período.
+ * @param onAbrirDialogoMes Aviso para abrir el selector de mes.
+ * @param onAbrirDialogoRango Aviso para abrir el selector de rango.
+ * @param fuentesFallidas Fuentes que no se pudieron leer.
+ * @param onReintentar Aviso al reintentar la carga.
+ * @param modifier Modificador del contenedor.
+ */
 @Composable
 fun CabeceraAnaliticaReportes(
     nombreSedeActiva: String,
@@ -57,294 +109,240 @@ fun CabeceraAnaliticaReportes(
     onReintentar: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = FDColors.Background,
-        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.4f)),
-        modifier = modifier.fillMaxWidth()
+    var menuSeccionAbierto by remember { mutableStateOf(false) }
+    var menuSedeAbierto by remember { mutableStateOf(false) }
+    var menuPeriodoAbierto by remember { mutableStateOf(false) }
+    var anclajeSeccion by remember { mutableStateOf(IntOffset.Zero) }
+    var anclajeSede by remember { mutableStateOf(IntOffset.Zero) }
+    var anclajePeriodo by remember { mutableStateOf(IntOffset.Zero) }
+
+    val seccionActual = OPCIONES_SECCION.find { it.clave == subSeccionSeleccionada }
+        ?: OPCIONES_SECCION.first()
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(top = 8.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        // ── Título grande (fila propia, sin competencia) ──
+        Text(
+            text = "Analítica y reportes",
+            style = EstiloApple.tituloGrande.copy(
+                fontSize = 32.sp,
+                letterSpacing = (-0.6).sp
+            ),
+            color = FDColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "El pulso de tu farmacia: ventas, rentabilidad, stock y caja.",
+            style = EstiloApple.auxiliar.copy(fontSize = 14.sp),
+            color = FDColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        // ── Barra de selectores: vidrio flotante sobre el lienzo ──
+        SuperficieVidrioApple(
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // ── LADO IZQUIERDO: TÍTULO PRINCIPAL DEL MÓDULO ───
-                Text(
-                    text = "Analítica y Reportes",
-                    style = FDType.Heading1.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = InterPremium
-                    ),
-                    color = FDColors.TextPrimary
+            // 1. Sección (menú flotante anclado al botón).
+            Box {
+                BotonSelectorApple(
+                    texto = seccionActual.titulo,
+                    icono = null,
+                    onClick = { menuSeccionAbierto = true },
+                    modifier = Modifier.anclaMenu { anclajeSeccion = it }
                 )
-
-                // ── LADO DERECHO: SELECTORES DESPLEGABLES SIN ÍCONOS ───
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    var selectorSeccionAbierto by remember { mutableStateOf(false) }
-                    var selectorSedeAbierto by remember { mutableStateOf(false) }
-                    var selectorPeriodoAbierto by remember { mutableStateOf(false) }
-
-                    val seccionActual = OPCIONES_SECCION.find { it.clave == subSeccionSeleccionada } ?: OPCIONES_SECCION.first()
-
-                    // 1. Selector Desplegable de Sección
-                    Box {
-                        Surface(
-                            color = FDColors.SurfaceElevated,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.5.dp, FDColors.Primary.copy(alpha = 0.6f)),
-                            modifier = Modifier.clickable { selectorSeccionAbierto = true }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = seccionActual.titulo,
-                                    style = FDType.Label.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = InterPremium
-                                    ),
-                                    color = FDColors.TextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = null,
-                                    tint = FDColors.TextTertiary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = selectorSeccionAbierto,
-                            onDismissRequest = { selectorSeccionAbierto = false },
-                            modifier = Modifier.background(FDColors.SurfaceElevated)
-                        ) {
-                            OPCIONES_SECCION.forEach { op ->
-                                val esSel = op.clave == subSeccionSeleccionada
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = op.titulo,
-                                            style = FDType.Body.copy(fontSize = 13.sp),
-                                            color = if (esSel) FDColors.TextPrimary else FDColors.TextSecondary,
-                                            fontWeight = if (esSel) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        onSeleccionarSubSeccion(op.clave)
-                                        selectorSeccionAbierto = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // 2. Selector de Sede: SOLO si es real (plan multi + >1 creada).
-                    if (mostrarSelectorSede) {
-                        Box {
-                            Surface(
-                                color = FDColors.SurfaceElevated,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, FDColors.Border),
-                                modifier = Modifier.clickable { selectorSedeAbierto = true }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = nombreSedeActiva,
-                                        style = FDType.Label.copy(
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontFamily = InterPremium
-                                        ),
-                                        color = FDColors.TextPrimary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = null,
-                                        tint = FDColors.TextTertiary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = selectorSedeAbierto,
-                                onDismissRequest = { selectorSedeAbierto = false },
-                                modifier = Modifier.background(FDColors.SurfaceElevated)
-                            ) {
-                                sucursalesDisponibles.forEach { suc ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = if (suc.activa) suc.nombre else "${suc.nombre} (Inactiva)",
-                                                style = FDType.Body.copy(fontSize = 13.sp),
-                                                color = if (sedeSeleccionada == suc.id) FDColors.TextPrimary else FDColors.TextSecondary,
-                                                fontWeight = if (sedeSeleccionada == suc.id) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        onClick = {
-                                            onSeleccionarSede(suc.id)
-                                            selectorSedeAbierto = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = nombreSedeActiva,
-                                style = FDType.Label.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = InterPremium
-                                ),
-                                color = FDColors.TextPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    // 3. Selector de Período Limpio (SaaS Enterprise)
-                    Surface(
-                        color = FDColors.SurfaceElevated,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, FDColors.Border),
-                        modifier = Modifier.clickable { selectorPeriodoAbierto = true }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = textoPeriodo,
-                                style = FDType.Label.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = InterPremium
-                                ),
-                                color = FDColors.TextPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = null,
-                                tint = FDColors.TextTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    if (selectorPeriodoAbierto) {
-                        SelectorPeriodoPro(
-                            periodoActivo = periodoActivo,
-                            onSeleccionarPeriodo = { opcion ->
-                                onSeleccionarPeriodo(opcion)
-                                selectorPeriodoAbierto = false
-                            },
-                            onAbrirDialogoMes = {
-                                selectorPeriodoAbierto = false
-                                onAbrirDialogoMes()
-                            },
-                            onDismiss = { selectorPeriodoAbierto = false }
-                        )
-                    }
-                }
             }
 
-            // ── CINTA VER-NO-OPERAR: mirando otra sede, solo lectura ──
-            if (viendoOtraSede) {
-                Surface(
-                    color = FDColors.Primary.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, FDColors.Primary.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Solo vista: miras $nombreSedeActiva · operas en $nombreSedeOperativa",
-                        style = FDType.Label.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = InterPremium
-                        ),
-                        color = FDColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            // 2. Sede: solo si de verdad hay más de una.
+            if (mostrarSelectorSede) {
+                Box {
+                    BotonSelectorApple(
+                        texto = nombreSedeActiva,
+                        icono = Icons.Default.Storefront,
+                        onClick = { menuSedeAbierto = true },
+                        modifier = Modifier.anclaMenu { anclajeSede = it }
                     )
                 }
             }
 
-            // Banner si hay fuentes con error de lectura
-            if (fuentesFallidas.isNotEmpty()) {
-                Surface(
-                    color = Color(0xFFFFFBEB),
-                    border = BorderStroke(1.dp, Color(0xFFFDE68A)),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.WarningAmber,
-                                contentDescription = null,
-                                tint = Color(0xFFD97706),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Información Parcial: Fuentes pendientes por red (${fuentesFallidas.size})",
-                                style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                                color = Color(0xFF92400E)
-                            )
-                        }
-                        TextButton(
-                            onClick = onReintentar,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text("Reintentar", style = FDType.Label.copy(fontSize = 11.sp), color = Color(0xFFB45309))
-                        }
-                    }
-                }
+            // 3. Período.
+            Box {
+                BotonSelectorApple(
+                    texto = textoPeriodo,
+                    icono = Icons.Default.CalendarMonth,
+                    onClick = { menuPeriodoAbierto = true },
+                    modifier = Modifier.anclaMenu { anclajePeriodo = it }
+                )
             }
         }
+
+        // ── Cinta "ver ≠ operar": mirando otra sede, solo lectura ──
+        if (viendoOtraSede) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(EstiloApple.ambar.copy(alpha = 0.12f))
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ViewInAr,
+                    contentDescription = null,
+                    tint = EstiloApple.ambar,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Solo vista: miras $nombreSedeActiva · operas en $nombreSedeOperativa",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = FDColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // ── Aviso honesto: hay fuentes que no se pudieron leer ──
+        if (fuentesFallidas.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(EstiloApple.ambar.copy(alpha = 0.12f))
+                    .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Información parcial: ${fuentesFallidas.size} ${if (fuentesFallidas.size == 1) "fuente sigue" else "fuentes siguen"} pendiente(s) por red.",
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = FDColors.TextPrimary
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                BotonPastilla(
+                    texto = "Reintentar",
+                    onClick = onReintentar,
+                    icono = Icons.Default.Refresh,
+                    modifier = Modifier.heightIn(min = 34.dp)
+                )
+            }
+        }
+    }
+
+    // ── Menú de secciones ──
+    PopoverAncladoApple(
+        abierto = menuSeccionAbierto,
+        onCerrar = { menuSeccionAbierto = false },
+        ancho = 250.dp,
+        offset = anclajeSeccion
+    ) {
+        OPCIONES_SECCION.forEach { op ->
+            FilaPopoverApple(
+                texto = op.titulo,
+                seleccionado = op.clave == subSeccionSeleccionada,
+                onClick = {
+                    onSeleccionarSubSeccion(op.clave)
+                    menuSeccionAbierto = false
+                }
+            )
+        }
+    }
+
+    // ── Menú de sedes ──
+    PopoverAncladoApple(
+        abierto = menuSedeAbierto,
+        onCerrar = { menuSedeAbierto = false },
+        ancho = 250.dp,
+        offset = anclajeSede
+    ) {
+        sucursalesDisponibles.forEach { suc ->
+            FilaPopoverApple(
+                texto = if (suc.activa) suc.nombre else "${suc.nombre} (inactiva)",
+                seleccionado = sedeSeleccionada == suc.id,
+                onClick = {
+                    onSeleccionarSede(suc.id)
+                    menuSedeAbierto = false
+                }
+            )
+        }
+    }
+
+    // ── Menú de período ──
+    if (menuPeriodoAbierto) {
+        SelectorPeriodoPro(
+            periodoActivo = periodoActivo,
+            onSeleccionarPeriodo = { opcion ->
+                onSeleccionarPeriodo(opcion)
+                menuPeriodoAbierto = false
+            },
+            onAbrirDialogoMes = {
+                menuPeriodoAbierto = false
+                onAbrirDialogoMes()
+            },
+            onDismiss = { menuPeriodoAbierto = false }
+        )
+    }
+}
+
+/**
+ * Botón de selector con forma de iOS: píldora clara con su chevron.
+ *
+ * @param texto Lo que muestra.
+ * @param icono Icono opcional a la izquierda.
+ * @param onClick Aviso al tocarlo.
+ * @param modifier Modificador del contenedor.
+ */
+@Composable
+private fun BotonSelectorApple(
+    texto: String,
+    icono: ImageVector?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(50))
+            .toqueApple { onClick() }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (icono != null) {
+            Icon(
+                imageVector = icono,
+                contentDescription = null,
+                tint = FDColors.TextSecondary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Text(
+            text = texto,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = FDColors.TextPrimary
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowDown,
+            contentDescription = null,
+            tint = FDColors.TextTertiary,
+            modifier = Modifier.size(16.dp)
+        )
     }
 }

@@ -209,12 +209,19 @@ data class SoporteTicket(
     /** true solo cuando hay un agente 1:1 atendiéndola ahora mismo. */
     val tieneAgenteAsignado: Boolean get() =
         asignacionNormalizada == SoporteAsignacion.ASSIGNED && responsableAgenteId.isNotBlank()
-    /** Texto honesto y corto para la tarjeta: el quién ya vive en el chat. */
+    /**
+     * Texto honesto y corto del estado: la misma palabra en la bandeja y en
+     * el encabezado del caso (un solo dueño del dato).
+     *
+     * Cuando la conversación espera a la farmacia, se dice eso y no "en cola":
+     * la pelota está del lado de la persona y tiene que saberlo (R3).
+     */
     val textoAtencion: String get() = when {
         estaCerradoDefinitivo -> "Cerrada"
         estaResuelto -> "Resuelta"
+        estadoNormalizado == SoporteEstado.WAITING_CUSTOMER -> "Te esperamos"
         tieneAgenteAsignado -> "En atención"
-        else -> "Esperando atención · en cola"
+        else -> "En cola"
     }
 
     /**

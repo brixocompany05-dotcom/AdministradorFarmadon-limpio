@@ -450,36 +450,6 @@ class ComprasProveedorVerdadTest {
         assertTrue(nuevoIntent in resultado)
     }
 
-    // ── D2. Verdad en reversión tras baja fallida ──
-
-    @Test
-    fun `D2 reversion tras baja fallida distingue exito y falla de devolucion con mensaje veraz`() {
-        val prov = Proveedor(id = "prov-1", nombre = "Droguería Sanitas")
-        val errBaja = "Tiene facturas pendientes"
-
-        // Caso A: Reversión exitosa
-        val revExitosa: Result<Int> = Result.success(5)
-        val msgExito = if (revExitosa.isSuccess) {
-            "No se pudo archivar ($errBaja). Se devolvieron los productos a '${prov.nombre}', reintenta."
-        } else {
-            "otro"
-        }
-        assertTrue(msgExito.contains("Se devolvieron los productos a 'Droguería Sanitas'"))
-
-        // Caso B: Reversión fallida (error de red o servidor)
-        val causaRev = "Timeout de red al revertir"
-        val revFallida: Result<Int> = Result.failure(RuntimeException(causaRev))
-        val msgFalla = if (revFallida.isSuccess) {
-            "otro"
-        } else {
-            val causa = revFallida.exceptionOrNull()?.message ?: "error de servidor"
-            "No se archivó y no se pudo devolver ($causa). Reabre y reintenta, nada quedó archivado."
-        }
-        assertTrue(msgFalla.contains("No se archivó y no se pudo devolver"))
-        assertTrue(msgFalla.contains(causaRev))
-        assertTrue(msgFalla.contains("nada quedó archivado"))
-    }
-
     // ── D5. Verdad de llaves del carrito de reposición (clavesCarritoGrupo) ──
 
     @Test

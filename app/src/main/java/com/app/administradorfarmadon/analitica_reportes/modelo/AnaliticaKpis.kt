@@ -52,6 +52,10 @@ data class DineroYCajaAnalytics(
     val fechaCajaPendiente: String = ""
 )
 
+/**
+ * Alerta honesta basada en hechos comprobados y evidencias numéricas (R3/R8/R19).
+ * Se genera exclusivamente si hay pruebas en base de datos; nunca por inferencia especulativa.
+ */
 data class AlertaVerdadNegocio(
     val clave: String,
     val titulo: String,
@@ -60,7 +64,11 @@ data class AlertaVerdadNegocio(
     val monto: Double? = null
 )
 
-/** Módulo 1: Resumen General Ejecutivo */
+/** 
+ * Módulo 1: Resumen General Ejecutivo (Legado).
+ * @deprecated Reemplazado por [MetricasVentas] y [EstadoResultadoNegocio] (SSOT R25).
+ */
+@Deprecated("Reemplazado por MetricasVentas y EstadoResultadoNegocio en UiState canónico")
 data class ResumenAnalytics(
     val ventasNetas: Double = 0.0,
     val ventasBrutas: Double = 0.0,
@@ -104,6 +112,9 @@ data class RentabilidadAnalytics(
     val todosLosProductos: List<MargenProductoItem> = emptyList()
 )
 
+/**
+ * Desglose de rentabilidad consolidado por categoría de productos.
+ */
 data class MargenCategoriaItem(
     val categoria: String,
     val ventasNetas: Double,
@@ -112,6 +123,9 @@ data class MargenCategoriaItem(
     val margenPorcentaje: Double
 )
 
+/**
+ * Desglose de rentabilidad individual por producto vendido en el período.
+ */
 data class MargenProductoItem(
     val productoId: String,
     val nombre: String,
@@ -128,6 +142,9 @@ data class MargenProductoItem(
     val esPerdida: Boolean get() = utilidad < -0.001
 }
 
+/**
+ * Indicador de quiebre de stock que detalla unidades faltantes y costo de reposición.
+ */
 data class ProductoQuiebreKpi(
     val nombre: String,
     val empaque: String = "Caja",
@@ -145,6 +162,9 @@ data class ProductoQuiebreKpi(
     val costoReposicion: Double get() = costoReposicionFaltante
 }
 
+/**
+ * Indicador de capital estancado en productos sin rotación durante el período.
+ */
 data class ProductoInmovilizadoKpi(
     val nombre: String,
     val empaque: String = "Caja",
@@ -157,6 +177,9 @@ data class ProductoInmovilizadoKpi(
     val esCostoPromedio: Boolean = false
 )
 
+/**
+ * Indicador de lotes próximos a vencer o vencidos con análisis de dinero en riesgo.
+ */
 data class LoteVencimientoKpi(
     val productoNombre: String,
     val loteCodigo: String = "",
@@ -194,12 +217,34 @@ data class InventarioAnalytics(
     val detalleVencidosYa: List<LoteVencimientoKpi> = emptyList(),
     val detalleVencimientos30d: List<LoteVencimientoKpi> = emptyList(),
     val detalleVencimientos90d: List<LoteVencimientoKpi> = emptyList(),
+    /** Reporte de capital y unidades agrupado por principio activo. */
+    val porPrincipio: List<PrincipioInventarioItem> = emptyList(),
     // Compatibilidad legada
     val totalUnidadesDisponibles: Double = 0.0,
     val productosEnQuiebre: List<String> = emptyList(),
     val cantidadPorVencer30Dias: Int = 0,
     val valorInmovilizado90Dias: Double = 0.0,
     val productosInmovilizados: List<String> = emptyList()
+)
+
+/**
+ * Fila del reporte de inventario por principio activo.
+ *
+ * El nombre es el canónico del catálogo global; el capital se cuenta una vez
+ * por producto y se reparte entre sus componentes cuando tiene varios.
+ *
+ * @property principioId Llave global; vacía si la ficha es anterior.
+ * @property nombre Nombre visible del principio.
+ * @property productos Cantidad de fichas distintas con stock de ese principio.
+ * @property unidades Unidades físicas disponibles.
+ * @property valor Capital valorizado a costo real.
+ */
+data class PrincipioInventarioItem(
+    val principioId: String = "",
+    val nombre: String = "",
+    val productos: Int = 0,
+    val unidades: Double = 0.0,
+    val valor: Double = 0.0
 )
 
 /** Módulo 5: Compras */
@@ -215,6 +260,9 @@ data class ComprasAnalytics(
     val facturas: List<com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra> = emptyList()
 )
 
+/**
+ * Registro de variación de costo de compra entre facturas consecutivas de un producto.
+ */
 data class VariacionCostoCompra(
     val productoId: String,
     val nombreProducto: String,
@@ -234,6 +282,9 @@ data class ClientesAnalytics(
     val rankingClientes: List<ResumenClienteKpi> = emptyList()
 )
 
+/**
+ * Ficha consolidada de consumo y fidelidad de clientes identificados en el período.
+ */
 data class ResumenClienteKpi(
     val clienteId: String,
     val documento: String,
@@ -248,7 +299,11 @@ data class ResumenClienteKpi(
         } else 0.0
 }
 
-/** Módulo 7: Caja & Turnos */
+/** 
+ * Módulo 7: Caja & Turnos (Legado).
+ * @deprecated Reemplazado por [DineroYCajaAnalytics] y [ConciliacionCaja] (SSOT R25).
+ */
+@Deprecated("Reemplazado por DineroYCajaAnalytics y ConciliacionCaja en UiState canónico")
 data class CajaAnalytics(
     val estadoTurno: String = "CERRADA",
     val sesionId: String = "",
@@ -263,7 +318,9 @@ data class CajaAnalytics(
     val hayDescuadre: Boolean = false
 )
 
-/** Módulo 8: Sucursales — cada sede calculada con la misma fórmula central, sin divergencia. */
+/**
+ * Desglose de ventas y utilidad por sucursal dentro de la consolidación multisede.
+ */
 data class ItemSucursalAnalytics(
     val sucursalId: String = "",
     val nombreSede: String = "",

@@ -5,6 +5,10 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.compartido.logica.PermisoSede
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
+import com.app.administradorfarmadon.configuracion.sucursales.logica.PermisoSucursales
+import com.app.administradorfarmadon.configuracion.metodospago.datos.MetodosPagoMapper
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
@@ -21,50 +25,6 @@ import kotlinx.coroutines.tasks.await
 import java.util.Locale
 import java.util.UUID
 
-/**
- * Series fiscales únicas por sucursal derivadas de forma determinista.
- * SUNAT UBL 2.1: Boletas inician con 'B' (B001), Facturas con 'F' (F001),
- * Notas de Crédito de Boleta inician con 'B' (BC01) y de Factura con 'F' (FC01).
- */
-data class SeriesFiscalesSede(
-    val serieBoleta: String,
-    val serieFactura: String,
-    val serieNotaCreditoBoleta: String,
-    val serieNotaCreditoFactura: String
-)
-
-/**
- * Regla de derivación determinista (única fuente de verdad para toda la app):
- * indice 1 -> B001 / F001 / BC01 / FC01
- * indice 2 -> B002 / F002 / BC02 / FC02
- */
-fun derivarSeriesPorIndice(indice: Long): SeriesFiscalesSede {
-    val idx = indice.coerceAtLeast(1L)
-    val num3 = String.format(Locale.US, "%03d", idx)
-    val num2 = String.format(Locale.US, "%02d", idx)
-    return SeriesFiscalesSede(
-        serieBoleta = "B$num3",
-        serieFactura = "F$num3",
-        serieNotaCreditoBoleta = "BC$num2",
-        serieNotaCreditoFactura = "FC$num2"
-    )
-}
-
-data class InfoPlanCliente(
-    val planId: String = "",
-    val planNombre: String = "Plan Estándar",
-    val maxSucursales: Int = 1,
-    // Verdad honesta: la suscripción existe pero BRIXO no escribió el límite.
-    // La app no inventa un "1/1": muestra que falta configuración del panel central.
-    val limiteNoConfigurado: Boolean = false
-)
-
-sealed class ManejoPersonalEliminacion {
-    object EliminarTodos : ManejoPersonalEliminacion()
-    data class ReubicarTodos(val nuevaSucursalId: String, val nuevaSucursalNombre: String) : ManejoPersonalEliminacion()
-    data class ReubicarIndividual(val destinos: Map<String, Pair<String, String>>) : ManejoPersonalEliminacion()
-}
-
 class SucursalesRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db,
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -72,6 +32,8 @@ class SucursalesRepository(
     companion object {
         private const val TAG = "SucursalesRepository"
     }
+
+    private val eliminacionHandler = SucursalEliminacionHandler(db, auth)
 
     suspend fun resolverClienteId(): String {
         val uid = auth.currentUser?.uid ?: return ""
@@ -121,18 +83,16 @@ class SucursalesRepository(
                 emitir()
             }
 
-        val subListener = SucursalesPaths.farmacia(db, clienteId).collection("suscripciones").limit(1)
+        val subListener = SucursalesPaths.farmacia(db, clienteId).collection("suscripciones")
             .addSnapshotListener { subSnapshot, subError ->
                 if (subError != null) {
                     Log.e(TAG, "Error escuchando suscripción: ${subError.message}", subError)
                     return@addSnapshotListener
                 }
-                val subDoc = subSnapshot?.documents?.firstOrNull()
+                // REGLA ÚNICA (PermisoSede): la vigente, no "la primera que aparece".
+                val subDoc = PermisoSede.elegirVigente(subSnapshot?.documents.orEmpty())
                 subDocumentoExiste = subDoc != null
-                val maxVal = subDoc?.getLong("maxSucursalesAlContratar")
-                    ?: subDoc?.getLong("maxSucursales")
-                    ?: subDoc?.getLong("max_sucursales")
-                maxSucursalesSub = (maxVal ?: 0L).toInt().takeIf { it > 0 }
+                maxSucursalesSub = PermisoSede.topeEscrito(subDoc?.data)?.toInt()
                 emitir()
             }
 
@@ -196,29 +156,51 @@ class SucursalesRepository(
         awaitClose { listener.remove() }
     }
 
+    /**
+     * Puerta canónica del módulo (R5.1): solo el dueño parado en la Sede
+     * Principal puede guardar, suspender o borrar sucursales.
+     *
+     * Usa la regla única [PermisoSucursales] con el mismo orden dueño→sede
+     * que Facturación: el sello de dueño se revisa antes que la sede, para
+     * que ningún atajo de navegación deje pasar a un colaborador.
+     */
     private fun validarPermisoPrincipal(accion: String) {
+        val esDueno = PuertaDueno.esDueno(rolNombre = SessionManager.rol)
         val sucursalActiva = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId }
-        if (!sucursalActiva.equals("principal", ignoreCase = true)) {
-            throw IllegalStateException("Solo la sede principal puede $accion.")
-        }
+        val esSedePrincipal = sucursalActiva.equals("principal", ignoreCase = true)
+        val motivo = PermisoSucursales.mensajeDenegacion(accion, esDueno, esSedePrincipal)
+        if (motivo != null) throw IllegalStateException(motivo)
     }
+
+    /**
+     * Resumen espejo de una sede desde su documento fresco de la subcolección.
+     *
+     * Lee los valores reales (nombre, estado, código, principalidad) y arma el
+     * mapa con el contrato Padre. Base del espejo que se guarda en la farmacia.
+     */
+    private fun resumenDesdeSnap(snap: DocumentSnapshot): Map<String, Any> =
+        ContratosSucursalPadre.mapaResumenDesdeSnap(snap)
 
     suspend fun guardarSucursal(clienteId: String, sucursal: Sucursal, pagosSucursalNueva: Set<String>? = null) {
         if (clienteId.isBlank()) throw IllegalArgumentException("ID de farmacia inválido.")
         validarPermisoPrincipal("registrar o editar sucursales")
 
-        // CONTRATO CONGELADO (B4): maxSuclusales está en la suscripción, no en el
-        // doc de farmacia. Leemos antes de la tx para feedback rápido, pero la verdad
-        // se re-lee DENTRO de la tx (raíz: evita que plan cambie entre lectura y tx).
+        // CONTRATO CONGELADO (B4): el tope de sedes vive en la suscripción, no en
+        // el doc de farmacia. Se lee antes de la tx para feedback rápido, pero la
+        // verdad se re-lee DENTRO de la tx (raíz: evita que el plan cambie entre
+        // lectura y tx). La elección de la suscripción vigente es la REGLA ÚNICA
+        // (PermisoSede), no "la primera que aparece".
         var maxPermitidoGlobal = 1
-        val subSnap = SucursalesPaths.farmacia(db, clienteId).collection("suscripciones").limit(1).get().await()
-        val subDoc = subSnap.documents.firstOrNull()
-        val maxValSub = subDoc?.getLong("maxSucursalesAlContratar")
-            ?: subDoc?.getLong("maxSucursales")
-            ?: subDoc?.getLong("max_sucursales")
-        val maxFromSub = (maxValSub ?: 0L).toInt().takeIf { it > 0 }
+        val subSnap = SucursalesPaths.farmacia(db, clienteId).collection("suscripciones").get().await()
+        val subDoc = PermisoSede.elegirVigente(subSnap.documents)
+        val maxFromSub = PermisoSede.topeContratado(subDoc?.data).toInt().takeIf { it > 0 }
         if (maxFromSub != null) maxPermitidoGlobal = maxFromSub
         val subDocRef = subDoc?.reference
+
+        // Sedes reales para validar y reconstruir dentro de la tx: se listan aquí
+        // y cada documento se re-lee DENTRO de la tx (verdad fresca del servidor).
+        // Sirven para duplicados, cupo, códigos, series y resumen espejo.
+        val sedesPrevias = SucursalesPaths.sucursales(db, clienteId).get().await().documents
 
         db.runTransaction { tx ->
             val farmaciaRef = SucursalesPaths.farmacia(db, clienteId)
@@ -230,11 +212,22 @@ class SucursalesRepository(
             @Suppress("UNCHECKED_CAST")
             val rawSucursales = farmaciaSnap.get("sucursales") as? List<Map<String, Any?>> ?: emptyList()
 
+            // VERDAD FRESCA: los documentos reales mandan sobre el array viejo.
+            // Se re-leen dentro de la tx (se ignora lo borrado entremedio) y se
+            // les suma lo que otra terminal creó entremedio (está en el array
+            // fresco pero aún no en el listado previo): así ninguna validación
+            // ni el espejo pierden sedes por una carrera entre terminales.
+            val sedesFrescas = sedesPrevias.map { tx.get(it.reference) }.filter { it.exists() }
+            val idsFrescas = sedesFrescas.map { it.id }.toSet()
+            val base: List<Map<String, Any?>> =
+                sedesFrescas.map { resumenDesdeSnap(it) } +
+                rawSucursales.filter { (it["id"] as? String ?: "") !in idsFrescas }
+
             val nombreTrim = sucursal.nombre.trim()
             val direccionTrim = sucursal.direccion.trim()
 
             // Blindaje 1: Cero nombres de sede duplicados en la misma farmacia
-            val nombreDuplicado = rawSucursales.any {
+            val nombreDuplicado = base.any {
                 it["id"] != sucursal.id && (it["nombre"] as? String)?.trim().equals(nombreTrim, ignoreCase = true)
             }
             if (nombreDuplicado) {
@@ -242,7 +235,7 @@ class SucursalesRepository(
             }
 
             // Blindaje 2: Cero direcciones físicas idénticas en la misma farmacia
-            val direccionDuplicada = rawSucursales.any {
+            val direccionDuplicada = base.any {
                 it["id"] != sucursal.id && (it["direccion"] as? String)?.trim().equals(direccionTrim, ignoreCase = true)
             }
             if (direccionDuplicada) {
@@ -255,35 +248,30 @@ class SucursalesRepository(
                     var maxTx = maxPermitidoGlobal
                     if (subDocRef != null) {
                         try {
+                            // REGLA ÚNICA (PermisoSede): el tope sale de la misma
+                            // puerta que el resto de la app, re-leído dentro de la
+                            // transacción contra el documento ya elegido como vigente.
                             val freshSnap = tx.get(subDocRef)
-                            val freshVal = freshSnap.getLong("maxSucursalesAlContratar")
-                                ?: freshSnap.getLong("maxSucursales")
-                                ?: freshSnap.getLong("max_sucursales")
-                            val freshMax = (freshVal ?: 0L).toInt().takeIf { it > 0 }
+                            val freshMax = PermisoSede.topeContratado(freshSnap.data).toInt()
+                                .takeIf { it > 0 }
                             if (freshMax != null) maxTx = freshMax
                         } catch (_: Exception) { /* conserva maxPermitidoGlobal si falla lectura tx */ }
                     }
                     // PARIDAD CON EL PANEL: solo sedes ACTIVAS consumen cupo
                     // (el panel cuenta la subcolección con activa==true). Las
                     // desactivadas quedan fuera del conteo — cero off-by-N.
-                    val activasEnDoc = rawSucursales.count { it["activa"] as? Boolean != false }
+                    val activasEnDoc = base.count { it["activa"] as? Boolean != false }
                     if (activasEnDoc >= maxTx) {
                         throw IllegalStateException("LIMITE_ALCANZADO: Tu plan contratado permite hasta $maxTx sedes.")
                     }
 
-                // Generar referencia y código interno secuencial
-                // RAÍZ: no usar size+1 (colisiona tras borrado). Usar max sufijo numérico +1
+                // Generar referencia y código interno secuencial (regla única
+                // compartida con el cliente: max sufijo real + 1, nunca SEDE-01).
                 val col = SucursalesPaths.sucursales(db, clienteId)
                 val docRef = col.document()
                 val sucursalId = docRef.id
                 val codigoSecuencial = sucursal.codigoInterno.trim().ifBlank {
-                    val maxNum = rawSucursales.mapNotNull { m ->
-                        (m["codigoInterno"] as? String)?.let { c ->
-                            Regex("""SEDE-0*(\d+)""").find(c)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                        }
-                    }.maxOrNull() ?: rawSucursales.size
-                    val siguiente = maxNum + 1
-                    "SEDE-0$siguiente"
+                    siguienteCodigoSede(base.map { it["codigoInterno"] as? String })
                 }
 
                 // Validar que el emisor fiscal esté completo y verificado (FASE F2)
@@ -308,49 +296,73 @@ class SucursalesRepository(
                 val seriesRef = FarmadonPaths.facturacionSeries(db, clienteId)
                 val seriesSnap = tx.get(seriesRef)
                 val proximoIndice = (seriesSnap.getLong("proximoIndice") ?: 1L).coerceAtLeast(1L)
-                val seriesNuevas = derivarSeriesPorIndice(proximoIndice)
 
-                val data = mutableMapOf<String, Any?>(
-                    "id" to sucursalId,
-                    "clienteId" to clienteId,
-                    "farmaciaId" to clienteId,
-                    "sucursalId" to sucursalId,
-                    "nombre" to sucursal.nombre.trim(),
-                    "direccion" to sucursal.direccion.trim(),
-                    "telefono" to sucursal.telefono.trim(),
-                    "esPrincipal" to false,
-                    "activa" to sucursal.activa,
-                    "responsable" to sucursal.responsable.trim(),
-                    "codigoInterno" to codigoSecuencial,
-                    "serieBoleta" to seriesNuevas.serieBoleta,
-                    "serieFactura" to seriesNuevas.serieFactura,
-                    "serieNotaCreditoBoleta" to seriesNuevas.serieNotaCreditoBoleta,
-                    "serieNotaCreditoFactura" to seriesNuevas.serieNotaCreditoFactura,
-                    "fechaCreacion" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+                // RESERVA 001 + CERO SERIES REPETIDAS: sobre las sedes frescas
+                // ya leídas arriba se averigua qué índices están ocupados.
+                val indicesUsados = sedesFrescas.mapNotNull { snap ->
+                    indiceDesdeSerieBoleta(snap.getString("serieBoleta").orEmpty())
+                }.toMutableSet()
 
-                if (sucursal.latitud != null && sucursal.longitud != null) {
-                    data["ubicacionGeo"] = GeoPoint(sucursal.latitud, sucursal.longitud)
-                    data["latitud"] = sucursal.latitud
-                    data["longitud"] = sucursal.longitud
+                // Si la Principal aún no tiene serie y el 001 está libre, se le
+                // reserva aquí mismo dentro de la misma transacción (todo o nada).
+                sedesFrescas.firstOrNull { snap ->
+                    snap.getBoolean("esPrincipal") == true &&
+                        snap.getString("serieBoleta").isNullOrBlank()
+                }?.let { principalSinSerie ->
+                    if (!indicesUsados.contains(INDICE_SERIE_SEDE_PRINCIPAL)) {
+                        tx.update(
+                            principalSinSerie.reference,
+                            ContratosSucursalPadre.mapaSeriesFiscales(
+                                derivarSeriesPorIndice(INDICE_SERIE_SEDE_PRINCIPAL)
+                            ) + mapOf("updatedAt" to FieldValue.serverTimestamp())
+                        )
+                        indicesUsados.add(INDICE_SERIE_SEDE_PRINCIPAL)
+                    }
                 }
+
+                // La sede nueva nace siempre desde la 002 en adelante y salta
+                // cualquier índice que otra sede ya tenga ocupado.
+                val indiceSedeNueva = siguienteIndiceLibre(
+                    maxOf(proximoIndice, INDICE_MINIMO_SERIE_SEDE_NUEVA),
+                    indicesUsados
+                )
+                val seriesNuevas = derivarSeriesPorIndice(indiceSedeNueva)
+                // El contador nunca retrocede: si estaba atrasado, se repara.
+                val proximoContador = maxOf(proximoIndice, indiceSedeNueva + 1L)
+
+                val data = ContratosSucursalPadre.mapaDocumentoSucursal(
+                    sucursalId = sucursalId,
+                    clienteId = clienteId,
+                    nombre = sucursal.nombre,
+                    direccion = sucursal.direccion,
+                    telefono = sucursal.telefono,
+                    esPrincipal = false,
+                    activa = sucursal.activa,
+                    responsable = sucursal.responsable,
+                    codigoInterno = codigoSecuencial,
+                    seriesFiscales = seriesNuevas,
+                    latitud = sucursal.latitud,
+                    longitud = sucursal.longitud,
+                    esCreacion = true
+                )
 
                 // 1. Escribir documento en subcolección
                 tx.set(docRef, data)
 
                 // 1b. CONTRATO DE MÉTODOS DE PAGO DE LA SEDE NUEVA (B4 — queda fijo al nacer):
-                //     se crean SOLO las instancias de los tipos elegidos al crear la sede.
-                //     La sede principal puede luego activar/desactivar aquí, pero las demás
-                //     sedes ya creadas conservan su contrato sin pisarse entre sí.
+                //     se crean SOLO las instancias de los tipos elegidos al crear la sede,
+                //     con el constructor canónico del módulo de pagos (misma forma y
+                //     sellos que una cuenta configurada). La sede principal puede luego
+                //     completar datos y activar/desactivar; las demás sedes ya creadas
+                //     conservan su contrato sin pisarse entre sí.
                 if (pagosSucursalNueva != null) {
                     val instancias = pagosSucursalNueva.sorted().associate { tipoId ->
-                        UUID.randomUUID().toString() to mapOf(
-                            "farmaciaId" to clienteId,
-                            "sucursalId" to sucursalId,
-                            "tipoId" to tipoId,
-                            "activa" to true,
-                            "datos" to emptyMap<String, String>()
+                        UUID.randomUUID().toString() to MetodosPagoMapper.mapaNuevaInstancia(
+                            farmaciaId = clienteId,
+                            sucursalId = sucursalId,
+                            tipoId = tipoId,
+                            datos = emptyMap(),
+                            actorUid = auth.currentUser?.uid ?: ""
                         )
                     }
                     if (instancias.isNotEmpty()) {
@@ -363,21 +375,24 @@ class SucursalesRepository(
                     }
                 }
 
-                // 1c. Incrementar atómicamente el contador de series fiscales de la farmacia
-                tx.set(seriesRef, mapOf("proximoIndice" to proximoIndice + 1L), SetOptions.merge())
+                // 1c. Avanzar atómicamente el contador de series fiscales de la farmacia
+                tx.set(seriesRef, mapOf("proximoIndice" to proximoContador), SetOptions.merge())
 
                 // 1d. SIN BORRADOR AUTOMÁTICO: la sede nueva nace SIN documento posConfig.
                 //     Nada de números copiados ni valores de código: todo lo escribe el
                 //     administrador en Configuración > Ventas/POS. Sin documento guardado
                 //     el POS muestra el formulario vacío y bloquea cobros (APERTURA PENDIENTE).
 
-                // 2. Array resumen = ESPEJO de la subcolección real (mismo tamaño, mismo id).
-                //    Fuente de verdad: la subcolección. El array nunca miente porque
-                //    siempre se reconstruye desde los documentos reales en el lock.
-                val nuevaLista = rawSucursales + mapOf(
-                    "id" to sucursalId,
-                    "nombre" to sucursal.nombre.trim(),
-                    "direccion" to sucursal.direccion.trim()
+                // 2. Array resumen = ESPEJO reconstruido desde los documentos reales
+                //    (misma base de la validación + la sede nueva). La Principal jamás
+                //    se pierde porque también es un documento de la subcolección.
+                val nuevaLista = base + ContratosSucursalPadre.mapaResumenParaFarmacia(
+                    sucursalId = sucursalId,
+                    nombre = sucursal.nombre,
+                    direccion = sucursal.direccion,
+                    activa = sucursal.activa,
+                    codigoInterno = codigoSecuencial,
+                    esPrincipal = false
                 )
                 // JUSTICIA DE CUPO CONSISTENTE (paridad total): el techo compara
                 // ACTIVAS contra ACTIVAS — sedes desactivadas jamás bloquean una
@@ -397,26 +412,20 @@ class SucursalesRepository(
                 val auditGlobalRef = EcosistemaPaths.auditoriaClientes(db).document()
                 val auditLocalRef = SucursalesPaths.auditoriaLocal(db, clienteId).document(auditGlobalRef.id)
 
-                val auditData = mapOf(
-                    "seccion" to "sucursales",
-                    "actorUid" to userUid,
-                    "actorEmail" to userEmail,
-                    "actorRol" to "DUEÑO_FARMACIA",
-                    "actorType" to "HUMAN",
-                    "tenantId" to clienteId,
-                    "entidad" to "sucursal",
-                    "entidadId" to clienteId,
-                    "sucursalId" to sucursalId,
-                    "accion" to "CREACION_SUCURSAL",
-                    "motivo" to "Registro de nueva sede operativa: ${sucursal.nombre.trim()} ($codigoSecuencial)",
-                    "despues" to mapOf(
+                val auditData = ContratosSucursalPadre.mapaAuditoriaSucursal(
+                    actorUid = userUid,
+                    actorEmail = userEmail,
+                    tenantId = clienteId,
+                    sucursalId = sucursalId,
+                    accion = "CREACION_SUCURSAL",
+                    motivo = "Registro de nueva sede operativa: ${sucursal.nombre.trim()} ($codigoSecuencial)",
+                    despues = mapOf(
                         "nombre" to sucursal.nombre.trim(),
                         "direccion" to sucursal.direccion.trim(),
                         "telefono" to sucursal.telefono.trim(),
                         "responsable" to sucursal.responsable.trim(),
                         "codigoInterno" to codigoSecuencial
-                    ),
-                    "timestamp" to FieldValue.serverTimestamp()
+                    )
                 )
                 tx.set(auditGlobalRef, auditData)
                 tx.set(auditLocalRef, auditData)
@@ -432,36 +441,35 @@ class SucursalesRepository(
                 val responsableAnterior = existingSnap.getString("responsable") ?: ""
                 val activaAnterior = existingSnap.getBoolean("activa") ?: true
 
-                val data = mutableMapOf<String, Any?>(
-                    "id" to sucursal.id,
-                    "clienteId" to clienteId,
-                    "farmaciaId" to clienteId,
-                    "sucursalId" to sucursal.id,
-                    "nombre" to sucursal.nombre.trim(),
-                    "direccion" to sucursal.direccion.trim(),
-                    "telefono" to sucursal.telefono.trim(),
-                    "esPrincipal" to esPrincipalReal,
-                    "activa" to sucursal.activa,
-                    "responsable" to sucursal.responsable.trim(),
-                    "codigoInterno" to sucursal.codigoInterno.trim(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+                val data = ContratosSucursalPadre.mapaDocumentoSucursal(
+                    sucursalId = sucursal.id,
+                    clienteId = clienteId,
+                    nombre = sucursal.nombre,
+                    direccion = sucursal.direccion,
+                    telefono = sucursal.telefono,
+                    esPrincipal = esPrincipalReal,
+                    activa = sucursal.activa,
+                    responsable = sucursal.responsable,
+                    codigoInterno = sucursal.codigoInterno,
+                    latitud = sucursal.latitud,
+                    longitud = sucursal.longitud,
+                    esCreacion = false
                 )
-
-                if (sucursal.latitud != null && sucursal.longitud != null) {
-                    data["ubicacionGeo"] = GeoPoint(sucursal.latitud, sucursal.longitud)
-                    data["latitud"] = sucursal.latitud
-                    data["longitud"] = sucursal.longitud
-                }
 
                 tx.update(docRef, data)
 
-                // Actualizar entrada correspondiente en el array resumen (por id = única llave real)
-                val listaActualizada = rawSucursales.map { item ->
+                // Espejo reconstruido: la sede editada con sus valores nuevos
+                // (incluido activa, que libera cupo al desactivar), el resto
+                // desde sus documentos frescos.
+                val listaActualizada = base.map { item ->
                     if (item["id"] == sucursal.id) {
-                        mapOf(
-                            "id" to sucursal.id,
-                            "nombre" to sucursal.nombre.trim(),
-                            "direccion" to sucursal.direccion.trim()
+                        ContratosSucursalPadre.mapaResumenParaFarmacia(
+                            sucursalId = sucursal.id,
+                            nombre = sucursal.nombre,
+                            direccion = sucursal.direccion,
+                            activa = sucursal.activa,
+                            codigoInterno = sucursal.codigoInterno,
+                            esPrincipal = esPrincipalReal
                         )
                     } else {
                         item
@@ -478,33 +486,27 @@ class SucursalesRepository(
                 val auditGlobalRef = EcosistemaPaths.auditoriaClientes(db).document()
                 val auditLocalRef = SucursalesPaths.auditoriaLocal(db, clienteId).document(auditGlobalRef.id)
 
-                val auditData = mapOf(
-                    "seccion" to "sucursales",
-                    "actorUid" to userUid,
-                    "actorEmail" to userEmail,
-                    "actorRol" to "DUEÑO_FARMACIA",
-                    "actorType" to "HUMAN",
-                    "tenantId" to clienteId,
-                    "entidad" to "sucursal",
-                    "entidadId" to clienteId,
-                    "sucursalId" to sucursal.id,
-                    "accion" to "EDICION_SUCURSAL",
-                    "motivo" to "Edición de sede: ${sucursal.nombre.trim()} (${sucursal.codigoInterno.trim()})",
-                    "antes" to mapOf(
+                val auditData = ContratosSucursalPadre.mapaAuditoriaSucursal(
+                    actorUid = userUid,
+                    actorEmail = userEmail,
+                    tenantId = clienteId,
+                    sucursalId = sucursal.id,
+                    accion = "EDICION_SUCURSAL",
+                    motivo = "Edición de sede: ${sucursal.nombre.trim()} (${sucursal.codigoInterno.trim()})",
+                    antes = mapOf(
                         "nombre" to nombreAnterior,
                         "direccion" to direccionAnterior,
                         "telefono" to telefonoAnterior,
                         "responsable" to responsableAnterior,
                         "activa" to activaAnterior
                     ),
-                    "despues" to mapOf(
+                    despues = mapOf(
                         "nombre" to sucursal.nombre.trim(),
                         "direccion" to sucursal.direccion.trim(),
                         "telefono" to sucursal.telefono.trim(),
                         "responsable" to sucursal.responsable.trim(),
                         "activa" to sucursal.activa
-                    ),
-                    "timestamp" to FieldValue.serverTimestamp()
+                    )
                 )
                 tx.set(auditGlobalRef, auditData)
                 tx.set(auditLocalRef, auditData)
@@ -514,7 +516,9 @@ class SucursalesRepository(
 
     /**
      * Backfill determinista de series fiscales para sucursales preexistentes que no cuenten con ellas.
-     * Asigna la siguiente libre en orden determinista: la principal primero, luego por fecha de creación o ID.
+     * La Principal recibe el 001 si está libre; las demás, la siguiente libre desde la 002,
+     * saltando índices que otra sede ya tenga ocupados (aunque el contador esté atrasado).
+     * Orden determinista: la principal primero, luego por fecha de creación o ID.
      * Todo dentro de una sola transacción atómica, garantizando que ninguna sede comparta serie.
      */
     suspend fun asegurarSeriesFaltantes(clienteId: String) {
@@ -527,7 +531,7 @@ class SucursalesRepository(
         db.runTransaction { tx ->
             // 1. Todas las lecturas antes de escrituras
             val seriesSnap = tx.get(seriesRef)
-            var proximoIndice = (seriesSnap.getLong("proximoIndice") ?: 1L).coerceAtLeast(1L)
+            val proximoIndice = (seriesSnap.getLong("proximoIndice") ?: 1L).coerceAtLeast(1L)
 
             val docsFrescos = sucursalesSnap.documents.map { doc ->
                 doc.id to tx.get(doc.reference)
@@ -541,6 +545,11 @@ class SucursalesRepository(
                 return@runTransaction
             }
 
+            // Índices que alguna sede ya tiene en su serie: jamás se reasignan.
+            val indicesUsados = docsFrescos.mapNotNull { (_, snap) ->
+                indiceDesdeSerieBoleta(snap.getString("serieBoleta").orEmpty())
+            }.toMutableSet()
+
             val ordenadas = faltantes.sortedWith(
                 compareByDescending<Pair<String, DocumentSnapshot>> { it.second.getBoolean("esPrincipal") ?: false }
                     .thenBy { (it.second.get("fechaCreacion") as? Timestamp)?.toDate()?.time ?: 0L }
@@ -548,22 +557,28 @@ class SucursalesRepository(
             )
 
             // 2. Todas las escrituras
+            var maxAsignado = 0L
             for ((_, snap) in ordenadas) {
-                val series = derivarSeriesPorIndice(proximoIndice)
+                val esPrincipal = snap.getBoolean("esPrincipal") == true
+                val indice = if (esPrincipal && !indicesUsados.contains(INDICE_SERIE_SEDE_PRINCIPAL)) {
+                    INDICE_SERIE_SEDE_PRINCIPAL
+                } else {
+                    siguienteIndiceLibre(
+                        maxOf(proximoIndice, INDICE_MINIMO_SERIE_SEDE_NUEVA),
+                        indicesUsados
+                    )
+                }
+                indicesUsados.add(indice)
+                if (indice > maxAsignado) maxAsignado = indice
+                val series = derivarSeriesPorIndice(indice)
                 tx.update(
                     snap.reference,
-                    mapOf(
-                        "serieBoleta" to series.serieBoleta,
-                        "serieFactura" to series.serieFactura,
-                        "serieNotaCreditoBoleta" to series.serieNotaCreditoBoleta,
-                        "serieNotaCreditoFactura" to series.serieNotaCreditoFactura,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                    ContratosSucursalPadre.mapaSeriesFiscales(series) +
+                        mapOf("updatedAt" to FieldValue.serverTimestamp())
                 )
-                proximoIndice++
             }
 
-            tx.set(seriesRef, mapOf("proximoIndice" to proximoIndice), SetOptions.merge())
+            tx.set(seriesRef, mapOf("proximoIndice" to maxOf(proximoIndice, maxAsignado + 1L)), SetOptions.merge())
         }.await()
     }
 
@@ -573,190 +588,14 @@ class SucursalesRepository(
         manejoPersonal: ManejoPersonalEliminacion = ManejoPersonalEliminacion.ReubicarTodos("todas", "Todas las Sedes (Itinerante)")
     ) {
         validarPermisoPrincipal("activar, desactivar o eliminar sucursales")
-        if (sucursalId == "principal") {
-            throw IllegalStateException("La Sede Principal es el ancla del negocio y no puede ser eliminada.")
-        }
-        if (clienteId.isBlank()) throw IllegalArgumentException("ID de farmacia inválido.")
-
-        // Consultar colaboradores vinculados a la sede antes de eliminarla
-        val usuariosSubRef = SucursalesPaths.usuarios(db, clienteId)
-        val usuariosAfectados = usuariosSubRef.whereEqualTo("sucursalId", sucursalId).get().await()
-
-        db.runTransaction { tx ->
-            val docRef = SucursalesPaths.sucursales(db, clienteId).document(sucursalId)
-            val snap = tx.get(docRef)
-            if (!snap.exists()) {
-                throw IllegalStateException("La sede que intentas eliminar ya fue dada de baja o eliminada previamente por otro usuario.")
-            }
-            if (snap.getBoolean("esPrincipal") == true) {
-                throw IllegalStateException("La Sede Principal no puede ser eliminada.")
-            }
-
-            val nombreEliminado = snap.getString("nombre") ?: "Sede"
-            val direccionEliminada = snap.getString("direccion") ?: ""
-
-            val farmaciaRef = SucursalesPaths.farmacia(db, clienteId)
-            val farmaciaSnap = tx.get(farmaciaRef)
-
-            // 1. Procesar colaboradores según la decisión del dueño/administrador
-            usuariosAfectados.documents.forEach { uDoc ->
-                val uRef = SucursalesPaths.usuarios(db, clienteId).document(uDoc.id)
-                val globalRef = SucursalesPaths.usuariosFarmacia(db).document(uDoc.id)
-                try {
-                    val freshSnap = tx.get(uRef)
-                    if (!freshSnap.exists()) return@forEach
-                    val sucActual = freshSnap.getString("sucursalId")
-                    if (sucActual != sucursalId) return@forEach
-                } catch (_: Exception) { return@forEach }
-
-                when (manejoPersonal) {
-                    is ManejoPersonalEliminacion.EliminarTodos -> {
-                        // Eliminar completamente el acceso del colaborador
-                        tx.delete(uRef)
-                        tx.delete(globalRef)
-                    }
-                    is ManejoPersonalEliminacion.ReubicarTodos -> {
-                        tx.update(uRef, mapOf(
-                            "sucursalId" to manejoPersonal.nuevaSucursalId,
-                            "sucursalNombre" to manejoPersonal.nuevaSucursalNombre,
-                            "actualizadoEn" to FieldValue.serverTimestamp()
-                        ))
-                        tx.set(globalRef, mapOf(
-                            "sucursalId" to manejoPersonal.nuevaSucursalId,
-                            "sucursalNombre" to manejoPersonal.nuevaSucursalNombre,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        ), SetOptions.merge())
-                    }
-                    is ManejoPersonalEliminacion.ReubicarIndividual -> {
-                        val destino = manejoPersonal.destinos[uDoc.id] ?: Pair("principal", "Sede Principal")
-                        tx.update(uRef, mapOf(
-                            "sucursalId" to destino.first,
-                            "sucursalNombre" to destino.second,
-                            "actualizadoEn" to FieldValue.serverTimestamp()
-                        ))
-                        tx.set(globalRef, mapOf(
-                            "sucursalId" to destino.first,
-                            "sucursalNombre" to destino.second,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        ), SetOptions.merge())
-                    }
-                }
-            }
-
-            // 2. Eliminar documento de sucursal
-            tx.delete(docRef)
-
-            // 3. Limpiar array resumen en la farmacia
-            if (farmaciaSnap.exists()) {
-                @Suppress("UNCHECKED_CAST")
-                val rawSucursales = farmaciaSnap.get("sucursales") as? List<Map<String, Any?>> ?: emptyList()
-                val listaFiltrada = rawSucursales.filter { it["id"] != sucursalId }
-                tx.update(farmaciaRef, mapOf(
-                    "sucursales" to listaFiltrada,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ))
-            }
-
-            // 4. Registrar Evento de Auditoría Atómica por Eliminación
-            val userEmail = auth.currentUser?.email ?: "dueño@farmacia.com"
-            val userUid = auth.currentUser?.uid ?: ""
-            val auditGlobalRef = EcosistemaPaths.auditoriaClientes(db).document()
-            val auditLocalRef = SucursalesPaths.auditoriaLocal(db, clienteId).document(auditGlobalRef.id)
-
-            val modoDesc = when (manejoPersonal) {
-                is ManejoPersonalEliminacion.EliminarTodos -> "Cuentas de ${usuariosAfectados.size()} colaboradores eliminadas."
-                is ManejoPersonalEliminacion.ReubicarTodos -> "${usuariosAfectados.size()} colaboradores reubicados a ${manejoPersonal.nuevaSucursalNombre}."
-                is ManejoPersonalEliminacion.ReubicarIndividual -> "${usuariosAfectados.size()} colaboradores reubicados individualmente."
-            }
-
-            val auditData = mapOf(
-                "seccion" to "sucursales",
-                "actorUid" to userUid,
-                "actorEmail" to userEmail,
-                "actorRol" to "DUEÑO_FARMACIA",
-                "actorType" to "HUMAN",
-                "tenantId" to clienteId,
-                "entidad" to "sucursal",
-                "entidadId" to clienteId,
-                "sucursalId" to sucursalId,
-                "accion" to "ELIMINACION_SUCURSAL",
-                "motivo" to "Baja de sede: $nombreEliminado ($direccionEliminada). $modoDesc",
-                "colaboradoresAfectados" to usuariosAfectados.size(),
-                "antes" to mapOf(
-                    "nombre" to nombreEliminado,
-                    "direccion" to direccionEliminada
-                ),
-                "timestamp" to FieldValue.serverTimestamp()
-            )
-            tx.set(auditGlobalRef, auditData)
-            tx.set(auditLocalRef, auditData)
-        }.await()
-
-        // Verificación post-transacción solo si no había usuarios afectados
-        if (usuariosAfectados.isEmpty) return
-
-        var reubicacionCerrada = false
-        repeat(3) { intento ->
-            if (!reubicacionCerrada) {
-                try {
-                    val huerfanos = SucursalesPaths.usuarios(db, clienteId)
-                        .whereEqualTo("sucursalId", sucursalId).get().await()
-                    if (!huerfanos.isEmpty) {
-                        val batch = db.batch()
-                        huerfanos.documents.forEach { d ->
-                            when (manejoPersonal) {
-                                is ManejoPersonalEliminacion.EliminarTodos -> {
-                                    batch.delete(d.reference)
-                                    batch.delete(SucursalesPaths.usuariosFarmacia(db).document(d.id))
-                                }
-                                is ManejoPersonalEliminacion.ReubicarTodos -> {
-                                    batch.update(d.reference, mapOf(
-                                        "sucursalId" to manejoPersonal.nuevaSucursalId,
-                                        "sucursalNombre" to manejoPersonal.nuevaSucursalNombre,
-                                        "actualizadoEn" to FieldValue.serverTimestamp()
-                                    ))
-                                    val gRef = SucursalesPaths.usuariosFarmacia(db).document(d.id)
-                                    batch.set(gRef, mapOf(
-                                        "sucursalId" to manejoPersonal.nuevaSucursalId,
-                                        "sucursalNombre" to manejoPersonal.nuevaSucursalNombre,
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    ), SetOptions.merge())
-                                }
-                                is ManejoPersonalEliminacion.ReubicarIndividual -> {
-                                    val dest = manejoPersonal.destinos[d.id] ?: Pair("principal", "Sede Principal")
-                                    batch.update(d.reference, mapOf(
-                                        "sucursalId" to dest.first,
-                                        "sucursalNombre" to dest.second,
-                                        "actualizadoEn" to FieldValue.serverTimestamp()
-                                    ))
-                                    val gRef = SucursalesPaths.usuariosFarmacia(db).document(d.id)
-                                    batch.set(gRef, mapOf(
-                                        "sucursalId" to dest.first,
-                                        "sucursalNombre" to dest.second,
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    ), SetOptions.merge())
-                                }
-                            }
-                        }
-                        batch.commit().await()
-                    }
-                    reubicacionCerrada = true
-                } catch (e: Exception) {
-                    Log.e(TAG, "Reubicación post-borrado: intento ${intento + 1} falló: ${e.message}", e)
-                    if (intento < 2) delay(1500)
-                }
-            }
-        }
-        if (!reubicacionCerrada) {
-            throw IllegalStateException(
-                "La sede fue eliminada, pero no se pudo confirmar la reubicación de colaboradores por un fallo de red. " +
-                    "Abre la pantalla Personal y confirma el estado de las cuentas; si el problema persiste, contacta a soporte."
-            )
-        }
+        eliminacionHandler.ejecutarEliminacion(clienteId, sucursalId, manejoPersonal)
     }
 
     /**
-     * Consulta los colaboradores asignados a una sucursal específica.
+     * Consulta el personal ACTIVO asignado a una sucursal específica.
+     *
+     * Excluye a quien ya tiene `dadoDeBaja == true` (fichas viejas sin
+     * acceso): el dueño solo ve y decide sobre gente que trabaja hoy ahí.
      * Encapsula la consulta de Firestore fuera del ViewModel (R6).
      */
     suspend fun obtenerColaboradoresDeSucursal(
@@ -769,7 +608,9 @@ class SucursalesRepository(
             .get()
             .await()
 
-        return usersSnap.documents.map { doc ->
+        return usersSnap.documents
+            .filter { it.getBoolean("dadoDeBaja") != true }
+            .map { doc ->
             com.app.administradorfarmadon.configuracion.sucursales.logica.ColaboradorItem(
                 id = doc.id,
                 nombre = doc.getString("nombre") ?: doc.getString("usuario") ?: "Colaborador",

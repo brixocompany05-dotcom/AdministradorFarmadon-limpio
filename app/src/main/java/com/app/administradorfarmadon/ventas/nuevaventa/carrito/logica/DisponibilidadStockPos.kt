@@ -123,10 +123,7 @@ object DisponibilidadStockPos {
                 continue
             }
             if (presViva.precioventa <= 0.0) {
-                val simPrecio = try {
-                    com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
-                } catch (_: Exception) { "S/" }
-                eliminados.add("${molde.nombre} (${presViva.nombre}): quedó con precio $simPrecio 0.00 y no se puede vender")
+                eliminados.add("${molde.nombre} (${presViva.nombre}): no tiene precio de venta; avisa al administrador")
                 continue
             }
             val maxVivo = try {

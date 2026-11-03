@@ -1,27 +1,38 @@
 ﻿package com.app.administradorfarmadon.configuracion.usuarios.ui.componentes
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Diamond
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AlertaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoTextoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.DialogoHojaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
-
+/**
+ * Confirmación para suspender o reactivar el acceso de un colaborador, con
+ * el aspecto de iOS.
+ *
+ * @param nombreUsuario Nombre del colaborador.
+ * @param estaActivo true si el acceso está habilitado (se va a suspender).
+ * @param onConfirm Aviso al confirmar.
+ * @param onDismiss Aviso al cerrar sin hacer nada.
+ */
 @Composable
 fun DialogoConfirmarSuspension(
     nombreUsuario: String,
@@ -29,147 +40,62 @@ fun DialogoConfirmarSuspension(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val colores = TokensFarmadon.colores
-    val s = recordarMedidaAdaptativa()
-    val accion = if (estaActivo) "Suspender Acceso" else "Reactivar Acceso"
-    val colorBoton = if (estaActivo) colores.estadoPeligro else colores.estadoExito
+    val accion = if (estaActivo) "Suspender acceso" else "Reactivar acceso"
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(s.radiusCard),
-        containerColor = colores.cardBase,
-        title = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(s.xs)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(s.iconLarge * 1.55f)
-                        .clip(CircleShape)
-                        .background(if (estaActivo) colores.estadoPeligro.copy(alpha = 0.1f) else colores.estadoExito.copy(alpha = 0.1f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Block,
-                        contentDescription = null,
-                        tint = colorBoton,
-                        modifier = Modifier.size(s.iconMedium)
-                    )
-                }
-                Text(
-                    text = "¿$accion?",
-                    style = TokensFarmadon.tipografia.titulo3.copy(fontSize = s.textSubtitle.value.sp),
-                    color = colores.textoPrincipal,
-                    textAlign = TextAlign.Center
-                )
-            }
+    AlertaApple(
+        titulo = "¿$accion?",
+        mensaje = if (estaActivo) {
+            "¿Confirmas que deseas suspender el acceso de \"$nombreUsuario\"? No podrá abrir caja ni ingresar al sistema, pero su historial de ventas quedará intacto."
+        } else {
+            "¿Confirmas que deseas reactivar el acceso de \"$nombreUsuario\" al punto de venta?"
         },
-        text = {
-            Text(
-                text = if (estaActivo) {
-                    "¿Confirmas que deseas suspender el acceso de \"$nombreUsuario\"? No podrá abrir caja ni ingresar al sistema, pero su historial de ventas quedará intacto."
-                } else {
-                    "¿Confirmas que deseas reactivar el acceso de \"$nombreUsuario\" al punto de venta?"
-                },
-                style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp),
-                color = colores.textoSecundario,
-                textAlign = TextAlign.Center
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colorBoton,
-                    contentColor = colores.botonPrimarioTexto
-                ),
-                shape = RoundedCornerShape(s.radiusChip)
-            ) {
-                Text(
-                    text = if (estaActivo) "SUSPENDER ACCESO" else "REACTIVAR ACCESO",
-                    style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold, fontSize = s.textLabel.value.sp)
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CANCELAR", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp), color = colores.textoSecundario)
-            }
-        }
+        icono = Icons.Default.Block,
+        colorIcono = if (estaActivo) EstiloApple.rojo else EstiloApple.verde,
+        textoPrimario = accion,
+        onPrimario = onConfirm,
+        destructiva = estaActivo,
+        textoSecundario = "Cancelar",
+        onSecundario = onDismiss
     )
 }
 
+/**
+ * Confirmación para descartar los cambios escritos en el formulario, con el
+ * aspecto de iOS. "Seguir editando" es la acción principal: nada de lo que
+ * la persona escribió se pierde por un toque fuera de lugar.
+ *
+ * @param onConfirmDescartar Aviso al descartar los cambios.
+ * @param onDismiss Aviso al seguir editando.
+ */
 @Composable
 fun DialogoDescartarCambiosUsuarios(
     onConfirmDescartar: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val colores = TokensFarmadon.colores
-    val s = recordarMedidaAdaptativa()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(s.radiusCard),
-        containerColor = colores.cardBase,
-        title = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(s.xs)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(s.iconLarge * 1.55f)
-                        .clip(CircleShape)
-                        .background(colores.textoPrincipal.copy(alpha = 0.06f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = null,
-                        tint = colores.textoPrincipal,
-                        modifier = Modifier.size(s.iconMedium)
-                    )
-                }
-                Text(
-                    text = "¿Descartar cambios no guardados?",
-                    style = TokensFarmadon.tipografia.titulo3.copy(fontSize = s.textSubtitle.value.sp),
-                    color = colores.textoPrincipal,
-                    textAlign = TextAlign.Center
-                )
-            }
-        },
-        text = {
-            Text(
-                text = "Tienes datos sin guardar en el formulario. Si sales ahora, las modificaciones se perderán.",
-                style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp),
-                color = colores.textoSecundario,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colores.botonPrimarioFondo,
-                    contentColor = colores.botonPrimarioTexto
-                ),
-                shape = RoundedCornerShape(s.radiusChip)
-            ) {
-                Text("SEGUIR EDITANDO", style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold, fontSize = s.textLabel.value.sp))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onConfirmDescartar) {
-                Text("DESCARTAR", style = TokensFarmadon.tipografia.etiqueta.copy(color = colores.estadoPeligro, fontWeight = FontWeight.SemiBold, fontSize = s.textLabel.value.sp))
-            }
-        }
+    AlertaApple(
+        titulo = "¿Descartar cambios no guardados?",
+        mensaje = "Tienes datos sin guardar en el formulario. Si sales ahora, las modificaciones se perderán.",
+        icono = Icons.Default.DeleteOutline,
+        colorIcono = EstiloApple.rojo,
+        textoPrimario = "Seguir editando",
+        onPrimario = onDismiss,
+        textoSecundario = "Descartar",
+        onSecundario = onConfirmDescartar
     )
 }
 
+/**
+ * Baja de un colaborador con el aspecto de iOS.
+ *
+ * Pide el motivo antes de confirmar: la baja deja de ser un toque y pasa a
+ * ser una decisión. "Dar de baja" queda apagado mientras no haya motivo.
+ *
+ * @param nombreUsuario Nombre del colaborador.
+ * @param motivo Motivo de la baja.
+ * @param onMotivoChange Aviso al escribir el motivo.
+ * @param onConfirm Aviso al confirmar la baja.
+ * @param onDismiss Aviso al cerrar sin hacer nada.
+ */
 @Composable
 fun DialogoConfirmarEliminarUsuario(
     nombreUsuario: String,
@@ -178,76 +104,56 @@ fun DialogoConfirmarEliminarUsuario(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val colores = TokensFarmadon.colores
-    val s = recordarMedidaAdaptativa()
+    DialogoHojaApple(onDismissRequest = onDismiss, anchoMaximo = 360.dp) {
+        // Regla "Bloquear Teclado": este diálogo tampoco abre el teclado si está activada.
+        AplicarBloqueoTecladoVentana()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(s.radiusCard),
-        containerColor = colores.cardBase,
-        title = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(s.xs)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(s.iconLarge * 1.55f)
-                        .clip(CircleShape)
-                        .background(colores.estadoPeligro.copy(alpha = 0.1f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = null,
-                        tint = colores.estadoPeligro,
-                        modifier = Modifier.size(s.iconMedium)
-                    )
-                }
-                Text(
-                    text = "¿Dar de Baja a \"$nombreUsuario\"?",
-                    style = TokensFarmadon.tipografia.titulo3.copy(fontSize = s.textSubtitle.value.sp),
-                    color = colores.textoPrincipal,
-                    textAlign = TextAlign.Center
-                )
-            }
-        },
-        text = {
-            // Regla "Bloquear Teclado": este diálogo tampoco abre el teclado si está activada.
-            AplicarBloqueoTecladoVentana()
-            Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
-                Text(
-                    text = "Perderá el acceso de inmediato y saldrá de la lista activa. Su ficha se archivará: podrás recontratarlo cuando quieras desde la sección DADOS DE BAJA.",
-                    style = TokensFarmadon.tipografia.cuerpo.copy(fontSize = s.textBody.value.sp),
-                    color = colores.textoSecundario
-                )
-                OutlinedTextField(
-                    value = motivo,
-                    onValueChange = { if (it.length <= 200) onMotivoChange(it) },
-                    label = { Text("Motivo de la baja (obligatorio)", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp)) },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                enabled = motivo.trim().isNotBlank(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colores.estadoPeligro,
-                    contentColor = colores.botonPrimarioTexto
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "¿Dar de baja a \"$nombreUsuario\"?",
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold
                 ),
-                shape = RoundedCornerShape(s.radiusChip)
+                color = FDColors.TextPrimary,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = "Perderá el acceso de inmediato y saldrá de la lista activa. Su ficha se archivará: podrás recontratarlo cuando quieras desde la sección Dados de baja.",
+                style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                color = FDColors.TextSecondary,
+                textAlign = TextAlign.Center
+            )
+
+            CampoTextoApple(
+                texto = motivo,
+                onTextoCambiado = { if (it.length <= 200) onMotivoChange(it) },
+                marcador = "Motivo de la baja (obligatorio)"
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("DAR DE BAJA", style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold, fontSize = s.textLabel.value.sp))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CANCELAR", style = TokensFarmadon.tipografia.etiqueta.copy(fontSize = s.textLabel.value.sp), color = colores.textoSecundario)
+                BotonPastilla(
+                    texto = "Cancelar",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                )
+                BotonPastilla(
+                    texto = "Dar de baja",
+                    onClick = onConfirm,
+                    principal = true,
+                    colorFondo = EstiloApple.rojo,
+                    habilitado = motivo.trim().isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-    )
+    }
 }

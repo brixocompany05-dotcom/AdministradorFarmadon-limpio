@@ -1,12 +1,15 @@
 package com.app.administradorfarmadon.compras.pagos.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -14,431 +17,359 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
 import com.app.administradorfarmadon.compras.pagos.logica.EtiquetaMetodoPago
 import com.app.administradorfarmadon.compras.pagos.logica.PagosMixtosEditorState
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoEtiquetaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.NotaEnLineaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFino
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import java.util.Locale
 
 /**
- * Editor visual del PAGO MIXTO. Un solo paso: todos los métodos están a la vista
- * como chips; tocar uno abre su cajón (monto + operación). Los que ya se usaron
- * quedan marcados y se pueden quitar. CERO reglas de negocio: vive en [PagosMixtosEditorState].
+ * Editor visual del pago mixto con el aire de una app de iOS.
+ *
+ * Un solo paso: todos los métodos están a la vista como cápsulas; tocar una abre
+ * su detalle (monto y número de operación). Los métodos ya usados quedan marcados
+ * en azul del sistema y se pueden quitar con calma. Cero reglas de negocio aquí:
+ * la verdad vive en [PagosMixtosEditorState].
+ *
+ * @param estado Estado y operaciones reactivas del editor mixto.
+ * @param modificador Modificador visual externo de Compose.
+ * @param soloLectura Indica si los campos se dibujan bloqueados.
+ * @param simboloMoneda Símbolo monetario canónico del contrato fiscal (F3).
  */
 @Composable
 fun PagosMixtosEditor(
     estado: PagosMixtosEditorState,
     modificador: Modifier = Modifier,
-    soloLectura: Boolean = false
+    soloLectura: Boolean = false,
+    simboloMoneda: String = ""
 ) {
-    val s = recordarMedidaAdaptativa()
-    val colores = TokensFarmadon.colores
-    val simboloMoneda = SessionManager.monedaSimbolo.ifBlank { "S/" }
-
-    Column(modifier = modificador, verticalArrangement = Arrangement.spacedBy(s.sm)) {
+    Column(modifier = modificador, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "¿CÓMO SE PAGÓ?",
-            style = TokensFarmadon.tipografia.etiqueta.copy(
-                fontSize = s.textLabel.value.sp * 0.92f,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 0.8.sp
-            ),
-            color = colores.textoTerciario
+            text = "¿Cómo se pagó?",
+            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+            color = FDColors.TextSecondary
         )
 
-        // Todos los métodos visibles como botones: tocar uno lo agrega. Se acomodan
-        // en varias líneas (FlowRow) para que nunca se aprieten ni queden cortados.
-        androidx.compose.foundation.layout.FlowRow(
+        // Todos los métodos visibles como cápsulas: tocar uno lo agrega. Se acomodan
+        // en varias líneas para que nunca se aprieten ni queden cortados.
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(s.xs),
-            verticalArrangement = Arrangement.spacedBy(s.xs)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             estado.opcionesMetodo.forEach { opcion ->
                 val usado = estado.filas.any { it.metodo == opcion }
-                Surface(
-                    color = if (usado) colores.estadoExito else colores.cardElevada,
-                    shape = RoundedCornerShape(s.radiusButton),
-                    border = BorderStroke(
-                        s.borderWidth,
-                        if (usado) colores.estadoExito else colores.cardBorde
-                    ),
+                Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(s.radiusButton))
-                        .clickable(enabled = !soloLectura) {
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (usado) {
+                                EstiloApple.acento.copy(alpha = 0.12f)
+                            } else {
+                                EstiloApple.fondoCampo
+                            }
+                        )
+                        .toqueApple(enabled = !soloLectura) {
                             if (usado) {
                                 estado.quitarPorMetodo(opcion)
                             } else {
                                 estado.agregarMetodoEspecifico(opcion)
                             }
                         }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = s.sm + 2.dp, vertical = s.xs + 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(s.xs * 0.5f)
-                    ) {
-                        if (usado) {
-                            Icon(
-                                Icons.Default.Check,
-                                null,
-                                tint = colores.textoInvertido,
-                                modifier = Modifier.size(s.iconTiny)
-                            )
-                        }
-                        Text(
-                            opcion,
-                            style = TokensFarmadon.tipografia.etiqueta.copy(
-                                fontSize = s.textLabel.value.sp * 0.95f,
-                                fontWeight = if (usado) FontWeight.Black else FontWeight.Medium
-                            ),
-                            color = if (usado) colores.textoInvertido else colores.textoSecundario,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    if (usado) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = EstiloApple.acento,
+                            modifier = Modifier.size(13.dp)
                         )
                     }
+                    Text(
+                        text = opcion,
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 13.sp,
+                            fontWeight = if (usado) FontWeight.Medium else FontWeight.Normal
+                        ),
+                        color = if (usado) EstiloApple.acento else FDColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        // Si es método único con auto-completar activado (ej. Recepción al contado):
-        // Se muestra tarjeta limpia con el total sin pedir escribir el monto.
+        // Método único con auto-completar (ej. Recepción al contado): se muestra
+        // el total ya puesto, sin pedir que la persona lo vuelva a escribir.
         if (estado.autoCompletarTotalUnicoMetodo && estado.filas.size == 1) {
             val fila = estado.filas.first()
             val necesitaOperacion = EtiquetaMetodoPago.requiereOperacion(fila.metodo)
             var operacionAbierta by remember(fila.id) { mutableStateOf(fila.operacion.isNotBlank()) }
 
-            Surface(
-                color = colores.cardBase,
-                shape = RoundedCornerShape(s.radiusCard * 0.75f),
-                border = BorderStroke(s.borderWidth, colores.cardBorde),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(EstiloApple.fondoCampo)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = fila.metodo,
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = FDColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        InsigniaCapsula(
+                            texto = "100% al contado",
+                            color = EstiloApple.verde
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "$simboloMoneda " + String.format(Locale.US, "%.2f", estado.montoMaximoActual),
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = FDColors.TextPrimary
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Quitar método",
+                            tint = FDColors.TextTertiary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(50))
+                                .toqueApple(enabled = !soloLectura) {
+                                    estado.quitarPorMetodo(fila.metodo)
+                                }
+                        )
+                    }
+                }
+
+                if (necesitaOperacion) {
+                    val textoOperacion = if (operacionAbierta) {
+                        "Ocultar N° de operación"
+                    } else {
+                        "Añadir N° de operación (opcional)"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .toqueApple(enabled = true) {
+                                operacionAbierta = !operacionAbierta
+                            }
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = textoOperacion,
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = EstiloApple.acento
+                        )
+                        Icon(
+                            imageVector = if (operacionAbierta) {
+                                Icons.Default.ExpandLess
+                            } else {
+                                Icons.Default.ExpandMore
+                            },
+                            contentDescription = null,
+                            tint = EstiloApple.acento,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    if (operacionAbierta || fila.operacion.isNotBlank()) {
+                        CampoEtiquetaApple(
+                            valor = fila.operacion,
+                            onValorCambio = { estado.cambiarOperacion(fila.id, it) },
+                            etiqueta = "N° de operación",
+                            placeholder = "Opcional",
+                            habilitado = !soloLectura,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        } else {
+            // Detalle de cada método elegido (pagos divididos o edición manual).
+            estado.filas.forEachIndexed { indice, fila ->
+                val excede = (fila.montoTexto.replace(',', '.').toDoubleOrNull() ?: 0.0) >
+                    estado.montoMaximoParaFila(fila.id) + CalculoFinancieroFactura.TOLERANCIA_CENTIMOS
+                val necesitaOperacion = EtiquetaMetodoPago.requiereOperacion(fila.metodo)
+                var operacionAbierta by remember(fila.id) { mutableStateOf(fila.operacion.isNotBlank()) }
+
+                if (indice > 0) SeparadorFino()
+
                 Column(
-                    modifier = Modifier.padding(s.padCard),
-                    verticalArrangement = Arrangement.spacedBy(s.xs)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(s.xs)
-                        ) {
-                            Text(
-                                fila.metodo,
-                                style = TokensFarmadon.tipografia.titulo3.copy(
-                                    fontSize = s.textBody.value.sp,
-                                    fontWeight = FontWeight.Black
-                                ),
-                                color = colores.textoPrincipal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Surface(
-                                color = colores.estadoExito.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(s.radiusChip)
-                            ) {
-                                Text(
-                                    "100% al contado",
-                                    style = TokensFarmadon.tipografia.cuerpoPequeno.copy(
-                                        fontSize = s.textLabel.value.sp * 0.8f,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = colores.estadoExito,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(s.xs)
-                        ) {
-                            Text(
-                                "$simboloMoneda " + String.format(Locale.US, "%.2f", estado.montoMaximoActual),
-                                style = TokensFarmadon.tipografia.titulo3.copy(
-                                    fontSize = s.textBody.value.sp * 1.05f,
-                                    fontWeight = FontWeight.Black
-                                ),
-                                color = colores.textoPrincipal
-                            )
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Quitar método",
-                                tint = colores.textoTerciario,
-                                modifier = Modifier
-                                    .size(s.iconSmall)
-                                    .clip(RoundedCornerShape(s.radiusChip))
-                                    .clickable(enabled = !soloLectura) { estado.quitarPorMetodo(fila.metodo) }
-                            )
-                        }
+                        Text(
+                            text = fila.metodo,
+                            modifier = Modifier.weight(1f),
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = FDColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Quitar método",
+                            tint = FDColors.TextTertiary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(50))
+                                .toqueApple(enabled = !soloLectura) {
+                                    estado.quitarPorMetodo(fila.metodo)
+                                }
+                        )
                     }
-
+                    CampoEtiquetaApple(
+                        valor = fila.montoTexto,
+                        onValorCambio = { estado.cambiarMonto(fila.id, it) },
+                        etiqueta = "Monto a pagar ($simboloMoneda)",
+                        placeholder = "0.00",
+                        teclado = KeyboardType.Decimal,
+                        textoError = if (excede) {
+                            "Supera el total de la compra ($simboloMoneda " +
+                                String.format(Locale.US, "%.2f", estado.montoMaximoActual) + ")"
+                        } else {
+                            null
+                        },
+                        habilitado = !soloLectura,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    // N° de operación: solo donde existe de verdad (Yape, Plin,
+                    // transferencia, cheque). Se expande/contrae para no estorbar.
                     if (necesitaOperacion) {
-                        Surface(
-                            color = Color.Transparent,
-                            shape = RoundedCornerShape(s.radiusChip),
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(s.radiusChip))
-                                .clickable { operacionAbierta = !operacionAbierta }
+                                .clip(RoundedCornerShape(8.dp))
+                                .toqueApple(enabled = true) {
+                                    operacionAbierta = !operacionAbierta
+                                }
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = s.xs * 0.5f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(s.xs * 0.5f)
-                            ) {
-                                Text(
-                                    if (operacionAbierta) "Ocultar N° de operación" else "Añadir N° de operación (opcional)",
-                                    style = TokensFarmadon.tipografia.cuerpoPequeno.copy(
-                                        fontSize = s.textLabel.value.sp * 0.88f,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = colores.textoPrincipal
-                                )
-                                Icon(
-                                    if (operacionAbierta) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    null,
-                                    tint = colores.textoTerciario,
-                                    modifier = Modifier.size(s.iconTiny)
-                                )
-                            }
+                            Text(
+                                text = if (operacionAbierta) {
+                                    "Ocultar N° de operación"
+                                } else {
+                                    "Añadir N° de operación (opcional)"
+                                },
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = EstiloApple.acento
+                            )
+                            Icon(
+                                imageVector = if (operacionAbierta) {
+                                    Icons.Default.ExpandLess
+                                } else {
+                                    Icons.Default.ExpandMore
+                                },
+                                contentDescription = null,
+                                tint = EstiloApple.acento,
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
                         if (operacionAbierta || fila.operacion.isNotBlank()) {
-                            OutlinedTextField(
-                                value = fila.operacion,
-                                onValueChange = { estado.cambiarOperacion(fila.id, it) },
-                                enabled = !soloLectura,
-                                label = { Text("N° de operación", fontSize = s.textLabel.value.sp * 0.82f) },
-                                singleLine = true,
-                                textStyle = TokensFarmadon.tipografia.cuerpo.copy(
-                                    fontSize = s.textInput.value.sp,
-                                    color = colores.textoPrincipal
-                                ),
-                                shape = RoundedCornerShape(s.radiusInput),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colores.textoPrincipal,
-                                    unfocusedBorderColor = colores.cardBorde,
-                                    focusedContainerColor = colores.fondoBase,
-                                    unfocusedContainerColor = colores.fondoBase
-                                ),
+                            CampoEtiquetaApple(
+                                valor = fila.operacion,
+                                onValorCambio = { estado.cambiarOperacion(fila.id, it) },
+                                etiqueta = "N° de operación",
+                                placeholder = "Opcional",
+                                habilitado = !soloLectura,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
                 }
             }
-        } else {
-            // Cajones de cada método elegido (pagos divididos o edición manual).
-            estado.filas.forEach { fila ->
-                val excede = (fila.montoTexto.replace(',', '.').toDoubleOrNull() ?: 0.0) > estado.montoMaximoParaFila(fila.id) + 0.01
-                val necesitaOperacion = EtiquetaMetodoPago.requiereOperacion(fila.metodo)
-                var operacionAbierta by remember(fila.id) { mutableStateOf(fila.operacion.isNotBlank()) }
-                Surface(
-                    color = colores.cardBase,
-                    shape = RoundedCornerShape(s.radiusCard * 0.75f),
-                    border = BorderStroke(s.borderWidth, if (excede) colores.estadoPeligro.copy(alpha = 0.55f) else colores.cardBorde),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(s.padCard),
-                        verticalArrangement = Arrangement.spacedBy(s.xs)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                fila.metodo,
-                                modifier = Modifier.weight(1f),
-                                style = TokensFarmadon.tipografia.titulo3.copy(
-                                    fontSize = s.textBody.value.sp,
-                                    fontWeight = FontWeight.Black
-                                ),
-                                color = colores.textoPrincipal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Quitar método",
-                                tint = colores.textoTerciario,
-                                modifier = Modifier
-                                    .size(s.iconSmall)
-                                    .clip(RoundedCornerShape(s.radiusChip))
-                                    .clickable(enabled = !soloLectura) { estado.quitarPorMetodo(fila.metodo) }
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(s.xs),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = fila.montoTexto,
-                                onValueChange = { estado.cambiarMonto(fila.id, it) },
-                                enabled = !soloLectura,
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                label = { Text("Monto a pagar ($simboloMoneda)", fontSize = s.textLabel.value.sp * 0.82f) },
-                                isError = excede,
-                                textStyle = TokensFarmadon.tipografia.cuerpo.copy(
-                                    fontSize = s.textInput.value.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colores.textoPrincipal
-                                ),
-                                shape = RoundedCornerShape(s.radiusInput),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = if (excede) colores.estadoPeligro else colores.textoPrincipal,
-                                    unfocusedBorderColor = if (excede) colores.estadoPeligro else colores.cardBorde,
-                                    focusedContainerColor = colores.fondoBase,
-                                    unfocusedContainerColor = colores.fondoBase,
-                                    focusedTextColor = colores.textoPrincipal,
-                                    unfocusedTextColor = colores.textoPrincipal
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        // N° de operación: solo donde existe de verdad (Yape, Plin, transferencia, cheque).
-                        // Se expande/contrae para no estorbar cuando no se necesita.
-                        if (necesitaOperacion) {
-                            Surface(
-                                color = Color.Transparent,
-                                shape = RoundedCornerShape(s.radiusChip),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(s.radiusChip))
-                                    .clickable { operacionAbierta = !operacionAbierta }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(vertical = s.xs),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(s.xs * 0.5f)
-                                ) {
-                                    Text(
-                                        if (operacionAbierta) "Ocultar N° de operación" else "Añadir N° de operación (opcional)",
-                                        style = TokensFarmadon.tipografia.cuerpoPequeno.copy(
-                                            fontSize = s.textLabel.value.sp * 0.9f,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = colores.textoPrincipal
-                                    )
-                                    Icon(
-                                        if (operacionAbierta) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        null,
-                                        tint = colores.textoTerciario,
-                                        modifier = Modifier.size(s.iconTiny)
-                                    )
-                                }
-                            }
-                            if (operacionAbierta || fila.operacion.isNotBlank()) {
-                                OutlinedTextField(
-                                    value = fila.operacion,
-                                    onValueChange = { estado.cambiarOperacion(fila.id, it) },
-                                    enabled = !soloLectura,
-                                    label = { Text("N° de operación", fontSize = s.textLabel.value.sp * 0.82f) },
-                                    singleLine = true,
-                                    textStyle = TokensFarmadon.tipografia.cuerpo.copy(
-                                        fontSize = s.textInput.value.sp,
-                                        color = colores.textoPrincipal
-                                    ),
-                                    shape = RoundedCornerShape(s.radiusInput),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = colores.textoPrincipal,
-                                        unfocusedBorderColor = colores.cardBorde,
-                                        focusedContainerColor = colores.fondoBase,
-                                        unfocusedContainerColor = colores.fondoBase
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                        if (excede) {
-                            Text(
-                                "Ojo: este monto supera el total de la compra ($simboloMoneda " + String.format(
-                                    java.util.Locale.US, "%.2f", estado.montoMaximoActual
-                                ) + ")",
-                                style = TokensFarmadon.tipografia.cuerpoPequeno.copy(
-                                    fontSize = s.textBody.value.sp * 0.9f,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = colores.estadoPeligro
-                            )
-                        }
-                    }
-                }
-            }
         }
 
-        // Guía y estado de distribución en vivo cuando hay 2 o más métodos
-        if (estado.filas.size > 1) {
+        // Guía en vivo: sin métodos explica qué hacer; con 2 o más, cómo va el reparto.
+        if (estado.filas.isEmpty() || estado.filas.size > 1) {
             val estaExcedido = estado.sumaExcedeTotal || estado.algunaPorcionExcede
-            val estaCompleto = estado.cuadra && kotlin.math.abs(estado.sumaPorciones - estado.montoMaximoActual) <= 0.01
-            Surface(
-                color = when {
-                    estaExcedido -> colores.peligroSutil
-                    estaCompleto -> colores.estadoExito.copy(alpha = 0.12f)
-                    else -> colores.cardBase
+            val estaCompleto = estado.cuadra &&
+                CalculoFinancieroFactura.sonMontosEquivalentes(
+                    estado.sumaPorciones,
+                    estado.montoMaximoActual
+                )
+            NotaEnLineaApple(
+                icono = when {
+                    estaExcedido -> Icons.Default.WarningAmber
+                    estaCompleto -> Icons.Default.Check
+                    else -> Icons.Default.Info
                 },
-                shape = RoundedCornerShape(s.radiusChip),
-                border = BorderStroke(
-                    s.borderWidth,
-                    when {
-                        estaExcedido -> colores.estadoPeligro.copy(alpha = 0.5f)
-                        estaCompleto -> colores.estadoExito.copy(alpha = 0.5f)
-                        else -> colores.cardBorde
-                    }
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = s.padCard, vertical = s.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(s.xs)
-                ) {
-                    Icon(
-                        imageVector = when {
-                            estaExcedido -> Icons.Default.WarningAmber
-                            estaCompleto -> Icons.Default.Check
-                            else -> Icons.Default.Info
-                        },
-                        contentDescription = null,
-                        tint = when {
-                            estaExcedido -> colores.estadoPeligro
-                            estaCompleto -> colores.estadoExito
-                            else -> colores.textoTerciario
-                        },
-                        modifier = Modifier.size(s.iconSmall)
-                    )
-                    Text(
-                        text = estado.estadoVerificacion,
-                        style = TokensFarmadon.tipografia.cuerpoPequeno.copy(
-                            fontSize = s.textBody.value.sp * 0.92f,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = when {
-                            estaExcedido -> colores.estadoPeligro
-                            estaCompleto -> colores.estadoExito
-                            else -> colores.textoSecundario
-                        }
-                    )
+                texto = estado.estadoVerificacion,
+                color = when {
+                    estaExcedido -> EstiloApple.rojo
+                    estaCompleto -> EstiloApple.verde
+                    else -> FDColors.TextTertiary
                 }
-            }
+            )
         }
 
+        // Aire final para que la última cápsula no quede pegada al borde.
+        Spacer(Modifier.size(1.dp))
     }
 }

@@ -1,66 +1,80 @@
 package com.app.administradorfarmadon.configuracion.pos.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.app.administradorfarmadon.configuracion.pos.logica.PosConfigViewModel
-import com.app.administradorfarmadon.configuracion.pos.ui.componentes.*
+import com.app.administradorfarmadon.configuracion.pos.ui.componentes.DialogoAplicarTodasSedes
+import com.app.administradorfarmadon.configuracion.pos.ui.componentes.HeaderPosConfig
+import com.app.administradorfarmadon.configuracion.pos.ui.componentes.PanelEstadoYGuardado
+import com.app.administradorfarmadon.configuracion.pos.ui.componentes.SeccionCajaYEfectivo
+import com.app.administradorfarmadon.configuracion.pos.ui.componentes.SeccionComprobantesYReceta
+import com.app.administradorfarmadon.configuracion.pos.ui.componentes.SeccionDescuentos
+import com.app.administradorfarmadon.configuracion.pos.ui.componentes.SeccionDevoluciones
+import com.app.administradorfarmadon.configuracion.pos.ui.componentes.BannerMensaje
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDSpacing
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
 /**
- * PANTALLA DE REGLAS DE VENTAS Y CAJA (POS).
+ * Pantalla de Reglas de Ventas y Caja (POS) con el aspecto de iOS.
  *
- * Diseño ultra-limpio, cómodo y profesional:
- * - Formulario amplio y enfocado sin duplicación de datos redundantes.
- * - Panel lateral de estado y guardado directo.
- * - Menos tecnicismos y lenguaje administrativo frío.
+ * Fondo gris agrupado (negro puro en modo oscuro, estilo AMOLED) y dos
+ * columnas: a la izquierda el formulario por secciones, a la derecha el estado
+ * de la sede y la acción de guardar. En teléfono se apilan.
  */
 @Composable
 fun PosConfigScreen(
     onBack: () -> Unit,
     viewModel: PosConfigViewModel = viewModel()
 ) {
-    val currentDensity = LocalDensity.current
-    val scaledDensity = remember(currentDensity) {
-        Density(
-            density = currentDensity.density * 0.85f,
-            fontScale = currentDensity.fontScale * 0.85f
-        )
-    }
+    val uiState by viewModel.uiState.collectAsState()
 
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
-        val uiState by viewModel.uiState.collectAsState()
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(FDColors.Background)
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .imePadding()
-        ) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(EstiloApple.fondoAgrupado)
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .imePadding()
+    ) {
         val isWide = maxWidth >= 880.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = FDSpacing.xl, vertical = FDSpacing.lg)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Encabezado principal con navegación y selector de sedes
-            // R1: sin puerta multi solo existe la sede propia — las demás ni se ofrecen.
+            // Encabezado principal con navegación y selector de sedes (R1)
             val sucursalesVisibles = if (uiState.puedeElegirSede) {
                 uiState.sucursales
             } else {
@@ -72,8 +86,6 @@ fun PosConfigScreen(
                 onSeleccionarSucursal = { viewModel.seleccionarSucursal(it) },
                 onBack = onBack
             )
-
-            Spacer(Modifier.height(FDSpacing.md))
 
             // Mensajes de confirmación o alerta
             AnimatedVisibility(visible = uiState.mensajeExito != null) {
@@ -95,54 +107,51 @@ fun PosConfigScreen(
                 }
             }
 
-            Spacer(Modifier.height(FDSpacing.sm))
-
             if (uiState.cargando) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        CircularProgressIndicator(color = FDColors.Primary, strokeWidth = 3.dp)
+                        CircularProgressIndicator(color = EstiloApple.acento, strokeWidth = 3.dp)
                         Text(
                             "Cargando reglas de caja...",
-                            style = FDType.Body,
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                             color = FDColors.TextSecondary
                         )
                     }
                 }
             } else {
                 if (isWide) {
-                    // Distribución Desktop/Tablet: 68% Formulario amplio, 32% Panel de Estado y Guardado
+                    // Distribución Desktop/Tablet: 68% formulario amplio, 32% panel de estado.
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
                             .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(FDSpacing.xl)
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
                         // Columna Izquierda: Formulario Continuo Principal
                         Column(
                             modifier = Modifier
                                 .weight(0.68f)
                                 .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(end = FDSpacing.xs),
-                            verticalArrangement = Arrangement.spacedBy(FDSpacing.lg)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             SeccionDescuentos(uiState, viewModel)
                             SeccionCajaYEfectivo(uiState, viewModel)
                             SeccionComprobantesYReceta(uiState, viewModel)
                             SeccionDevoluciones(uiState, viewModel)
-                            Spacer(Modifier.height(FDSpacing.xxl))
+                            Spacer(Modifier.size(16.dp))
                         }
 
-                        // Columna Derecha: Panel de Estado y Guardado (Sin texto redundante)
+                        // Columna Derecha: Panel de Estado y Guardado
                         Column(
                             modifier = Modifier
                                 .weight(0.32f)
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(FDSpacing.md)
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             PanelEstadoYGuardado(
                                 uiState = uiState,
@@ -157,7 +166,7 @@ fun PosConfigScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(FDSpacing.lg)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         SeccionDescuentos(uiState, viewModel)
                         SeccionCajaYEfectivo(uiState, viewModel)
@@ -168,51 +177,18 @@ fun PosConfigScreen(
                             onGuardar = { viewModel.guardarConfiguracion() },
                             onAplicarATodas = { viewModel.abrirDialogoAplicarTodas() }
                         )
-                        Spacer(Modifier.height(FDSpacing.xxl))
+                        Spacer(Modifier.size(16.dp))
                     }
                 }
 
                 // Diálogo de replicación entre sedes
                 if (uiState.mostrarDialogoAplicarTodas) {
-                    AlertDialog(
-                        onDismissRequest = { viewModel.cerrarDialogoAplicarTodas() },
-                        title = {
-                            Text(
-                                "¿Aplicar reglas a todas las sedes?",
-                                style = FDType.Heading2.copy(fontWeight = FontWeight.Bold)
-                            )
-                        },
-                        text = {
-                            Text(
-                                "Las políticas de descuentos, retiro de dinero, caja a ciegas y comprobantes configuradas en esta pantalla se guardarán y activarán para todas las sedes de la farmacia. ¿Deseas continuar?",
-                                style = FDType.Body,
-                                color = FDColors.TextSecondary
-                            )
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = { viewModel.aplicarATodasLasSedes() },
-                                shape = FDShapes.Small,
-                                colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
-                            ) {
-                                Text(
-                                    "Aplicar a todas las sedes",
-                                    style = FDType.Label.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
-                        },
-                        dismissButton = {
-                            OutlinedButton(
-                                onClick = { viewModel.cerrarDialogoAplicarTodas() },
-                                shape = FDShapes.Small
-                            ) {
-                                Text("Cancelar", color = FDColors.TextSecondary)
-                            }
-                        }
+                    DialogoAplicarTodasSedes(
+                        onConfirmar = { viewModel.aplicarATodasLasSedes() },
+                        onDescartar = { viewModel.cerrarDialogoAplicarTodas() }
                     )
                 }
             }
         }
     }
-}
 }

@@ -5,34 +5,23 @@ import android.content.pm.PackageManager
 import android.location.Address
 import android.location.Geocoder
 import android.os.Build
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -119,16 +108,16 @@ fun AddressPickerDialog(
                                 isLocating = false
                             }
                         } catch (e: Exception) {
-                            android.util.Log.w("FARMADON_UI", "Geocoding falló: ${e.message}")
+                            Log.w("FARMADON_UI", "Geocoding falló: ${e.message}")
                             isLocating = false
                         }
                     }
                 } else {
                     isLocating = false
-                    android.widget.Toast.makeText(context, "No se pudo obtener la ubicación actual. Verifica tu GPS.", android.widget.Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "No se pudo obtener la ubicación actual. Verifica tu GPS.", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                android.util.Log.w("FARMADON_UI", "Error ubicación: ${e.message}")
+                Log.w("FARMADON_UI", "Error ubicación: ${e.message}")
                 isLocating = false
             }
         }
@@ -177,7 +166,7 @@ fun AddressPickerDialog(
                         isSearching = false
                     }
                 } catch (e: Exception) {
-                    android.util.Log.w("FARMADON_UI", "Búsqueda dirección falló: ${e.message}", e)
+                    Log.w("FARMADON_UI", "Búsqueda dirección falló: ${e.message}", e)
                     isSearching = false
                 }
             }
@@ -226,43 +215,11 @@ fun AddressPickerDialog(
                     }
                 }
 
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = s.inputMinH)
-                        .focusRequester(focusRequester),
-                    placeholder = {
-                        Text(
-                            "Escribe calle, avenida o referencia",
-                            color = colores.textoTerciario,
-                            style = TokensFarmadon.tipografia.cuerpoPequeno
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            null,
-                            tint = colores.textoSecundario,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Words,
-                        keyboardType = KeyboardType.Text
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colores.textoPrincipal,
-                        unfocusedTextColor = colores.textoPrincipal,
-                        focusedBorderColor = colores.bordeEnfoque,
-                        unfocusedBorderColor = colores.bordeDefecto,
-                        focusedContainerColor = if (colores.esTemaClaro) colores.fondoBase else colores.cardBase,
-                        unfocusedContainerColor = if (colores.esTemaClaro) colores.fondoBase else colores.cardBase
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    singleLine = true,
-                    textStyle = TokensFarmadon.tipografia.cuerpo.copy(fontSize = 14.5.sp)
+                CampoBusquedaDireccion(
+                    query = query,
+                    onQuery = { query = it },
+                    focusRequester = focusRequester,
+                    s = s
                 )
 
                 if (isSearching || isLocating) {
@@ -276,176 +233,26 @@ fun AddressPickerDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     item {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !isLocating) { obtenerUbicacionActual() },
-                            color = colores.cardElevada.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colores.bordeSutil)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .background(colores.textoPrincipal.copy(alpha = 0.08f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isLocating) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colores.textoPrincipal)
-                                    } else {
-                                        Icon(
-                                            Icons.Default.MyLocation,
-                                            null,
-                                            tint = colores.textoPrincipal,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Usar mi ubicación actual",
-                                        style = TokensFarmadon.tipografia.cuerpo.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
-                                        color = colores.textoPrincipal
-                                    )
-                                    Text(
-                                        text = "Detectar posición GPS automática",
-                                        style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 11.5.sp),
-                                        color = colores.textoSecundario
-                                    )
-                                }
-                            }
-                        }
+                        FilaUbicacionActual(isLocating = isLocating) { obtenerUbicacionActual() }
                     }
 
                     items(results) { address ->
-                        val queryLower = query.lowercase()
-                        val addressLineLower = (address.getAddressLine(0) ?: "").lowercase()
-                        val isMzLt = queryLower.contains("mz") || queryLower.contains("lt") || addressLineLower.contains("mz") || addressLineLower.contains("lt")
-                        val esValida = address.thoroughfare != null || isMzLt
-
-                        val mainAddress = if (address.thoroughfare != null) {
-                            if (address.featureName != null && address.featureName != address.thoroughfare) {
-                                "${address.featureName}, ${address.thoroughfare}"
-                            } else {
-                                address.getAddressLine(0).split(",")[0]
-                            }
-                        } else {
-                            address.featureName ?: address.getAddressLine(0).split(",")[0]
-                        }
-                        
-                        val subAddress = listOfNotNull(
-                            address.subLocality,
-                            address.locality,
-                            address.subAdminArea
-                        ).distinct().joinToString(", ")
-
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { 
-                                    onAddressSelected(
-                                        address.getAddressLine(0),
-                                        address.latitude,
-                                        address.longitude
-                                    ) 
-                                },
-                            color = colores.cardElevada,
-                            shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colores.cardBorde)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .background(
-                                            if (colores.esTemaClaro) colores.fondoBase else colores.textoPrincipal.copy(alpha = 0.06f),
-                                            CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        if (esValida) Icons.Default.LocationOn else Icons.Default.Search,
-                                        null,
-                                        tint = colores.textoPrincipal,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = mainAddress,
-                                        style = TokensFarmadon.tipografia.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
-                                        color = colores.textoPrincipal
-                                    )
-                                    if (subAddress.isNotBlank()) {
-                                        Text(
-                                            text = subAddress,
-                                            style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 11.5.sp),
-                                            color = colores.textoSecundario
-                                        )
-                                    }
-                                }
-                            }
+                        FilaResultadoDireccion(
+                            address = address,
+                            query = query
+                        ) { addr ->
+                            onAddressSelected(
+                                addr.getAddressLine(0),
+                                addr.latitude,
+                                addr.longitude
+                            )
                         }
                     }
                 }
                 
                 if (results.isEmpty() && !isSearching && query.length > 3) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            "No encontramos esa dirección exacta en el mapa",
-                            style = TokensFarmadon.tipografia.cuerpoPequeno,
-                            color = colores.textoTerciario,
-                            textAlign = TextAlign.Center
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onAddressSelected(query.trim(), null, null) },
-                            color = colores.cardElevada,
-                            shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colores.cardBorde)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .background(colores.textoPrincipal.copy(alpha = 0.08f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.CheckCircle, null, tint = colores.textoPrincipal, modifier = Modifier.size(16.dp))
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Usar \"${query.trim().take(36)}\" tal cual",
-                                        style = TokensFarmadon.tipografia.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
-                                        color = colores.textoPrincipal
-                                    )
-                                    Text(
-                                        text = "Se guardará tu texto y podrás ajustar el pin en el mapa",
-                                        style = TokensFarmadon.tipografia.cuerpoPequeno.copy(fontSize = 11.5.sp),
-                                        color = colores.textoSecundario
-                                    )
-                                }
-                            }
-                        }
+                    ContenidoSinResultados(query = query) { texto ->
+                        onAddressSelected(texto, null, null)
                     }
                 }
             }

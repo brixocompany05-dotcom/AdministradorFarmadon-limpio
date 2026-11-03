@@ -40,11 +40,8 @@ object GestorCarritoPos {
         maxDisponible: Int
     ): ResultadoCarrito {
         if (res.precioVenta <= 0.0) {
-            val sim = try {
-                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
-            } catch (_: Exception) { "S/" }
             return ResultadoCarrito.Error(
-                "La presentación '${res.nombrePresentacion}' tiene precio $sim 0.00 y no puede ser agregada."
+                "La presentación '${res.nombrePresentacion}' no tiene precio de venta. Avisa al administrador para poder cobrarla."
             )
         }
         if (!producto.activo) {
@@ -91,7 +88,7 @@ object GestorCarritoPos {
                 ?: PresentacionProducto(
                     presentacionId = res.presentacionId,
                     nombre = res.nombrePresentacion,
-                    cantidad = res.cantidadUnidades,
+                    cantidad = res.cantidadUnidades.toDouble(),
                     precioventa = res.precioVenta
                 )
             val fefoSim = UnidadVentaHelper.calcularDescuentoFEFO(producto, presParaFefo)
@@ -110,7 +107,7 @@ object GestorCarritoPos {
                 precioUnitario = res.precioVenta,
                 cantidad = cantidadInicial,
                 subtotal = kotlin.math.round(res.precioVenta * cantidadInicial * 100.0) / 100.0,
-                unidadesPorPresentacion = producto.fisicoPorUnidadDeResuelto(res.presentacionId, res.cantidadUnidades),
+                unidadesPorPresentacion = producto.fisicoPorUnidadDeResuelto(res.presentacionId, res.cantidadUnidades.toDouble()),
                 requiereReceta = producto.requiereReceta,
                 recetaVerificada = false,
                 loteSugerido = loteSugerido,

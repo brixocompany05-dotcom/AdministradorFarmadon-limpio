@@ -9,6 +9,11 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumen
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import java.util.Calendar
 
+/**
+ * Estado inmutable de la bandeja de facturación electrónica bajo UDF estricto y SSOT (R25).
+ * Los comprobantes seleccionados se almacenan por ID y se resuelven reactivamente sobre la lista oficial de documentos
+ * para garantizar consistencia absoluta y evitar snapshots desfasados.
+ */
 data class FacturacionDocumentosUiState(
     val cargando: Boolean = true,
     val cargandoMas: Boolean = false,
@@ -20,18 +25,31 @@ data class FacturacionDocumentosUiState(
     val filtroEstado: String = "TODOS", // TODOS, PENDIENTE, ENVIADO, ATENCION, ACEPTADO, ANULADO
     val filtroFechaMs: Long? = null,
     val busquedaTexto: String = "",
-    val documentoSeleccionado: FacturacionDocumento? = null,
+    val documentoSeleccionadoId: String? = null,
     val ventaVinculada: Venta? = null,
     val cargandoVentaVinculada: Boolean = false,
     val enviandoDocId: String? = null,
     val enviandoLote: Boolean = false,
-    val documentoAConfirmarEnvio: FacturacionDocumento? = null,
+    val documentoAConfirmarEnvioId: String? = null,
     val mostrarDialogoConfirmarLote: Boolean = false,
     val resultadoLoteReciente: ReporteEnvioLote? = null,
     val mensajeExito: String? = null,
     val mensajeError: String? = null,
     val error: String? = null
 ) {
+    /**
+     * SSOT / R25: Comprobante seleccionado resuelto reactivamente desde la lista oficial [documentos].
+     * Proyecta actualizaciones de CDR, constancias o estado sin depender de copias locales congeladas.
+     */
+    val documentoSeleccionado: FacturacionDocumento?
+        get() = documentos.find { it.id == documentoSeleccionadoId }
+
+    /**
+     * SSOT / R25: Comprobante a confirmar envío resuelto en tiempo real desde la lista oficial [documentos].
+     */
+    val documentoAConfirmarEnvio: FacturacionDocumento?
+        get() = documentos.find { it.id == documentoAConfirmarEnvioId }
+
     // ── Métricas 100% computadas de la verdad real del servidor (Regla R12) ──
     // Si ya cargaron las métricas escalares de Firestore, reflejan la totalidad de la farmacia (ej: 200, 1500).
     // Si aún están cargando, computan sobre los documentos actualmente visibles para jamás mostrar ceros o blanks.
@@ -44,6 +62,7 @@ data class FacturacionDocumentosUiState(
     val totalEnviados: Int
         get() = metricasServidor?.totalEnviados ?: documentos.count { it.estadoEnvio == FacturacionDocumento.ESTADO_ENVIADO && !it.numeroQuemado }
 
+    /** Alias semántico de [totalSoloPendientes] para compatibilidad de interfaz y tableros. */
     val totalPendientesEnCola: Int
         get() = totalSoloPendientes
 
@@ -58,7 +77,10 @@ data class FacturacionDocumentosUiState(
     val totalAnulados: Int
         get() = metricasServidor?.totalAnulados ?: documentos.count { it.estadoEnvio == FacturacionDocumento.ESTADO_ANULADO }
 
+    /** Alias semántico canónico de [totalSoloPendientes]. */
     val totalPendientes: Int get() = totalSoloPendientes
+
+    /** Alias semántico canónico de [totalRequierenAtencion]. */
     val totalRechazados: Int get() = totalRequierenAtencion
 
     /**

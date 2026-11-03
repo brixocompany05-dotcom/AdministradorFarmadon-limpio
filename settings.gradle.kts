@@ -22,5 +22,13 @@ dependencyResolutionManagement {
     }
 }
 
+// Caché local de builds: reutiliza resultados de tareas que no cambiaron.
+// La segunda compilación es mucho más rápida.
+buildCache {
+    local {
+        directory = File(rootDir, ".gradle/build-cache")
+    }
+}
+
 rootProject.name = "AdministradorFarmadon"
 include(":app")

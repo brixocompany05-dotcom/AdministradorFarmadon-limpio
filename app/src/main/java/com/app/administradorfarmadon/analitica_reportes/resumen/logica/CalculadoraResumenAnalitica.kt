@@ -6,8 +6,16 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 
 /**
- * Calculadora pura y determinista para el módulo de Resumen Ejecutivo (R4, R8, R12).
+ * Calculadora pura y determinista para el módulo de Resumen Ejecutivo.
+ *
+ * @deprecated Superada por el pipeline de cálculo consolidado centralizado en
+ * [com.app.administradorfarmadon.analitica_reportes.logica.AnaliticaConsolidador].
+ * Se mantiene por compatibilidad histórica sin romper referencias existentes (R4, R6).
  */
+@Deprecated(
+    message = "Superada por el cálculo consolidado en AnaliticaConsolidador",
+    level = DeprecationLevel.WARNING
+)
 object CalculadoraResumenAnalitica {
 
     fun calcularResumen(

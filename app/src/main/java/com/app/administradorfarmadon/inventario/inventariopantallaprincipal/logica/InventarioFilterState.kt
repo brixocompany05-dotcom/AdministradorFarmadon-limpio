@@ -4,18 +4,17 @@ data class InventarioFilterState(
     val estadoStock: Set<String> = emptySet(),
     val clasificacion: Set<String> = emptySet(),
     val categorias: Set<String> = emptySet(),
-    val vencimiento: String = "",
+    val proveedores: Set<String> = emptySet(),
     val precioMax: Float = Float.MAX_VALUE,
     val ubicacion: String = "",
     val soloConLotes: Boolean = false,
     val requiereReceta: Boolean = false,
     val soloRefrigerados: Boolean = false,
     val stockBajoMinimo: Boolean = false
-) {
-    val hayFiltrosActivos: Boolean get() =
-        estadoStock.isNotEmpty() || clasificacion.isNotEmpty() ||
-        categorias.isNotEmpty() ||
-        vencimiento.isNotEmpty() || precioMax < Float.MAX_VALUE ||
-        ubicacion.isNotEmpty() || soloConLotes || requiereReceta ||
-        soloRefrigerados || stockBajoMinimo
-}
+)
+
+/** Opción real del filtro de proveedores, identificada por su nombre normalizado. */
+data class ProveedorFiltroInventario(
+    val clave: String,
+    val nombre: String
+)

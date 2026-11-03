@@ -16,63 +16,81 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.analitica_reportes.modelo.InventarioAnalytics
+import com.app.administradorfarmadon.analitica_reportes.comunes.ui.TituloPanelAnalytics
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import java.util.Locale
 
+/**
+ * Semáforo preventivo de vencimiento de lotes farmacéuticos y capital en riesgo (Enterprise SaaS 2026).
+ *
+ * @param inventario Métricas consolidadas del inventario.
+ * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * @param modifier Modificador visual Compose.
+ */
 @Composable
 fun SemaforoVencimientosSection(
     inventario: InventarioAnalytics,
+    monedaSimbolo: String = "S/",
     modifier: Modifier = Modifier
 ) {
     val lotesVencidos = inventario.detalleVencidosYa
     val lotes30d = inventario.detalleVencimientos30d
     val lotes90d = inventario.detalleVencimientos90d
     val totalLotesRiesgo = lotesVencidos.size + lotes30d.size + lotes90d.size
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
 
     if (totalLotesRiesgo == 0) return
 
     Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
         border = BorderStroke(
-            1.dp,
-            if (lotesVencidos.isNotEmpty() || inventario.dineroEnRiesgoVencimiento30d > 0) FDColors.Error.copy(alpha = 0.4f) else FDColors.Warning.copy(alpha = 0.4f)
+            0.5.dp,
+            if (lotesVencidos.isNotEmpty() || inventario.dineroEnRiesgoVencimiento30d > 0) {
+                EstiloApple.rojo.copy(alpha = 0.35f)
+            } else {
+                EstiloApple.ambar.copy(alpha = 0.35f)
+            }
         ),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.EventBusy,
-                        contentDescription = null,
-                        tint = if (lotesVencidos.isNotEmpty() || inventario.dineroEnRiesgoVencimiento30d > 0) FDColors.Error else FDColors.Warning,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Semáforo de Vencimientos · Capital en Riesgo de Pérdida",
-                        style = FDType.Heading2.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextPrimary
-                    )
-                }
+                TituloPanelAnalytics(
+                    modifier = Modifier.weight(1f),
+                    texto = "Semáforo de vencimientos",
+                    icono = Icons.Default.EventBusy,
+                    colorIcono = if (lotesVencidos.isNotEmpty() || inventario.dineroEnRiesgoVencimiento30d > 0) {
+                        EstiloApple.rojo
+                    } else {
+                        EstiloApple.ambar
+                    }
+                )
                 Text(
-                    text = "[ $totalLotesRiesgo lotes alertados ]",
-                    style = FDType.Caption.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (lotesVencidos.isNotEmpty() || inventario.dineroEnRiesgoVencimiento30d > 0) FDColors.Error else FDColors.Warning
-                    )
+                    text = "$totalLotesRiesgo lotes alertados",
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (lotesVencidos.isNotEmpty() || inventario.dineroEnRiesgoVencimiento30d > 0) {
+                            EstiloApple.rojo
+                        } else {
+                            EstiloApple.ambar
+                        }
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -193,11 +211,11 @@ fun SemaforoVencimientosSection(
                                     )
                                 }
                                 val textoFecha = if (esYaVencido) {
-                                    "Venció el: ${item.vencimientoStr} (hace ${-item.diasHastaVencer} días) · Stock en anaquel: %.0f %s a S/ %.2f c/u".format(
+                                    "Venció el: ${item.vencimientoStr} (hace ${-item.diasHastaVencer} días) · Stock en anaquel: %.0f %s a $monedaSimbolo %.2f c/u".format(
                                         Locale.US, item.stockLote, unidadPluralStr, item.costoUnitarioCompra
                                     )
                                 } else {
-                                    "Vence el: ${item.vencimientoStr} (${item.diasHastaVencer} días) · Stock: %.0f %s a S/ %.2f c/u".format(
+                                    "Vence el: ${item.vencimientoStr} (${item.diasHastaVencer} días) · Stock: %.0f %s a $monedaSimbolo %.2f c/u".format(
                                         Locale.US, item.stockLote, unidadPluralStr, item.costoUnitarioCompra
                                     )
                                 }

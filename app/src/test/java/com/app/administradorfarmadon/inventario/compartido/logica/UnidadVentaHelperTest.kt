@@ -14,14 +14,14 @@ import org.junit.Test
 class UnidadVentaHelperTest {
 
     private fun cajaDe100(): List<PresentacionProducto> = listOf(
-        PresentacionProducto("p1", "Caja de 100", "Caja", 100, "Cápsulas", 25.0, "")
+        PresentacionProducto("p1", "Caja de 100", "Caja", 100.0, "Cápsulas", 25.0, "")
     )
 
     @Test
     fun `factorContenido se deduce de la presentacion de mayor contenido`() {
         assertEquals(100.0, UnidadVentaHelper.factorContenido("", cajaDe100()), 0.000001)
         assertEquals(10.0, UnidadVentaHelper.factorContenido("", listOf(
-            PresentacionProducto("b", "Blíster de 10", "Blíster", 10, "Cápsulas", 3.0, "")
+            PresentacionProducto("b", "Blíster de 10", "Blíster", 10.0, "Cápsulas", 3.0, "")
         )), 0.000001)
     }
 
@@ -29,6 +29,31 @@ class UnidadVentaHelperTest {
     fun `factorContenido se deduce del texto cuando no hay presentaciones`() {
         assertEquals(100.0, UnidadVentaHelper.factorContenido("100 cápsulas", emptyList()), 0.000001)
         assertEquals(1.0, UnidadVentaHelper.factorContenido(null, emptyList()), 0.000001)
+    }
+
+    // ── UNIDADES MIXTAS: la venta no puede mezclar L con ml ni mg con g ──
+
+    @Test
+    fun `jarabe de litro y medio descuenta un envase no mil`() {
+        val pres = listOf(
+            PresentacionProducto("p1", "Frasco x 1.5", "Frasco", 1500.0, "ml", 10.0, "")
+        )
+        val factor = UnidadVentaHelper.factorContenido("1.5", pres, "L")
+        assertEquals(1.5, factor, 0.000001)
+        // Vender el frasco completo (1.5 L) descuenta exactamente un envase.
+        assertEquals(1.0, UnidadVentaHelper.stockFisicoParaVender(1.5, factor), 0.000001)
+        // Vender 150 ml descuenta una décima de envase.
+        assertEquals(0.1, UnidadVentaHelper.stockFisicoParaVender(0.15, factor), 0.000001)
+    }
+
+    @Test
+    fun `caja de quinientos miligramos descuenta un envase no quinientos`() {
+        val pres = listOf(
+            PresentacionProducto("p1", "Caja x 500", "Caja", 0.5, "g", 5.0, "")
+        )
+        val factor = UnidadVentaHelper.factorContenido("500", pres, "mg")
+        assertEquals(500.0, factor, 0.000001)
+        assertEquals(1.0, UnidadVentaHelper.stockFisicoParaVender(500.0, factor), 0.000001)
     }
 
     @Test

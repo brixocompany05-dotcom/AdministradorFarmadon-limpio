@@ -14,13 +14,25 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.ClientesAnalytics
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import java.util.Locale
 
+/**
+ * Muestra los indicadores clave de rendimiento (KPIs) del módulo de analítica de clientes:
+ * total de atenciones, clientes identificados vs anónimos y ticket promedio monetario.
+ *
+ * Sigue el Freno F3 recibiendo el símbolo monetario resuelto [monedaSimbolo] desde el UiState Padre.
+ *
+ * @param clientes Datos consolidados de atenciones y clientes.
+ * @param periodo Etiqueta textual del rango temporal analizado.
+ * @param modifier Modificador de diseño para Compose.
+ * @param monedaSimbolo Símbolo monetario del contrato del negocio (F3).
+ */
 @Composable
 fun PanelKpisClientes(
     clientes: ClientesAnalytics,
     periodo: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    monedaSimbolo: String = "S/"
 ) {
-    val sim = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.monedaSimbolo.ifBlank { "S/" }
+    val sim = monedaSimbolo
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)

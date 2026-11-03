@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.configuracion.sucursales.datos.ManejoPersonalEliminacion
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.configuracion.sucursales.datos.SucursalesRepository
@@ -29,7 +30,6 @@ class SucursalesViewModel @JvmOverloads constructor(
 
     // Escuchas en vivo (R8): se cancelan limpio al salir de la pantalla.
     private val jobsObservacion = mutableListOf<Job>()
-    private var jobMetodosPrincipal: Job? = null
 
     init {
         cargarDatos()
@@ -38,7 +38,6 @@ class SucursalesViewModel @JvmOverloads constructor(
     override fun onCleared() {
         jobsObservacion.forEach { it.cancel() }
         jobsObservacion.clear()
-        jobMetodosPrincipal?.cancel()
         super.onCleared()
     }
 
@@ -47,8 +46,20 @@ class SucursalesViewModel @JvmOverloads constructor(
         return sucursalActiva.equals("principal", ignoreCase = true)
     }
 
+    private fun esDuenoActual(): Boolean {
+        return PuertaDueno.esDueno(rolNombre = SessionManager.rol)
+    }
+
+    /**
+     * Guardián de pantalla: espejo del permiso canónico [PermisoSucursales].
+     *
+     * Solo el dueño parado en la Sede Principal entra al módulo; cualquier
+     * otro caso deja la pantalla en acceso restringido con la causa real
+     * (rol primero, sede después), sin cargar ni mostrar sedes.
+     */
     private fun bloquearSiNoEsPrincipal(): Boolean {
-        if (esSedePrincipalActual()) {
+        val motivo = PermisoSucursales.mensajeBloqueo(esDuenoActual(), esSedePrincipalActual())
+        if (motivo == null) {
             _uiState.update { it.copy(accesoRestringido = false, mensajeError = null) }
             return false
         }
@@ -61,7 +72,7 @@ class SucursalesViewModel @JvmOverloads constructor(
                 formErrores = emptyMap(),
                 sucursales = emptyList(),
                 accesoRestringido = true,
-                mensajeError = "Solo la sede principal puede gestionar sucursales. Desde otra sede el módulo queda oculto."
+                mensajeError = motivo
             )
         }
         return true
@@ -70,7 +81,6 @@ class SucursalesViewModel @JvmOverloads constructor(
     fun cargarDatos() {
         jobsObservacion.forEach { it.cancel() }
         jobsObservacion.clear()
-        jobMetodosPrincipal?.cancel()
 
         if (bloquearSiNoEsPrincipal()) {
             return
@@ -85,6 +95,18 @@ class SucursalesViewModel @JvmOverloads constructor(
             }
 
             _uiState.update { it.copy(clienteId = clienteId) }
+
+            // Reserva temprana del 001 para la Principal: si alguna sede nació
+            // sin serie, se le asigna aquí al abrir el módulo (el guardado
+            // vuelve a protegerlo dentro de su transacción). Segundo plano,
+            // nunca bloquea la pantalla.
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    repository.asegurarSeriesFaltantes(clienteId)
+                } catch (e: Exception) {
+                    Log.w("SucursalesViewModel", "Advertencia en reserva de series fiscales: ${e.message}")
+                }
+            }
 
             // Observar Plan y Cupos
             jobsObservacion += launch {
@@ -169,22 +191,6 @@ class SucursalesViewModel @JvmOverloads constructor(
                     }
             }
 
-            // Métodos de pago configurados en la Sede Principal: son la plantilla
-            // real de lo que una sede nueva puede heredar al nacer.
-            jobMetodosPrincipal = launch {
-                com.app.administradorfarmadon.configuracion.metodospago.datos.MetodosPagoRepository()
-                    .observarMetodosPago("principal")
-                    .catch { e ->
-                        Log.e("SucursalesViewModel", "Error observando métodos de la principal: ${e.message}", e)
-                    }
-                    .collect { instancias ->
-                        val tipos = instancias
-                            .filter { it.activa }
-                            .mapNotNull { it.tipoId.takeIf { t -> t.isNotBlank() } }
-                            .toSet()
-                        _uiState.update { it.copy(principalPagosDisponibles = tipos) }
-                    }
-            }
         }
     }
 
@@ -225,7 +231,21 @@ class SucursalesViewModel @JvmOverloads constructor(
     }
 
     fun avanzarPasoCreacion() {
-        _uiState.update { it.copy(pasoActual = (it.pasoActual + 1).coerceAtMost(3)) }
+        val s = _uiState.value
+        // El paso actual debe cumplir las reglas completas antes de avanzar:
+        // si algo falla, la persona se queda aquí viendo el aviso en el campo.
+        val erroresPaso = SucursalValidador.validarPaso(s, s.pasoActual)
+        if (erroresPaso.isNotEmpty()) {
+            _uiState.update { it.copy(formErrores = it.formErrores + erroresPaso) }
+            return
+        }
+        val clavesSuperadas = SucursalValidador.clavesDelPaso(s.pasoActual)
+        _uiState.update {
+            it.copy(
+                formErrores = it.formErrores - clavesSuperadas,
+                pasoActual = (it.pasoActual + 1).coerceAtMost(3)
+            )
+        }
     }
 
     fun retrocederPasoCreacion() {
@@ -280,7 +300,8 @@ class SucursalesViewModel @JvmOverloads constructor(
                 esModoCreacion = false,
                 formErrores = emptyMap(),
                 mensajeExito = null,
-                mensajeError = null
+                mensajeError = null,
+                errorGuardado = null
             )
             cargarFormularioDesdeSucursal(updated, sucursal)
         }
@@ -307,11 +328,7 @@ class SucursalesViewModel @JvmOverloads constructor(
 
         // Paridad con el servidor: el código sugerido usa el mismo algoritmo de max numérico + 1
         // (no size+1 que colisiona tras borrar una sede intermedia — Bug 4 corregido).
-        val maxNum = s.sucursales.mapNotNull { sede ->
-            Regex("""SEDE-0*(\d+)""").find(sede.codigoInterno)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        }.maxOrNull() ?: s.sucursales.size
-        val siguienteNumero = maxNum + 1
-        val codigoSugerido = "SEDE-0$siguienteNumero"
+        val codigoSugerido = SucursalValidador.sugerirSiguienteCodigo(s.sucursales)
 
         _uiState.update {
             it.copy(
@@ -329,7 +346,8 @@ class SucursalesViewModel @JvmOverloads constructor(
                 formPagosSeleccionados = com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO_FIJOS.map { it.id }.toSet(),
                 formErrores = emptyMap(),
                 mensajeExito = null,
-                mensajeError = null
+                mensajeError = null,
+                errorGuardado = null
             )
         }
     }
@@ -338,11 +356,11 @@ class SucursalesViewModel @JvmOverloads constructor(
         _uiState.update { currentState ->
             val nextErrors = currentState.formErrores.toMutableMap().apply { remove(field) }
             when (field) {
-                "nombre" -> currentState.copy(formNombre = value, formErrores = nextErrors, mensajeError = null)
-                "direccion" -> currentState.copy(formDireccion = value, formErrores = nextErrors, mensajeError = null)
-                "telefono" -> currentState.copy(formTelefono = value.filter { it.isDigit() || it == '+' || it == ' ' }, formErrores = nextErrors, mensajeError = null)
-                "responsable" -> currentState.copy(formResponsable = value, formErrores = nextErrors, mensajeError = null)
-                "codigoInterno" -> currentState.copy(formCodigoInterno = value.uppercase(), formErrores = nextErrors, mensajeError = null)
+                "nombre" -> currentState.copy(formNombre = value, formErrores = nextErrors, mensajeError = null, errorGuardado = null)
+                "direccion" -> currentState.copy(formDireccion = value, formErrores = nextErrors, mensajeError = null, errorGuardado = null)
+                "telefono" -> currentState.copy(formTelefono = value.filter { it.isDigit() || it == '+' || it == ' ' }, formErrores = nextErrors, mensajeError = null, errorGuardado = null)
+                "responsable" -> currentState.copy(formResponsable = value, formErrores = nextErrors, mensajeError = null, errorGuardado = null)
+                "codigoInterno" -> currentState.copy(formCodigoInterno = value.uppercase(), formErrores = nextErrors, mensajeError = null, errorGuardado = null)
                 else -> currentState
             }
         }
@@ -386,53 +404,21 @@ class SucursalesViewModel @JvmOverloads constructor(
         val s = _uiState.value
         if (!s.esModoCreacion && !s.hayCambiosSinGuardar) return
 
-        val errores = mutableMapOf<String, String>()
+        val errores = SucursalValidador.validarFormulario(s)
+        if (errores.isNotEmpty()) {
+            // En creación: regresar al paso del primer error para que la persona
+            // vea el aviso justo en el campo por corregir (cero botón mudo).
+            // Todo lo escrito se conserva intacto para corregir y reintentar.
+            val pasoDestino = if (s.esModoCreacion) SucursalValidador.pasoDelPrimerError(errores) else s.pasoActual
+            _uiState.update { it.copy(formErrores = errores, pasoActual = pasoDestino) }
+            return
+        }
 
         val nombreTrim = s.formNombre.trim()
         val direccionTrim = s.formDireccion.trim()
         val telefonoTrim = s.formTelefono.trim()
         val responsableTrim = s.formResponsable.trim()
         val idAguardar = if (s.esModoCreacion) "" else (s.sucursalSeleccionada?.id ?: "")
-
-        if (nombreTrim.isBlank()) {
-            errores["nombre"] = "El nombre de la sucursal es obligatorio"
-        } else if (nombreTrim.length < 3) {
-            errores["nombre"] = "El nombre debe tener al menos 3 caracteres"
-        } else if (s.sucursales.any { it.nombre.trim().equals(nombreTrim, ignoreCase = true) && it.id != idAguardar }) {
-            errores["nombre"] = "Ya tienes una sede registrada con este nombre"
-        }
-
-        if (direccionTrim.isBlank()) {
-            errores["direccion"] = "La ubicación del local es obligatoria. Ubica la sede en el mapa."
-        } else if (direccionTrim.length < 5) {
-            errores["direccion"] = "La ubicación del local debe ser una dirección o referencia válida."
-        } else if (s.sucursales.any { it.direccion.trim().equals(direccionTrim, ignoreCase = true) && it.id != idAguardar }) {
-            errores["direccion"] = "Ya tienes una sede registrada en esta misma dirección"
-        }
-
-        if (s.formLatitud == null || s.formLongitud == null) {
-            errores["direccion"] = "La ubicación del local en el mapa es obligatoria para guardar la sucursal."
-        }
-
-        val digitosTelefono = telefonoTrim.filter { it.isDigit() }
-        if (telefonoTrim.isBlank()) {
-            errores["telefono"] = "El teléfono de contacto de la sede es obligatorio"
-        } else if (digitosTelefono.length < 7) {
-            errores["telefono"] = "Ingresa un número de contacto válido (mínimo 7 dígitos)"
-        }
-
-        if (responsableTrim.isBlank()) {
-            errores["responsable"] = "El nombre del responsable o encargado es obligatorio"
-        }
-
-        if (s.esModoCreacion && s.formPagosSeleccionados.isEmpty()) {
-            errores["pagos"] = "Elige al menos un método de pago para esta sede"
-        }
-
-        if (errores.isNotEmpty()) {
-            _uiState.update { it.copy(formErrores = errores) }
-            return
-        }
 
         if (s.esModoCreacion && !s.emisorFiscalCompleto) {
             _uiState.update {
@@ -492,27 +478,21 @@ class SucursalesViewModel @JvmOverloads constructor(
                         guardando = false,
                         esModoCreacion = false,
                         sucursalSeleccionada = null,
+                        errorGuardado = null,
                         mensajeExito = if (s.esModoCreacion) "¡Sede registrada exitosamente!" else "Cambios guardados correctamente."
                     )
                 }
             } catch (e: Exception) {
                 Log.e("SucursalesViewModel", "Error al guardar sucursal: ${e.message}", e)
                 val esLimite = e.message?.contains("LIMITE_ALCANZADO") == true
-                val msg = when {
-                    esLimite -> "Has alcanzado el límite de sedes permitido por tu plan."
-                    e.message?.contains("NOMBRE_DUPLICADO") == true -> "Ya tienes una sede registrada con este nombre."
-                    e.message?.contains("DIRECCION_DUPLICADA") == true -> "Ya tienes una sede registrada en esta misma dirección."
-                    e.message?.contains("No se encontró") == true -> "No se encontró el registro de la farmacia."
-                    // R9: si el servidor dijo algo concreto, se muestra SU verdad, nunca un comodín genérico.
-                    else -> e.message?.takeIf { it.isNotBlank() }
-                        ?: "No se pudo guardar la sede. Revisa tu conexión a internet e intenta de nuevo."
-                }
+                val error = SucursalValidador.traducirErrorGuardado(e)
                 _uiState.update {
                     it.copy(
                         guardando = false,
                         // Si es límite, el diálogo detallado es la única fuente (evita Toast redundante/contradictorio).
-                        // Para el resto, el Toast lleva la causa real (R9: cero maquillaje).
-                        mensajeError = if (esLimite) null else msg,
+                        // Para el resto, el aviso lleva la causa real ya clasificada (R28).
+                        mensajeError = if (esLimite) null else error.mensaje,
+                        errorGuardado = if (esLimite) null else error,
                         mostrarDialogoLimite = esLimite
                     )
                 }
@@ -607,27 +587,7 @@ class SucursalesViewModel @JvmOverloads constructor(
         if (clienteId.isBlank()) return
 
         // Construir modelo de manejo de personal según la selección en 2 pasos
-        val manejoPersonal = when {
-            s.colaboradoresAsignados.isEmpty() || s.opcionMacroEliminarPersonal == "SIN_PERSONAL" -> {
-                ManejoPersonalEliminacion.ReubicarTodos("todas", "Todas las Sedes (Itinerante)")
-            }
-            s.opcionMacroEliminarPersonal == "ELIMINAR_TODOS" -> {
-                ManejoPersonalEliminacion.EliminarTodos
-            }
-            s.subOpcionReubicar == "INDIVIDUAL" -> {
-                val mapaNombres = s.mapaDestinoIndividual.mapValues { entry ->
-                    val sucId = entry.value
-                    val sucNombre = s.sucursales.find { it.id == sucId }?.nombre ?: "Sede Principal"
-                    Pair(sucId, sucNombre)
-                }
-                ManejoPersonalEliminacion.ReubicarIndividual(mapaNombres)
-            }
-            else -> { // REUBICAR TODOS IGUAL
-                val destId = s.sedeDestinoTodosId.ifBlank { "principal" }
-                val destNombre = s.sucursales.find { it.id == destId }?.nombre ?: "Sede Principal"
-                ManejoPersonalEliminacion.ReubicarTodos(destId, destNombre)
-            }
-        }
+        val manejoPersonal = SucursalValidador.construirManejoPersonal(s)
 
         _uiState.update { it.copy(guardando = true, mostrarDialogoEliminar = false, pasoEliminarSede = 0) }
 
@@ -638,7 +598,11 @@ class SucursalesViewModel @JvmOverloads constructor(
                     it.copy(
                         guardando = false,
                         sucursalSeleccionada = null,
-                        mensajeExito = "Sucursal eliminada correctamente."
+                        mensajeExito = SucursalValidador.mensajeExitoEliminacion(
+                            sel.nombre,
+                            manejoPersonal,
+                            s.colaboradoresAsignados.size
+                        )
                     )
                 }
             } catch (e: Exception) {
@@ -670,7 +634,7 @@ class SucursalesViewModel @JvmOverloads constructor(
     }
 
     fun limpiarMensajes() {
-        _uiState.update { it.copy(mensajeExito = null, mensajeError = null) }
+        _uiState.update { it.copy(mensajeExito = null, mensajeError = null, errorGuardado = null) }
     }
 
     fun reintentarCarga() {

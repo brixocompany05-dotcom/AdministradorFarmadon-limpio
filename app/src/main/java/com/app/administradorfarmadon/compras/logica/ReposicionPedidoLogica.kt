@@ -1,6 +1,5 @@
 package com.app.administradorfarmadon.compras.logica
 
-import com.app.administradorfarmadon.compras.modelo.*
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import java.util.UUID
@@ -43,6 +42,35 @@ fun clavesCarritoGrupo(clave: String, ficha: Proveedor?): List<String> {
         resultado.add(claveLimpia)
     }
     return resultado
+}
+
+/**
+ * Carrito mostrado de una ficha: suma el borrador por id con el legado por
+ * nombre SOLO cuando ese nombre identifica una única ficha (partes del mismo
+ * borrador). Con homónimos el legado es inatribuible y se mantiene el primer
+ * documento encontrado, sin sumar ni atribuir (R1).
+ */
+fun carritoMostradoDeFicha(
+    claves: List<String>,
+    pedidosPorProveedor: Map<String, Map<String, Int>>,
+    ficha: Proveedor?,
+    proveedores: List<Proveedor>
+): Map<String, Int> {
+    val nombreUnicoDeFicha = ficha != null && nombreIdentificaUnicamenteA(
+        idFicha = ficha.id,
+        nombre = ficha.nombre,
+        proveedores = proveedores
+    )
+    if (!nombreUnicoDeFicha) {
+        return claves.firstNotNullOfOrNull { pedidosPorProveedor[it] } ?: emptyMap()
+    }
+    val suma = mutableMapOf<String, Int>()
+    claves.forEach { clave ->
+        pedidosPorProveedor[clave]?.forEach { (productoId, cant) ->
+            if (cant > 0) suma[productoId] = (suma[productoId] ?: 0) + cant
+        }
+    }
+    return suma
 }
 
 /** Operaciones del carrito de reposición pendientes de confirmación en servidor. */
@@ -259,14 +287,36 @@ fun esProveedorPlaceholder(nombre: String): Boolean =
 fun esProductoPorAgotarse(producto: PharmProduct): Boolean =
     producto.stock <= 0 || (producto.minStock > 0 && producto.stock <= producto.minStock)
 
+/**
+ * Normaliza un texto para búsquedas humanas: sin mayúsculas ni tildes.
+ *
+ * En mostrador se escribe "drogueria" o "paracetamol" sin pensar en tildes;
+ * la búsqueda debe encontrar "Droguería" y "Paracetamól" igual.
+ */
+fun normalizarTextoBusqueda(texto: String): String =
+    java.text.Normalizer.normalize(texto, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .lowercase(java.util.Locale.ROOT)
+
+/**
+ * Búsqueda humana por palabras: cada palabra escrita debe aparecer en el
+ * texto, sin importar el orden ("alfa drogueria" encuentra "Droguería Alfa").
+ */
+fun coincideBusquedaHumana(texto: String, busqueda: String): Boolean {
+    val palabras = normalizarTextoBusqueda(busqueda).split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (palabras.isEmpty()) return true
+    val objetivo = normalizarTextoBusqueda(texto)
+    return palabras.all { objetivo.contains(it) }
+}
+
 /** Búsqueda de catálogo por nombre, categoría, proveedor o código. */
 fun filtrarProductosCatalogo(productos: List<PharmProduct>, busqueda: String): List<PharmProduct> {
     if (busqueda.isBlank()) return productos
     return productos.filter {
-        it.name.contains(busqueda, ignoreCase = true) ||
-            it.category.contains(busqueda, ignoreCase = true) ||
-            it.proveedor.contains(busqueda, ignoreCase = true) ||
-            it.code.contains(busqueda)
+        coincideBusquedaHumana(
+            texto = "${it.name} ${it.category} ${it.proveedor} ${it.code}",
+            busqueda = busqueda
+        )
     }
 }
 
@@ -284,6 +334,114 @@ fun resumirCarritoProveedor(
         unidades = items.sumOf { it.cantidad },
         subtotal = items.sumOf { it.subtotal }
     )
+}
+
+/**
+ * Filtra los capítulos del directorio de reposición por una búsqueda libre.
+ *
+ * La búsqueda del directorio sirve para dos cosas a la vez: encontrar un
+ * **proveedor** (nombre, RUC, contacto o teléfono) y encontrar un **producto**
+ * dentro de los capítulos. Si el texto coincide con la ficha del proveedor se
+ * conserva el capítulo completo para poder abrirlo y pedir cualquier producto;
+ * si solo coincide un producto, el capítulo se recorta a las coincidencias.
+ *
+ * @param grupos Catálogo completo agrupado por capítulo (clave → productos).
+ * @param busqueda Texto libre escrito por la persona.
+ * @param proveedores Fichas de proveedor para resolver nombre, RUC y contacto.
+ * @return Capítulos visibles; un mapa vacío significa "sin coincidencias".
+ */
+fun filtrarGruposDirectorio(
+    grupos: Map<String, List<PharmProduct>>,
+    busqueda: String,
+    proveedores: List<Proveedor>
+): Map<String, List<PharmProduct>> {
+    val texto = busqueda.trim()
+    if (texto.isBlank()) return grupos
+
+    val visibles = LinkedHashMap<String, List<PharmProduct>>()
+    grupos.forEach { (clave, productos) ->
+        val ficha = resolverProveedorUnico(
+            id = clave,
+            ruc = clave,
+            nombre = clave,
+            proveedores = proveedores
+        )
+        val coincideFicha = coincideBusquedaHumana(
+            texto = buildString {
+                append(clave)
+                if (ficha != null) {
+                    append(' ').append(ficha.nombre)
+                    append(' ').append(ficha.idFiscal)
+                    append(' ').append(ficha.contacto)
+                    append(' ').append(ficha.telefono)
+                }
+            },
+            busqueda = texto
+        )
+
+        if (coincideFicha) {
+            visibles[clave] = productos
+        } else {
+            val coincidencias = filtrarProductosCatalogo(productos, texto)
+            if (coincidencias.isNotEmpty()) visibles[clave] = coincidencias
+        }
+    }
+    return visibles
+}
+
+/**
+ * Catálogo que debe pintar el carrito: primero los productos del proveedor y,
+ * después, los productos que siguen en el pedido pero hoy están asignados a
+ * otra ficha. Sin esta segunda parte el carrito mostraría menos unidades de las
+ * que realmente se van a enviar (el servidor envía todo el borrador).
+ *
+ * Los productos que ya no existen en el inventario no se inventan aquí: se
+ * detectan con [idsFueraDeInventario] para avisar y permitir quitarlos.
+ *
+ * @param catalogoProveedor Productos visibles del proveedor abierto.
+ * @param catalogoGlobal Todos los productos del inventario activo.
+ * @param carro Cantidades del borrador (productoId → unidades).
+ * @return Productos en el orden del proveedor, luego los externos por nombre.
+ */
+fun productosDelCarrito(
+    catalogoProveedor: List<PharmProduct>,
+    catalogoGlobal: List<PharmProduct>,
+    carro: Map<String, Int>
+): List<PharmProduct> {
+    val idsEnPedido = carro.filterValues { it > 0 }.keys
+    if (idsEnPedido.isEmpty()) return emptyList()
+
+    val propios = catalogoProveedor.filter { it.id in idsEnPedido }
+    val idsPropios = propios.mapTo(HashSet()) { it.id }
+    val externos = catalogoGlobal
+        .asSequence()
+        .filter { it.id in idsEnPedido && it.id !in idsPropios }
+        .distinctBy { it.id }
+        .sortedBy { it.name.lowercase() }
+        .toList()
+    return propios + externos
+}
+
+/**
+ * IDs del carrito que ya no existen en el inventario activo.
+ *
+ * Un borrador puede conservar líneas de productos eliminados o fuera del
+ * catálogo. El servidor rechaza el envío completo si encuentra uno: la pantalla
+ * debe mostrarlos y permitir quitarlos en vez de dejar un pedido sin salida.
+ *
+ * @param carro Cantidades del borrador.
+ * @param catalogoGlobal Inventario activo completo.
+ * @return IDs huérfanos ordenados, sin duplicados.
+ */
+fun idsFueraDeInventario(
+    carro: Map<String, Int>,
+    catalogoGlobal: List<PharmProduct>
+): List<String> {
+    if (catalogoGlobal.isEmpty()) return emptyList()
+    val idsVigentes = catalogoGlobal.mapTo(HashSet()) { it.id }
+    return carro.filterValues { it > 0 }.keys
+        .filterNot { it in idsVigentes }
+        .sorted()
 }
 
 /**
@@ -373,7 +531,7 @@ fun claveUsuarioCarrito(nombreUsuario: String, usuarioId: String): String {
 
 /**
  * Tiempo humano desde el último toque ("ahora mismo", "hace 4 min", "hace 2 h",
- * "hace 3 d"). Vacío si no hay hora (dato antiguo): ahí no se inventa tiempo.
+ * "hace 3 d", "¡3 meses!"). Vacío si no hay hora (dato antiguo): ahí no se inventa tiempo.
  */
 fun haceCuantoTexto(actualizadoMs: Long, ahoraMs: Long): String {
     if (actualizadoMs <= 0) return ""
@@ -383,7 +541,12 @@ fun haceCuantoTexto(actualizadoMs: Long, ahoraMs: Long): String {
     if (min < 60) return "hace $min min"
     val horas = min / 60
     if (horas < 24) return "hace $horas h"
-    return "hace ${horas / 24} d"
+    val dias = horas / 24
+    if (dias < 30) return "hace $dias d"
+    val meses = dias / 30
+    if (meses < 12) return "¡$meses ${if (meses == 1L) "mes" else "meses"}!"
+    val anios = meses / 12
+    return "¡$anios ${if (anios == 1L) "año" else "años"}!"
 }
 
 /**
@@ -439,6 +602,16 @@ fun claveOrdenVivaProveedor(proveedorId: String, proveedorNombre: String): Strin
     if (idLimpio.isNotBlank()) return idLimpio
     val slug = proveedorNombre.trim().lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9_]"), "_")
     return "nom_${slug.ifBlank { "sin_proveedor" }}"
+}
+
+/**
+ * Clave canónica para los mapas locales del carrito (cola, en vuelo, escritores).
+ * Prioriza proveedorId sobre el nombre para que dos proveedores homónimos
+ * jamás compartan la misma cola ni se mezclen sus operaciones (R1).
+ */
+fun claveLocalProveedor(proveedorId: String, proveedorNombre: String): String {
+    val idLimpio = proveedorId.trim()
+    return if (idLimpio.isNotBlank()) idLimpio else proveedorNombre.trim()
 }
 
 /**

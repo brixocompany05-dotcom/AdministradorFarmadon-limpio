@@ -1,40 +1,108 @@
 package com.app.administradorfarmadon.configuracion.ui
 
-import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.ui.PreferenciasSistemaPanel
-import com.app.administradorfarmadon.configuracion.ui.componentes.*
-import com.app.administradorfarmadon.disenotemaapp.ui.*
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.configuracion.sucursales.logica.PermisoSucursales
+import com.app.administradorfarmadon.configuracion.ui.componentes.EncabezadoConfiguracionApple
+import com.app.administradorfarmadon.configuracion.ui.componentes.FilaAjusteApple
+import com.app.administradorfarmadon.configuracion.ui.componentes.FilaCerrarSesionApple
+import com.app.administradorfarmadon.configuracion.ui.componentes.GrupoAjustesApple
+import com.app.administradorfarmadon.configuracion.ui.componentes.SeparadorFilaApple
+import com.app.administradorfarmadon.configuracion.ui.componentes.TarjetaSesionApple
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.AvisoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.TarjetaGrupo
 
 /**
- * PANTALLA PRINCIPAL DE CONFIGURACIÓN (SAAS ENTERPRISE TABLET / WEB).
+ * Un acceso del Centro de Configuración: lo que se ve en una fila de iOS.
  *
- * Disposición limpia, simétrica y ordenada para pantallas anchas:
- * - Cabecera con datos de la sede y sesión activa.
- * - 2 columnas equilibradas para tablet horizontal y escritorio web.
- * - Tamaños estandarizados de texto e íconos.
+ * @param icono Glifo del acceso.
+ * @param colorIcono Color del cuadro de icono.
+ * @param titulo Nombre del acceso.
+ * @param descripcion Explicación corta de qué hay adentro o por qué está cerrado.
+ * @param bloqueado true si esta sesión no puede abrir el acceso.
+ * @param onClick Aviso al tocar la fila.
+ */
+private data class AccesoConfiguracion(
+    val icono: ImageVector,
+    val colorIcono: Color,
+    val titulo: String,
+    val descripcion: String,
+    val bloqueado: Boolean,
+    val onClick: () -> Unit
+)
+
+/**
+ * Un grupo de accesos: una tarjeta de Ajustes de iOS con su título y, si
+ * hace falta, una nota al pie que explica la regla.
+ *
+ * @param titulo Nombre del grupo.
+ * @param nota Explicación corta bajo la tarjeta (opcional).
+ * @param accesos Filas del grupo.
+ */
+private data class GrupoConfiguracion(
+    val titulo: String,
+    val nota: String? = null,
+    val accesos: List<AccesoConfiguracion>
+)
+
+/**
+ * PANTALLA PRINCIPAL DE CONFIGURACIÓN con el aspecto de iOS (iOS / iPadOS).
+ *
+ * Estructura de Ajustes de Apple: fondo gris agrupado, título grande arriba a
+ * la izquierda, ficha de la sesión activa y los accesos repartidos en tarjetas
+ * blancas con borde de pelo, separadas por líneas finas y con el cuadro de
+ * icono de color a la izquierda.
+ *
+ * Las puertas cerradas (sin permiso) se muestran con candado y su razón
+ * escrita debajo: nadie tiene que adivinar por qué no abre, y al tocarla la
+ * pantalla explica el motivo con calma, sin gritar.
+ *
+ * En tablet horizontal y escritorio los grupos se reparten en dos columnas
+ * equilibradas; en teléfono se apilan en una sola.
  */
 @Composable
 fun ConfiguracionScreen(
@@ -46,401 +114,276 @@ fun ConfiguracionScreen(
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val currentDensity = LocalDensity.current
-    val scaledDensity = remember(currentDensity) {
-        Density(
-            density = currentDensity.density * 0.85f,
-            fontScale = currentDensity.fontScale * 0.85f
+    val rolActual = SessionManager.rol
+    val esAdmin = PuertaDueno.esDueno(rolNombre = rolActual)
+    val esSedePrincipal = SessionManager.sucursalIdEfectiva.equals("principal", true)
+    val puedeGestionarSucursales = PermisoSucursales.puedeGestionar(esAdmin, esSedePrincipal)
+
+    // Cartel honesto (regla única): "Solo Dueño" para colaboradores,
+    // "Solo Sede Principal" para el dueño parado en otra sede.
+    val badgeSucursales = PermisoSucursales.etiquetaBloqueo(esAdmin, esSedePrincipal)
+    val msgSucursales = PermisoSucursales.mensajeBloqueo(esAdmin, esSedePrincipal)
+    val msgAdmin = "Solo la administración puede acceder a este módulo. " +
+        "Pídele al dueño de la farmacia que te habilite el acceso."
+
+    val nombreSesion = SessionManager.nombreUsuario
+    val sucursalSesion = SessionManager.sucursalNombre
+    val emailSesion = SessionManager.email
+    val monedaSesion = SessionManager.monedaCodigo
+
+    var showSistemaPanel by remember { mutableStateOf(false) }
+    var avisoAcceso by remember { mutableStateOf<String?>(null) }
+
+    val grupos = listOf(
+        GrupoConfiguracion(
+            titulo = "Organización",
+            nota = "El dueño administra las sedes; el equipo usa los permisos que él abre.",
+            accesos = listOf(
+                AccesoConfiguracion(
+                    icono = Icons.Default.Storefront,
+                    colorIcono = EstiloApple.acento,
+                    titulo = "Sedes y Sucursales",
+                    descripcion = if (puedeGestionarSucursales) {
+                        "Crea y administra las sedes de tu farmacia."
+                    } else {
+                        badgeSucursales.orEmpty()
+                    },
+                    bloqueado = !puedeGestionarSucursales,
+                    onClick = {
+                        if (puedeGestionarSucursales) {
+                            onNavigateToSucursales()
+                        } else {
+                            avisoAcceso = msgSucursales
+                        }
+                    }
+                ),
+                AccesoConfiguracion(
+                    icono = Icons.Default.Group,
+                    colorIcono = EstiloApple.indigo,
+                    titulo = "Personal y Permisos",
+                    descripcion = if (esAdmin) {
+                        "Quién puede vender, cobrar y administrar."
+                    } else {
+                        "Solo Admin"
+                    },
+                    bloqueado = !esAdmin,
+                    onClick = {
+                        if (esAdmin) onNavigateToUsuarios() else avisoAcceso = msgAdmin
+                    }
+                )
+            )
+        ),
+        GrupoConfiguracion(
+            titulo = "Ventas y caja",
+            nota = "Cada sede aplica las reglas de su propia caja.",
+            accesos = listOf(
+                AccesoConfiguracion(
+                    icono = Icons.Default.PointOfSale,
+                    colorIcono = EstiloApple.verde,
+                    titulo = "Reglas de Ventas y Caja (POS)",
+                    descripcion = if (esAdmin) {
+                        "Descuentos, devoluciones, comprobantes y receta."
+                    } else {
+                        "Solo Admin"
+                    },
+                    bloqueado = !esAdmin,
+                    onClick = {
+                        if (esAdmin) onNavigateToPosConfig() else avisoAcceso = msgAdmin
+                    }
+                ),
+                AccesoConfiguracion(
+                    icono = Icons.Default.Payments,
+                    colorIcono = EstiloApple.ambar,
+                    titulo = "Métodos de Cobro y Pago",
+                    descripcion = if (esAdmin) {
+                        "Efectivo, tarjeta y otros medios de pago."
+                    } else {
+                        "Solo Admin"
+                    },
+                    bloqueado = !esAdmin,
+                    onClick = {
+                        if (esAdmin) onNavigateToMetodosPago() else avisoAcceso = msgAdmin
+                    }
+                )
+            )
+        ),
+        GrupoConfiguracion(
+            titulo = "Terminal",
+            accesos = listOf(
+                AccesoConfiguracion(
+                    icono = Icons.Default.Tune,
+                    colorIcono = EstiloApple.turquesa,
+                    titulo = "Preferencias de la Terminal",
+                    descripcion = "Teclado, impresión y pantalla de esta caja.",
+                    bloqueado = false,
+                    onClick = { showSistemaPanel = true }
+                )
+            )
+        ),
+        GrupoConfiguracion(
+            titulo = "Suscripción",
+            accesos = listOf(
+                AccesoConfiguracion(
+                    icono = Icons.Default.Star,
+                    colorIcono = EstiloApple.purpura,
+                    titulo = "Plan y Suscripción BRIXO",
+                    descripcion = if (esAdmin) {
+                        "Tu plan, lo que incluye y cuándo se renueva."
+                    } else {
+                        "Solo Admin"
+                    },
+                    bloqueado = !esAdmin,
+                    onClick = {
+                        if (esAdmin) onNavigateToPlan() else avisoAcceso = msgAdmin
+                    }
+                )
+            )
         )
-    }
+    )
 
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
-        val context = LocalContext.current
-
-        val rolActual = SessionManager.rol
-        val esAdmin = PuertaDueno.esDueno(rolNombre = rolActual)
-        val esSedePrincipal = SessionManager.sucursalIdEfectiva.equals("principal", true)
-        val puedeGestionarSucursales = esAdmin && esSedePrincipal
-        val msgAdmin = "Solo la administración puede acceder a este módulo."
-
-        val nombreSesion = SessionManager.nombreUsuario
-        val sucursalSesion = SessionManager.sucursalNombre
-        val emailSesion = SessionManager.email
-        val moneda = SessionManager.monedaCodigo
-
-        var showSistemaPanel by remember { mutableStateOf(false) }
-
-        BoxWithConstraints(
-            modifier = modifier
-                .fillMaxSize()
-                .background(FDColors.Background)
-                .windowInsetsPadding(WindowInsets.systemBars)
-        ) {
-        val isWide = maxWidth >= 840.dp
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(EstiloApple.fondoAgrupado)
+            .windowInsetsPadding(WindowInsets.systemBars)
+    ) {
+        val esAncho = maxWidth >= 840.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = FDSpacing.xxl, vertical = FDSpacing.xl),
+                .padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(modifier = Modifier.widthIn(max = FDSizes.contentMaxWidth)) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 1080.dp)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
 
-                // ── 1. CABECERA PRINCIPAL ──
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // ── 1. TÍTULO ──
+                EncabezadoConfiguracionApple(
+                    titulo = "Configuración",
+                    subtitulo = "Administra tus sedes, tu equipo y las reglas de venta de la farmacia."
+                )
+
+                // ── 2. AVISO DE ACCESO RESTRINGIDO ──
+                AnimatedVisibility(
+                    visible = avisoAcceso != null,
+                    enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                        expandVertically(tween(180, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(140))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Centro de Configuración",
-                            style = FDType.Display.copy(
-                                fontFamily = InterPremium,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp
-                            ),
-                            color = FDColors.TextPrimary
-                        )
-                        Text(
-                            text = "Administración de sedes, personal, reglas de venta, comprobantes y suscripción BRIXO",
-                            style = FDType.Caption.copy(fontFamily = InterPremium, fontSize = 13.sp),
-                            color = FDColors.TextSecondary
-                        )
-                    }
-
-                    // Botón de Cerrar Sesión
-                    Surface(
-                        onClick = onLogout,
-                        color = FDColors.Error.copy(alpha = 0.08f),
-                        shape = FDShapes.Medium,
-                        border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.3f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = FDSpacing.md, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(FDSpacing.sm)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = null,
-                                tint = FDColors.Error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Cerrar sesión",
-                                style = FDType.Label.copy(
-                                    color = FDColors.Error,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = InterPremium,
-                                    fontSize = 12.sp
-                                )
-                            )
-                        }
-                    }
+                    AvisoApple(
+                        icono = Icons.Default.Lock,
+                        colorIcono = EstiloApple.ambar,
+                        titulo = "Acceso restringido",
+                        texto = avisoAcceso.orEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                        accionCerrar = { avisoAcceso = null }
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(FDSpacing.lg))
+                // ── 3. SESIÓN ACTIVA ──
+                TarjetaSesionApple(
+                    nombre = nombreSesion,
+                    correo = emailSesion,
+                    sucursal = sucursalSesion,
+                    rol = rolActual,
+                    moneda = monedaSesion
+                )
 
-                // ── 2. BANNER DE SESIÓN Y SEDE ACTIVA ──
-                Surface(
-                    color = FDColors.Surface,
-                    shape = FDShapes.Large,
-                    border = BorderStroke(1.dp, FDColors.Border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .padding(horizontal = FDSpacing.xl, vertical = FDSpacing.lg)
-                            .fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(FDSpacing.lg)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(FDColors.Primary.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Storefront,
-                                    contentDescription = null,
-                                    tint = FDColors.Primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                if (sucursalSesion.isNotBlank()) {
-                                    Text(
-                                        text = sucursalSesion.uppercase(),
-                                        style = FDType.Caption.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            color = FDColors.Primary,
-                                            fontFamily = InterPremium,
-                                            fontSize = 11.sp
-                                        )
-                                    )
-                                }
-                                if (nombreSesion.isNotBlank()) {
-                                    Text(
-                                        text = nombreSesion,
-                                        style = FDType.Heading2.copy(
-                                            fontFamily = InterPremium,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp
-                                        ),
-                                        color = FDColors.TextPrimary
-                                    )
-                                }
-                                if (emailSesion.isNotBlank()) {
-                                    Text(
-                                        text = emailSesion,
-                                        style = FDType.Caption.copy(fontFamily = InterPremium, fontSize = 12.sp),
-                                        color = FDColors.TextSecondary
-                                    )
-                                }
-                            }
-                        }
-
-                        // Tags de Estado
-                        Row(horizontalArrangement = Arrangement.spacedBy(FDSpacing.sm)) {
-                            if (rolActual.isNotBlank()) {
-                                StatusTag(
-                                    label = rolActual.uppercase(),
-                                    icono = Icons.Default.Badge,
-                                    color = FDColors.Primary
-                                )
-                            }
-                            if (moneda.isNotBlank()) {
-                                StatusTag(
-                                    label = moneda,
-                                    icono = Icons.Default.Payments,
-                                    color = FDColors.TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(FDSpacing.xl))
-
-                // ── 3. GRUPOS DE CONFIGURACIÓN (SIMETRÍA 2 COLUMNAS EN TABLET / WEB) ──
-                if (isWide) {
+                // ── 4. GRUPOS DE ACCESOS ──
+                if (esAncho) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(FDSpacing.xl)
+                        horizontalArrangement = Arrangement.spacedBy(24.dp)
                     ) {
-                        // Columna 1: Organización, Personal y Terminal
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(FDSpacing.xl)
+                            verticalArrangement = Arrangement.spacedBy(22.dp)
                         ) {
-                            ConfigGroupCard(
-                                tituloGrupo = "Organización y Personal",
-                                items = {
-                                    ConfigOptionRow(
-                                        icono = Icons.Default.Storefront,
-                                        titulo = "Sedes y Sucursales",
-                                        habilitado = puedeGestionarSucursales,
-                                        badgeText = if (!puedeGestionarSucursales) "Solo Sede Principal" else null,
-                                        onClick = onNavigateToSucursales
-                                    )
-                                    HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-                                    ConfigOptionRow(
-                                        icono = Icons.Default.Group,
-                                        titulo = "Personal y Permisos",
-                                        habilitado = esAdmin,
-                                        badgeText = if (!esAdmin) "Solo Admin" else null,
-                                        onClick = {
-                                            if (esAdmin) onNavigateToUsuarios()
-                                            else Toast.makeText(context, msgAdmin, Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                            )
-
-                            ConfigGroupCard(
-                                tituloGrupo = "Terminal y Dispositivo",
-                                items = {
-                                    ConfigOptionRow(
-                                        icono = Icons.Default.Tune,
-                                        titulo = "Preferencias de la Terminal",
-                                        habilitado = true,
-                                        badgeText = null,
-                                        onClick = { showSistemaPanel = true }
-                                    )
-                                }
-                            )
+                            ListaGruposConfiguracion(grupos.filterIndexed { indice, _ -> indice % 2 == 0 })
                         }
-
-                        // Columna 2: Ventas, Caja y Suscripción
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(FDSpacing.xl)
+                            verticalArrangement = Arrangement.spacedBy(22.dp)
                         ) {
-                            ConfigGroupCard(
-                                tituloGrupo = "Punto de Venta y Caja",
-                                items = {
-                                    ConfigOptionRow(
-                                        icono = Icons.Default.PointOfSale,
-                                        titulo = "Reglas de Ventas y Caja (POS)",
-                                        habilitado = esAdmin,
-                                        badgeText = if (!esAdmin) "Solo Admin" else null,
-                                        onClick = {
-                                            if (esAdmin) onNavigateToPosConfig()
-                                            else Toast.makeText(context, msgAdmin, Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                    HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-                                    ConfigOptionRow(
-                                        icono = Icons.Default.Payments,
-                                        titulo = "Métodos de Cobro y Pago",
-                                        habilitado = esAdmin,
-                                        badgeText = if (!esAdmin) "Solo Admin" else null,
-                                        onClick = {
-                                            if (esAdmin) onNavigateToMetodosPago()
-                                            else Toast.makeText(context, msgAdmin, Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                            )
-
-                            ConfigGroupCard(
-                                tituloGrupo = "Suscripción BRIXO",
-                                items = {
-                                    ConfigOptionRow(
-                                        icono = Icons.Default.Star,
-                                        titulo = "Plan y Suscripción BRIXO",
-                                        habilitado = esAdmin,
-                                        badgeText = if (!esAdmin) "Solo Admin" else null,
-                                        onClick = {
-                                            if (esAdmin) onNavigateToPlan()
-                                            else Toast.makeText(context, msgAdmin, Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                            )
+                            ListaGruposConfiguracion(grupos.filterIndexed { indice, _ -> indice % 2 == 1 })
                         }
                     }
                 } else {
-                    // Vista Vertical Compacta
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(FDSpacing.xl)
-                    ) {
-                        ConfigGroupCard(
-                            tituloGrupo = "Organización y Personal",
-                            items = {
-                                ConfigOptionRow(
-                                    icono = Icons.Default.Storefront,
-                                    titulo = "Sedes y Sucursales",
-                                    habilitado = puedeGestionarSucursales,
-                                    badgeText = if (!puedeGestionarSucursales) "Solo Sede Principal" else null,
-                                    onClick = onNavigateToSucursales
-                                )
-                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-                                ConfigOptionRow(
-                                    icono = Icons.Default.Group,
-                                    titulo = "Personal y Permisos",
-                                    habilitado = esAdmin,
-                                    badgeText = if (!esAdmin) "Solo Admin" else null,
-                                    onClick = {
-                                        if (esAdmin) onNavigateToUsuarios()
-                                        else Toast.makeText(context, msgAdmin, Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                            }
-                        )
-
-                        ConfigGroupCard(
-                            tituloGrupo = "Punto de Venta y Caja",
-                            items = {
-                                ConfigOptionRow(
-                                    icono = Icons.Default.PointOfSale,
-                                    titulo = "Reglas de Ventas y Caja (POS)",
-                                    habilitado = esAdmin,
-                                    badgeText = if (!esAdmin) "Solo Admin" else null,
-                                    onClick = {
-                                        if (esAdmin) onNavigateToPosConfig()
-                                        else Toast.makeText(context, msgAdmin, Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-                                ConfigOptionRow(
-                                    icono = Icons.Default.Payments,
-                                    titulo = "Métodos de Cobro y Pago",
-                                    habilitado = esAdmin,
-                                    badgeText = if (!esAdmin) "Solo Admin" else null,
-                                    onClick = {
-                                        if (esAdmin) onNavigateToMetodosPago()
-                                        else Toast.makeText(context, msgAdmin, Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                            }
-                        )
-
-                        ConfigGroupCard(
-                            tituloGrupo = "Terminal y Suscripción",
-                            items = {
-                                ConfigOptionRow(
-                                    icono = Icons.Default.Tune,
-                                    titulo = "Preferencias de la Terminal",
-                                    habilitado = true,
-                                    badgeText = null,
-                                    onClick = { showSistemaPanel = true }
-                                )
-                                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-                                ConfigOptionRow(
-                                    icono = Icons.Default.Star,
-                                    titulo = "Plan y Suscripción BRIXO",
-                                    habilitado = esAdmin,
-                                    badgeText = if (!esAdmin) "Solo Admin" else null,
-                                    onClick = {
-                                        if (esAdmin) onNavigateToPlan()
-                                        else Toast.makeText(context, msgAdmin, Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                            }
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                        ListaGruposConfiguracion(grupos)
                     }
                 }
 
-                Spacer(modifier = Modifier.height(FDSpacing.xxl))
-
-                // ── 4. PIE DE PÁGINA CORPORATIVO ──
-                HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f))
-                Spacer(modifier = Modifier.height(FDSpacing.md))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "BRIXO © 2026 · Farmadon Administrador",
-                        style = FDType.Caption.copy(fontFamily = InterPremium),
-                        color = FDColors.TextSecondary
-                    )
-                    Text(
-                        text = "Versión 2.0.4 - Enterprise Stable",
-                        style = FDType.Caption.copy(fontFamily = InterPremium),
-                        color = FDColors.TextSecondary
-                    )
+                // ── 5. SALIR DE LA SESIÓN ──
+                TarjetaGrupo {
+                    FilaCerrarSesionApple(onClick = onLogout)
                 }
+
+                // ── 6. PIE DE PÁGINA ──
+                PieConfiguracionApple()
             }
         }
 
-        // Panel Modal de Preferencias del Sistema
+        // Panel de Preferencias de la Terminal.
         PreferenciasSistemaPanel(
             isVisible = showSistemaPanel,
             onDismiss = { showSistemaPanel = false }
         )
     }
 }
+
+/**
+ * Dibuja una lista de grupos de Ajustes: cada grupo es una tarjeta blanca con
+ * sus filas separadas por líneas de pelo.
+ */
+@Composable
+private fun ListaGruposConfiguracion(grupos: List<GrupoConfiguracion>) {
+    grupos.forEach { grupo ->
+        GrupoAjustesApple(titulo = grupo.titulo, nota = grupo.nota) {
+            grupo.accesos.forEachIndexed { indice, acceso ->
+                if (indice > 0) {
+                    SeparadorFilaApple()
+                }
+                FilaAjusteApple(
+                    icono = acceso.icono,
+                    colorIcono = acceso.colorIcono,
+                    titulo = acceso.titulo,
+                    descripcion = acceso.descripcion,
+                    bloqueada = acceso.bloqueado,
+                    onClick = acceso.onClick
+                )
+            }
+        }
+    }
 }
 
+/**
+ * Pie de página del Centro de Configuración: una línea discreta con la
+ * marca y la versión, como el pie de Ajustes en iOS.
+ */
+@Composable
+private fun PieConfiguracionApple() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "BRIXO © 2026 · Farmadon Administrador",
+            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+            color = FDColors.TextTertiary
+        )
+        Text(
+            text = "Versión 2.0.4 - Enterprise Stable",
+            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+            color = FDColors.TextTertiary
+        )
+    }
+}

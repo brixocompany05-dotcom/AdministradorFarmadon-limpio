@@ -60,7 +60,6 @@ fun TablaHistorialCajaSesiones(
 
     var diaFiltroMs by remember { mutableStateOf<Long?>(null) }
     var cajeroFiltroId by remember { mutableStateOf<String?>(null) }
-    var mostrarDatePicker by remember { mutableStateOf(false) }
     var sesionSeleccionadaId by remember { mutableStateOf<String?>(null) }
 
     // Cajeros presentes en lo ya cargado (solo filtra lo visible, no pide nada nuevo).
@@ -114,48 +113,17 @@ fun TablaHistorialCajaSesiones(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Fecha exacta
-            Surface(
-                onClick = { mostrarDatePicker = true },
-                color = if (diaFiltroMs != null) FDColors.Primary.copy(alpha = 0.12f) else FDColors.InputBackground,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (diaFiltroMs != null) FDColors.Primary else FDColors.InputBorder
-                ),
-                modifier = Modifier.height(44.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.CalendarMonth,
-                        contentDescription = null,
-                        tint = if (diaFiltroMs != null) FDColors.Primary else FDColors.TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (diaFiltroMs != null) fmtFechaCorta.format(Date(diaFiltroMs!!)) else "Fecha: todas",
-                        style = FDType.Label.copy(
-                            fontSize = 12.sp,
-                            fontWeight = if (diaFiltroMs != null) FontWeight.Black else FontWeight.SemiBold
-                        ),
-                        color = if (diaFiltroMs != null) FDColors.Primary else FDColors.TextSecondary
-                    )
-                    if (diaFiltroMs != null) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Quitar filtro de fecha",
-                            tint = FDColors.Primary,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable { diaFiltroMs = null }
-                        )
-                    }
-                }
-            }
+            // Fecha exacta (Selector Padre Estilo Apple iPad Popover)
+            SelectorFechaVentasPadre(
+                texto = if (diaFiltroMs != null) fmtFechaCorta.format(Date(diaFiltroMs!!)) else "Fecha: todas",
+                esFiltrado = diaFiltroMs != null,
+                fechaActualMs = diaFiltroMs,
+                soloPasadasOHoy = true,
+                onFechaConfirmada = { _, _, _, msLima, _, _ ->
+                    diaFiltroMs = msLima
+                },
+                onLimpiar = { diaFiltroMs = null }
+            )
 
             // Cajero: en POS cada cajero ve solo lo suyo, sin selector ajeno.
             // En reportes (jefe) sí se ofrece cuando hay más de uno.
@@ -257,75 +225,20 @@ fun TablaHistorialCajaSesiones(
             )
         }
 
-        if (mostrarDatePicker) {
-            val datePickerState = rememberDatePickerState()
-            POSSideSheet(
-                visible = true,
-                onClose = { mostrarDatePicker = false },
-                titulo = "Filtrar Turno por Fecha",
-                subtitulo = "Selecciona el día del turno de caja que deseas consultar",
-                ancho = 560.dp,
-                acciones = {
-                    OutlinedButton(
-                        onClick = { mostrarDatePicker = false },
-                        modifier = Modifier.weight(1f).height(42.dp),
-                        shape = FDShapes.Small
-                    ) {
-                        Text("CANCELAR", color = FDColors.TextSecondary)
-                    }
-                    Button(
-                        onClick = {
-                            datePickerState.selectedDateMillis?.let { ms ->
-                                diaFiltroMs = diaLimaDeFechaUtc(ms)
-                            }
-                            mostrarDatePicker = false
-                        },
-                        modifier = Modifier.weight(1.3f).height(42.dp),
-                        shape = FDShapes.Small,
-                        colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
-                    ) {
-                        Text("VER TURNO(S)", style = FDType.Label.copy(fontWeight = FontWeight.Black))
-                    }
-                },
-                contenido = {
-                    DatePicker(
-                        state = datePickerState,
-                        colors = DatePickerDefaults.colors(
-                            containerColor = FDColors.Surface,
-                            titleContentColor = FDColors.TextPrimary,
-                            headlineContentColor = FDColors.Primary,
-                            weekdayContentColor = FDColors.TextSecondary,
-                            subheadContentColor = FDColors.TextSecondary,
-                            yearContentColor = FDColors.TextPrimary,
-                            currentYearContentColor = FDColors.Primary,
-                            selectedYearContentColor = FDColors.PrimaryText,
-                            selectedYearContainerColor = FDColors.Primary,
-                            dayContentColor = FDColors.TextPrimary,
-                            selectedDayContentColor = FDColors.PrimaryText,
-                            selectedDayContainerColor = FDColors.Primary,
-                            todayContentColor = FDColors.Primary,
-                            todayDateBorderColor = FDColors.Primary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            )
-        }
-
-        // ── 2. PANEL DUAL MASTER-DETAIL (60% TABLA TIPO EXCEL / 40% AUDITORÍA DETALLADA) ──
+        // ── 2. PANEL DUAL MASTER-DETAIL (TABLA Y AUDITORÍA BALANCEADAS) ──
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // ── PANEL IZQUIERDO (60% ANCHO): TABLA ESTILO EXCEL CON PAGINACIÓN INTEGRADA ──
+            // ── PANEL IZQUIERDO (TABLA ESTILO EXCEL CON PAGINACIÓN INTEGRADA) ──
             Surface(
                 color = FDColors.Surface,
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, FDColors.Border),
                 modifier = Modifier
-                    .weight(0.6f)
+                    .weight(0.5f)
                     .fillMaxHeight()
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -337,48 +250,24 @@ fun TablaHistorialCajaSesiones(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 "Turno / Cajero",
-                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
                                 color = FDColors.TextSecondary,
-                                modifier = Modifier.weight(1.9f)
+                                modifier = Modifier.weight(2.0f)
                             )
                             Text(
                                 "Horario",
-                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
                                 color = FDColors.TextSecondary,
-                                modifier = Modifier.weight(1.4f)
-                            )
-                            Text(
-                                "Cobrado",
-                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                                color = FDColors.TextSecondary,
-                                modifier = Modifier.weight(1.2f)
-                            )
-                            Text(
-                                "Egresos",
-                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                                color = FDColors.TextSecondary,
-                                modifier = Modifier.weight(1.2f)
-                            )
-                            Text(
-                                "Arqueo",
-                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                                color = FDColors.TextSecondary,
-                                modifier = Modifier.weight(1.2f)
-                            )
-                            Text(
-                                "Diferencia",
-                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
-                                color = FDColors.TextSecondary,
-                                modifier = Modifier.weight(1.2f)
+                                modifier = Modifier.weight(1.5f)
                             )
                             Text(
                                 "Estado",
-                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                                style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
                                 color = FDColors.TextSecondary,
                                 modifier = Modifier.weight(1.0f)
                             )
@@ -448,14 +337,14 @@ fun TablaHistorialCajaSesiones(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             // 1. Turno / Cajero
                                             Row(
-                                                modifier = Modifier.weight(1.9f),
+                                                modifier = Modifier.weight(2.0f),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Box(
                                                     modifier = Modifier
@@ -468,24 +357,24 @@ fun TablaHistorialCajaSesiones(
                                                 Column {
                                                     Text(
                                                         text = sesion.abiertoPorNombre.ifBlank { "Cajero" },
-                                                        style = FDType.Label.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                                                        style = FDType.Label.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
                                                         color = FDColors.TextPrimary,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
                                                         text = if (sesion.aperturaMs > 0L) fmtFechaCorta.format(Date(sesion.aperturaMs)) else "",
-                                                        style = FDType.Caption.copy(fontSize = 10.sp),
+                                                        style = FDType.Caption.copy(fontSize = 10.5.sp),
                                                         color = FDColors.TextTertiary
                                                     )
                                                 }
                                             }
 
                                             // 2. Horario
-                                            Column(modifier = Modifier.weight(1.4f)) {
+                                            Column(modifier = Modifier.weight(1.5f)) {
                                                 Text(
                                                     text = horaAbre,
-                                                    style = FDType.Caption.copy(fontSize = 10.5.sp, fontFamily = InterPremium, fontWeight = FontWeight.Medium),
+                                                    style = FDType.Caption.copy(fontSize = 11.sp, fontFamily = InterPremium, fontWeight = FontWeight.Medium),
                                                     color = FDColors.TextPrimary
                                                 )
                                                 Text(
@@ -495,52 +384,7 @@ fun TablaHistorialCajaSesiones(
                                                 )
                                             }
 
-                                            // 3. Cobrado
-                                            Column(
-                                                horizontalAlignment = Alignment.End,
-                                                modifier = Modifier.weight(1.2f)
-                                            ) {
-                                                Text(
-                                                    text = "$simboloMoneda %.2f".format(Locale.US, sesion.totalVentas),
-                                                    style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterPremium, textAlign = TextAlign.End),
-                                                    color = FDColors.TextPrimary
-                                                )
-                                            }
-
-                                            // 4. Egresos / Retiros
-                                            Text(
-                                                text = if (sesion.retiros > 0.0) "−$simboloMoneda %.2f".format(Locale.US, sesion.retiros) else "$simboloMoneda 0.00",
-                                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = if (sesion.retiros > 0.0) FontWeight.Bold else FontWeight.Normal, fontFamily = InterPremium, textAlign = TextAlign.End),
-                                                color = if (sesion.retiros > 0.0) FDColors.Error else FDColors.TextTertiary,
-                                                modifier = Modifier.weight(1.2f)
-                                            )
-
-                                            // 5. Arqueo Contado
-                                            Text(
-                                                text = if (esAbierta) "En curso" else "$simboloMoneda %.2f".format(Locale.US, sesion.efectivoContado),
-                                                style = FDType.Label.copy(fontSize = 11.sp, fontFamily = InterPremium, textAlign = TextAlign.End),
-                                                color = FDColors.TextSecondary,
-                                                modifier = Modifier.weight(1.2f)
-                                            )
-
-                                            // 6. Diferencia: con turno abierto aún no hay arqueo;
-                                            // se pinta "—", jamás un cero que parezca cuadrado (R12).
-                                            val dif = sesion.diferenciaEfectivo
-                                            val textDif = when {
-                                                esAbierta -> "—"
-                                                dif < -0.01 -> "-$simboloMoneda %.2f".format(Locale.US, abs(dif))
-                                                dif > 0.01 -> "+$simboloMoneda %.2f".format(Locale.US, dif)
-                                                else -> "$simboloMoneda 0.00"
-                                            }
-                                            Text(
-                                                text = textDif,
-                                                style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium, textAlign = TextAlign.End),
-                                                color = if (!esAbierta && dif < -0.01) FDColors.Error else FDColors.TextPrimary,
-                                                modifier = Modifier.weight(1.2f)
-                                            )
-
-                                            // 7. Estado Badge: el turno abierto de día anterior
-                                            // no está "al día": es PENDIENTE DE CIERRE.
+                                            // 3. Estado Badge
                                             val esPendiente = esAbierta && sesion.esDeJornadaAnterior()
                                             Box(
                                                 modifier = Modifier.weight(1.0f),
@@ -566,7 +410,7 @@ fun TablaHistorialCajaSesiones(
                                                             esAbierta -> FDColors.Success
                                                             else -> FDColors.TextSecondary
                                                         },
-                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                                     )
                                                 }
                                             }
@@ -607,13 +451,13 @@ fun TablaHistorialCajaSesiones(
                 }
             }
 
-            // ── PANEL DERECHO (40% ANCHO): AUDITORÍA Y DESGLOSE COMPLETO DEL TURNO ──
+            // ── PANEL DERECHO (AUDITORÍA Y DESGLOSE COMPLETO DEL TURNO) ──
             PanelDetalleTurnoCaja(
                 sesion = sesionActivaDetalle,
                 movimientos = movimientos,
                 simboloMoneda = simboloMoneda,
                 modifier = Modifier
-                    .weight(0.4f)
+                    .weight(0.5f)
                     .fillMaxHeight(),
                 imprimiendoReporte = imprimiendoReporte,
                 onReimprimirCierre = onReimprimirCierre

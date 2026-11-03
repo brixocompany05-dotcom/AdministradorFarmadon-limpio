@@ -75,6 +75,28 @@ object PerfilUnidades {
         }
     }
 
+    /**
+     * Unidad base del perfil: la más pequeña con la que se cuenta el stock.
+     *
+     * Líquidos → "ml", pesos → "g", conteo (Tab, Cáp, Und, Dosis…) → la misma
+     * unidad. Sin unidad hereda el envase. Es la ÚNICA dueña de esa decisión:
+     * la ficha guarda siempre el mismo significado de `unidadBase`, y crear y
+     * editar producto no pueden inventar dos.
+     *
+     * @param unidad Unidad del contenido tal como la eligió la persona.
+     * @param empaque Envase de la ficha, usado solo cuando no hay unidad.
+     * @return Unidad base canónica.
+     */
+    fun unidadBaseDe(unidad: String, empaque: String = ""): String {
+        val limpia = unidad.trim()
+        if (limpia.isBlank()) return empaque.trim()
+        return when (perfilDeUnidad(limpia)) {
+            PerfilFisico.LIQUIDO -> "ml"
+            PerfilFisico.PESO -> "g"
+            else -> limpia
+        }
+    }
+
     /** Devuelve el factor de la unidad a su base del perfil (1.0 si no se reconoce). */
     fun factorAUnidadBase(unidad: String): Double {
         val clave = unidad.trim().lowercase()
