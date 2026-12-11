@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.not
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.logica.InventarioAlertasLogic
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
@@ -27,17 +28,6 @@ object AlertPersistenceManager {
         val lastMessage: String = "",
         val timestamp: Long = 0L
     )
-
-    /**
-     * Clave única del "visto": producto + tipo + detalle (ej: presentación).
-     * Sin el detalle, marcar una presentación apagaba las demás del mismo
-     * producto (pisada). Los "/" se limpian porque Firestore los prohíbe en ids.
-     */
-    fun readKey(productId: String, tipo: String, sub: String = ""): String {
-        val base = "${productId}_${tipo}"
-        val limpio = sub.replace("/", "_").trim().take(80)
-        return if (limpio.isBlank()) base else "${base}_${limpio}"
-    }
 
     /**
      * Marca numérica del "visto" con el reloj del servidor (F2).
@@ -72,7 +62,7 @@ object AlertPersistenceManager {
             val batch = db.batch()
             for (p in chunk) {
                 if (p.productId.isBlank()) continue
-                val key = readKey(p.productId, p.tipo, p.sub)
+                val key = InventarioAlertasLogic.claveVisto(p.productId, p.tipo, p.sub)
                 val doc = col.document(key)
                 val data = mapOf(
                     "productId" to p.productId,
@@ -94,7 +84,7 @@ object AlertPersistenceManager {
 
     suspend fun markAsRead(clienteId: String, productId: String, tipo: String, message: String, sub: String = "") {
         if (clienteId.isBlank() || productId.isBlank()) return
-        val key = readKey(productId, tipo, sub)
+        val key = InventarioAlertasLogic.claveVisto(productId, tipo, sub)
         val doc = FarmadonPaths.alertasInventario(db, clienteId, SessionManager.sucursalIdEfectiva).document(key)
         // Un solo reloj (F2): la marca numérica usa la hora corregida por el
         // servidor (HoraServidor, dueña única), igual que vistoEl. Nunca el

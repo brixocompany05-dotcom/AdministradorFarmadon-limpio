@@ -14,6 +14,7 @@ object NotificationChannels {
     const val CHANNEL_STOCK_ALERTS = "stock_alerts"
     const val CHANNEL_EXPIRY_ALERTS = "expiry_alerts"
     const val CHANNEL_SYSTEM_ALERTS = "system_alerts"
+    const val CHANNEL_SUPPORT_MESSAGES = "support_messages"
 
     fun createNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -50,8 +51,19 @@ object NotificationChannels {
             setShowBadge(false)
         }
 
+        val supportChannel = NotificationChannel(
+            CHANNEL_SUPPORT_MESSAGES,
+            "Mensajes de Soporte",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Respuestas y mensajes nuevos del equipo de soporte BRIXO"
+            enableVibration(true)
+            enableLights(true)
+        }
+
         manager.createNotificationChannel(stockChannel)
         manager.createNotificationChannel(expiryChannel)
         manager.createNotificationChannel(systemChannel)
+        manager.createNotificationChannel(supportChannel)
     }
 }

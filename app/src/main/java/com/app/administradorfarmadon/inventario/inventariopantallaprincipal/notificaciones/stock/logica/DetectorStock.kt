@@ -15,8 +15,12 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.noti
 object DetectorStock {
 
     fun detectar(p: PharmProduct): List<AlertaProducto> {
+        // Producto pausado/desactivado no debe disparar alertas de reposición ni stock agotado.
+        if (!p.activo) return emptyList()
+
         val hallazgos = mutableListOf<AlertaProducto>()
-        val sinStockFisico = p.stockFisico <= 0.001 && p.stock <= 0
+        val stockDisp = p.stockFisico.coerceAtLeast(0.0)
+        val sinStockFisico = stockDisp <= 0.001 && p.stock <= 0
         if (sinStockFisico) {
             val tuvoHistorialLotes = p.nearestLoteNumero.isNotBlank() || p.lotes.isNotEmpty()
             if (p.stockBloqueado > 0) {
@@ -40,7 +44,7 @@ object DetectorStock {
                         mensaje = "Sin stock disponible (se agotó)",
                         severidad = Severidad.CRITICA,
                         valorActual = "0 uds",
-                        valorReferencia = "Mín: ${p.minStock} uds"
+                        valorReferencia = if (p.minStock > 0) "Mín: ${p.minStock} uds" else "Sin stock"
                     )
                 )
             } else if (p.minStock > 0) {
@@ -56,14 +60,15 @@ object DetectorStock {
                     )
                 )
             }
-        } else if (p.minStock > 0 && (p.stockFisico <= p.minStock || p.stock <= p.minStock)) {
+        } else if (p.minStock > 0 && stockDisp <= p.minStock.toDouble() + 0.001) {
             val stockTexto = p.stockHumanReadable.ifBlank { "${p.stock} uds" }
+            val esExactoMinimo = kotlin.math.abs(stockDisp - p.minStock.toDouble()) <= 0.001
             hallazgos.add(
                 AlertaProducto(
                     productId = p.id,
                     productName = p.name,
                     tipo = TipoAlerta.STOCK_BAJO,
-                    mensaje = if (p.stock == p.minStock || p.stockFisico == p.minStock.toDouble()) "Stock en nivel mínimo (${p.minStock} uds)" else "Stock por debajo del mínimo",
+                    mensaje = if (esExactoMinimo) "Stock en nivel mínimo (${p.minStock} uds)" else "Stock por debajo del mínimo",
                     severidad = Severidad.ALTA,
                     valorActual = stockTexto,
                     valorReferencia = "Mín: ${p.minStock} uds"

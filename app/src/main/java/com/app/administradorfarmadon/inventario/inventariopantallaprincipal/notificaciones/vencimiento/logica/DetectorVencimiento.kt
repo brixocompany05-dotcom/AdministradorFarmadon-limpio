@@ -65,7 +65,7 @@ object DetectorVencimiento {
                             // "Vencidos" no cuentan un dato ausente como
                             // mercadería caducada (una sola regla, F1).
                             tipo = TipoAlerta.VENCIMIENTO_ILEGIBLE,
-                            mensaje = "${etiquetaLote}Sin fecha válida — revisar",
+                            mensaje = "${etiquetaLote}Sin fecha válida («$fechaVenc») — revisar",
                             severidad = Severidad.CRITICA,
                             valorActual = fechaVenc,
                             valorReferencia = "Revisar",
@@ -77,7 +77,7 @@ object DetectorVencimiento {
                             productId = p.id,
                             productName = p.name,
                             tipo = TipoAlerta.VENCIDO,
-                            mensaje = "${etiquetaLote}Vencido hace ${-diasRestantes} días ($fechaVenc)$detalleRiesgo · retíralo del anaquel",
+                            mensaje = "${etiquetaLote}Vencido hace ${-diasRestantes} día${if (diasRestantes == -1) "" else "s"} ($fechaVenc)$detalleRiesgo · retíralo del anaquel",
                             severidad = Severidad.CRITICA,
                             valorActual = fechaVenc,
                             valorReferencia = "Vencido",
@@ -101,7 +101,7 @@ object DetectorVencimiento {
                             productId = p.id,
                             productName = p.name,
                             tipo = TipoAlerta.VENCIMIENTO_CRITICO,
-                            mensaje = "${etiquetaLote}Vence en $diasRestantes días ($fechaVenc)$detalleRiesgo",
+                            mensaje = "${etiquetaLote}Vence en $diasRestantes día${if (diasRestantes == 1) "" else "s"} ($fechaVenc)$detalleRiesgo",
                             severidad = Severidad.CRITICA,
                             valorActual = fechaVenc,
                             valorReferencia = "≤ $umbralCritico días",
@@ -139,12 +139,17 @@ object DetectorVencimiento {
         } else {
             "sin salidas registradas en 30 días, en riesgo"
         }
-        val costoTotalRiesgo = sobrante * proyeccion.costoUnitario
+        // El sobrante proyectado es un promedio estadístico (puede dar
+        // fracciones), pero el anaquel solo guarda unidades enteras: el
+        // texto muestra las unidades físicas que pueden quedar y el monto
+        // de esas mismas unidades, para que la cuenta cuadre a la vista.
+        val sobranteEntero = kotlin.math.ceil(sobrante).toInt()
+        val costoTotalRiesgo = sobranteEntero * proyeccion.costoUnitario
         val valorEnRiesgo = if (proyeccion.costoUnitario.isFinite() && proyeccion.costoUnitario > 0.0) {
             " (${MonedaHelper.formatearSimple(costoTotalRiesgo)} en riesgo)"
         } else {
             ""
         }
-        return " · $ritmo ~${AnaliticaRotacionHelper.formatearDecimal(sobrante)} unid.$valorEnRiesgo"
+        return " · $ritmo ~$sobranteEntero unid.$valorEnRiesgo"
     }
 }

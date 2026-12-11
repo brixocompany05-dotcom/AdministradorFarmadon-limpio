@@ -2,52 +2,51 @@ package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.not
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.TrendingDown
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
-import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.EtiquetasPendientesSede
-import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.base_datos.AlertPersistenceManager
-import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.logica.InventarioAlertasLogic
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.recuerdoFlingAppleSuave
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.EtiquetasPendientesSede
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.logica.InventarioAlertasLogic
 
 /**
  * Clave estable de una fila de alerta para la lista diferida.
- *
- * Identifica cada tarjeta por producto + tipo + detalle (ej: presentación),
- * para que la lista anime y conserve cada fila aunque lleguen muchas alertas.
- * Es solo identidad de fila de Compose: el "visto" por sede sigue siendo dueño
- * de AlertPersistenceManager.readKey (que además limpia "/" para Firestore).
- *
- * @param productId Producto de la alerta.
- * @param tipo Tipo de alerta (nombre del enum).
- * @param subclave Detalle que distingue subcasos (puede ir vacío).
- * @return Clave única y estable de la fila.
  */
 fun claveFilaAlerta(productId: String, tipo: String, subclave: String): String {
     val sub = subclave.trim()
@@ -55,35 +54,7 @@ fun claveFilaAlerta(productId: String, tipo: String, subclave: String): String {
 }
 
 /**
- * Panel lateral del centro de notificaciones del inventario (tablet).
- *
- * Muestra todas las alertas ordenadas por severidad en una lista diferida con
- * claves estables ([claveFilaAlerta]). Tocar una tarjeta la marca como vista y
- * abre su producto en su pestaña contextual adecuada. Sin alertas, celebra con
- * un estado vacío limpio y amable.
- *
- * Sin foto completa de la sede, las alertas son parciales y el panel lo avisa:
- * cargando con datos previos se distingue del dato final verificado (nunca se
- * celebra "todo en orden" con la foto en viaje). Las fallas de la foto y de
- * los "vistos" se ven con causa y reintento (R19).
- *
- * @param alertas Alertas a mostrar, ya ordenadas por severidad.
- * @param unreadAlertIds Claves de visto aún sin leer.
- * @param readInfoMap Texto de "visto" por clave de alerta.
- * @param alertasActualizando true si la foto completa va en viaje (lo visible es parcial).
- * @param errorAlertas Falla de la foto completa, si la hubo (causa + siguiente paso).
- * @param onReintentarAlertas Qué pasa al tocar Reintentar en el aviso de la foto.
- * @param errorVistos Falla al leer o marcar vistos, si la hubo.
- * @param onReintentarVistos Qué pasa al tocar Reintentar en el aviso de vistos.
- * @param modifier Modificador del contenedor.
- * @param onClose Aviso para cerrar el panel.
- * @param onProductClick Aviso al tocar una alerta (abre su producto en pestaña contextual).
- * @param onMarkAsRead Aviso para marcar una alerta como vista.
- * @param onAccionAlerta Aviso al tocar la tarea de la alerta (registrar entrada,
- *        retirar el lote vencido o ajustar el precio, ya abiertos).
- * @param etiquetasPendientes Tanda de etiquetas por reimprimir de toda la sede.
- * @param onReintentarEtiquetas Vuelve a leer la tanda tras una falla.
- * @param onMarcarEtiquetasImpresas Cierra los avisos de las fichas que salieron impresas.
+ * Panel lateral de notificaciones del inventario con diseño Apple iPadOS Inset Grouped.
  */
 @Composable
 fun AlertasSidePanel(
@@ -91,91 +62,166 @@ fun AlertasSidePanel(
     unreadAlertIds: Set<String>,
     readInfoMap: Map<String, String>,
     alertasActualizando: Boolean = false,
-    errorAlertas: com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos.AvisoHumano? = null,
+    errorAlertas: TraductorErroresHumanos.AvisoHumano? = null,
     onReintentarAlertas: () -> Unit = {},
-    errorVistos: com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos.AvisoHumano? = null,
+    errorVistos: TraductorErroresHumanos.AvisoHumano? = null,
     onReintentarVistos: () -> Unit = {},
     modifier: Modifier = Modifier,
     onClose: () -> Unit,
     onProductClick: (InventarioAlertasLogic.AlertaProducto) -> Unit,
     onMarkAsRead: (InventarioAlertasLogic.AlertaProducto) -> Unit = {},
+    onMarcarTodasLasVistas: () -> Unit = {},
     onAccionAlerta: (InventarioAlertasLogic.AlertaProducto) -> Unit = {},
     etiquetasPendientes: EtiquetasPendientesSede = EtiquetasPendientesSede(),
     onReintentarEtiquetas: () -> Unit = {},
-    onMarcarEtiquetasImpresas: (List<MoldeProductos>) -> Unit = {}
+    onMarcarEtiquetasImpresas: (List<MoldeProductos>) -> Unit = {},
+    lotesVencidosCount: Int = 0,
+    onOpenBarrido: () -> Unit = {}
 ) {
-    // Notificaciones puras: sin filtros (ya filtras en inventario). Muestra todas ordenadas por severidad.
-
-    Column(
+    Surface(
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+        shadowElevation = 0.dp,
         modifier = modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(20.dp))
-            .background(EstiloApple.fondoAgrupado)
+            .fillMaxWidth()
+            .wrapContentHeight()
     ) {
-        HeaderSeccion(
-            totalAlertas = alertas.size,
-            productosAfectados = alertas.map { it.productId }.distinct().size,
-            onClose = onClose
-        )
-
-        // Tanda de etiquetas de los precios que cambiaron: sale de una sola vez,
-        // sin entrar ficha por ficha (misma regla que el botón de la ficha).
-        AccionEtiquetasPendientes(
-            estado = etiquetasPendientes,
-            onReintentar = onReintentarEtiquetas,
-            onMarcarImpresas = onMarcarEtiquetasImpresas
-        )
-
-        if (errorVistos != null) {
-            AvisoErrorPanelAlertas(
-                aviso = errorVistos,
-                onReintentar = onReintentarVistos
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .wrapContentHeight()
+        ) {
+            HeaderPanelAlertasApple(
+                totalAlertas = alertas.size,
+                noLeidas = unreadAlertIds.size,
+                totalProductos = alertas.map { it.productId }.distinct().size,
+                onMarcarTodas = onMarcarTodasLasVistas,
+                onClose = onClose
             )
-        }
 
-        if (alertas.isEmpty()) {
-            when {
-                errorAlertas != null -> AvisoErrorPanelAlertas(
-                    aviso = errorAlertas,
-                    onReintentar = onReintentarAlertas
+            HorizontalDivider(color = EstiloApple.bordeTarjeta.copy(alpha = 0.6f), thickness = 0.5.dp)
+
+            AccionEtiquetasPendientes(
+                estado = etiquetasPendientes,
+                onReintentar = onReintentarEtiquetas,
+                onMarcarImpresas = onMarcarEtiquetasImpresas
+            )
+
+            if (errorVistos != null) {
+                AvisoErrorApple(
+                    aviso = errorVistos,
+                    onReintentar = onReintentarVistos
                 )
-                alertasActualizando -> EstadoCargandoAlertas()
-                else -> EmptyAlertsState()
             }
-        } else {
-            // Con lista en pantalla, la foto en viaje o fallida se avisa arriba:
-            // cargando-con-datos se distingue del dato final verificado.
-            if (errorAlertas != null) {
-                AvisoErrorPanelAlertas(
-                    aviso = errorAlertas,
-                    onReintentar = onReintentarAlertas
-                )
-            } else if (alertasActualizando) {
-                FilaActualizandoAlertas()
-            }
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 32.dp)
-            ) {
-                items(alertas, key = { claveFilaAlerta(it.productId, it.tipo.name, it.subclave) }) { alerta ->
-                    val key = AlertPersistenceManager.readKey(alerta.productId, alerta.tipo.name, alerta.subclave)
-                    val isUnread = key in unreadAlertIds
-                    val readTime = readInfoMap[key]
-                    AlertaCardPremium(
-                        alerta = alerta,
-                        isUnread = isUnread,
-                        readTime = readTime,
-                        onClick = {
-                            onMarkAsRead(alerta)
-                            onProductClick(alerta)
-                        },
-                        onAccion = {
-                            onMarkAsRead(alerta)
-                            onAccionAlerta(alerta)
+
+            if (alertas.isEmpty()) {
+                when {
+                    errorAlertas != null -> AvisoErrorApple(
+                        aviso = errorAlertas,
+                        onReintentar = onReintentarAlertas
+                    )
+                    alertasActualizando -> EstadoCargandoAlertasApple()
+                    else -> EstadoVacioAlertasApple()
+                }
+            } else {
+                if (errorAlertas != null) {
+                    AvisoErrorApple(
+                        aviso = errorAlertas,
+                        onReintentar = onReintentarAlertas
+                    )
+                }
+
+                // Agrupado por producto: un encabezado por producto y una fila por
+                // lote/alerta. Así varios lotes del mismo producto no se repiten
+                // como filas sueltas idénticas ni se mezclan con otros productos.
+                val grupos = alertas.groupBy { it.productId }.entries.toList()
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    flingBehavior = recuerdoFlingAppleSuave()
+                ) {
+                    grupos.forEachIndexed { indiceGrupo, (productId, alertasGrupo) ->
+                        val sinLeerGrupo = alertasGrupo.count { alerta ->
+                            InventarioAlertasLogic.claveVisto(
+                                alerta.productId,
+                                alerta.tipo.name,
+                                alerta.subclave
+                            ) in unreadAlertIds
                         }
+                        item(key = "grupo_$productId") {
+                            EncabezadoGrupoProducto(
+                                nombre = alertasGrupo.firstOrNull()?.productName ?: productId,
+                                total = alertasGrupo.size,
+                                sinLeer = sinLeerGrupo
+                            )
+                        }
+                        items(
+                            items = alertasGrupo,
+                            key = { a -> claveFilaAlerta(a.productId, a.tipo.name, a.subclave) }
+                        ) { alerta ->
+                            val key = InventarioAlertasLogic.claveVisto(
+                                alerta.productId,
+                                alerta.tipo.name,
+                                alerta.subclave
+                            )
+                            FilaAlertaApple(
+                                alerta = alerta,
+                                isUnread = key in unreadAlertIds,
+                                readTime = readInfoMap[key],
+                                onAccion = {
+                                    onMarkAsRead(alerta)
+                                    onAccionAlerta(alerta)
+                                }
+                            )
+                        }
+                        if (indiceGrupo < grupos.lastIndex) {
+                            item(key = "sep_$productId") {
+                                HorizontalDivider(
+                                    color = EstiloApple.bordeTarjeta.copy(alpha = 0.6f),
+                                    thickness = 0.5.dp,
+                                    modifier = Modifier.padding(start = 18.dp, end = 16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (lotesVencidosCount > 0) {
+                HorizontalDivider(color = EstiloApple.bordeTarjeta.copy(alpha = 0.6f), thickness = 0.5.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .toqueApple(onClick = onOpenBarrido)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Barrido de vencidos",
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = EstiloApple.textoTitulo
+                        )
+                        Text(
+                            text = "$lotesVencidosCount ${if (lotesVencidosCount == 1) "lote vencido" else "lotes vencidos"} por resolver",
+                            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                            color = EstiloApple.textoSecundario,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Abrir barrido de vencidos",
+                        tint = EstiloApple.textoMuted,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -183,79 +229,256 @@ fun AlertasSidePanel(
     }
 }
 
-/**
- * Estado de carga del panel cuando aún no hay alertas que mostrar.
- *
- * Se pinta mientras la foto completa va en viaje: dice que se está revisando
- * la sede en vez de celebrar "todo en orden" con datos que aún no llegan.
- */
 @Composable
-private fun EstadoCargandoAlertas() {
+private fun HeaderPanelAlertasApple(
+    totalAlertas: Int,
+    noLeidas: Int = 0,
+    totalProductos: Int = 0,
+    onMarcarTodas: () -> Unit = {},
+    onClose: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 80.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(28.dp),
-            strokeWidth = 3.dp,
-            color = FDColors.Primary
-        )
-        Text(
-            "Revisando toda tu sede…",
-            style = FDType.BodySmall.copy(color = FDColors.TextSecondary)
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Alertas",
+                color = EstiloApple.textoTitulo,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Barrido consciente y explícito: abrir el panel no marca nada solo.
+                if (noLeidas > 0) {
+                    Text(
+                        text = "Marcar todas",
+                        color = EstiloApple.acento,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .toqueApple(onClick = onMarcarTodas)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = "Listo",
+                    color = EstiloApple.acento,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .toqueApple(onClick = onClose)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        // Una sola línea de situación: total, sin leer y productos. Es el mismo
+        // número sin leer que muestra la campana, explicado sin abrir filas.
+        if (totalAlertas > 0) {
+            val productosTexto = if (totalProductos == 1) "1 producto" else "$totalProductos productos"
+            val resumen = when {
+                noLeidas == 0 ->
+                    "$totalAlertas ${if (totalAlertas == 1) "activa" else "activas"} · $productosTexto"
+                noLeidas >= totalAlertas ->
+                    "$totalAlertas sin leer · $productosTexto"
+                else ->
+                    "$totalAlertas activas · $noLeidas sin leer · $productosTexto"
+            }
+            Text(
+                text = resumen,
+                color = EstiloApple.textoSecundario,
+                fontSize = 12.5.sp,
+                style = EstiloApple.auxiliar.copy(fontFeatureSettings = "tnum")
+            )
+        }
     }
 }
 
-/**
- * Fila chica que avisa que las alertas visibles aún se están actualizando.
- *
- * Se pinta sobre la lista cuando la foto completa va en viaje: la persona ve
- * sus alertas con un aviso honesto de que falta la revisión final.
- */
 @Composable
-private fun FilaActualizandoAlertas() {
+private fun EncabezadoGrupoProducto(
+    nombre: String,
+    total: Int,
+    sinLeer: Int
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(13.dp),
-            strokeWidth = 2.dp,
-            color = FDColors.Primary
+        Text(
+            text = nombre,
+            color = EstiloApple.textoTitulo,
+            fontSize = 15.sp,
+            fontWeight = if (sinLeer > 0) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
         Text(
-            "Actualizando…",
-            style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextSecondary)
+            text = when {
+                sinLeer == 0 -> if (total == 1) "1 leída" else "$total leídas"
+                sinLeer >= total -> if (total == 1) "1 sin leer" else "$total sin leer"
+                else -> "$total alertas · $sinLeer sin leer"
+            },
+            color = EstiloApple.textoSecundario,
+            fontSize = 12.sp,
+            style = EstiloApple.auxiliar.copy(fontFeatureSettings = "tnum")
         )
     }
 }
 
-/**
- * Aviso de error dentro del panel, con causa y botón Reintentar.
- *
- * Se usa para la foto completa fallida y para los "vistos" fallidos: la causa
- * va en palabras simples (dueño: TraductorErroresHumanos) y el reintento es un
- * botón visible, no un texto perdido.
- *
- * @param aviso Causa en palabras simples + siguiente paso.
- * @param onReintentar Qué pasa al tocar Reintentar.
- */
 @Composable
-private fun AvisoErrorPanelAlertas(
-    aviso: com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos.AvisoHumano,
+private fun FilaAlertaApple(
+    alerta: InventarioAlertasLogic.AlertaProducto,
+    isUnread: Boolean,
+    readTime: String?,
+    onAccion: () -> Unit
+) {
+    // El puntico marca lo SIN LEER (su color es la gravedad); la leída no lleva
+    // punto y muestra su hora. El nombre del producto vive en el encabezado del
+    // grupo: aquí cada fila es un lote o una alerta puntual.
+    val colorPunto = when (alerta.severidad) {
+        InventarioAlertasLogic.Severidad.CRITICA -> EstiloApple.rojo
+        InventarioAlertasLogic.Severidad.ALTA -> EstiloApple.ambar
+        else -> EstiloApple.textoMuted
+    }
+    val tarea = InventarioAlertasLogic.tareaDe(alerta.tipo)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onAccion() }
+            .padding(start = 30.dp, end = 18.dp, top = 8.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(if (isUnread) colorPunto else Color.Transparent, CircleShape)
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = alerta.mensaje,
+                color = if (isUnread) EstiloApple.textoTitulo else EstiloApple.textoSecundario,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = if (isUnread) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!isUnread && !readTime.isNullOrEmpty()) {
+                Text(
+                    text = "Leída · $readTime",
+                    color = EstiloApple.textoMuted,
+                    fontSize = 11.5.sp,
+                    style = EstiloApple.auxiliar.copy(fontFeatureSettings = "tnum")
+                )
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = EstiloApple.acento.copy(alpha = 0.12f)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = tarea.etiqueta,
+                    color = EstiloApple.acento,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = EstiloApple.acento,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EstadoCargandoAlertasApple() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 72.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CargaApple(size = 20.dp, strokeWidth = 2.2.dp, color = EstiloApple.acento)
+        Text(
+            text = "Revisando inventario…",
+            color = EstiloApple.textoSecundario,
+            fontSize = 13.sp
+        )
+    }
+}
+
+@Composable
+private fun EstadoVacioAlertasApple() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 72.dp, start = 24.dp, end = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.CheckCircle,
+            contentDescription = null,
+            tint = EstiloApple.verde,
+            modifier = Modifier.size(34.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "Sin alertas pendientes",
+            color = EstiloApple.textoTitulo,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "Todo tu inventario está al día.",
+            color = EstiloApple.textoSecundario,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun AvisoErrorApple(
+    aviso: TraductorErroresHumanos.AvisoHumano,
     onReintentar: () -> Unit
 ) {
     Surface(
-        color = FDColors.Error.copy(alpha = 0.08f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(0.5.dp, FDColors.Error.copy(alpha = 0.35f)),
+        color = EstiloApple.rojo.copy(alpha = 0.08f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(0.5.dp, EstiloApple.rojo.copy(alpha = 0.3f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -265,273 +488,25 @@ private fun AvisoErrorPanelAlertas(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                aviso.causa,
-                style = FDType.BodySmall.copy(color = FDColors.TextPrimary, fontWeight = FontWeight.Bold)
+                text = aviso.causa,
+                color = EstiloApple.textoTitulo,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
             )
             Text(
-                aviso.siguientePaso,
-                style = FDType.Caption.copy(fontSize = 11.sp, color = FDColors.TextSecondary)
+                text = aviso.siguientePaso,
+                color = EstiloApple.textoSecundario,
+                fontSize = 12.sp
             )
-            Button(
-                onClick = onReintentar,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = FDColors.Primary,
-                    contentColor = FDColors.PrimaryText
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                modifier = Modifier.padding(top = 4.dp)
-            ) {
-                Text("Reintentar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
+            Text(
+                text = "Reintentar",
+                color = EstiloApple.acento,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .toqueApple(onClick = onReintentar)
+            )
         }
-    }
-}
-
-/**
- * Encabezado del panel de notificaciones.
- *
- * El número grande cuenta AVISOS (un aviso por lote o por presentación), no
- * productos: lo aclara debajo para que nadie lo compare con la cinta de
- * métricas y crea que le falta mercadería.
- *
- * @param totalAlertas Cuántos avisos hay.
- * @param productosAfectados En cuántos productos distintos.
- * @param onClose Aviso para cerrar el panel.
- */
-@Composable
-private fun HeaderSeccion(
-    totalAlertas: Int,
-    productosAfectados: Int,
-    onClose: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Notificaciones",
-                    style = EstiloApple.tituloGrande,
-                    color = FDColors.TextPrimary
-                )
-                if (totalAlertas > 0) {
-                    InsigniaCapsula(
-                        texto = "$totalAlertas",
-                        color = EstiloApple.acento
-                    )
-                }
-            }
-            if (totalAlertas > 0) {
-                // El número grande son avisos (uno por lote o presentación):
-                // se aclara para que no se compare con los productos de la
-                // cinta de métricas y parezca que falta mercadería.
-                Text(
-                    text = when {
-                        productosAfectados == totalAlertas -> "avisos de tu sede"
-                        productosAfectados == 1 -> "$totalAlertas avisos en 1 producto"
-                        else -> "$totalAlertas avisos en $productosAfectados productos"
-                    },
-                    style = EstiloApple.auxiliar.copy(color = FDColors.TextSecondary)
-                )
-            }
-        }
-
-        BotonTexto("Listo", onClose)
-    }
-}
-
-/**
- * Tarjeta de una alerta con su tarea directa.
- *
- * Tocar la tarjeta abre la ficha del producto; el botón de abajo resuelve la
- * alerta de raíz (registrar la entrada que falta, retirar el lote vencido o
- * ajustar el precio) sin que la persona tenga que buscar la pestaña.
- *
- * @param alerta Aviso a mostrar.
- * @param isUnread true si nadie lo ha visto todavía.
- * @param readTime Cuándo se vio, si ya se vio.
- * @param onClick Abre la ficha del producto.
- * @param onAccion Abre la tarea con la que se resuelve la alerta.
- */
-@Composable
-private fun AlertaCardPremium(
-    alerta: InventarioAlertasLogic.AlertaProducto,
-    isUnread: Boolean,
-    readTime: String?,
-    onClick: () -> Unit,
-    onAccion: () -> Unit
-) {
-    val severityColor = when (alerta.severidad) {
-        InventarioAlertasLogic.Severidad.CRITICA -> FDColors.Error
-        InventarioAlertasLogic.Severidad.ALTA -> FDColors.Warning
-        else -> FDColors.Success
-    }
-
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(0.5.dp, if (isUnread) severityColor.copy(alpha = 0.5f) else FDColors.Border)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Surface(
-                    color = severityColor.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = getIconoParaTipo(alerta.tipo),
-                        contentDescription = null,
-                        tint = severityColor,
-                        modifier = Modifier.padding(9.dp)
-                    )
-                }
-                if (isUnread) {
-                    Surface(
-                        color = severityColor,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(9.dp)
-                            .align(Alignment.TopEnd)
-                            .offset(x = 3.dp, y = (-3).dp)
-                            .border(1.5.dp, FDColors.SurfaceElevated, CircleShape)
-                    ) {}
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val tipoEtiqueta = when (alerta.tipo) {
-                        InventarioAlertasLogic.TipoAlerta.VENCIDO -> "VENCIDO"
-                        InventarioAlertasLogic.TipoAlerta.VENCIMIENTO_ILEGIBLE -> "FECHA POR REVISAR"
-                        InventarioAlertasLogic.TipoAlerta.VENCIMIENTO_CRITICO -> "VENCIDO HOY"
-                        InventarioAlertasLogic.TipoAlerta.VENCIMIENTO_PROXIMO -> "POR VENCER"
-                        InventarioAlertasLogic.TipoAlerta.STOCK_AGOTADO -> "AGOTADO"
-                        InventarioAlertasLogic.TipoAlerta.STOCK_BAJO -> "STOCK BAJO"
-                        InventarioAlertasLogic.TipoAlerta.PENDIENTE_DE_ABASTECIMIENTO -> "POR REPONER"
-                        else -> alerta.tipo.name.replace("_", " ")
-                    }
-                    Surface(
-                        color = severityColor.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(0.5.dp, severityColor.copy(alpha = 0.4f))
-                    ) {
-                        Text(
-                            text = tipoEtiqueta,
-                            color = severityColor,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.5.sp,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-                // Adaptativo matemático: nombre largo → texto más pequeño, corto → más grande, nunca se aplasta ni salta línea
-                val nameLen = alerta.productName.length
-                val titleSize = when {
-                    nameLen > 28 -> 11.sp
-                    nameLen > 22 -> 12.sp
-                    nameLen > 16 -> 12.5.sp
-                    else -> 13.5.sp
-                }
-                Text(
-                    text = alerta.productName,
-                    style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = titleSize, color = FDColors.TextPrimary, letterSpacing = (-0.2).sp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                // Mensaje completo visible sin recortar
-                val msgSize = if (alerta.mensaje.length > 38) 11.sp else 12.sp
-                Text(
-                    text = alerta.mensaje,
-                    style = FDType.BodySmall.copy(color = FDColors.TextSecondary, fontSize = msgSize, lineHeight = (msgSize.value * 1.25f).sp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!readTime.isNullOrBlank()) {
-                    Text(
-                        text = "Visto $readTime",
-                        style = FDType.Caption.copy(fontSize = 10.sp, color = FDColors.TextTertiary)
-                    )
-                }
-
-                // La tarea que resuelve la alerta, en un toque y sin buscar pestañas.
-                BotonPastilla(
-                    texto = InventarioAlertasLogic.tareaDe(alerta.tipo).etiqueta,
-                    onClick = onAccion,
-                    principal = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyAlertsState() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 80.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Surface(
-            color = FDColors.Success.copy(alpha = 0.12f),
-            shape = CircleShape,
-            border = BorderStroke(1.dp, FDColors.Success.copy(alpha = 0.25f)),
-            modifier = Modifier.size(72.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
-                    contentDescription = null,
-                    tint = FDColors.Success,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(18.dp))
-        Text(
-            "TODO EN ORDEN",
-            style = FDType.Label.copy(color = FDColors.TextTertiary, letterSpacing = 2.sp)
-        )
-        Text(
-            "No hay alertas pendientes de revisión.",
-            style = FDType.BodySmall.copy(textAlign = TextAlign.Center, color = FDColors.TextSecondary),
-            modifier = Modifier.padding(top = 6.dp)
-        )
-    }
-}
-
-private fun getIconoParaTipo(tipo: InventarioAlertasLogic.TipoAlerta): ImageVector {
-    return when (tipo) {
-        InventarioAlertasLogic.TipoAlerta.STOCK_AGOTADO -> Icons.Default.RemoveShoppingCart
-        InventarioAlertasLogic.TipoAlerta.PENDIENTE_DE_ABASTECIMIENTO -> Icons.Default.AddShoppingCart
-        InventarioAlertasLogic.TipoAlerta.STOCK_BAJO -> Icons.Default.Warning
-        InventarioAlertasLogic.TipoAlerta.VENCIMIENTO_CRITICO -> Icons.Default.Timer
-        InventarioAlertasLogic.TipoAlerta.VENCIMIENTO_PROXIMO -> Icons.Default.Schedule
-        InventarioAlertasLogic.TipoAlerta.VENCIDO -> Icons.Default.Block
-        InventarioAlertasLogic.TipoAlerta.VENCIMIENTO_ILEGIBLE -> Icons.Default.WarningAmber
-        InventarioAlertasLogic.TipoAlerta.MARGEN_BAJO -> Icons.AutoMirrored.Filled.TrendingDown
-        InventarioAlertasLogic.TipoAlerta.PRESENTACION_SIN_PRECIO -> Icons.Default.Tag
-        InventarioAlertasLogic.TipoAlerta.PRESENTACION_AGOTADA -> Icons.Default.ProductionQuantityLimits
-        InventarioAlertasLogic.TipoAlerta.DESACTIVADO_CON_STOCK -> Icons.Default.PauseCircle
     }
 }

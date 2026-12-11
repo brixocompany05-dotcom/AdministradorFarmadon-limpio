@@ -60,7 +60,9 @@ object DetectorVendibilidad {
                     ?: p.purchasePrice.coerceAtLeast(0.0)
             }
 
-            p.presentaciones.forEach { pres ->
+            // Las presentaciones de solo conteo existen para contar el estante
+            // y nunca tienen precio de venta ni se cobran en caja.
+            p.presentaciones.filter { !it.esSoloConteo }.forEach { pres ->
                 val nombrePres = pres.nombre.ifBlank { "presentación" }
                 val unidadesEfectivas = if (pres.unidades > 0) pres.unidades else 1
                 if (pres.precio <= 0.0) {
