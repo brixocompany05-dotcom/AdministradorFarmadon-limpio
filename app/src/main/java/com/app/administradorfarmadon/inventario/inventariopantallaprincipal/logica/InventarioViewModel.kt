@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.inventario.compartido.logica.BusquedaTokensHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
 import com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto
@@ -43,6 +44,17 @@ class InventarioViewModel(
         InventarioUiState()
     )
     val uiState: StateFlow<InventarioUiState> = _uiState.asStateFlow()
+
+    /**
+     * Si el acceso "Traer catálogo de otra sede" debe mostrarse.
+     *
+     * Solo es true cuando existe al menos otra sede y esa otra sede tiene al
+     * menos un producto. La pantalla combina esta verdad con el permiso de la
+     * persona; nunca decide por su cuenta.
+     */
+    private val _puedeImportarCatalogo = MutableStateFlow(false)
+    val puedeImportarCatalogo: StateFlow<Boolean> = _puedeImportarCatalogo.asStateFlow()
+    private var disponibilidadImportacionJob: Job? = null
 
     private val _filterState = MutableStateFlow(InventarioFilterState())
     val filterState: StateFlow<InventarioFilterState> = _filterState.asStateFlow()
@@ -92,6 +104,13 @@ class InventarioViewModel(
     private var fotoGeneration: Long = 0L
     /** Marcas de "visto" que fallaron y el reintento del panel reintenta. */
     private var vistosPendientes: List<VistoPendiente>? = null
+    /**
+     * Huella de la sesión (farmacia + sede + usuario) que este ViewModel tiene
+     * cargada. El VM vive a nivel de Activity y sobrevive al cierre de sesión:
+     * sin esta huella, otra persona podía entrar y ver el inventario de la
+     * sede que dejó la anterior bajo una cabecera nueva.
+     */
+    private var contextoSesionCargado: String = ""
 
     /**
      * Filtra la lista por pestaña con los predicados únicos (R25).
@@ -152,6 +171,7 @@ class InventarioViewModel(
             _productosTodaLaSede,
             _uiState.map { it.productsList }.distinctUntilChanged()
         ) { foto, frescas -> fusionarUniversoAlertas(foto, frescas) }
+            .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Filtrado base SIN aplicar la búsqueda (la búsqueda se resuelve después, combinando
@@ -265,6 +285,7 @@ class InventarioViewModel(
         productosSede
             // Sin foto, lo que se ve es parcial y el panel lo avisa (nunca final).
             .map { InventarioAlertasLogic.calcularAlertas(it) }
+            .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**
@@ -399,93 +420,28 @@ class InventarioViewModel(
                 proveedores = InventarioFilterLogic.getProveedores(universo),
                 completas = fotoCompleta
             )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OpcionesFiltrosInventario())
+        }.flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), OpcionesFiltrosInventario())
 
     val unreadAlertsCount: StateFlow<Int> = combine(alertas, _readAlerts) { a, r ->
         a.count { al ->
-            val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name, al.subclave)
+            val key = InventarioAlertasLogic.claveVisto(al.productId, al.tipo.name, al.subclave)
             r[key] == null
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val unreadAlertIds: StateFlow<Set<String>> = combine(alertas, _readAlerts) { a, r ->
         a.filter { al ->
-            val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name, al.subclave)
+            val key = InventarioAlertasLogic.claveVisto(al.productId, al.tipo.name, al.subclave)
             r[key] == null
-        }.map { AlertPersistenceManager.readKey(it.productId, it.tipo.name, it.subclave) }.toSet()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        }.map { InventarioAlertasLogic.claveVisto(it.productId, it.tipo.name, it.subclave) }.toSet()
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val readInfoMap: StateFlow<Map<String, String>> = _readAlerts.map { m ->
         m.mapValues { (_, rec) -> formatReadTimestamp(rec.timestamp) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
-
-    /**
-     * Dueña del organizador de categorías: vive en el scope del ViewModel para
-     * que renombrar o fusionar en todas las sucursales no se corte si la tablet
-     * gira o la ventana se reacomoda (R5/R25).
-     */
-    private val mantenimientoCategorias = MantenimientoCategoriasLogica(viewModelScope)
-
-    /** Diccionario de categorías en vivo mientras el organizador está abierto. */
-    val catalogoCategorias: StateFlow<List<CategoriaProducto>> = mantenimientoCategorias.catalogo
-
-    /** Causa en palabras simples si el diccionario no se pudo leer. */
-    val errorCatalogoCategorias: StateFlow<String?> = mantenimientoCategorias.errorCatalogo
-
-    /** Progreso y resultado de la operación de categorías en curso o recién cerrada. */
-    val operacionCategoria: StateFlow<EstadoProgresoOperacion?> = mantenimientoCategorias.operacion
-
-    /**
-     * Dueña de la verificación de identidad del catálogo (mismo blindaje ante el giro).
-     */
-    private val reparacionIdentidad = ReparacionIdentidadLogica(viewModelScope)
-
-    /** Estado vigente de la verificación de identidad. */
-    val estadoReparacionIdentidad: StateFlow<EstadoReparacionIdentidad> = reparacionIdentidad.estado
-
-    /** Abre el organizador y empieza a escuchar el diccionario de categorías. */
-    fun abrirMantenimientoCategorias(categoriasEnMemoria: List<String>) {
-        mantenimientoCategorias.abrir(categoriasEnMemoria)
-    }
-
-    /** Apaga la escucha del diccionario al salir del organizador. */
-    fun cerrarMantenimientoCategorias() {
-        mantenimientoCategorias.cerrar()
-    }
-
-    /** Renombra (o unifica) la categoría con el nombre que escribió la persona. */
-    fun renombrarCategoria(origen: CategoriaProducto, nuevoNombre: String) {
-        mantenimientoCategorias.renombrar(origen, nuevoNombre)
-    }
-
-    /** Fusiona la categoría origen dentro de la receptora elegida. */
-    fun fusionarCategorias(origen: CategoriaProducto, destino: CategoriaProducto) {
-        mantenimientoCategorias.fusionar(origen, destino)
-    }
-
-    /** Cuenta los productos vinculados a una categoría en toda la farmacia. */
-    suspend fun contarProductosDeCategoria(categoria: CategoriaProducto): Int =
-        mantenimientoCategorias.contarProductos(categoria)
-
-    /** Reintenta exactamente la operación de categorías que falló. */
-    fun reintentarOperacionCategoria() {
-        mantenimientoCategorias.reintentar()
-    }
-
-    /** Cierra la ventana de progreso de categorías. */
-    fun cerrarOperacionCategoria() {
-        mantenimientoCategorias.cerrarOperacion()
-    }
-
-    /** Lanza la verificación de identidad del catálogo. */
-    fun iniciarReparacionIdentidad() {
-        reparacionIdentidad.iniciar()
-    }
-
-    /** Vuelve la verificación a su estado inicial (al abrirla de nuevo). */
-    fun reiniciarReparacionIdentidad() {
-        reparacionIdentidad.reiniciar()
-    }
 
     init {
         SessionManager.init(application)
@@ -494,14 +450,67 @@ class InventarioViewModel(
             // completa de la sede (refrescarMetricasYAlertas). Repetirla aquí
             // cancelaba esa foto y volvía a leer todo el catálogo sin motivo.
             cargarPaginaInicial()
+            refrescarDisponibilidadImportacion()
             loadReadAlerts()
             observarBusquedaServerSide()
+        }
+        // Contexto de sesión vivo: el VM sobrevive al logout/login en la misma
+        // Activity. Si cambia farmacia, sede o usuario, se suelta la sede
+        // anterior y se relee. Cubre el caso en que al cerrar sesión la sede
+        // vuelve a "principal" y la nueva entrada repite el mismo id.
+        viewModelScope.launch {
+            combine(
+                alertas,
+                _readAlerts,
+                _productosTodaLaSede
+            ) { listaAlertas, leidas, fotoCompleta ->
+                Triple(listaAlertas, leidas.keys, fotoCompleta != null)
+            }.collect { (listaAlertas, readKeys, tieneFotoCompleta) ->
+                if (!tieneFotoCompleta) return@collect
+                val farmaciaId = SessionManager.clienteIdGarantizado
+                val sucursalId = SessionManager.sucursalIdEfectiva
+                if (farmaciaId.isNotBlank() && sucursalId.isNotBlank()) {
+                    com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher
+                        .sincronizarYNotificarAlertas(
+                            farmaciaId = farmaciaId,
+                            sucursalId = sucursalId,
+                            alertas = listaAlertas,
+                            readAlertKeys = readKeys
+                        )
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                SessionManager.clienteIdFlow,
+                SessionManager.sucursalFlow,
+                SessionManager.cajeroFlow
+            ) { clienteId, sucursalId, usuarioId ->
+                Triple(clienteId, sucursalId.ifBlank { "principal" }, usuarioId)
+            }
+                .distinctUntilChanged()
+                .collect { (clienteId, sucursalId, usuarioId) ->
+                    val actual = huellaContexto(clienteId, sucursalId, usuarioId)
+                    // Sin farmacia o sede no hay nada que consultar todavía; cuando
+                    // llegan, se recarga aunque la huella anterior esté vacía (el
+                    // primer intento pudo caer en medio del login y no dejar sello).
+                    if (clienteId.isNotBlank() && sucursalId.isNotBlank() &&
+                        contextoSesionCargado != actual
+                    ) {
+                        alCambiarSede()
+                    }
+                }
+        }
+        // La época cambia al entrar, salir o cambiar de sede: suelta cualquier
+        // estado de la sesión anterior aunque la sede y el usuario se repitan.
+        viewModelScope.launch {
+            SessionManager.sessionEpoch.collect { sincronizarContextoDeSesion() }
         }
         // Los totales de arriba se miden sobre el universo VIVO (foto de la sede
         // pisada por las páginas escuchadas), no sobre una foto congelada: si
         // alguien registra una entrada, vende o elimina una ficha desde el
         // detalle, la cinta cambia en el acto (R14/R25).
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             productosSede.collect { universo -> aplicarMetricas(universo) }
         }
     }
@@ -800,6 +809,69 @@ class InventarioViewModel(
     }
 
     /**
+     * Sincroniza el inventario con la sesión vigente al entrar a la pantalla.
+     *
+     * El ViewModel sobrevive al cierre de sesión porque vive en la Activity.
+     * Si entró otra persona con otra sede (o otra farmacia), la primera
+     * composición suelta la sede anterior en vez de mostrar su inventario bajo
+     * la cabecera nueva. Si el contexto es el mismo, no relee nada.
+     */
+    fun sincronizarContextoDeSesion(): Boolean {
+        val actual = contextoDeSesion()
+        if (contextoSesionCargado.isNotBlank() && contextoSesionCargado != actual) {
+            alCambiarSede()
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Huella única del contexto operativo: farmacia + sede + usuario.
+     *
+     * Incluye el uid para que dos personas de la misma farmacia y sede
+     * tampoco hereden estados locales del anterior.
+     */
+    private fun contextoDeSesion(): String = huellaContexto(
+        clienteId = SessionManager.clienteIdGarantizado,
+        sucursalId = SessionManager.sucursalIdEfectiva,
+        usuarioId = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+    ) + "|${SessionManager.sessionEpoch.value}"
+
+    private fun huellaContexto(clienteId: String, sucursalId: String, usuarioId: String): String =
+        "$clienteId|$sucursalId|$usuarioId"
+
+    /**
+     * Actualiza si el acceso "Traer catálogo de otra sede" debe mostrarse.
+     *
+     * Se muestra solo si la persona puede operar el catálogo, existe otra sede
+     * y esa otra sede tiene al menos un producto. La comprobación es puntual y
+     * acotada; no abre escuchas ni bloquea la lista.
+     */
+    fun refrescarDisponibilidadImportacion() {
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (farmaciaId.isBlank() || sucursalId.isBlank() ||
+            !PuertaDueno.puedeOperarDinero(SessionManager.rol)
+        ) {
+            disponibilidadImportacionJob?.cancel()
+            _puedeImportarCatalogo.value = false
+            return
+        }
+        disponibilidadImportacionJob?.cancel()
+        disponibilidadImportacionJob = viewModelScope.launch(Dispatchers.IO) {
+            val hayOtrasSedes = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                .hayOtrasSedesOperativas(farmaciaId = farmaciaId)
+            val disponible = hayOtrasSedes && repository.hayOtraSedeConProductos(farmaciaId, sucursalId)
+            // Una respuesta vieja jamás pinta la sede nueva.
+            if (farmaciaId == SessionManager.clienteIdGarantizado &&
+                sucursalId == SessionManager.sucursalIdEfectiva
+            ) {
+                _puedeImportarCatalogo.value = disponible
+            }
+        }
+    }
+
+    /**
      * Reinicia el contexto al cambiar de sede y recarga la lista nueva.
      *
      * La sede anterior no deja rastros: búsqueda, filtros, pestaña, orden,
@@ -808,6 +880,9 @@ class InventarioViewModel(
      * pantalla, dueña de ese estado local.
      */
     fun alCambiarSede() {
+        val actual = contextoDeSesion()
+        if (contextoSesionCargado == actual) return
+        contextoSesionCargado = actual
         jobBusqueda?.cancel()
         busquedaRequestId++
         cursorBusqueda = null
@@ -818,6 +893,7 @@ class InventarioViewModel(
         _filterState.value = InventarioFilterState()
         _uiState.update { reiniciarEstadoPorSede(it) }
         cargarPaginaInicial()
+        refrescarDisponibilidadImportacion()
     }
 
     // ── Paginación silenciosa: primera página (limit 50) ──
@@ -835,6 +911,14 @@ class InventarioViewModel(
         }
         val currentGen = ++cargaSucursalGeneration
         val sucursalEsperada = sucursalId
+        // La huella se toma de EXACTAMENTE los mismos valores que se consultan.
+        // Si la sesión cambia entre la lectura y la consulta, el observador de
+        // sesión ve la diferencia y vuelve a cargar la sede correcta.
+        contextoSesionCargado = huellaContexto(
+            clienteId = farmaciaId,
+            sucursalId = sucursalId,
+            usuarioId = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+        ) + "|${SessionManager.sessionEpoch.value}"
         finListaAlcanzado = false
         ultimoDoc = null
         ultimaPaginaViva = 0
@@ -881,6 +965,45 @@ class InventarioViewModel(
             }.flowOn(Dispatchers.Default).launchIn(viewModelScope)
     }
 
+    /**
+     * Re-suscribe SOLO la primera página a su rango vivo, conservando las
+     * páginas 2..N ya cargadas ([fusionarPaginaInicial] las preserva). Así,
+     * al volver a la lista tras crear o editar una ficha, lo nuevo entra en
+     * su posición alfabética sin recargar la foto completa ni perder el
+     * scroll. Los rangos aún no cargados siguen llegando por [cargarMas].
+     */
+    fun refrescarPrimeraPagina() {
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
+        val currentGen = cargaSucursalGeneration
+        jobPagina?.cancel()
+        jobPagina = repository.observarInventarioPaginado(
+            farmaciaId,
+            sucursalId,
+            limit = 50,
+            startAfterDoc = null
+        )
+            .onEach { pagina ->
+                onPagina(
+                    pagina,
+                    esInicial = true,
+                    generation = currentGen,
+                    sucursalEsperada = sucursalId,
+                    indicePagina = 0
+                )
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                Log.e("InventarioViewModel", "Error refrescando primera página: ${e.message}", e)
+                if (_uiState.value.productsList.isEmpty()) {
+                    _uiState.update {
+                        it.copy(errorCargaInicial = TraductorErroresHumanos.traducir(e, "cargar tu inventario"))
+                    }
+                }
+            }.flowOn(Dispatchers.Default).launchIn(viewModelScope)
+    }
+
     fun cargarMas() {
         if (_uiState.value.isEnBusqueda) {
             cargarMasBusqueda()
@@ -889,7 +1012,7 @@ class InventarioViewModel(
         if (_uiState.value.isLoading || _uiState.value.isLoadingMore || finListaAlcanzado) return
         debounceMasJob?.cancel()
         debounceMasJob = viewModelScope.launch {
-            delay(300)
+            delay(120)
             ejecutarCargarMas()
         }
     }
@@ -899,7 +1022,7 @@ class InventarioViewModel(
         if (_uiState.value.searchQuery.trim().isBlank() || cursorBusqueda == null) return
         debounceMasJob?.cancel()
         debounceMasJob = viewModelScope.launch {
-            delay(300)
+            delay(120)
             // La consulta vigente vive en el estado (fuente única): se lee tras
             // el debounce y el cursor nulo frena si el texto cambió a mitad.
             val textoVigente = _uiState.value.searchQuery.trim()
@@ -1206,7 +1329,11 @@ class InventarioViewModel(
     }
 
     /**
-     * Marca como vistas las alertas que se ven en el panel.
+     * Marca como vistas TODAS las alertas actuales (barrido de la sede).
+     *
+     * Solo por acción explícita de la persona (botón «Marcar todas» del panel):
+     * abrir el panel ya no marca nada. La marca de una sola alerta al abrir su
+     * tarea es [markAsRead].
      *
      * Si alguna marca falla, la falla se ve en el panel con causa y reintento
      * (nunca queda solo en el registro): lo pendiente se guarda para que el
@@ -1226,11 +1353,15 @@ class InventarioViewModel(
             return
         }
         val pendientes = cur.filter { al ->
-            val key = AlertPersistenceManager.readKey(al.productId, al.tipo.name, al.subclave)
+            val key = InventarioAlertasLogic.claveVisto(al.productId, al.tipo.name, al.subclave)
             val r = read[key]
             r == null || r.lastMessage != al.mensaje
         }.map { VistoPendiente(it.productId, it.tipo.name, it.mensaje, it.subclave) }
         if (pendientes.isEmpty()) return
+        pendientes.forEach {
+            com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher
+                .cancelarNotificacionAlerta(it.productId, it.tipo, it.subclave)
+        }
         viewModelScope.launch {
             marcarVistos(tenant, pendientes)
         }
@@ -1244,7 +1375,7 @@ class InventarioViewModel(
      * Si la marca falla, la falla se ve en el panel con causa y reintento.
      */
     fun markAsRead(productId: String, tipo: String, mensaje: String, sub: String = "") {
-        val key = AlertPersistenceManager.readKey(productId, tipo, sub)
+        val key = InventarioAlertasLogic.claveVisto(productId, tipo, sub)
         val rec = _readAlerts.value[key]
         val tenant = resolverTenantAlertasVistas(SessionManager.clienteIdGarantizado)
         if (tenant == null) {
@@ -1254,6 +1385,8 @@ class InventarioViewModel(
             return
         }
         if (rec == null || rec.lastMessage != mensaje) {
+            com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher
+                .cancelarNotificacionAlerta(productId, tipo, sub)
             viewModelScope.launch {
                 marcarVistos(tenant, listOf(VistoPendiente(productId, tipo, mensaje, sub)))
             }
@@ -1384,6 +1517,38 @@ class InventarioViewModel(
         debounceMasJob = null
     }
 
+    /**
+     * Desmontaje total al cerrar sesión: cierra páginas vivas, búsqueda,
+     * métricas e importación, invalida generaciones en vuelo y devuelve
+     * cada estado a su valor inicial. El ViewModel vive a nivel de
+     * Activity: sin esto el inventario de la cuenta que se fue quedaba
+     * pintado bajo la sesión de la siguiente persona.
+     */
+    fun alCerrarSesion() {
+        cancelarTodasLasEscuchas()
+        disponibilidadImportacionJob?.cancel()
+        disponibilidadImportacionJob = null
+        metricasJob?.cancel()
+        metricasJob = null
+        busquedaRequestId++
+        cargaSucursalGeneration++
+        fotoGeneration++
+        ultimoDoc = null
+        finListaAlcanzado = false
+        ultimaPaginaViva = 0
+        idsPaginaInicial = emptySet()
+        cursorBusqueda = null
+        finBusqueda = false
+        vistosPendientes = null
+        contextoSesionCargado = ""
+        _readAlerts.value = emptyMap()
+        _etiquetasPendientes.value = EtiquetasPendientesSede()
+        _uiState.value = InventarioUiState()
+        _puedeImportarCatalogo.value = false
+        _filterState.value = InventarioFilterState()
+        _estadoTab.value = "TODOS"
+    }
+
     override fun onCleared() {
         super.onCleared()
         cancelarTodasLasEscuchas()
@@ -1391,6 +1556,7 @@ class InventarioViewModel(
 
     fun refreshInventory() {
         cargarPaginaInicial()
+        refrescarDisponibilidadImportacion()
     }
 }
 
@@ -1423,7 +1589,11 @@ internal fun coincideBusquedaLocal(producto: PharmProduct, queryLimpia: String):
     )
     val ubiNorm = BusquedaTokensHelper.quitarAcentos(producto.ubicacion.lowercase())
     val empNorm = BusquedaTokensHelper.quitarAcentos(producto.empaque.lowercase())
-    val coincideLote = producto.lotes.any { it.numero.lowercase().contains(queryLimpia) }
+    // Solo lotes vigentes: un lote retirado o sin existencias no debe hacer
+    // aparecer el producto al buscar por su código (historial != anaquel).
+    val coincideLote = producto.lotes.any {
+        (it.cantidad + it.cantidadBloqueada) > 0.001 && it.numero.lowercase().contains(queryLimpia)
+    }
     val provNorm = InventarioFilterLogic.normalizarProveedor(producto.proveedor)
     val provIdNorm = InventarioFilterLogic.normalizarProveedor(producto.proveedorId)
     val coincideProveedor =

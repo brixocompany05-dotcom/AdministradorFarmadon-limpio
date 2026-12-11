@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.inventario.inventariopantallaprincipal
 
 import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
+import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.EscuchasPaginasExtra
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.DecisionPaginaBusqueda
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioBusquedaEstado
@@ -76,6 +77,22 @@ class InventarioListaEstadoTest {
         assertFalse(coincideBusquedaLocal(cafe, "jarabe"))
         assertFalse(coincideBusquedaLocal(cafe, ""))
         assertFalse(coincideBusquedaLocal(cafe, "   "))
+    }
+
+    @Test
+    fun busquedaLocal_loteRetiradoNoCoincide_loteVigenteSi() {
+        val para = ficha("p1", "Paracetamol 500 mg").copy(
+            lotes = listOf(
+                LoteProducto(numero = "PRUEBA-LOTE-01", vencimiento = "12/2027", cantidad = 0.0),
+                LoteProducto(numero = "L2612-001", vencimiento = "12/2027", cantidad = 21.0)
+            )
+        )
+
+        // El lote retirado no arrastra al producto aunque el texto calce exacto.
+        assertFalse(coincideBusquedaLocal(para, "prueba"))
+        assertFalse(coincideBusquedaLocal(para, "prueba-lote-01"))
+        // El lote vigente sí se encuentra por su código.
+        assertTrue(coincideBusquedaLocal(para, "l2612"))
     }
 
     @Test
