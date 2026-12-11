@@ -6,8 +6,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,13 +18,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -36,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,18 +58,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.configuracion.MOTIVO_BORRADO_PRODUCTO
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.configuracion.PanelBorradoProductoApple
+import com.app.administradorfarmadon.compras.logica.ResultadoOperacionFinanciera
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ProveedorTecladoVioraSiFalta
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
+import com.app.administradorfarmadon.inventario.compartido.modelo.ReemplazoSeleccionado
+import com.app.administradorfarmadon.inventario.compartido.logica.EstadoReclamoProveedor
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.DialogoAccionApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.componentes_maestros.ui.DeletedProductOverlay
 import com.app.administradorfarmadon.inventario.ajustesinventario.logica.AjusteInventarioViewModel
 import com.app.administradorfarmadon.inventario.ajustesinventario.logica.ModoRegistroStock
-import com.app.administradorfarmadon.inventario.ajustesinventario.ui.WorkspaceRegistroStock
-import com.app.administradorfarmadon.inventario.ajustesinventario.ui.mensajeVolverDuranteGuardado
-import com.app.administradorfarmadon.inventario.ajustesinventario.ui.puedeVolverDuranteOperacion
+import com.app.administradorfarmadon.inventario.ajustesinventario.ui.componentes.PanelAjustarStock
+import com.app.administradorfarmadon.inventario.ajustesinventario.ui.componentes.PanelEntradaStock
+import com.app.administradorfarmadon.inventario.ajustesinventario.ui.componentes.PanelSalidaStock
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes.PanelReclamosProveedor
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.datos.avisosEtiquetaVistos
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.AyudasDetalleProducto
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.ProductDetailState
@@ -107,6 +126,10 @@ fun ProductDetailScreen(
 ) {
     val uiState = viewModel.uiState
     val ajusteInventarioViewModel: AjusteInventarioViewModel = viewModel()
+    val estadoAjuste by ajusteInventarioViewModel.state.collectAsState()
+    // Ajustar mueve stock sin factura: el permiso se resuelve una sola vez y lo
+    // usan tanto el panel del inspector como el de la alerta de stock.
+    val puedeAjustarInventario = PuertaDueno.puedeOperarDinero(SessionManager.rol)
     // Una tarea por pantalla: nulo = ficha; ENTRADA, SALIDA o AJUSTE = registro.
     // La alerta puede pedir la tarea ya abierta: la entrada que falta o la salida del lote vencido.
     var modoRegistro by remember(productId, modoEntradaInicial, modoSalidaInicial) {
@@ -128,41 +151,51 @@ fun ProductDetailScreen(
         mutableStateOf(mostrarAccionesCreacion)
     }
 
+    // El panel de stock avisa cuándo la nube confirmó de verdad la operación.
+    // Se guarda aparte porque el ViewModel limpia `exito` al cerrar y esa señal
+    // todavía decide si corresponde ofrecer "crear otro producto".
+    var registroConExito by remember { mutableStateOf(false) }
+    // Reclamos al proveedor: la deuda pendiente se abre desde la cabecera.
+    var mostrarReclamos by remember { mutableStateOf(false) }
+    var errorReclamos by remember { mutableStateOf<String?>(null) }
+    var animacionExitoReclamo by remember {
+        mutableStateOf<com.app.administradorfarmadon.inventario.compartido.ui.apple.TipoAnimacionAccionLote?>(null)
+    }
+    LaunchedEffect(estadoAjuste.exito) {
+        if (estadoAjuste.exito) registroConExito = true
+    }
+
     fun salirDeRegistro() {
         // Reinicia el flujo para que la próxima vez arranque limpio.
         ajusteInventarioViewModel.reiniciar()
         modoRegistro = null
         loteSeleccionadoParaRegistro = null
+        registroConExito = false
+    }
+
+    /**
+     * Cierra la tarea de stock sin perder el hilo del alta de producto.
+     *
+     * Si la entrada nació al crear la ficha y la nube confirmó el ingreso, se
+     * ofrece seguir con otro producto o volver al inventario. Cualquier otra
+     * salida vuelve directo a la ficha.
+     */
+    fun cerrarRegistroStock() {
+        val eraEntrada = modoRegistro == ModoRegistroStock.ENTRADA
+        val veniaDeCreacion = eraEntrada && registroConExito && accionesCreacionPendientes
+        salirDeRegistro()
+        if (veniaDeCreacion) {
+            accionesCreacionPendientes = false
+            mostrarConfirmacionCreacion = true
+        }
     }
 
     val focusManagerDetail = LocalFocusManager.current
     val keyboardControllerDetail = LocalSoftwareKeyboardController.current
     val densityDetail = LocalDensity.current
-    val isKeyboardVisibleDetail = WindowInsets.ime.getBottom(densityDetail) > 0
-    BackHandler(enabled = true) {
-        if (isKeyboardVisibleDetail) {
-            keyboardControllerDetail?.hide()
-            focusManagerDetail.clearFocus(force = true)
-        } else {
-            when {
-                modoRegistro != null -> {
-                    // Mismo guardián que el botón visible "Ficha": con un guardado
-                    // en vuelo no se sale ni se descarta la respuesta en silencio.
-                    val estadoAjuste = ajusteInventarioViewModel.state.value
-                    if (puedeVolverDuranteOperacion(estadoAjuste.procesando, estadoAjuste.exito)) {
-                        salirDeRegistro()
-                    } else {
-                        ajusteInventarioViewModel.avisar(mensajeVolverDuranteGuardado())
-                    }
-                }
-                else -> onClose()
-            }
-        }
-    }
-
+    val imeVisibleDetail = WindowInsets.ime.getBottom(densityDetail) > 0
     LaunchedEffect(productId) {
         viewModel.loadProduct(productId)
-        viewModel.cargarCatalogoUbicaciones()
     }
 
     DisposableEffect(productId) {
@@ -185,6 +218,39 @@ fun ProductDetailScreen(
     fun cerrarBanner() {
         viewModel.limpiarAvisoOperacion()
     }
+
+    ProveedorTecladoVioraSiFalta(despejarTeclado = true) {
+    val tecladoVioraDetail = LocalVioraKeyboardController.current
+    val isKeyboardVisibleDetail = (tecladoVioraDetail?.visible == true) || imeVisibleDetail
+    BackHandler(enabled = true) {
+        when {
+            tecladoVioraDetail?.sesionActiva != null -> {
+                tecladoVioraDetail.cerrar()
+                focusManagerDetail.clearFocus(force = true)
+            }
+            isKeyboardVisibleDetail -> {
+                keyboardControllerDetail?.hide()
+                focusManagerDetail.clearFocus(force = true)
+            }
+            modoRegistro != null -> {
+                // El panel flotante de la tarea es quien decide si puede
+                // cerrarse: conserva lo escrito y pregunta antes de
+                // descartarlo. Atrás no lo borra en silencio.
+            }
+            else -> onClose()
+        }
+    }
+
+    // Panel lateral de borrado: su estado vive aquí para que empuje el
+    // contenido (desplazamiento entero, sin reducirlo ni aplastarlo).
+    var mostrarPanelBorrado by remember { mutableStateOf(false) }
+    var procesandoBorrado by remember { mutableStateOf(false) }
+    var errorBorrado by remember { mutableStateOf<String?>(null) }
+    val panelProgreso by animateFloatAsState(
+        targetValue = if (mostrarPanelBorrado) 1f else 0f,
+        animationSpec = tween(240),
+        label = "panel_borrado_push"
+    )
 
     Box(
         modifier = Modifier
@@ -220,7 +286,7 @@ fun ProductDetailScreen(
                 } else if (uiState.isDeleted) {
                     // Estado stale de otro producto borrado → mostrar carga, no overlay ajeno
                     CargaFichaConContexto()
-                } else if (modoRegistro != null) {
+                } else {
                     // Lote señalado por la alerta (si sigue existiendo en la ficha):
                     // la salida abre con ese lote ya elegido en vez de FEFO.
                     val loteDeLaAlerta = remember(uiState.product.indice, loteParaSalidaId) {
@@ -230,25 +296,29 @@ fun ProductDetailScreen(
                             }
                         }
                     }
-                    WorkspaceRegistroStock(
-                        producto = uiState.product,
-                        ajusteInventarioViewModel = ajusteInventarioViewModel,
-                        modo = modoRegistro ?: ModoRegistroStock.ENTRADA,
-                        loteInicial = loteSeleccionadoParaRegistro ?: loteDeLaAlerta,
-                        onVolver = {
-                            // Ojo: este callback también corre al cancelar la
-                            // entrada. Solo se pregunta qué sigue si de verdad
-                            // hubo un ingreso asentado.
-                            val huboExito = ajusteInventarioViewModel.state.value.exito
-                            val eraEntrada = modoRegistro == ModoRegistroStock.ENTRADA
-                            salirDeRegistro()
-                            if (eraEntrada && huboExito && accionesCreacionPendientes) {
-                                accionesCreacionPendientes = false
-                                mostrarConfirmacionCreacion = true
+
+                    // R26: si este producto y sede dejaron un intento sin confirmar,
+                    // la tarea nueva se reanuda con la misma identidad para que la
+                    // nube reconozca el ajuste y jamás lo duplique.
+                    LaunchedEffect(modoRegistro, uiState.product.indice) {
+                        when (modoRegistro) {
+                            ModoRegistroStock.ENTRADA ->
+                                ajusteInventarioViewModel.reanudarDuda(uiState.product, esSalida = false)
+                            ModoRegistroStock.SALIDA ->
+                                ajusteInventarioViewModel.reanudarDuda(uiState.product, esSalida = true)
+                            ModoRegistroStock.AJUSTE -> {
+                                ajusteInventarioViewModel.reanudarDuda(uiState.product, esSalida = true)
+                                ajusteInventarioViewModel.reanudarDuda(uiState.product, esSalida = false)
                             }
+                            null -> Unit
                         }
-                    )
-                } else {
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { translationX = -440.dp.toPx() * panelProgreso }
+                    ) {
                     ProductDetailContent(
                         p = uiState.product,
                         movements = viewModel.movements,
@@ -256,19 +326,58 @@ fun ProductDetailScreen(
                         // El mes real de Analítica y Mermas se enciende al abrir
                         // esas pestañas (ver ProductDetailContent).
                         movimientosVentana = viewModel.movimientosVentana,
+                        progresoBorrado = viewModel.progresoBorrado,
                         ventanaCargando = viewModel.ventanaCargando,
                         ventanaTruncada = viewModel.ventanaTruncada,
                         ventanaError = viewModel.ventanaError,
+                        ritmoProveedor = viewModel.ritmoProveedor,
+                        ritmoCargando = viewModel.ritmoCargando,
+                        errorRitmo = viewModel.ritmoError,
                         onReintentarVentana = { viewModel.reintentarVentanaAnalitica() },
                         onNecesitaHistorialVentana = { viewModel.asegurarVentanaAnalitica() },
+                        onNecesitaRitmoProveedor = { viewModel.asegurarRitmoProveedor() },
+                        proveedoresDisponibles = viewModel.proveedoresDisponibles,
+                        cargandoProveedores = viewModel.cargandoProveedores,
+                        asignandoProveedor = viewModel.asignandoProveedor,
+                        onNecesitaProveedores = { viewModel.cargarProveedores() },
+                        onAsignarProveedor = { proveedor ->
+                            viewModel.asignarProveedorHabitual(uiState.product.indice, proveedor)
+                        },
+                        corrigiendoDevolucion = viewModel.corrigiendoDevolucion,
+                        onCorregirDevolucion = { movimiento ->
+                            viewModel.corregirCondicionDevolucion(
+                                devolucionId = movimiento.referenciaId,
+                                productoId = uiState.product.indice
+                            )
+                        },
                         kardexError = viewModel.kardexError,
                         onReintentarKardex = { viewModel.reintentarKardex() },
+                        lotesCargando = uiState.lotesCargando,
                         isPrivileged = uiState.isPrivileged,
+                        precioCompartido = uiState.precioCompartido,
+                        precioCompartidoError = uiState.precioCompartidoError,
+                        mostrarAlcanceMultisede = uiState.mostrarAlcanceMultisede,
+                        onPrevisualizarRetiroLote = { lote -> viewModel.prepararRetiroLote(lote) },
+                        onMarcarRetiroLote = { lote, motivo, fuente, onComplete ->
+                            viewModel.marcarRetiroLote(lote, motivo, fuente, onComplete)
+                        },
+                        onLiberarRetiroLote = { lote, motivo, onComplete ->
+                            viewModel.liberarRetiroLote(lote, motivo, onComplete)
+                        },
+                        previewRetiroLote = viewModel.previewRetiroLote,
+                        cargandoPreviewRetiro = viewModel.cargandoPreviewRetiro,
+                        errorPreviewRetiro = viewModel.errorPreviewRetiro,
+                        procesandoRetiroLote = viewModel.procesandoRetiroLote,
+                        errorRetiroLote = viewModel.errorRetiroLote,
                         initialTabIndex = initialTabIndex,
                         ubicacionesDisponibles = viewModel.ubicacionesDisponibles,
                         onClose = onClose,
                         onEdit = { onEdit(uiState.product) },
-                        onTabChanged = onTabChanged,
+                        onTabChanged = { indice ->
+                            if (indice == 2 || indice == 4) viewModel.cargarMovimientos()
+                            if (indice == 4) viewModel.cargarCatalogoUbicaciones()
+                            onTabChanged(indice)
+                        },
                         onRegistrarEntrada = {
                             loteSeleccionadoParaRegistro = null
                             modoRegistro = ModoRegistroStock.ENTRADA
@@ -281,9 +390,66 @@ fun ProductDetailScreen(
                             loteSeleccionadoParaRegistro = lote
                             modoRegistro = ModoRegistroStock.AJUSTE
                         },
-                        onVerLote = { /* Se gestiona en el panel lateral de ModuloLotesYStock */ },
+                        // Operaciones abiertas DENTRO del inspector del lote: misma
+                        // pantalla, sin un diálogo encima de la ficha. El panel se
+                        // encarga de avisar antes de descartar lo escrito.
+                        contenidoAjuste = { lote, volver ->
+                            PanelAjustarStock(
+                                producto = uiState.product,
+                                loteInicial = lote,
+                                procesando = estadoAjuste.procesando,
+                                mensajeError = estadoAjuste.mensajeError,
+                                reintentoDisponible = estadoAjuste.reintentoDisponible,
+                                errorRequiereReabrir = estadoAjuste.errorRequiereReabrir,
+                                exito = estadoAjuste.exito,
+                                embebido = true,
+                                puedeAjustar = puedeAjustarInventario,
+                                onRegistrarEntrada = { l, v, c, t, m, co ->
+                                    ajusteInventarioViewModel.registrarEntrada(
+                                        uiState.product, l, v, c, t, m, co
+                                    )
+                                },
+                                onRegistrarSalida = { l, c, t, m ->
+                                    ajusteInventarioViewModel.registrarSalida(
+                                        uiState.product, l, c, t, m
+                                    )
+                                },
+                                onReintentar = { ajusteInventarioViewModel.reintentar() },
+                                onCorregir = { ajusteInventarioViewModel.limpiarError() },
+                                onCerrarRegistro = {
+                                    salirDeRegistro()
+                                    volver()
+                                }
+                            )
+                        },
+                        contenidoSalida = { lote, volver ->
+                            PanelSalidaStock(
+                                producto = uiState.product,
+                                loteInicial = lote,
+                                procesando = estadoAjuste.procesando,
+                                mensajeError = estadoAjuste.mensajeError,
+                                reintentoDisponible = estadoAjuste.reintentoDisponible,
+                                errorRequiereReabrir = estadoAjuste.errorRequiereReabrir,
+                                exito = estadoAjuste.exito,
+                                embebido = true,
+                                onRegistrarSalida = { l, c, t, m ->
+                                    ajusteInventarioViewModel.registrarSalida(
+                                        uiState.product, l, c, t, m
+                                    )
+                                },
+                                onReintentar = { ajusteInventarioViewModel.reintentar() },
+                                onCorregir = { ajusteInventarioViewModel.limpiarError() },
+                                onCerrarRegistro = {
+                                    salirDeRegistro()
+                                    volver()
+                                }
+                            )
+                        },
+                        onVerLote = { viewModel.cargarMovimientos() },
                         onDefinirPrioridad = { loteId, alTerminar ->
-                            viewModel.definirLotePrioritario(uiState.product.indice, loteId) { alTerminar() }
+                            viewModel.definirLotePrioritario(uiState.product.indice, loteId) { resultado ->
+                                alTerminar(resultado)
+                            }
                         },
                         onCambiarBloqueo = { lote, ponerEnCuarentena, cantidad, motivo, onComplete ->
                             viewModel.cambiarBloqueoLote(uiState.product.indice, lote, ponerEnCuarentena, cantidad, motivo, onComplete)
@@ -294,40 +460,279 @@ fun ProductDetailScreen(
                         onCorregirVencimiento = { lote, nuevoVenc, motivo, onComplete ->
                             viewModel.corregirVencimientoLote(uiState.product.indice, lote, nuevoVenc, motivo, onComplete)
                         },
+                        onEntregarMuestra = { lote, cantidad, destino, destinatario, onComplete ->
+                            viewModel.entregarMuestra(uiState.product.indice, lote, cantidad, destino, destinatario, onComplete)
+                        },
+                        onDevolverProveedor = { lote, cantidad, guia, notaCredito, motivo, compensacion, onComplete ->
+                            viewModel.registrarDevolucionProveedor(
+                                productId = uiState.product.indice,
+                                lote = lote,
+                                cantidadDevuelta = cantidad,
+                                guiaRetiro = guia,
+                                notaCredito = notaCredito,
+                                motivo = motivo,
+                                modalidadCompensacion = compensacion
+                            ) { res -> onComplete(res.aResultadoUnit()) }
+                        },
+                        onDarDeBaja = { lote, cantidad, motivo, onComplete ->
+                            viewModel.darDeBajaRetenido(uiState.product.indice, lote, motivo, cantidad) { res ->
+                                onComplete(res.aResultadoUnit())
+                            }
+                        },
+                        reclamosProveedor = viewModel.reclamosProveedor,
+                        onAbrirReclamos = {
+                            errorReclamos = null
+                            mostrarReclamos = true
+                        },
                         hayMasMovimientos = viewModel.kardexHayMas,
                         kardexCargandoMas = viewModel.kardexCargandoMas,
                         onCargarMasKardex = { viewModel.cargarMasMovimientos() },
-                        onGuardarConfiguracion = { campos, ubicacion, stockMinimo, activo, diasAlertaVencimiento, nuevoCodigo, ubicacionSecundaria, fefoAutomatico, onComplete ->
-                            viewModel.guardarConfiguracionYLogistica(uiState.product.indice, campos, ubicacion, stockMinimo, activo, diasAlertaVencimiento, nuevoCodigo, ubicacionSecundaria, fefoAutomatico) { result ->
+                        onGuardarConfiguracion = { campos, ubicacion, stockMinimo, activo, diasAlertaVencimiento, nuevoCodigo, ubicacionSecundaria, onComplete ->
+                            viewModel.guardarConfiguracionYLogistica(uiState.product.indice, campos, ubicacion, stockMinimo, activo, diasAlertaVencimiento, nuevoCodigo, ubicacionSecundaria) { result ->
                                 onComplete(result)
                             }
                         },
                         onGenerarCodigoUnico = { viewModel.generarCodigoInternoUnico() },
-                        onVerificarDuplicadoCodigo = { codigo -> viewModel.buscarDuplicadoCodigo(codigo, uiState.product.indice) },
-                        onMarcarEtiquetaImpresa = {
-                            viewModel.marcarEtiquetaImpresa(
-                                uiState.product.indice,
-                                avisosEtiquetaVistos(uiState.product)
+                        onCambiarConfiguracionAutomatica = { activa, onComplete ->
+                            viewModel.cambiarConfiguracionAutomatica(uiState.product.indice, activa, onComplete)
+                        },
+                        onAplicarConfiguracionAutomatica = { min, dias, esperadoMin, esperadoDias, motivo, onComplete ->
+                            viewModel.aplicarConfiguracionAutomatica(
+                                uiState.product.indice, min, dias, esperadoMin, esperadoDias, motivo, onComplete
                             )
                         },
-                        onEliminarProducto = { product, motivo, onComplete ->
-                            viewModel.eliminarProductoDefinitivo(product.indice, motivo) { result ->
-                                onComplete(result)
-                                // El aviso lo publica el ViewModel; aquí solo se cierra al terminar.
-                                if (result.isSuccess) onClose()
-                            }
+                        onVerificarDuplicadoCodigo = { codigo -> viewModel.buscarDuplicadoCodigo(codigo, uiState.product.indice) },
+                        onMarcarEtiquetaImpresa = { cantidades ->
+                            viewModel.marcarEtiquetaImpresa(
+                                uiState.product.indice,
+                                avisosEtiquetaVistos(uiState.product),
+                                cantidades
+                            )
                         },
-                        onEliminadoExito = { onClose() },
-                        onGuardarPrecios = { presentaciones, presentacionesOriginales, onComplete ->
+                        onSolicitarEliminarBorrado = {
+                            errorBorrado = null
+                            viewModel.limpiarProgresoBorrado()
+                            mostrarPanelBorrado = true
+                        },
+                        onGuardarPrecios = { presentaciones, presentacionesOriginales, conteoId, conteoOriginal, onComplete ->
                             // El aviso lo publica el ViewModel; aquí solo se avisa al que llamó.
-                            viewModel.guardarPresentacionesYPrecios(uiState.product.indice, presentaciones, presentacionesOriginales, onComplete)
+                            viewModel.guardarPresentacionesYPrecios(
+                                productId = uiState.product.indice,
+                                presentaciones = presentaciones,
+                                presentacionesOriginales = presentacionesOriginales,
+                                presentacionConteoId = conteoId,
+                                presentacionConteoOriginal = conteoOriginal,
+                                onComplete = onComplete
+                            )
                         },
                         guardandoPreciosEnCurso = viewModel.operacionesEnCurso.guardandoPrecios,
                         operacionesEnCurso = viewModel.operacionesEnCurso
                     )
+
+                    when (modoRegistro) {
+                        ModoRegistroStock.ENTRADA -> PanelEntradaStock(
+                            producto = uiState.product,
+                            procesando = estadoAjuste.procesando,
+                            mensajeError = estadoAjuste.mensajeError,
+                            reintentoDisponible = estadoAjuste.reintentoDisponible,
+                            errorRequiereReabrir = estadoAjuste.errorRequiereReabrir,
+                            exito = estadoAjuste.exito,
+                            onRegistrarEntrada = { lote, venc, cant, tipo, motivo, costo ->
+                                ajusteInventarioViewModel.registrarEntrada(
+                                    uiState.product, lote, venc, cant, tipo, motivo, costo
+                                )
+                            },
+                            onReintentar = { ajusteInventarioViewModel.reintentar() },
+                            onCorregir = { ajusteInventarioViewModel.limpiarError() },
+                            onCerrarRegistro = { cerrarRegistroStock() }
+                        )
+
+                        ModoRegistroStock.SALIDA -> PanelSalidaStock(
+                            producto = uiState.product,
+                            loteInicial = loteSeleccionadoParaRegistro ?: loteDeLaAlerta,
+                            procesando = estadoAjuste.procesando,
+                            mensajeError = estadoAjuste.mensajeError,
+                            reintentoDisponible = estadoAjuste.reintentoDisponible,
+                            errorRequiereReabrir = estadoAjuste.errorRequiereReabrir,
+                            exito = estadoAjuste.exito,
+                            onRegistrarSalida = { lote, cant, tipo, motivo ->
+                                ajusteInventarioViewModel.registrarSalida(
+                                    uiState.product, lote, cant, tipo, motivo
+                                )
+                            },
+                            onReintentar = { ajusteInventarioViewModel.reintentar() },
+                            onCorregir = { ajusteInventarioViewModel.limpiarError() },
+                            onCerrarRegistro = { cerrarRegistroStock() }
+                        )
+
+                        ModoRegistroStock.AJUSTE -> {
+                            PanelAjustarStock(
+                                producto = uiState.product,
+                                loteInicial = loteSeleccionadoParaRegistro,
+                                procesando = estadoAjuste.procesando,
+                                mensajeError = estadoAjuste.mensajeError,
+                                reintentoDisponible = estadoAjuste.reintentoDisponible,
+                                errorRequiereReabrir = estadoAjuste.errorRequiereReabrir,
+                                puedeAjustar = puedeAjustarInventario,
+                                onRegistrarEntrada = { lote, venc, cant, tipo, motivo, costo ->
+                                    ajusteInventarioViewModel.registrarEntrada(
+                                        uiState.product, lote, venc, cant, tipo, motivo, costo
+                                    )
+                                },
+                                onRegistrarSalida = { lote, cant, tipo, motivo ->
+                                    ajusteInventarioViewModel.registrarSalida(
+                                        uiState.product, lote, cant, tipo, motivo
+                                    )
+                                },
+                                onReintentar = { ajusteInventarioViewModel.reintentar() },
+                                onCorregir = { ajusteInventarioViewModel.limpiarError() },
+                                onCerrarRegistro = { cerrarRegistroStock() },
+                                exito = estadoAjuste.exito
+                            )
+                        }
+
+                        null -> Unit
+                    }
+                    }
                 }
             }
         }
+        val productoReclamos = (uiState as? ProductDetailState.Success)?.product
+        if (mostrarReclamos && productoReclamos != null) {
+            PanelReclamosProveedor(
+                producto = productoReclamos,
+                reclamos = viewModel.reclamosProveedor,
+                procesando = viewModel.resolviendoReclamo,
+                error = errorReclamos,
+                onCerrar = {
+                    if (!viewModel.resolviendoReclamo && animacionExitoReclamo == null) {
+                        mostrarReclamos = false
+                    }
+                },
+                onRegistrarNota = { reclamo, numero ->
+                    errorReclamos = null
+                    viewModel.resolverReclamoProveedor(
+                        reclamo = reclamo,
+                        resolucion = EstadoReclamoProveedor.RESOLUCION_NOTA_CREDITO,
+                        // El motivo real del retiro viaja con la nota: así el
+                        // detalle del saldo explica el "por qué", no solo el número.
+                        detalle = listOf(
+                            reclamo.motivo.trim(),
+                            "Nota de crédito N° $numero"
+                        ).filter { it.isNotBlank() }.joinToString(" · "),
+                        notaCreditoNumero = numero,
+                        cantidadTexto = com.app.administradorfarmadon.inventario.compartido.logica
+                            .FormatoCantidadInventario.formatear(
+                                reclamo.cantidadDevuelta,
+                                uiState.product
+                            )
+                    ) { res ->
+                        if (res.isFailure) errorReclamos = res.exceptionOrNull()?.message
+                        else animacionExitoReclamo =
+                            com.app.administradorfarmadon.inventario.compartido.ui.apple.TipoAnimacionAccionLote.RESOLVER_PROVEEDOR
+                    }
+                },
+                onRecibirReposicion = { reclamo, reemplazo ->
+                    errorReclamos = null
+                    viewModel.registrarReposicionReclamo(
+                        reemplazo = reemplazo,
+                        reclamo = reclamo
+                    ) { res ->
+                        if (res.isFailure) errorReclamos = res.exceptionOrNull()?.message
+                        else animacionExitoReclamo =
+                            com.app.administradorfarmadon.inventario.compartido.ui.apple.TipoAnimacionAccionLote.RESOLVER_PROVEEDOR
+                    }
+                },
+                onCerrarReclamo = { reclamo, detalle ->
+                    errorReclamos = null
+                    viewModel.resolverReclamoProveedor(
+                        reclamo = reclamo,
+                        resolucion = EstadoReclamoProveedor.RESOLUCION_RECHAZADO,
+                        detalle = detalle
+                    ) { res ->
+                        if (res.isFailure) errorReclamos = res.exceptionOrNull()?.message
+                        else animacionExitoReclamo =
+                            com.app.administradorfarmadon.inventario.compartido.ui.apple.TipoAnimacionAccionLote.RESOLVER_BAJA
+                    }
+                },
+                onConfirmarReembolso = { reclamo, medio, referencia, entrarACaja ->
+                    errorReclamos = null
+                    viewModel.registrarReembolsoProveedor(
+                        reclamo = reclamo,
+                        medioLabel = medio,
+                        referencia = referencia,
+                        entrarACaja = entrarACaja
+                    ) { res ->
+                        if (res.isFailure) errorReclamos = res.exceptionOrNull()?.message
+                        else animacionExitoReclamo =
+                            com.app.administradorfarmadon.inventario.compartido.ui.apple.TipoAnimacionAccionLote.RESOLVER_REEMBOLSO
+                    }
+                },
+                animacionExito = animacionExitoReclamo,
+                onAnimacionExitoTerminada = {
+                    animacionExitoReclamo = null
+                    if (viewModel.reclamosProveedor.none {
+                            EstadoReclamoProveedor.estaPendiente(it.estado)
+                        }
+                    ) {
+                        mostrarReclamos = false
+                    }
+                },
+                productosReemplazo = viewModel.productosReemplazo,
+                buscandoReemplazo = viewModel.buscandoReemplazo,
+                errorBusquedaReemplazo = viewModel.errorBusquedaReemplazo,
+                onBuscarReemplazo = { texto, reclamo ->
+                    viewModel.buscarProductosReemplazo(
+                        texto = texto,
+                        proveedorId = reclamo.proveedorId,
+                        productoOriginalId = reclamo.productoId
+                    )
+                }
+            )
+        }
+
+        if (mostrarPanelBorrado || panelProgreso > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(enabled = !procesandoBorrado) { mostrarPanelBorrado = false }
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth()
+                    .graphicsLayer { translationX = (1f - panelProgreso) * 440.dp.toPx() }
+            ) {
+                PanelBorradoProductoApple(
+                    productoNombre = (uiState as? ProductDetailState.Success)?.product?.nombre.orEmpty(),
+                    progreso = viewModel.progresoBorrado,
+                    procesando = procesandoBorrado,
+                    error = errorBorrado,
+                    onConfirmar = {
+                        errorBorrado = null
+                        procesandoBorrado = true
+                        viewModel.eliminarProductoDefinitivo(
+                            (uiState as? ProductDetailState.Success)?.product?.indice.orEmpty(),
+                            MOTIVO_BORRADO_PRODUCTO
+                        ) { res ->
+                            procesandoBorrado = false
+                            if (res.isSuccess) {
+                                mostrarPanelBorrado = false
+                                onClose()
+                            } else {
+                                errorBorrado = TraductorErroresHumanos
+                                    .traducir(res.exceptionOrNull(), "eliminar el producto")
+                                    .texto()
+                            }
+                        }
+                    },
+                    onCerrar = { mostrarPanelBorrado = false }
+                )
+            }
+        }
+
         BannerAvisoFicha(
             aviso = bannerMostrar,
             onCerrar = { cerrarBanner() }
@@ -355,6 +760,7 @@ fun ProductDetailScreen(
                 }
             )
         }
+    }
     }
 }
 
@@ -427,10 +833,11 @@ private fun ErrorFichaConReintento(
 }
 
 /**
- * Banner que se queda hasta que la persona lo cierra (lote9-7).
+ * Aviso flotante de la ficha.
  *
- * Muestra el texto completo, sin recortes ni auto-ocultado. El botón de
- * cierre limpia el aviso para que nada pegado reaparezca.
+ * Los éxitos se retiran solos a los pocos segundos para no dejar un banner
+ * fijo tapando la pantalla. Los errores permanecen hasta que la persona los
+ * cierra, porque ocultar una causa real sería deshonesto.
  *
  * @param aviso Par de texto y si es error (nulo esconde el banner).
  * @param onCerrar Limpia el aviso en todas sus fuentes.
@@ -440,6 +847,12 @@ private fun BannerAvisoFicha(
     aviso: Pair<String, Boolean>?,
     onCerrar: () -> Unit
 ) {
+    LaunchedEffect(aviso?.first, aviso?.second) {
+        if (aviso != null && !aviso.second) {
+            delay(2800)
+            onCerrar()
+        }
+    }
     AnimatedVisibility(
         visible = aviso != null,
         enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
@@ -494,3 +907,23 @@ private fun BannerAvisoFicha(
         }
     }
 }
+
+/**
+ * Convierte el resultado financiero en el Result<Unit> que consumen los paneles.
+ *
+ * @return Éxito si la operación se aplicó o ya estaba aplicada; si no, el motivo real.
+ */
+private fun ResultadoOperacionFinanciera.aResultadoUnit(): Result<Unit> =
+    if (esExitosaOYaAplicada) {
+        Result.success(Unit)
+    } else {
+        val causa = when (this) {
+            is ResultadoOperacionFinanciera.Conflicto -> motivo
+            is ResultadoOperacionFinanciera.ErrorPermanente -> causa
+            is ResultadoOperacionFinanciera.ErrorReintentable -> causa
+            is ResultadoOperacionFinanciera.Desconocido -> motivo
+            is ResultadoOperacionFinanciera.Cancelada -> motivo
+            else -> "No se pudo completar la operación."
+        }
+        Result.failure(IllegalStateException(causa))
+    }

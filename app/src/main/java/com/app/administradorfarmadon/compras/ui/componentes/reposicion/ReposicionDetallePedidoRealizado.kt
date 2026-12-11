@@ -1,23 +1,32 @@
 package com.app.administradorfarmadon.compras.ui.componentes.reposicion
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,7 +83,8 @@ fun ReposicionDetallePedidoRealizado(
     ) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     var confirmarAjuste by remember { mutableStateOf(false) }
-    var confirmarCancelacion by remember { mutableStateOf(false) }
+    var procesandoCancelacionDirecta by remember(pedido.id) { mutableStateOf(false) }
+    var errorCancelacionDirecta by remember(pedido.id) { mutableStateOf<String?>(null) }
     var mostrarMenu by remember { mutableStateOf(false) }
     var mostrarDialogoAnexar by remember { mutableStateOf(false) }
     var mostrarDialogoDescartar by remember { mutableStateOf(false) }
@@ -89,29 +99,45 @@ fun ReposicionDetallePedidoRealizado(
     }
 
     val puedeRecibir = MaquinaEstadosPedido.puedeRecibir(pedido.estado)
-    val puedeCancelar = MaquinaEstadosPedido.puedeCancelar(pedido.estado, pedido.totalEntregasFisicas)
+    val tieneFacturaViva = remember(pedido.recepciones) {
+        pedido.recepciones.any {
+            it.numeroFactura.isNotBlank() &&
+                !it.esAnulacion &&
+                !it.esNotaCredito &&
+                !it.esDevolucion
+        }
+    }
+    val puedeCancelar = MaquinaEstadosPedido.puedeCancelar(
+        pedido.estado,
+        pedido.totalEntregasFisicas,
+        pedido.montoFacturadoReal,
+        tieneFacturaViva
+    )
     val puedeCerrarConAjuste = MaquinaEstadosPedido.puedeCerrarConAjuste(pedido.estado, pedido.totalEntregasFisicas)
     val esPendiente = MaquinaEstadosPedido.perteneceAEnCamino(pedido.estado)
 
     val totales = remember(pedido) {
         com.app.administradorfarmadon.compras.logica.calcularTotalesDetalleOrden(pedido)
     }
-    // Contrato del componente: una vista de solo lectura jamás muta. El anexo
-    // tardío respeta la misma regla que recibir, cancelar, ajustar y descartar.
-    val anexarPermitido = (mostrarAnexarFactura || totales.esSinComprobanteActual) && !soloLectura
-    // La recepción quedó sin papel porque su factura fue anulada (no porque haya
-    // entrado S/C). Cambia el mensaje y el botón: se pide el comprobante correcto.
+    // La consulta histórica no reescribe la historia: la única excepción es
+    // completar el papel que falta o reemplazar el anulado, que es una
+    // corrección documental, no un cambio de la mercadería recibida.
     val hayComprobanteAnulado = remember(pedido.recepciones) {
         pedido.recepcionesFisicas.any { it.comprobanteAnulado }
     }
+    val necesitaComprobante = totales.esSinComprobanteActual || hayComprobanteAnulado
+    val anexarPermitido = (mostrarAnexarFactura || necesitaComprobante) &&
+        (!soloLectura || necesitaComprobante)
+    // La recepción quedó sin papel porque su factura fue anulada (no porque haya
+    // entrado S/C). Cambia el mensaje y el botón: se pide el comprobante correcto.
     val visual = remember(pedido, totales) {
         com.app.administradorfarmadon.compras.logica.clasificarEstadoVisualDetalle(pedido, totales)
     }
     val colorBadgeEstado = when (pedido.estado) {
-        "RECIBIDO" -> if (visual.tieneDeuda) EstiloApple.ambar else EstiloApple.verde
-        "COMPLETADA_AJUSTE" -> if (visual.tieneDeuda) EstiloApple.ambar else EstiloApple.verde
+        "RECIBIDO" -> if (visual.tieneDeuda) EstiloApple.acento else EstiloApple.verde
+        "COMPLETADA_AJUSTE" -> if (visual.tieneDeuda) EstiloApple.acento else EstiloApple.verde
         "CANCELADO" -> EstiloApple.rojo
-        "ENTREGA_PARCIAL" -> EstiloApple.ambar
+        "ENTREGA_PARCIAL" -> EstiloApple.acento
         "ENVIADO" -> EstiloApple.acento
         else -> EstiloApple.rojo
     }
@@ -122,35 +148,15 @@ fun ReposicionDetallePedidoRealizado(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Cabecera de iOS: volver, orden, proveedor y estado; cada dato en su línea.
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Cabecera limpia estilo Apple iPadOS (una sola acción de cerrar a la derecha, R31)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(EstiloApple.fondoPista)
-                        .toqueApple(enabled = !procesandoDescartar, onClick = onVolver),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = if (procesandoDescartar) {
-                            FDColors.TextTertiary
-                        } else {
-                            FDColors.TextPrimary
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -162,9 +168,10 @@ fun ReposicionDetallePedidoRealizado(
                         Text(
                             text = "Orden ${pedido.numeroOrden.ifBlank { "sin número" }}",
                             style = EstiloApple.cuerpo.copy(
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.4).sp
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp,
+                                fontFeatureSettings = "tnum"
                             ),
                             color = FDColors.TextPrimary,
                             maxLines = 1,
@@ -177,42 +184,36 @@ fun ReposicionDetallePedidoRealizado(
                         )
                     }
 
+                    val fechaPrincipal = com.app.administradorfarmadon.compras.logica.fechaVisiblePedido(pedido)
                     val identidadProveedor = buildString {
                         append(pedido.proveedorNombre.ifBlank { "Proveedor sin nombre" })
                         if (pedido.proveedorRuc.isNotBlank()) {
                             append(" · RUC ${pedido.proveedorRuc}")
                         }
+                        if (fechaPrincipal.isNotBlank()) {
+                            append(" · $fechaPrincipal")
+                        }
                     }
                     Text(
                         text = identidadProveedor,
-                        style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 12.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
                         color = FDColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-
-                    val fechaPrincipal = com.app.administradorfarmadon.compras.logica.fechaVisiblePedido(pedido)
-                    val esEstadoDesconocido = visual.textoExplicativo.startsWith("ESTADO NO RECONOCIDO")
-                    Text(
-                        text = "$fechaPrincipal · ${visual.textoExplicativo}",
-                        style = EstiloApple.auxiliar.copy(
-                            fontSize = 12.sp,
-                            fontWeight = if (esEstadoDesconocido) FontWeight.Medium else FontWeight.Normal
-                        ),
-                        color = if (esEstadoDesconocido) EstiloApple.rojo else FDColors.TextTertiary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
-                // Menú ⋮: las acciones secundarias (cancelar, cerrar con ajuste) viven
-                // aquí para que el cuerpo muestre solo "Recibir mercadería".
-                // En solo lectura (historial) no hay menú: la historia no se toca.
-                if (!soloLectura && (puedeCancelar || puedeCerrarConAjuste)) {
+                // Menú ⋮: acciones secundarias (cancelar, cerrar con ajuste, descartar resto)
+                val faltantesCabecera = pedido.items.filter { it.cantidadPendiente > 0 }
+                val puedeDescartarResto = !soloLectura && esPendiente && faltantesCabecera.isNotEmpty() && pedido.items.any { it.cantidadRecibida > 0 }
+                if (!soloLectura && (puedeCerrarConAjuste || puedeDescartarResto)) {
                     Box {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .background(EstiloApple.fondoPista)
                                 .toqueApple(enabled = true) { mostrarMenu = true },
@@ -222,7 +223,7 @@ fun ReposicionDetallePedidoRealizado(
                                 imageVector = Icons.Default.MoreVert,
                                 contentDescription = "Más opciones",
                                 tint = FDColors.TextPrimary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                         DropdownMenu(
@@ -231,27 +232,19 @@ fun ReposicionDetallePedidoRealizado(
                             containerColor = EstiloApple.fondoTarjeta
                         ) {
                             val hayPresenciaActiva = pedido.presenciaActiva(ahoraMs)
-                            if (puedeCancelar) {
+                            if (puedeDescartarResto) {
                                 DropdownMenuItem(
-                                    enabled = !hayPresenciaActiva,
+                                    enabled = !procesandoDescartar && !hayPresenciaActiva,
                                     text = {
                                         Text(
-                                            text = if (hayPresenciaActiva) {
-                                                "Cancelar orden (en recepción activa)"
-                                            } else {
-                                                "Cancelar orden"
-                                            },
+                                            text = "Descartar faltantes (${faltantesCabecera.sumOf { it.cantidadPendiente }} und)",
                                             style = EstiloApple.cuerpo.copy(fontSize = 13.5.sp),
-                                            color = if (hayPresenciaActiva) {
-                                                FDColors.TextTertiary
-                                            } else {
-                                                EstiloApple.rojo
-                                            }
+                                            color = if (hayPresenciaActiva) FDColors.TextTertiary else FDColors.TextPrimary
                                         )
                                     },
                                     onClick = {
                                         mostrarMenu = false
-                                        confirmarCancelacion = true
+                                        mostrarDialogoDescartar = true
                                     }
                                 )
                             }
@@ -266,11 +259,7 @@ fun ReposicionDetallePedidoRealizado(
                                                 "Cerrar con ajuste"
                                             },
                                             style = EstiloApple.cuerpo.copy(fontSize = 13.5.sp),
-                                            color = if (hayPresenciaActiva) {
-                                                FDColors.TextTertiary
-                                            } else {
-                                                FDColors.TextPrimary
-                                            }
+                                            color = if (hayPresenciaActiva) FDColors.TextTertiary else FDColors.TextPrimary
                                         )
                                     },
                                     onClick = {
@@ -282,8 +271,24 @@ fun ReposicionDetallePedidoRealizado(
                         }
                     }
                 }
+
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(EstiloApple.fondoPista)
+                        .toqueApple(enabled = !procesandoDescartar, onClick = onVolver),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Cerrar detalle",
+                        tint = FDColors.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
-            SeparadorFino()
+            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.35f), thickness = 0.5.dp)
         }
 
         if (visual.textoExplicativo.startsWith("ESTADO NO RECONOCIDO")) {
@@ -294,192 +299,328 @@ fun ReposicionDetallePedidoRealizado(
             )
         }
 
-        if (pedido.notas.isNotBlank()) {
-            Text(
-                text = "Motivo: ${pedido.notas}",
-                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                color = FDColors.TextSecondary,
-                modifier = Modifier.fillMaxWidth()
-            )
+        // ── Control segmentado limpio estilo iOS (cada concepto en su carril, cero mezcla R31) ──
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = EstiloApple.fondoPista,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                listOf(
+                    Triple(0, "Productos", pedido.items.size),
+                    Triple(1, "Finanzas y Entregas", pedido.recepciones.size),
+                    Triple(2, "Bitácora", pedido.bitacora.size)
+                ).forEach { (idx, etiqueta, conteo) ->
+                    val activo = tabDetalle == idx
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (activo) EstiloApple.segmentoActivo else Color.Transparent,
+                        shadowElevation = if (activo) 1.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { tabDetalle = idx }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (conteo > 0) "$etiqueta ($conteo)" else etiqueta,
+                                style = EstiloApple.cuerpoPequeno.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = if (activo) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (activo) FDColors.TextPrimary else FDColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        SegmentoAppleControl(
-            segmentos = listOf(
-                SegmentoApple("productos", "Productos", pedido.items.size),
-                SegmentoApple("movimientos", "Movimientos", pedido.recepciones.size),
-                SegmentoApple("bitacora", "Bitácora", pedido.bitacora.size)
-            ),
-            seleccionado = when (tabDetalle) {
-                1 -> "movimientos"
-                2 -> "bitacora"
-                else -> "productos"
-            },
-            onSeleccion = { clave ->
-                tabDetalle = when (clave) {
-                    "movimientos" -> 1
-                    "bitacora" -> 2
-                    else -> 0
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // Todo el contenido del detalle comparte un solo scroll: productos o
-        // movimientos, resumen de dinero y avisos. En una tablet chica el
-        // listado ya no queda aplastado por el pie de totales.
-        Column(
+        // ── Contenido dedicado por pestaña: Productos nunca se mezcla con Balance financiero ──
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(scrollDetalle),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Productos del pedido en una tarjeta blanca de iOS, con separadores finos.
-            if (tabDetalle == 0) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            when (tabDetalle) {
+                0 -> {
                     Surface(
-                        color = EstiloApple.fondoTarjeta,
-                        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-                        border = BorderStroke(0.5.dp, FDColors.Border),
-                        modifier = Modifier.fillMaxWidth()
+                        color = EstiloApple.fondoPista.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            pedido.items.forEachIndexed { index, item ->
-                                FilaItemConsultaPedido(
-                                    item = item,
-                                    simboloMoneda = simboloMoneda,
-                                    cancelado = pedido.estado == "CANCELADO"
+                        if (pedido.items.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Esta orden no tiene productos registrados.",
+                                    style = EstiloApple.auxiliar.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = FDColors.TextSecondary
                                 )
-                                if (index < pedido.items.lastIndex) {
-                                    SeparadorFino()
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(vertical = 4.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = pedido.items,
+                                    key = { index, item -> "${item.productoId}_$index" }
+                                ) { index, item ->
+                                    FilaItemConsultaPedido(
+                                        item = item,
+                                        simboloMoneda = simboloMoneda,
+                                        cancelado = pedido.estado == "CANCELADO"
+                                    )
+                                    if (index < pedido.items.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                            color = EstiloApple.separador.copy(alpha = 0.35f),
+                                            thickness = 0.5.dp
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                    ResumenProductosPedido(pedido = pedido)
+                }
+                1 -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollDetalle),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        ResumenDineroPedido(
+                            totales = totales,
+                            simboloMoneda = simboloMoneda,
+                            comprobanteAnulado = hayComprobanteAnulado
+                        )
+
+                        if (totales.esSinComprobanteActual) {
+                            NotaEnLineaApple(
+                                icono = Icons.Default.Warning,
+                                texto = if (hayComprobanteAnulado) {
+                                    "Comprobante anulado: pendiente registrar factura vigente."
+                                } else {
+                                    "Sin comprobante fiscal registrado."
+                                },
+                                color = EstiloApple.acento
+                            )
+                        }
+
+                        if (anexarPermitido) {
+                            BotonPastilla(
+                                texto = if (hayComprobanteAnulado) "Registrar comprobante correcto" else "Anexar factura",
+                                onClick = { mostrarDialogoAnexar = true },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        SeccionRecepciones(
+                            recepciones = pedido.recepciones,
+                            devoluciones = pedido.devoluciones,
+                            simboloMoneda = simboloMoneda
+                        )
+                    }
+                }
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollDetalle)
+                    ) {
+                        SeccionBitacora(pedido.bitacora)
+                    }
                 }
             }
-            if (tabDetalle == 2) {
-                SeccionBitacora(pedido.bitacora)
-            }
-            if (tabDetalle == 1) {
-                SeccionRecepciones(
-                    recepciones = pedido.recepciones,
-                    devoluciones = pedido.devoluciones,
-                    simboloMoneda = simboloMoneda
-                )
-            }
+        }
 
-            // Pie: resumen de dinero canónico (R3, R5.1)
-            ResumenDineroPedido(
-                totales = totales,
-                simboloMoneda = simboloMoneda,
-                comprobanteAnulado = hayComprobanteAnulado
-            )
+        // ── Pie fijo de una sola pieza: resumen compacto a la izquierda y única acción principal a la derecha (R31) ──
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.35f), thickness = 0.5.dp)
 
-            // ── NOTA DE ESTADO ──
-            if (com.app.administradorfarmadon.compras.modelo.esEstadoTerminalPedido(pedido.estado) || soloLectura) {
-                NotaEnLineaApple(
-                    icono = Icons.Default.Info,
-                    texto = "Esta orden está cerrada: solo consulta.",
-                    color = FDColors.TextTertiary
-                )
-            }
-
-            // Visibilidad S/C honesta
-            if (totales.esSinComprobanteActual) {
+            if (!soloLectura && esPendiente && hayPresenciaAjena) {
                 NotaEnLineaApple(
                     icono = Icons.Default.Warning,
-                    texto = if (hayComprobanteAnulado) {
-                        "El comprobante de esta compra fue anulado: la orden espera la factura correcta del proveedor."
-                    } else {
-                        "Sin comprobante fiscal: el documento queda pendiente porque se anexa después."
-                    },
-                    color = EstiloApple.ambar
+                    texto = com.app.administradorfarmadon.compras.modelo.describirAvisoPresenciaHumana(
+                        pedido.recepcionEditandoPor,
+                        miIdentificador
+                    ),
+                    color = EstiloApple.acento
                 )
             }
 
-            // Papel tardío: solo en vistas con permiso de escritura (anexarPermitido).
-            // Nace la deuda; el stock ni se toca.
-            if (anexarPermitido) {
-                BotonPastilla(
-                    texto = if (hayComprobanteAnulado) "Registrar comprobante correcto" else "Anexar factura",
-                    onClick = { mostrarDialogoAnexar = true },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            val tieneRecibido = pedido.items.any { it.cantidadRecibida > 0 }
+            val mostrarBotonRecibir = !soloLectura && esPendiente && puedeRecibir
+            val montoPrincipal = if (totales.papelComprobante > 0.009) {
+                totales.papelComprobante
+            } else {
+                pedido.totalInversion.coerceAtLeast(0.0)
             }
-        }
+            val textoSaldoPie = when {
+                pedido.estado == "CANCELADO" -> "Orden cancelada"
+                totales.esSinComprobanteActual -> if (hayComprobanteAnulado) "Comprobante anulado" else "Sin comprobante"
+                totales.tieneDeuda -> "Por pagar ${formatoMonto(simboloMoneda, totales.deudaPendiente)}"
+                totales.pagadoAbonado > 0.009 -> "Pagado ${formatoMonto(simboloMoneda, totales.pagadoAbonado)}"
+                else -> "Total estimado"
+            }
 
-        if (!soloLectura && esPendiente) {
-            // Pedido en camino: el cuerpo muestra SOLO recibir mercadería.
-            // Cancelar y cerrar con ajuste viven en el menú ⋮ de la cabecera.
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (hayPresenciaAjena) {
-                    NotaEnLineaApple(
-                        icono = Icons.Default.Warning,
-                        texto = com.app.administradorfarmadon.compras.modelo.describirAvisoPresenciaHumana(
-                            pedido.recepcionEditandoPor,
-                            miIdentificador
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = buildString {
+                            append("${pedido.items.size} prod · ${pedido.totalUnidades} und")
+                            if (pedido.totalUnidadesRecibidas > 0) {
+                                append(" · Recibidas ${pedido.totalUnidadesRecibidas}")
+                            }
+                        },
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 11.5.sp,
+                            fontFeatureSettings = "tnum"
                         ),
-                        color = EstiloApple.ambar
+                        color = FDColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = formatoMonto(simboloMoneda, montoPrincipal),
+                            style = EstiloApple.cifra.copy(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = FDColors.TextPrimary
+                        )
+                        Text(
+                            text = "· $textoSaldoPie",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = when {
+                                pedido.estado == "CANCELADO" -> FDColors.TextTertiary
+                                totales.tieneDeuda -> EstiloApple.acento
+                                totales.pagadoAbonado > 0.009 -> EstiloApple.verde
+                                else -> FDColors.TextSecondary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (!puedeCancelar && !soloLectura && esPendiente &&
+                        (pedido.totalEntregasFisicas > 0 ||
+                            pedido.montoFacturadoReal > 0.001 ||
+                            tieneFacturaViva)
+                    ) {
+                        Text(
+                            text = "No se cancela: ya tiene recepción, factura o pago. Usa un ajuste o una devolución.",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp
+                            ),
+                            color = FDColors.TextTertiary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                if (puedeRecibir) {
-                    BotonPastilla(
-                        texto = if (hayPresenciaAjena) {
-                            "Recepción en curso"
-                        } else {
-                            "Recibir mercadería"
-                        },
-                        onClick = onRecibirMercaderia,
-                        principal = true,
-                        habilitado = !hayPresenciaAjena,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                    )
-                }
-                val faltantes = pedido.items.filter { it.cantidadPendiente > 0 }
-                val tieneRecibido = pedido.items.any { it.cantidadRecibida > 0 }
-                if (faltantes.isNotEmpty() && tieneRecibido) {
-                    BotonPastilla(
-                        texto = if (procesandoDescartar) {
-                            "Procesando…"
-                        } else {
-                            "Descartar todo el resto"
-                        },
-                        onClick = {
-                            if (!procesandoDescartar) mostrarDialogoDescartar = true
-                        },
-                        habilitado = !procesandoDescartar,
-                        colorTexto = EstiloApple.ambar,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+
+                if (puedeCancelar || mostrarBotonRecibir) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (puedeCancelar) {
+                            BotonPastilla(
+                                texto = if (procesandoCancelacionDirecta) "Cancelando…" else "Cancelar orden",
+                                onClick = {
+                                    if (!hayPresenciaAjena && !procesandoDescartar && !procesandoCancelacionDirecta) {
+                                        procesandoCancelacionDirecta = true
+                                        errorCancelacionDirecta = null
+                                        onCancelar { ok, msg ->
+                                            procesandoCancelacionDirecta = false
+                                            if (!ok) errorCancelacionDirecta = msg
+                                        }
+                                    }
+                                },
+                                icono = Icons.Default.Block,
+                                habilitado = !hayPresenciaAjena && !procesandoDescartar && !procesandoCancelacionDirecta,
+                                colorFondo = EstiloApple.rojo.copy(alpha = 0.10f),
+                                colorTexto = if (hayPresenciaAjena) FDColors.TextTertiary else EstiloApple.rojo,
+                                modifier = Modifier.height(40.dp)
+                            )
+                        }
+                        if (mostrarBotonRecibir) {
+                            BotonPastilla(
+                                texto = when {
+                                    hayPresenciaAjena -> "Recepción en curso"
+                                    tieneRecibido -> "Recibir faltantes"
+                                    else -> "Recibir mercadería"
+                                },
+                                onClick = onRecibirMercaderia,
+                                principal = true,
+                                habilitado = !hayPresenciaAjena,
+                                modifier = Modifier.height(40.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (errorCancelacionDirecta != null) {
+        Text(
+            text = errorCancelacionDirecta ?: "",
+            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+            color = EstiloApple.rojo,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
     }
 
     DialogosPedidoEnviado(
         proveedorNombre = pedido.proveedorNombre,
         unidadesPendientes = pedido.items.sumOf { it.cantidadPendiente },
         confirmarAjuste = confirmarAjuste,
-        confirmarCancelacion = confirmarCancelacion,
         onCancelarAjuste = { confirmarAjuste = false },
-        onCancelarCancelacion = { confirmarCancelacion = false },
         onConfirmarAjusteAction = { onExito, onError ->
             onCerrarConAjuste { ok, msg ->
-                if (ok) onExito() else onError(msg)
-            }
-        },
-        onConfirmarCancelacionAction = { onExito, onError ->
-            onCancelar { ok, msg ->
                 if (ok) onExito() else onError(msg)
             }
         }
@@ -527,11 +668,7 @@ fun ReposicionDetallePedidoRealizado(
 
 /**
  * Representa la fila de consulta de un producto individual dentro del pedido,
- * detallando cantidad solicitada, recibida, faltante y costo unitario.
- *
- * @param item Producto y cantidades del pedido.
- * @param simboloMoneda Símbolo de la divisa actual (ej. S/, $).
- * @param cancelado Verdadero si la orden se canceló: el monto de la línea no se gastó.
+ * usando etiquetas gráficas compactas y barra de avance en lugar de oraciones (`12-cerebro-diseno` §R31).
  */
 @Composable
 private fun FilaItemConsultaPedido(
@@ -539,70 +676,146 @@ private fun FilaItemConsultaPedido(
     simboloMoneda: String,
     cancelado: Boolean = false
 ) {
-    Row(
+    val costoReal = item.costoRealUnitarioRecibido
+    val precioUnitario = costoReal ?: item.precioCompra
+    val presentacionLimpia = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
+        .nombrePresentacionVisible(item.presentacion)
+        .ifBlank { "Und" }
+    val equivalencia = if (item.factorContenido > 1.0) {
+        val contenido = item.cantidad * item.factorContenido
+        " (${com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper.formatearCantidad(contenido)} ${item.unidadContenido.ifBlank { "und" }})"
+    } else {
+        ""
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(
-                text = item.productoNombre,
-                style = EstiloApple.cuerpo.copy(
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = FDColors.TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            // Precio de lo que REALMENTE costó si ya llegó; si no, el del pedido.
-            // Si no hay precio, se dice "sin precio registrado" (nada de S/ 0.00).
-            val costoReal = item.costoRealUnitarioRecibido
-            val precioTexto = when {
-                costoReal != null -> "$simboloMoneda ${String.format(Locale.US, "%.2f", costoReal)} c/u (lo que costó)"
-                item.precioCompra > 0.0 -> "$simboloMoneda ${String.format(Locale.US, "%.2f", item.precioCompra)} c/u (del pedido)"
-                else -> "sin precio registrado"
-            }
-            Text(
-                text = "${item.cantidad} ${item.presentacion.ifBlank { "Und" }} · $precioTexto",
-                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                color = FDColors.TextSecondary
-            )
-            if (item.cantidadRecibida > 0) {
-                Spacer(Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Text(
-                    text = "Recibido ${item.cantidadRecibida} · Falta ${item.cantidadPendiente}",
-                    style = EstiloApple.auxiliar.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
+                    text = item.productoNombre,
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
                     ),
-                    color = if (item.cantidadPendiente > 0) EstiloApple.ambar else EstiloApple.verde
+                    color = FDColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Surface(
+                        color = EstiloApple.fondoTarjeta,
+                        shape = RoundedCornerShape(5.dp),
+                        border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.7f))
+                    ) {
+                        Text(
+                            text = "${item.cantidad} $presentacionLimpia$equivalencia",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = FDColors.TextPrimary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        )
+                    }
+
+                    Text(
+                        text = if (precioUnitario > 0.0) {
+                            "× $simboloMoneda ${String.format(Locale.US, "%,.2f", precioUnitario)}"
+                        } else {
+                            "Sin costo base"
+                        },
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 11.5.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = FDColors.TextSecondary
+                    )
+                }
+            }
+
+            Text(
+                text = if (cancelado) {
+                    "Cancelado"
+                } else {
+                    "$simboloMoneda ${String.format(Locale.US, "%,.2f", item.subtotal)}"
+                },
+                style = EstiloApple.cifra.copy(
+                    fontSize = if (cancelado) 12.sp else 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = if (cancelado) FDColors.TextTertiary else FDColors.TextPrimary,
+                textAlign = TextAlign.End
+            )
+        }
+
+        if (item.cantidadRecibida > 0 && !cancelado) {
+            val completo = item.cantidadPendiente <= 0
+            val fraccion = (item.cantidadRecibida.toFloat() / item.cantidad.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+            val colorPista = EstiloApple.separador.copy(alpha = 0.25f)
+            val colorBarra = if (completo) EstiloApple.verde else EstiloApple.acento
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                ) {
+                    val radio = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(color = colorPista, size = size, cornerRadius = radio)
+                    if (fraccion > 0f) {
+                        drawRoundRect(
+                            color = colorBarra,
+                            size = Size(width = size.width * fraccion, height = size.height),
+                            cornerRadius = radio
+                        )
+                    }
+                }
+                Text(
+                    text = if (completo) {
+                        "${item.cantidadRecibida}/${item.cantidad} recibidas"
+                    } else {
+                        "${item.cantidadRecibida}/${item.cantidad} · Faltan ${item.cantidadPendiente}"
+                    },
+                    style = EstiloApple.auxiliar.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = colorBarra
                 )
             }
         }
-        Text(
-            text = if (cancelado) {
-                "No comprado"
-            } else {
-                "$simboloMoneda ${String.format(Locale.US, "%.2f", item.subtotal)}"
-            },
-            style = EstiloApple.cuerpo.copy(
-                fontSize = if (cancelado) 12.sp else 14.5.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = if (cancelado) FDColors.TextTertiary else FDColors.TextPrimary,
-            textAlign = TextAlign.End
-        )
     }
 }
 
 /**
- * Bloque canónico de dinero del detalle (R3, R5.1): papel del comprobante,
- * recibido físico, pagado/abonado y deuda pendiente. Las cuatro cifras salen
- * de [com.app.administradorfarmadon.compras.logica.calcularTotalesDetalleOrden],
- * la misma fuente que usa la tarjeta del historial.
+ * Ticket financiero visual de una sola capa (`12-cerebro-diseno` §R31):
+ * incluye medidor gráfico de balance y cifras tabulares directas, cero párrafos explicativos.
  */
 @Composable
 private fun ResumenDineroPedido(
@@ -611,80 +824,107 @@ private fun ResumenDineroPedido(
     comprobanteAnulado: Boolean = false
 ) {
     Surface(
-        color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border),
+        color = EstiloApple.fondoPista.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.6f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Resumen de dinero",
-                    style = EstiloApple.cuerpo.copy(
-                        fontSize = 15.sp,
+                    text = "Balance financiero",
+                    style = EstiloApple.tituloGrupo.copy(
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = FDColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
+                    color = FDColors.TextSecondary
                 )
                 if (totales.esSinComprobanteActual) {
                     InsigniaCapsula(
                         texto = if (comprobanteAnulado) "Comprobante anulado" else "Sin comprobante",
                         color = EstiloApple.ambar
                     )
+                } else {
+                    InsigniaCapsula(
+                        texto = if (totales.tieneDeuda) "Por liquidar" else "Al día",
+                        color = if (totales.tieneDeuda) EstiloApple.ambar else EstiloApple.verde
+                    )
                 }
             }
 
-            SeparadorFino()
+            // Micro-gráfico de balance financiero (Pagado vs. Deuda pendiente)
+            val baseTotal = maxOf(totales.papelComprobante, totales.pagadoAbonado + totales.deudaPendiente, 0.01)
+            val fraccionPagado = (totales.pagadoAbonado / baseTotal).toFloat().coerceIn(0f, 1f)
+            val colorPista = EstiloApple.separador.copy(alpha = 0.25f)
+            val colorPagado = if (totales.tieneDeuda) EstiloApple.acento else EstiloApple.verde
+            val colorDeuda = EstiloApple.ambar
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+            ) {
+                val radio = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = colorPista, size = size, cornerRadius = radio)
+                val anchoPagado = size.width * fraccionPagado
+                if (anchoPagado > 0f) {
+                    drawRoundRect(
+                        color = colorPagado,
+                        size = Size(width = anchoPagado, height = size.height),
+                        cornerRadius = radio
+                    )
+                }
+                if (totales.tieneDeuda && anchoPagado < size.width) {
+                    val yCentro = size.height / 2f
+                    drawLine(
+                        color = colorDeuda.copy(alpha = 0.7f),
+                        start = Offset(anchoPagado + 4.dp.toPx(), yCentro),
+                        end = Offset(size.width - 2.dp.toPx(), yCentro),
+                        strokeWidth = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                    )
+                }
+            }
 
             FilaTotalDetalle(
-                etiqueta = "Monto papel del comprobante",
+                etiqueta = "Comprobante neto",
                 valor = formatoMonto(simboloMoneda, totales.papelComprobante)
             )
 
             FilaTotalDetalle(
-                etiqueta = "Recibido físico",
+                etiqueta = "Mercadería recibida",
                 valor = formatoMonto(simboloMoneda, totales.recibidoFisico)
             )
 
             FilaTotalDetalle(
-                etiqueta = "Pagado / abonado",
-                valor = formatoMonto(simboloMoneda, totales.pagadoAbonado)
-            )
-            Text(
-                text = "Lo asentado en caja o en cuentas por pagar.",
-                style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                color = FDColors.TextTertiary
+                etiqueta = "Abonado",
+                valor = formatoMonto(simboloMoneda, totales.pagadoAbonado),
+                color = if (totales.pagadoAbonado > 0.009) EstiloApple.verde else FDColors.TextPrimary
             )
 
-            SeparadorFino()
+            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.35f), thickness = 0.5.dp)
 
             FilaTotalDetalle(
-                etiqueta = "Deuda pendiente",
+                etiqueta = if (totales.tieneDeuda) "Saldo por pagar" else "Saldo pendiente",
                 valor = formatoMonto(simboloMoneda, totales.deudaPendiente),
                 color = if (totales.tieneDeuda) EstiloApple.ambar else EstiloApple.verde,
                 destacado = true
-            )
-
-            Text(
-                text = "Cifras calculadas con las recepciones y pagos registrados en esta orden.",
-                style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                color = FDColors.TextTertiary
             )
         }
     }
 }
 
-/** Una fila de total: etiqueta a la izquierda y monto a la derecha. */
+/** Una fila de total con números tabulares (`tnum`). */
 @Composable
 private fun FilaTotalDetalle(
     etiqueta: String,
@@ -700,16 +940,17 @@ private fun FilaTotalDetalle(
         Text(
             text = etiqueta,
             style = EstiloApple.auxiliar.copy(
-                fontWeight = if (destacado) FontWeight.Medium else FontWeight.Normal,
-                fontSize = 13.sp
+                fontWeight = if (destacado) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = if (destacado) 13.5.sp else 13.sp
             ),
-            color = if (destacado) color else FDColors.TextSecondary
+            color = if (destacado) FDColors.TextPrimary else FDColors.TextSecondary
         )
         Text(
             text = valor,
-            style = EstiloApple.cuerpo.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = if (destacado) 15.5.sp else 14.sp
+            style = EstiloApple.cifra.copy(
+                fontWeight = if (destacado) FontWeight.Bold else FontWeight.SemiBold,
+                fontSize = if (destacado) 16.sp else 14.sp,
+                fontFeatureSettings = "tnum"
             ),
             color = color
         )
@@ -719,66 +960,6 @@ private fun FilaTotalDetalle(
 /** Formato único de dinero del detalle: símbolo del negocio y dos decimales. */
 private fun formatoMonto(simbolo: String, monto: Double): String =
     "$simbolo ${String.format(Locale.US, "%,.2f", monto)}"
-
-/**
- * Resumen de consistencia de la pestaña PRODUCTOS: cuántas líneas y unidades
- * tiene la orden y cuántas llegaron. No repite dinero para no competir con el
- * bloque canónico de totales; aquí solo se confirma el conteo.
- */
-@Composable
-private fun ResumenProductosPedido(pedido: PedidoCompra) {
-    val unidades = pedido.items.sumOf { it.cantidad }
-    val recibidas = pedido.totalUnidadesRecibidas
-
-    if (pedido.items.isEmpty()) {
-        Text(
-            text = "Esta orden no tiene productos registrados.",
-            style = EstiloApple.auxiliar.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = EstiloApple.ambar
-        )
-        return
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = "${pedido.items.size} productos · $unidades und.",
-            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-            color = FDColors.TextSecondary
-        )
-        if (recibidas > 0) {
-            Text(
-                text = "Recibidas $recibidas und.",
-                style = EstiloApple.auxiliar.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = if (pedido.estado == "CANCELADO") {
-                    FDColors.TextTertiary
-                } else {
-                    EstiloApple.verde
-                }
-            )
-        }
-    }
-
-    if (pedido.estado == "CANCELADO") {
-        Text(
-            text = "Orden cancelada: estos productos no se compraron ni entraron al inventario.",
-            style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-            color = FDColors.TextTertiary,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
-    }
-}
 
 /**
  * Visualiza la línea de tiempo histórica del pedido con sus hitos de creación, edición,
@@ -973,6 +1154,36 @@ private fun SeccionRecepciones(
                                         style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
                                         color = FDColors.TextTertiary
                                     )
+                                    rec.items.forEach { item ->
+                                        val loteTxt = if (item.loteNumero.isNotBlank()) " · Lote ${item.loteNumero}" else ""
+                                        val vtoTxt = if (item.vencimiento.isNotBlank()) " (${item.vencimiento})" else ""
+                                        val cantTxt = if (item.cantidadComprada > 0) {
+                                            val pres = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
+                                                .nombrePresentacionVisible(item.presentacion)
+                                                .ifBlank { "und" }
+                                            "${item.cantidadComprada} $pres"
+                                        } else {
+                                            "${com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper.formatearCantidad(item.cantidadTotal)} und."
+                                        }
+                                        val unitPrecio = when {
+                                            item.cantidadComprada > 0 && item.costoTotalReal > 0.0 -> item.costoTotalReal / item.cantidadComprada
+                                            item.costoUnitarioReal > 0.0 -> item.costoUnitarioReal
+                                            else -> 0.0
+                                        }
+                                        val precioTxt = if (unitPrecio > 0.0) {
+                                            " × ${formatoMonto(simboloMoneda, unitPrecio)}"
+                                        } else ""
+                                        Text(
+                                            text = "${item.productoNombre}$loteTxt$vtoTxt · $cantTxt$precioTxt",
+                                            style = EstiloApple.auxiliar.copy(
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = FDColors.TextSecondary,
+                                            modifier = Modifier.padding(top = 3.dp)
+                                        )
+                                    }
                                     if (rec.notas.isNotBlank()) {
                                         Text(
                                             text = rec.notas,
@@ -980,6 +1191,35 @@ private fun SeccionRecepciones(
                                             color = EstiloApple.ambar
                                         )
                                     }
+                                    // El cambio de presentación debe quedar visible después de
+                                    // asentar: no fue un error del sistema, fue lo que trajo el
+                                    // proveedor y así se registró en el acta.
+                                    rec.items
+                                        .filter { it.presentacionCambiada && it.presentacionPedida.isNotBlank() }
+                                        .forEach { item ->
+                                            Row(
+                                                modifier = Modifier.padding(top = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.SwapHoriz,
+                                                    contentDescription = null,
+                                                    tint = EstiloApple.acento,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = "Pediste ${item.presentacionPedida} · llegó " +
+                                                        "${com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper.formatearCantidad(item.cantidadComprada.toDouble())} " +
+                                                        "${item.presentacion}",
+                                                    style = EstiloApple.auxiliar.copy(
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    ),
+                                                    color = EstiloApple.acento
+                                                )
+                                            }
+                                        }
                                 }
 
                                 Text(
@@ -1080,8 +1320,21 @@ private fun SeccionRecepciones(
                                     }
                                     rec.items.forEach { item ->
                                         val loteStr = if (item.loteNumero.isNotBlank()) " · Lote: ${item.loteNumero}" else ""
+                                        val cantidadTexto = if (item.factorContenido > 0.0 && item.cantidadComprada > 0) {
+                                            val contenido = item.cantidadComprada * item.factorContenido
+                                            val nombrePres = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
+                                                .nombrePresentacionVisible(item.presentacion)
+                                                .ifBlank { "und" }
+                                            "${item.cantidadComprada} $nombrePres " +
+                                                "(${com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper.formatearCantidad(contenido)} ${item.unidadContenido.ifBlank { "und" }})"
+                                        } else {
+                                            "${com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper.formatearCantidad(item.cantidadTotal)} und."
+                                        }
+                                        val cambioTexto = if (item.presentacionCambiada && item.presentacionPedida.isNotBlank()) {
+                                            " · Pedido: ${item.presentacionPedida} → Recibido: ${item.presentacion}"
+                                        } else ""
                                         Text(
-                                            text = "Producto: ${item.productoNombre}$loteStr (${item.cantidadTotal} und.)",
+                                            text = "Producto: ${item.productoNombre}$loteStr ($cantidadTexto)$cambioTexto",
                                             style = EstiloApple.auxiliar.copy(
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.Medium

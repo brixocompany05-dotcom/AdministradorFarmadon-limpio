@@ -11,37 +11,29 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.AlertaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
 /**
- * Confirmaciones críticas de un pedido enviado: cerrar con ajuste y cancelar
- * la orden. Solo confirman; la decisión y sus consecuencias se ejecutan en el
- * ViewModel.
+ * Confirmación crítica de un pedido enviado: cerrar con ajuste.
+ * Cancelar la orden ya no pasa por aquí: se cancela directo desde su botón
+ * (sin diálogo), porque no toca stock, dinero ni facturas.
  *
- * Los diálogos NO se cierran al tocar la acción: se bloquean y muestran
- * "Procesando…". Si el servidor confirma, se cierran limpiamente; si falla,
- * permanecen abiertos con la causa real y el trabajo no se pierde (R10, R28).
+ * El diálogo NO se cierra al tocar la acción: se bloquea y muestra
+ * "Procesando…". Si el servidor confirma, se cierra limpiamente; si falla,
+ * permanece abierto con la causa real y el trabajo no se pierde (R10, R28).
  *
- * @param proveedorNombre Nombre del proveedor para explicar qué se cancela.
+ * @param proveedorNombre Nombre del proveedor para explicar el contexto.
  * @param unidadesPendientes Unidades que dejarán de contarse como "en camino".
  * @param confirmarAjuste true cuando se pidió cerrar con ajuste.
- * @param confirmarCancelacion true cuando se pidió cancelar la orden.
  * @param onConfirmarAjuste Acción síncrona alternativa de cierre con ajuste.
  * @param onCancelarAjuste Cierra el diálogo sin ejecutar nada.
- * @param onConfirmarCancelacion Acción síncrona alternativa de cancelación.
- * @param onCancelarCancelacion Cierra el diálogo sin ejecutar nada.
  * @param onConfirmarAjusteAction Acción asíncrona con éxito y error reales.
- * @param onConfirmarCancelacionAction Acción asíncrona con éxito y error reales.
  */
 @Composable
 fun DialogosPedidoEnviado(
     proveedorNombre: String,
     unidadesPendientes: Int,
     confirmarAjuste: Boolean,
-    confirmarCancelacion: Boolean,
     onConfirmarAjuste: (() -> Unit)? = null,
     onCancelarAjuste: () -> Unit,
-    onConfirmarCancelacion: (() -> Unit)? = null,
-    onCancelarCancelacion: () -> Unit,
-    onConfirmarAjusteAction: (((onExito: () -> Unit, onError: (String) -> Unit) -> Unit))? = null,
-    onConfirmarCancelacionAction: (((onExito: () -> Unit, onError: (String) -> Unit) -> Unit))? = null
+    onConfirmarAjusteAction: (((onExito: () -> Unit, onError: (String) -> Unit) -> Unit))? = null
 ) {
     if (confirmarAjuste) {
         var procesandoAjuste by remember(confirmarAjuste) { mutableStateOf(false) }
@@ -87,46 +79,4 @@ fun DialogosPedidoEnviado(
         )
     }
 
-    if (confirmarCancelacion) {
-        var procesandoCancelacion by remember(confirmarCancelacion) { mutableStateOf(false) }
-        var errorCancelacion by remember(confirmarCancelacion) { mutableStateOf<String?>(null) }
-
-        AlertaApple(
-            titulo = "¿Cancelar esta orden?",
-            mensaje = "Se cancela la orden completa de $proveedorNombre. " +
-                "Todavía no se recibió mercadería en ella y deja de contar como \"en camino\".",
-            textoPrimario = if (procesandoCancelacion) {
-                "Procesando…"
-            } else {
-                "Sí, cancelar orden"
-            },
-            onPrimario = {
-                if (!procesandoCancelacion) {
-                    if (onConfirmarCancelacionAction != null) {
-                        procesandoCancelacion = true
-                        errorCancelacion = null
-                        onConfirmarCancelacionAction(
-                            {
-                                procesandoCancelacion = false
-                                onCancelarCancelacion()
-                            },
-                            { mensaje ->
-                                procesandoCancelacion = false
-                                errorCancelacion = mensaje
-                            }
-                        )
-                    } else {
-                        onConfirmarCancelacion?.invoke()
-                    }
-                }
-            },
-            icono = Icons.Default.Warning,
-            colorIcono = EstiloApple.rojo,
-            textoSecundario = "No, mejor no",
-            onSecundario = onCancelarCancelacion,
-            destructiva = true,
-            error = errorCancelacion,
-            habilitada = !procesandoCancelacion
-        )
-    }
 }

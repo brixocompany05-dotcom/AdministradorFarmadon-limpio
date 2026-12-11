@@ -6,20 +6,26 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.compras.datos.OperacionComprasContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.ProductoMaestroContrato
 import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
 import com.app.administradorfarmadon.inventario.compartido.modelo.ExpedienteReclamoProveedor
+import com.app.administradorfarmadon.inventario.compartido.datos.ProductoMaestroRepository
+import com.app.administradorfarmadon.inventario.compartido.datos.ProductoMaestroTransaccion
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.ConteoEtiquetas
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadProductoHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.JerarquiaEmpaques
 import com.app.administradorfarmadon.inventario.compartido.logica.PresentacionContrato
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
-import com.app.administradorfarmadon.inventario.compartido.logica.StockLotesContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.RotacionStockHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimiento
-import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.PreciosYFraccionamientoValidator
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.HuellaPresentacionesPrecios
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
@@ -66,17 +72,26 @@ class PreciosEtiquetasRepository(
          */
         private const val MENSAJE_BLOQUEO_PEDIDOS =
             "No se puede eliminar: está en pedidos de compra pendientes. Cancela o completa esos pedidos primero."
-        private const val MENSAJE_BLOQUEO_CARRITO =
-            "No se puede eliminar: está en el carrito de reposición de alguien. Vacía el carrito primero."
         private const val MENSAJE_BLOQUEO_VENTA_SUSPENDIDA =
             "No se puede eliminar: el producto está retenido en una venta suspendida de caja. Descarta o cobra esa venta primero, o usa 'Pausar'."
-        private const val MENSAJE_BLOQUEO_RECLAMOS =
-            "No se puede eliminar: tiene reclamos a proveedor abiertos. Ciérralos primero."
         private const val MENSAJE_BLOQUEO_CANJES =
             "No se puede eliminar: tiene canjes abiertos. Ciérralos primero."
         private const val MENSAJE_BLOQUEO_VENTAS =
             "No se puede eliminar: tiene ventas registradas. Usa 'Pausar' para ocultar de caja sin borrar historial."
     }
+
+    /**
+     * Identificadores de las presentaciones que ya viven en el servidor.
+     *
+     * @param snapshot Ficha leída fuera o dentro de la transacción.
+     * @return IDs ya guardados; vacío si la ficha aún no tiene presentaciones.
+     */
+    private fun idsPresentacionesGuardadas(snapshot: DocumentSnapshot?): Set<String> =
+        (snapshot?.get("presentaciones") as? List<*>)
+            ?.mapNotNull { (it as? Map<*, *>)?.get("presentacionId") as? String }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            .orEmpty()
 
     /**
      * Guarda la política comercial (presentaciones y precios) de un producto.
@@ -104,7 +119,9 @@ class PreciosEtiquetasRepository(
         presentaciones: List<PresentacionProducto>,
         usuarioEmail: String,
         presentacionesOriginales: List<PresentacionProducto> = emptyList(),
-        operacionId: String = ""
+        operacionId: String = "",
+        presentacionConteoId: String = "",
+        presentacionConteoOriginal: String = ""
     ): Result<Unit> {
         // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), no el uid de auth.
         if (clienteId != SessionManager.clienteIdGarantizado) return Result.failure(SecurityException("Aislamiento entre farmacias: el registro no pertenece a tu farmacia."))
@@ -122,6 +139,26 @@ class PreciosEtiquetasRepository(
         val preSnap = try {
             FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva).collection("inventario").document(productId).get().await()
         } catch (_: Exception) { null }
+
+        // El precio es compartido por toda la farmacia: solo los roles que
+        // operan dinero pueden cambiarlo. La pantalla ya bloquea el campo,
+        // pero esta puerta evita que otra vía salte la regla.
+        if (!PuertaDueno.puedeOperarDinero(SessionManager.rol)) {
+            val preciosActuales = ProductoMaestroContrato.preciosDesdeFicha(preSnap?.data.orEmpty())
+            val cambioPrecio = presentaciones.any { pres ->
+                kotlin.math.abs(
+                    pres.precioventa - (preciosActuales[pres.presentacionId] ?: 0.0)
+                ) > 0.001
+            }
+            if (cambioPrecio) {
+                return Result.failure(
+                    SecurityException(
+                        "Solo el Dueño, un Administrador o un Supervisor pueden cambiar el precio compartido."
+                    )
+                )
+            }
+        }
+
         val costoBasePre = preSnap?.let {
             CostoRealLote.calcularCostoReferenciaProductoDeFicha(
                 lotesRaw = it.get("lotes") as? Map<*, *>,
@@ -135,11 +172,31 @@ class PreciosEtiquetasRepository(
         val limiteUnidadPre = (preSnap?.getString("contenidoUnidad") ?: preSnap?.getString("unidadBase"))?.trim().orEmpty()
         val limiteContenidoPre = if (limiteContenidoRawPre > 0.0) com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.aUnidadBase(limiteContenidoRawPre, limiteUnidadPre) else 0.0
         val permiteFraccionarPre = preSnap?.getBoolean("permiteFraccionar") ?: true
-        val validacionPre = PreciosYFraccionamientoValidator.validar(
+        val formaFarmaceuticaPre = (preSnap?.get("formaFarmaceutica") as? String).orEmpty().trim()
+        val idsGuardadasPre = idsPresentacionesGuardadas(preSnap)
+        val empaqueMaestroPre = (preSnap?.getString("empaque") ?: "").orEmpty()
+        val principalIdPre = (preSnap?.getString("presentacionPrincipalId") ?: "").orEmpty()
+        val presentacionesNormalizadas = JerarquiaEmpaques.normalizarPadres(
             presentaciones = presentaciones,
+            contenidoMaestro = limiteContenidoPre,
+            unidadMaestra = limiteUnidadPre,
+            empaqueMaestro = empaqueMaestroPre,
+            raizId = principalIdPre,
+            formaFarmaceutica = formaFarmaceuticaPre,
+            permiteFraccionar = permiteFraccionarPre,
+            presentacionConteoId = presentacionConteoId
+        )
+        val validacionPre = PreciosYFraccionamientoValidator.validar(
+            presentaciones = presentacionesNormalizadas,
             costoBaseUnitario = costoBasePre,
             limiteContenidoMaestro = limiteContenidoPre,
-            permiteFraccionar = permiteFraccionarPre
+            permiteFraccionar = permiteFraccionarPre,
+            formaFarmaceutica = formaFarmaceuticaPre,
+            idsPresentacionesGuardadas = idsGuardadasPre,
+            empaqueMaestro = empaqueMaestroPre,
+            unidadMaestra = limiteUnidadPre,
+            presentacionPrincipalId = principalIdPre,
+            presentacionConteoId = presentacionConteoId
         )
         if (!validacionPre.esValidoParaGuardar) {
             val primerError = validacionPre.erroresPorId.values.firstOrNull()?.firstOrNull()
@@ -159,7 +216,11 @@ class PreciosEtiquetasRepository(
             val opRef = if (operacionId.isNotBlank()) {
                 FarmadonPaths.operacionesCompras(db, clienteId, sucursalId).document(operacionId.trim())
             } else null
-            val huellaIntencion = HuellaPresentacionesPrecios.calcular(productId, presentaciones)
+            val huellaIntencion = HuellaPresentacionesPrecios.calcular(
+                productId = productId,
+                presentaciones = presentacionesNormalizadas,
+                presentacionConteoId = presentacionConteoId
+            )
             val journalData = if (opRef != null) {
                 OperacionComprasContrato.asientoJournal(
                     tipoOperacion = "AJUSTE_PRECIOS_PRESENTACIONES",
@@ -172,28 +233,30 @@ class PreciosEtiquetasRepository(
                     fechaMs = HoraServidor.ahoraMs(),
                     datosAdicionales = mapOf(
                         "productoId" to productId,
-                        "presentaciones" to presentaciones.size
+                        "presentaciones" to presentacionesNormalizadas.size
                     )
                 )
             } else null
 
             val presentacionesData = mutableListOf<Map<String, Any>>()
             val codigosBatch = mutableSetOf<String>()
-            for (pres in presentaciones) {
+            for (pres in presentacionesNormalizadas) {
                 val precioRedondeado = MonedaHelper.redondearMoneda(pres.precioventa)
                 // R3/cerebro 02: normalizar la unidad al cánon de CatalogoEmpaques antes de guardar,
                 // igual que Crear/Editar. Así PerfilUnidades siempre reconoce la unidad y el
                 // descuento de stock es exacto aunque la UI envíe "Litros" en vez de "L".
                 val unidadNormalizada = CatalogoEmpaques.normalizarUnidad(pres.unidadMedida).ifBlank { pres.unidadMedida.trim() }
-                var codigoBarrasLimpio = CodigoBarraHelper.limpiar(pres.codigoBarras)
-                if (codigoBarrasLimpio.isBlank()) {
+                // Una presentación de solo conteo no se vende: no tiene código
+                // de barras ni entra en el índice de la pistola.
+                var codigoBarrasLimpio = if (pres.esSoloConteo) "" else CodigoBarraHelper.limpiar(pres.codigoBarras)
+                if (!pres.esSoloConteo && codigoBarrasLimpio.isBlank()) {
                     // La presentación nace con código interno único, jamás vacío y jamás repetido.
                     codigoBarrasLimpio = CodigoBarraHelper.generarCodigoPresentacionUnico(db, clienteId)
                     while (codigosBatch.contains(codigoBarrasLimpio)) {
                         codigoBarrasLimpio = CodigoBarraHelper.generarCodigoPresentacionUnico(db, clienteId)
                     }
                 }
-                if (!codigosBatch.add(codigoBarrasLimpio)) {
+                if (!pres.esSoloConteo && !codigosBatch.add(codigoBarrasLimpio)) {
                     throw IllegalArgumentException("Dos presentaciones comparten el mismo código '$codigoBarrasLimpio'. Cada presentación debe tener su propio código.")
                 }
                 presentacionesData.add(
@@ -204,7 +267,9 @@ class PreciosEtiquetasRepository(
                         cantidad = pres.cantidad.toDouble(),
                         unidadMedida = unidadNormalizada,
                         codigoBarras = codigoBarrasLimpio,
-                        precioventa = precioRedondeado
+                        precioventa = if (pres.esSoloConteo) 0.0 else precioRedondeado,
+                        presentacionPadreId = pres.presentacionPadreId.trim(),
+                        esSoloConteo = pres.esSoloConteo
                     )
                 )
             }
@@ -212,7 +277,10 @@ class PreciosEtiquetasRepository(
             // El precio referencial del producto = precio de la presentación de mayor contenido
             // (la "caja completa", no la primera en la lista que puede variar según orden).
             // Si ninguna presentación tiene precio, queda 0.0 → aparece "Sin precio" en la lista.
-            val presPrincipal = presentaciones.maxByOrNull { it.cantidad } ?: presentaciones.firstOrNull()
+            val presPrincipal = presentaciones
+                .filter { !it.esSoloConteo }
+                .maxByOrNull { it.cantidad }
+                ?: presentaciones.firstOrNull()
             val precioVentaPrincipal = presPrincipal?.let {
                 MonedaHelper.redondearMoneda(it.precioventa)
             } ?: 0.0
@@ -250,12 +318,33 @@ class PreciosEtiquetasRepository(
                 val limiteUnidadTx = (snapshot.getString("contenidoUnidad") ?: snapshot.getString("unidadBase"))?.trim().orEmpty()
                 val limiteTx = if (limiteRawTx > 0.0) com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.aUnidadBase(limiteRawTx, limiteUnidadTx) else 0.0
                 val permiteFraccionarTx = snapshot.getBoolean("permiteFraccionar") ?: true
+                val formaFarmaceuticaTx = (snapshot.get("formaFarmaceutica") as? String).orEmpty().trim()
+                val idsGuardadasTx = idsPresentacionesGuardadas(snapshot)
+                val empaqueTx = snapshot.getString("empaque").orEmpty()
+                val principalIdTx = snapshot.getString("presentacionPrincipalId").orEmpty()
+                val jerarquiaTx = JerarquiaEmpaques.resolver(
+                    presentaciones = presentacionesNormalizadas,
+                    contenidoMaestro = limiteTx,
+                    unidadMaestra = limiteUnidadTx,
+                    empaqueMaestro = empaqueTx,
+                    raizId = principalIdTx,
+                    formaFarmaceutica = formaFarmaceuticaTx,
+                    permiteFraccionar = permiteFraccionarTx,
+                    presentacionConteoId = presentacionConteoId,
+                    idsPresentacionesGuardadas = idsGuardadasTx
+                )
                 val validacionTx = PreciosYFraccionamientoValidator.validar(
-                    presentaciones = presentaciones,
+                    presentaciones = presentacionesNormalizadas,
                     costoBaseUnitario = costoTx,
                     limiteContenidoMaestro = limiteTx,
                     permiteFraccionar = permiteFraccionarTx,
-                    monedaSimbolo = monedaSimbolo
+                    monedaSimbolo = monedaSimbolo,
+                    formaFarmaceutica = formaFarmaceuticaTx,
+                    idsPresentacionesGuardadas = idsGuardadasTx,
+                    empaqueMaestro = empaqueTx,
+                    unidadMaestra = limiteUnidadTx,
+                    presentacionPrincipalId = principalIdTx,
+                    presentacionConteoId = presentacionConteoId
                 )
                 if (!validacionTx.esValidoParaGuardar) {
                     val primerErrorTx = validacionTx.erroresPorId.values.firstOrNull()?.firstOrNull()
@@ -271,15 +360,37 @@ class PreciosEtiquetasRepository(
                     val originalesMap = presentacionesOriginales.associateBy { it.presentacionId }
                     for (snapPres in snapshotPrevias) {
                         val id = snapPres["presentacionId"] as? String ?: continue
+                        val original = originalesMap[id] ?: continue
+                        val nombrePres = snapPres["nombre"] as? String ?: "presentación"
                         val precioEnServidor = (snapPres["precioventa"] as? Number)?.toDouble() ?: 0.0
-                        val precioOriginal = originalesMap[id]?.precioventa ?: continue
-                        if (kotlin.math.abs(precioEnServidor - precioOriginal) > 0.01) {
-                            val nombrePres = snapPres["nombre"] as? String ?: "presentación"
-                            throw IllegalStateException("Este precio ya no es vigente. '$nombrePres' ahora está en $monedaSimbolo ${String.format(java.util.Locale.US, "%.2f", precioEnServidor)} (otro usuario lo cambió mientras editabas, tú partiste de $monedaSimbolo ${String.format(java.util.Locale.US, "%.2f", precioOriginal)}). Cierra este diálogo y vuelve a abrir la pestaña Precios para ver el valor fresco antes de guardar.")
+                        if (kotlin.math.abs(precioEnServidor - original.precioventa) > 0.01) {
+                            throw IllegalStateException("Este precio ya no es vigente. '$nombrePres' ahora está en $monedaSimbolo ${String.format(java.util.Locale.US, "%.2f", precioEnServidor)} (otro usuario lo cambió mientras editabas, tú partiste de $monedaSimbolo ${String.format(java.util.Locale.US, "%.2f", original.precioventa)}). Cierra este diálogo y vuelve a abrir la pestaña Precios para ver el valor fresco antes de guardar.")
+                        }
+                        val padreServidor = (snapPres["presentacionPadreId"] as? String).orEmpty()
+                        val padreCambio = padreServidor.isNotBlank() &&
+                            padreServidor != original.presentacionPadreId
+                        val soloConteoServidor = snapPres["esSoloConteo"] as? Boolean ?: false
+                        val empaqueServidor = (snapPres["empaque"] as? String).orEmpty()
+                        val unidadServidor = (snapPres["unidadMedida"] as? String).orEmpty()
+                        val cantidadServidor = (snapPres["cantidad"] as? Number)?.toDouble() ?: 0.0
+                        val fisicaCambio = padreCambio ||
+                            soloConteoServidor != original.esSoloConteo ||
+                            !empaqueServidor.equals(original.empaque, ignoreCase = true) ||
+                            !unidadServidor.equals(original.unidadMedida, ignoreCase = true) ||
+                            kotlin.math.abs(cantidadServidor - original.cantidad) > 0.0001
+                        if (fisicaCambio) {
+                            throw IllegalStateException("Alguien cambió el envase o la jerarquía de '$nombrePres' mientras editabas. Cierra y vuelve a abrir la pestaña Precios para ver la lista fresca antes de guardar.")
                         }
                     }
                     if (snapshotPrevias.size != presentacionesOriginales.size) {
                         throw IllegalStateException("Alguien añadió o quitó presentaciones mientras editabas. Cierra y vuelve a abrir la pestaña Precios para ver la lista fresca.")
+                    }
+                    val conteoEnServidor = snapshot.getString("presentacionConteoId").orEmpty()
+                    if (conteoEnServidor.isNotBlank() &&
+                        presentacionConteoOriginal.isNotBlank() &&
+                        conteoEnServidor != presentacionConteoOriginal
+                    ) {
+                        throw IllegalStateException("Alguien cambió el envase de conteo mientras editabas. Cierra y vuelve a abrir la pestaña Precios para ver la lista fresca.")
                     }
                 } else if (presentacionesPrevias.isNotEmpty()) {
                     // Primera configuración: si otra terminal ya la guardó, no se pisa su
@@ -445,8 +556,16 @@ class PreciosEtiquetasRepository(
                     }
                 }
 
+                val conteoFinal = when {
+                    presentacionConteoId.trim() == JerarquiaEmpaques.ID_CONTEO_SUELTA ->
+                        JerarquiaEmpaques.ID_CONTEO_SUELTA
+                    jerarquiaTx.presentacionConteoId.isNotBlank() ->
+                        jerarquiaTx.presentacionConteoId
+                    else -> ""
+                }
                 val updateMap = mutableMapOf<String, Any>(
                     "presentaciones" to presentacionesDataFinales,
+                    "presentacionConteoId" to conteoFinal,
                     "precioVenta" to precioVentaPrincipal,
                     "actualizadoEl" to FieldValue.serverTimestamp(),
                     "actualizadoEn" to FieldValue.serverTimestamp(),
@@ -508,6 +627,21 @@ class PreciosEtiquetasRepository(
                         updateMap["etiquetaPendienteReimpresion"] = sigueHabiendoPendientes
                     }
                 }
+
+                // La cédula y las sedes hermanas viajan en la MISMA transacción
+                // que la ficha local. Si la propagación falla, no queda una sede
+                // con el precio nuevo y la cédula con el viejo.
+                ProductoMaestroTransaccion.propagarPrecioEnTransaccion(
+                    tx = tx,
+                    db = db,
+                    clienteId = clienteId,
+                    sucursalId = sucursalId,
+                    productoId = productId,
+                    fichaNueva = snapshot.data.orEmpty() + updateMap,
+                    actorEmail = usuarioEmail,
+                    actorNombre = SessionManager.nombreUsuario.ifBlank { usuarioEmail },
+                    sedeNombre = SessionManager.sucursalNombre
+                )
 
                 tx.update(productRef, updateMap)
 
@@ -587,7 +721,8 @@ class PreciosEtiquetasRepository(
         clienteId: String,
         productId: String,
         usuarioEmail: String,
-        presentacionIdsImpresas: List<String> = emptyList()
+        presentacionIdsImpresas: List<String> = emptyList(),
+        cantidadesPorPresentacion: Map<String, Int> = emptyMap()
     ): Result<Unit> {
         if (clienteId.isBlank() || productId.isBlank()) {
             return Result.failure(IllegalArgumentException("Identificador de farmacia o producto no válido."))
@@ -618,6 +753,23 @@ class PreciosEtiquetasRepository(
                     "etiquetaUltimaImpresionEn" to FieldValue.serverTimestamp(),
                     "etiquetaUltimaImpresionPor" to usuarioEmail
                 )
+                // Control real por presentación: cada etiqueta que la impresora
+                // aceptó suma a su formato. La transacción evita pisar conteos
+                // de otra terminal (R9/R26).
+                if (cantidadesPorPresentacion.isNotEmpty()) {
+                    val conteoActual = (snapshot.get("etiquetasImpresasPorPresentacion") as? Map<*, *>)
+                        ?.mapNotNull { (clave, valor) ->
+                            val id = clave as? String ?: return@mapNotNull null
+                            val cantidad = (valor as? Number)?.toInt() ?: return@mapNotNull null
+                            if (id.isNotBlank() && cantidad > 0) id to cantidad else null
+                        }
+                        ?.toMap()
+                        ?: emptyMap()
+                    val conteoNuevo = ConteoEtiquetas.sumar(conteoActual, cantidadesPorPresentacion)
+                    if (conteoNuevo.isNotEmpty()) {
+                        updateMap["etiquetasImpresasPorPresentacion"] = conteoNuevo
+                    }
+                }
                 if (restantes != null) {
                     updateMap["etiquetasPendientesLista"] = restantes.lista
                     updateMap["etiquetaPendienteReimpresion"] = restantes.hayPendientes
@@ -656,7 +808,6 @@ class PreciosEtiquetasRepository(
      * @param diasAlertaVencimiento Días de aviso (solo si VENCIMIENTO).
      * @param nuevoCodigo Código nuevo (solo si viene con valor).
      * @param ubicacionSecundaria Segunda ubicación (solo si UBICACION_SECUNDARIA).
-     * @param fefoAutomatico Salida FEFO (solo si FEFO).
      */
     suspend fun guardarConfiguracionYLogistica(
         clienteId: String,
@@ -667,10 +818,8 @@ class PreciosEtiquetasRepository(
         activo: Boolean,
         diasAlertaVencimiento: Int = AlertaVencimiento.DIAS_AVISO_DEFECTO,
         usuarioEmail: String,
-        usuarioRol: String,
         nuevoCodigo: String? = null,
-        ubicacionSecundaria: String = "",
-        fefoAutomatico: Boolean = true
+        ubicacionSecundaria: String = ""
     ): Result<Unit> {
         if (clienteId.isBlank() || productId.isBlank()) {
             return Result.failure(IllegalArgumentException("Identificador de farmacia o producto no válido."))
@@ -746,35 +895,22 @@ class PreciosEtiquetasRepository(
                 }
 
                 if (CampoConfiguracion.STOCK_MINIMO in campos) {
-                    updateMap["stockMinimo"] = stockMinimoLimpio
+                    // Campo canónico único: stockMinimoBase. El campo legado
+                    // "stockMinimo" se elimina para no dejar dos verdades.
                     updateMap["stockMinimoBase"] = stockMinimoLimpio
+                    updateMap["stockMinimo"] = FieldValue.delete()
                 }
 
                 if (CampoConfiguracion.VENCIMIENTO in campos) {
                     updateMap["diasAlertaVencimiento"] = diasAlertaLimpio
                 }
 
-                if (CampoConfiguracion.FEFO in campos) {
-                    updateMap["fefoAutomatico"] = fefoAutomatico
-                    // Candado de coherencia FEFO:
-                    // - Al apagar, se conserva como principal el lote que FEFO venía consumiendo (el que vence antes con stock).
-                    // - Al encender, se limpia la prioridad manual para que la venta siga FEFO sin excepciones.
-                    val fefoPrevio = snapshot.getBoolean("fefoAutomatico") ?: true
-                    if (fefoPrevio && !fefoAutomatico) {
-                        val loteFefo = loteFefoPrincipalId(snapshot.get("lotes"))
-                        if (loteFefo != null) {
-                            // Trío entero desde el Padre: el rol ya no queda con valor viejo.
-                            StockLotesContrato.fijarLotePrincipal(updateMap, loteFefo, usuarioEmail, usuarioRol)
-                        }
-                    }
-                    if (fefoAutomatico) {
-                        StockLotesContrato.limpiarLotePrincipal(updateMap)
-                    }
-                }
-
                 if (CampoConfiguracion.ACTIVO in campos) {
                     updateMap["activo"] = activo
                     updateMap["estado"] = if (activo) "ACTIVO" else "PAUSADO"
+                    // Al reactivarlo, vuelve a entrar al barrido sin esperar
+                    // a que la persona abra su configuración.
+                    if (activo) updateMap["proximaRevisionAutomaticaMs"] = HoraServidor.ahoraMs()
                 }
 
                 // El código se resuelve abajo con su propio bloque (índice,
@@ -874,8 +1010,8 @@ class PreciosEtiquetasRepository(
                 // 3. Auditoría de lo que REALMENTE se escribió: nunca se anota un
                 // valor que este guardado no aplicó (historial íntegro, F4).
                 val clavesAuditables = setOf(
-                    "ubicacion", "ubicacionSecundaria", "stockMinimo", "stockMinimoBase",
-                    "diasAlertaVencimiento", "fefoAutomatico", "activo", "estado",
+                    "ubicacion", "ubicacionSecundaria", "stockMinimoBase",
+                    "diasAlertaVencimiento", "activo", "estado",
                     "codigo", "codigoBarras", "tieneCodigoBarra"
                 )
                 val auditoria = hashMapOf<String, Any>(
@@ -892,6 +1028,32 @@ class PreciosEtiquetasRepository(
                 tx.set(auditRef, auditoria)
             }.await()
 
+            // Categoría, código e identidad se reflejan en la cédula y en las
+            // demás sedes. Ubicación, mínimo y activo local no viajan. Si la
+            // sincronización falla, se avisa y se puede reintentar.
+            val propagacion = ProductoMaestroRepository()
+                .propagarIdentidad(
+                    clienteId = clienteId,
+                    sucursalId = SessionManager.sucursalIdEfectiva,
+                    productoId = productId,
+                    actorEmail = usuarioEmail,
+                    actorNombre = SessionManager.nombreUsuario.ifBlank { usuarioEmail },
+                    sedeNombre = SessionManager.sucursalNombre
+                )
+            if (propagacion.isFailure) {
+                val causa = propagacion.exceptionOrNull()?.message ?: "error desconocido"
+                val hayOtras = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                    .hayOtrasSedesOperativas(farmaciaId = clienteId)
+                val msg = if (hayOtras) {
+                    "La configuración se guardó en esta sede, pero no se pudo sincronizar con la cédula maestra y las demás sedes: $causa. Reintenta desde la ficha."
+                } else {
+                    "La configuración se guardó, pero quedó pendiente actualizar el respaldo del catálogo ($causa). Reintenta desde la ficha."
+                }
+                return Result.failure(
+                    IllegalStateException(msg, propagacion.exceptionOrNull())
+                )
+            }
+
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error guardando configuración logística: ${e.message}", e)
@@ -900,30 +1062,250 @@ class PreciosEtiquetasRepository(
     }
 
     /**
-     * Lote que FEFO consumiría primero: el de vencimiento más cercano con stock disponible.
-     * Devuelve su loteId (o número como respaldo) para conservarlo como principal al apagar FEFO.
+     * Enciende o apaga el ajuste automático de un producto.
+     *
+     * Es una escritura pequeña y auditada: solo cambia la preferencia, nunca
+     * los valores de stock o vencimiento.
+     *
+     * @param clienteId Farmacia activa.
+     * @param productId Producto.
+     * @param activa true para permitir el ajuste automático.
+     * @param usuarioEmail Persona que tomó la decisión.
+     * @return Resultado de la transacción.
      */
-    private fun loteFefoPrincipalId(lotesRaw: Any?): String? {
-        val lotes = lotesRaw as? Map<*, *> ?: return null
-        var mejor: Pair<String, Int>? = null
-        lotes.values.forEach { v ->
-            if (v is Map<*, *>) {
-                val cantidad = (v["cantidad"] as? Number)?.toDouble() ?: 0.0
-                if (cantidad > 0.0) {
-                    val vencimiento = v["vencimiento"] as? String ?: ""
-                    val dias = FechaVencimientoHelper.diasHastaVencer(vencimiento)
-                    if (dias != null) {
-                        val id = (v["loteId"] as? String)?.takeIf { it.isNotBlank() }
-                            ?: (v["numero"] as? String)?.takeIf { it.isNotBlank() }
-                            ?: ""
-                        if (id.isNotBlank() && (mejor == null || dias < mejor.second)) {
-                            mejor = id to dias
-                        }
+    suspend fun cambiarConfiguracionAutomatica(
+        clienteId: String,
+        productId: String,
+        activa: Boolean,
+        usuarioEmail: String
+    ): Result<Unit> {
+        if (clienteId.isBlank() || productId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Identificador de farmacia o producto no válido."))
+        }
+        return try {
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, SessionManager.sucursalIdEfectiva)
+            val productRef = tiendaRef.collection("inventario").document(productId)
+            db.runTransaction { tx ->
+                val snap = tx.get(productRef)
+                if (!snap.exists()) throw IllegalStateException("El producto fue eliminado o ya no existe.")
+                val previo = snap.getBoolean("configuracionAutomatica") ?: true
+                if (previo == activa) return@runTransaction null
+
+                val cambios = mutableMapOf<String, Any>(
+                    "configuracionAutomatica" to activa,
+                    "actualizadoEn" to FieldValue.serverTimestamp(),
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoPor" to usuarioEmail
+                )
+                // Al encenderlo, la ficha queda pendiente para el próximo
+                // barrido: la persona no tiene que abrir Ajustes otra vez.
+                if (activa) cambios["proximaRevisionAutomaticaMs"] = HoraServidor.ahoraMs()
+                tx.update(productRef, cambios)
+                tx.set(
+                    RutasAuditoriaInventario.auditoriaPlana(tiendaRef).document(),
+                    mapOf(
+                        "evento" to "CONFIGURACION_AUTOMATICA",
+                        "productoId" to productId,
+                        "activo" to activa,
+                        "usuarioEmail" to usuarioEmail,
+                        "fecha" to FieldValue.serverTimestamp()
+                    )
+                )
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error cambiando ajuste automático: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Aplica un ajuste automático con verificación de concurrencia.
+     *
+     * Solo escribe si la configuración del servidor sigue siendo la misma que
+     * la persona tenía en pantalla; si otro equipo la cambió, no pisa nada.
+     * Guarda el motivo y el origen en auditoría.
+     *
+     * @param clienteId Farmacia activa.
+     * @param productId Producto.
+     * @param stockMinimo Mínimo final sugerido.
+     * @param diasAlertaVencimiento Aviso final sugerido.
+     * @param esperadoStock Mínimo que la pantalla usó para calcular.
+     * @param esperadoDias Días que la pantalla usaron para calcular.
+     * @param motivo Explicación del ajuste.
+     * @param usuarioEmail Persona o proceso que ejecuta.
+     * @param proximaRevisionMs Fecha del próximo barrido; 0 no la escribe.
+     * @param demandaDiariaFisica Consumo neto diario medido.
+     * @param tiempoReposicionDias Entrega medida del proveedor.
+     * @param cicloCompraDias Ciclo de compra medido.
+     * @param reposicionActualizadaMs Momento de la medición; 0 no la escribe.
+     * @param mapaConsumo Mapa diario neto reparado; null no lo toca.
+     * @param mapaConsumoEsperado Foto del mapa leída antes de reparar. Si el
+     *   servidor ya tiene otra foto (una venta nueva), no se pisa.
+     * @param sucursalId Sucursal de la revisión; por defecto, la sesión.
+     * @return Resultado; falla si hay conflicto o el ajuste está apagado.
+     */
+    suspend fun aplicarConfiguracionAutomatica(
+        clienteId: String,
+        productId: String,
+        stockMinimo: Double,
+        diasAlertaVencimiento: Int,
+        esperadoStock: Double,
+        esperadoDias: Int,
+        motivo: String,
+        usuarioEmail: String,
+        proximaRevisionMs: Long = 0L,
+        demandaDiariaFisica: Double = 0.0,
+        tiempoReposicionDias: Int = 0,
+        cicloCompraDias: Int = 0,
+        reposicionActualizadaMs: Long = 0L,
+        mapaConsumo: Map<String, Double>? = null,
+        mapaConsumoEsperado: Map<String, Double>? = null,
+        sucursalId: String = SessionManager.sucursalIdEfectiva
+    ): Result<Unit> {
+        if (clienteId.isBlank() || productId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Identificador de farmacia o producto no válido."))
+        }
+        val stockLimpio = stockMinimo.coerceAtLeast(1.0)
+        val diasLimpio = diasAlertaVencimiento.coerceIn(30, 120)
+        return try {
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
+            val productRef = tiendaRef.collection("inventario").document(productId)
+            db.runTransaction { tx ->
+                val snap = tx.get(productRef)
+                if (!snap.exists()) throw IllegalStateException("El producto fue eliminado o ya no existe.")
+                if (snap.getBoolean("configuracionAutomatica") == false) {
+                    throw IllegalStateException("El ajuste automático está apagado en este producto.")
+                }
+                val actualStock = (snap.get("stockMinimoBase") as? Number)?.toDouble()
+                    ?: (snap.get("stockMinimo") as? Number)?.toDouble()
+                    ?: 0.0
+                val actualDias = (snap.get("diasAlertaVencimiento") as? Number)?.toInt() ?: 60
+                if (kotlin.math.abs(actualStock - esperadoStock) > 0.001 || actualDias != esperadoDias) {
+                    throw IllegalStateException("Otro equipo cambió la configuración. Revisa la sugerencia de nuevo.")
+                }
+
+                val cambios = mutableMapOf<String, Any>(
+                    "stockMinimoBase" to stockLimpio,
+                    "stockMinimo" to FieldValue.delete(),
+                    "diasAlertaVencimiento" to diasLimpio,
+                    "configuracionAutoAplicadaMs" to HoraServidor.ahoraMs(),
+                    "actualizadoEn" to FieldValue.serverTimestamp(),
+                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                    "actualizadoPor" to usuarioEmail
+                )
+                if (proximaRevisionMs > 0L) {
+                    cambios["proximaRevisionAutomaticaMs"] = proximaRevisionMs
+                }
+                if (reposicionActualizadaMs > 0L) {
+                    cambios["demandaDiariaFisica"] = demandaDiariaFisica
+                    cambios["tiempoReposicionDias"] = tiempoReposicionDias
+                    cambios["cicloCompraDias"] = cicloCompraDias
+                    cambios["reposicionActualizadaMs"] = reposicionActualizadaMs
+                    val actual = RotacionStockHelper.normalizarMapaConsumo(
+                        mapaConsumo = snap.get(RotacionStockHelper.CAMPO_CONSUMO_POR_DIA) as? Map<*, *>,
+                        ahoraMs = reposicionActualizadaMs
+                    )
+                    if (mapaConsumo != null &&
+                        mapaConsumoEsperado != null &&
+                        actual == mapaConsumoEsperado
+                    ) {
+                        cambios[RotacionStockHelper.CAMPO_CONSUMO_POR_DIA] = mapaConsumo
                     }
                 }
-            }
+                tx.update(productRef, cambios)
+                tx.set(
+                    RutasAuditoriaInventario.auditoriaPlana(tiendaRef).document(),
+                    mapOf(
+                        "evento" to "AJUSTE_AUTOMATICO",
+                        "productoId" to productId,
+                        "stockMinimoBase" to stockLimpio,
+                        "diasAlertaVencimiento" to diasLimpio,
+                        "origen" to "AUTOMATICO",
+                        "motivo" to motivo,
+                        "usuarioEmail" to usuarioEmail,
+                        "fecha" to FieldValue.serverTimestamp()
+                    )
+                )
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error aplicando ajuste automático: ${e.message}", e)
+            Result.failure(e)
         }
-        return mejor?.first
+    }
+
+    /**
+     * Marca la próxima revisión automática sin cambiar la configuración.
+     *
+     * Se usa cuando el barrido ya calculó y no corresponde ajustar nada: la
+     * ficha queda agendada y no se vuelve a leer en cada corrida. No escribe
+     * auditoría ni timestamps de edición porque la persona no cambió nada.
+     *
+     * @param clienteId Farmacia activa.
+     * @param productId Producto.
+     * @param proximaRevisionMs Fecha del próximo barrido.
+     * @param demandaDiariaFisica Consumo neto diario medido.
+     * @param tiempoReposicionDias Entrega medida del proveedor.
+     * @param cicloCompraDias Ciclo de compra medido.
+     * @param reposicionActualizadaMs Momento de la medición; 0 no la escribe.
+     * @param mapaConsumo Mapa diario neto reparado; null no lo toca.
+     * @param mapaConsumoEsperado Foto del mapa leída antes de reparar. Si el
+     *   servidor ya tiene otra foto (una venta nueva), no se pisa.
+     * @param sucursalId Sucursal de la revisión; por defecto, la sesión.
+     * @return Resultado de la transacción.
+     */
+    suspend fun marcarRevisionAutomatica(
+        clienteId: String,
+        productId: String,
+        proximaRevisionMs: Long,
+        demandaDiariaFisica: Double = 0.0,
+        tiempoReposicionDias: Int = 0,
+        cicloCompraDias: Int = 0,
+        reposicionActualizadaMs: Long = 0L,
+        mapaConsumo: Map<String, Double>? = null,
+        mapaConsumoEsperado: Map<String, Double>? = null,
+        sucursalId: String = SessionManager.sucursalIdEfectiva
+    ): Result<Unit> {
+        if (clienteId.isBlank() || productId.isBlank() || proximaRevisionMs <= 0L) {
+            return Result.failure(IllegalArgumentException("Revisión automática no válida."))
+        }
+        return try {
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
+            val productRef = tiendaRef.collection("inventario").document(productId)
+            db.runTransaction { tx ->
+                val snap = tx.get(productRef)
+                if (!snap.exists()) return@runTransaction null
+                if (snap.getBoolean("configuracionAutomatica") == false) return@runTransaction null
+                val cambios = mutableMapOf<String, Any>(
+                    "proximaRevisionAutomaticaMs" to proximaRevisionMs
+                )
+                if (reposicionActualizadaMs > 0L) {
+                    cambios["demandaDiariaFisica"] = demandaDiariaFisica
+                    cambios["tiempoReposicionDias"] = tiempoReposicionDias
+                    cambios["cicloCompraDias"] = cicloCompraDias
+                    cambios["reposicionActualizadaMs"] = reposicionActualizadaMs
+                    val actual = RotacionStockHelper.normalizarMapaConsumo(
+                        mapaConsumo = snap.get(RotacionStockHelper.CAMPO_CONSUMO_POR_DIA) as? Map<*, *>,
+                        ahoraMs = reposicionActualizadaMs
+                    )
+                    if (mapaConsumo != null &&
+                        mapaConsumoEsperado != null &&
+                        actual == mapaConsumoEsperado
+                    ) {
+                        cambios[RotacionStockHelper.CAMPO_CONSUMO_POR_DIA] = mapaConsumo
+                    }
+                }
+                tx.update(productRef, cambios)
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error marcando revisión automática: ${e.message}", e)
+            Result.failure(e)
+        }
     }
 
     /**
@@ -979,8 +1361,15 @@ class PreciosEtiquetasRepository(
         val stockTotal = snap.getDouble("stockTotal") ?: stockDisp
         val motivoStock = if (stockDisp > 0.01 || stockTotal > 0.01 || totalLotes > 0.01) {
             val empaqueUnidad = (snap.getString("empaque") ?: snap.getString("unidadBase") ?: "unidades").ifBlank { "unidades" }
-            val cantFmt = if (totalLotes % 1.0 == 0.0) totalLotes.toLong().toString() else String.format(Locale.US, "%.2f", totalLotes)
-            "No se puede eliminar: aún tiene $cantFmt $empaqueUnidad en ${lotesMap.size} lote(s). Anula primero cada lote."
+            val contenido = snap.get("contenido")?.toString()?.toDoubleOrNull() ?: 0.0
+            val unidadContenido = snap.getString("contenidoUnidad").orEmpty()
+            val cantFmt = FormatoCantidadInventario.formatear(
+                cantidad = totalLotes,
+                empaque = empaqueUnidad,
+                contenido = contenido,
+                unidadContenido = unidadContenido
+            )
+            "No se puede eliminar: aún tiene $cantFmt en ${lotesMap.size} lote(s). Anula primero cada lote."
         } else null
         return RevisionFichaBorrado(
             motivoBloqueo = motivoStock,
@@ -1338,6 +1727,16 @@ class PreciosEtiquetasRepository(
             // aquí y el diario sigue PENDIENTE para revisión.
             val revisionCierre = revisarFichaParaBorrado(snap)
             if (revisionCierre.motivoBloqueo != null) throw IllegalStateException(revisionCierre.motivoBloqueo)
+            // La cédula deja de contar esta sede cuando el borrado masivo se
+            // cierra de verdad, no cuando la ficha apenas queda pausada.
+            ProductoMaestroTransaccion.quitarSedeEnTransaccion(
+                tx = tx,
+                db = db,
+                clienteId = clienteId,
+                sucursalId = tiendaRef.id,
+                productoId = productId,
+                maestroId = snap.getString("productoMaestroId").orEmpty()
+            )
             // La auditoría se escribe aquí, cuando el borrado ocurre de verdad.
             tx.set(
                 auditoriaRef,
@@ -1463,29 +1862,34 @@ class PreciosEtiquetasRepository(
     }
 
     /**
-     * Re-verifica el carrito de reposición dentro del candado.
+     * Lee los carritos dentro del candado y prepara la limpieza del producto.
      *
-     * Re-lee cada carrito por referencia con `tx.get` y aplica la misma regla del
-     * aviso temprano ([carritoContieneProductoExacto], comparación exacta, nunca
-     * subcadena). Si el producto sigue en algún carrito, rechaza el borrado.
+     * Borrar el producto lo saca de TODOS los carritos de reposición en la
+     * misma confirmación atómica: nadie tiene que ir a Reposición a vaciar
+     * nada antes. Solo lee (nunca escribe): las escrituras preparadas se
+     * aplican al final del candado, después de TODAS sus lecturas (la nube
+     * prohíbe leer tras escribir en la misma transacción).
      * Llamar solo dentro del candado y antes de la primera escritura.
      *
      * @param tx Candado donde se re-lee el estado actual.
      * @param carritoRefs Carritos vistos en el aviso temprano.
      * @param productId Producto que se quiere borrar.
+     * @return Pares (referencia, datos limpios) de los carritos que contenían
+     * al producto; vacía si ningún carrito lo tenía.
      */
-    private fun reverificarCarritoEnTransaccion(
+    private fun leerLimpiezaCarritoEnTransaccion(
         tx: Transaction,
         carritoRefs: List<DocumentReference>,
         productId: String
-    ) {
+    ): List<Pair<DocumentReference, Map<String, Any?>>> {
+        val limpios = mutableListOf<Pair<DocumentReference, Map<String, Any?>>>()
         for (ref in carritoRefs) {
             val snap = tx.get(ref)
             if (!snap.exists()) continue
-            if (carritoContieneProductoExacto(snap.data, productId)) {
-                throw IllegalStateException(MENSAJE_BLOQUEO_CARRITO)
-            }
+            val datosLimpios = quitarProductoDeDatosCarrito(snap.data, productId) ?: continue
+            limpios += ref to datosLimpios
         }
+        return limpios
     }
 
     /**
@@ -1517,29 +1921,53 @@ class PreciosEtiquetasRepository(
     }
 
     /**
-     * Re-verifica los reclamos y canjes abiertos dentro del candado.
+     * Re-lee reclamos y canjes dentro del candado y prepara el cierre de los reclamos.
      *
-     * Re-lee cada reclamo y canje por referencia con `tx.get`: si alguno sigue
-     * existiendo, rechaza el borrado y nada se escribe. En el camino normal la
-     * lista llega vacía (el aviso temprano ya frenó si había alguno); esta
-     * re-verificación es la verdad final que autoriza la escritura.
-     * Llamar solo dentro del candado y antes de la primera escritura.
+     * Borrar el producto cierra sus reclamos abiertos en la misma confirmación
+     * atómica (resolución `PRODUCTO_ELIMINADO_DEL_CATALOGO`, con el motivo del
+     * borrado en el detalle): nadie tiene que ir a cerrarlos antes. Los canjes
+     * ya nacen completados (historial): solo un canje en estado no terminal
+     * frena el borrado para revisión humana. Solo lee: las escrituras de cierre
+     * se aplican tras TODAS las lecturas del candado, junto a la limpieza del
+     * carrito. Llamar solo dentro del candado y antes de la primera escritura.
      *
      * @param tx Candado donde se re-lee el estado actual.
-     * @param reclamosRefs Reclamos vistos en el aviso temprano.
+     * @param reclamosRefs Reclamos abiertos vistos en el aviso temprano.
      * @param canjesRefs Canjes vistos en el aviso temprano.
+     * @param productoNombre Nombre de la ficha que se borra (para el detalle).
+     * @param motivo Motivo auditado del borrado.
+     * @param usuarioEmail Quien pide el borrado, para el cierre.
+     * @return Pares (referencia, actualización de cierre) por reclamo abierto.
      */
-    private fun reverificarReclamosYCanjesEnTransaccion(
+    private fun prepararCierreReclamosEnTransaccion(
         tx: Transaction,
         reclamosRefs: List<DocumentReference>,
-        canjesRefs: List<DocumentReference>
-    ) {
+        canjesRefs: List<DocumentReference>,
+        productoNombre: String,
+        motivo: String,
+        usuarioEmail: String
+    ): List<Pair<DocumentReference, Map<String, Any>>> {
+        val cierres = mutableListOf<Pair<DocumentReference, Map<String, Any>>>()
         for (ref in reclamosRefs) {
-            if (tx.get(ref).exists()) throw IllegalStateException(MENSAJE_BLOQUEO_RECLAMOS)
+            val snap = tx.get(ref)
+            if (!snap.exists()) continue
+            if (!reclamoEstaAbierto(snap.getString("estado"))) continue
+            cierres += ref to mapOf(
+                "estado" to "RESUELTO",
+                "resolucion" to "PRODUCTO_ELIMINADO_DEL_CATALOGO",
+                "detalleResolucion" to "Se eliminó el producto «$productoNombre» de forma definitiva (${motivo.trim()}). El reclamo se cerró en la misma confirmación del borrado.",
+                "fechaResolucion" to FieldValue.serverTimestamp(),
+                "actualizadoPor" to usuarioEmail
+            )
         }
         for (ref in canjesRefs) {
-            if (tx.get(ref).exists()) throw IllegalStateException(MENSAJE_BLOQUEO_CANJES)
+            val snap = tx.get(ref)
+            if (!snap.exists()) continue
+            if (!canjeEsTerminal(snap.getString("estado"))) {
+                throw IllegalStateException(MENSAJE_BLOQUEO_CANJES)
+            }
         }
+        return cierres
     }
 
     /**
@@ -1643,16 +2071,11 @@ class PreciosEtiquetasRepository(
             }
             val pedidosRefs = pedidosSnap.documents.map { it.reference }
             emitirProgresoBorrado(onProgreso, 3)
-            // Carrito reposición
+            // Carrito de reposición: ya no frena el borrado. El producto se
+            // quita de todos los carritos dentro de la misma confirmación
+            // atómica (ver leerLimpiezaCarritoEnTransaccion), sin obligar a
+            // nadie a ir a Reposición a vaciar nada antes.
             val carritoSnap = tiendaRef.collection("carrito_reposicion").get().await()
-            // Aviso temprano con comparación exacta (nunca subcadena): la verdad
-            // final se re-verifica dentro del candado.
-            val enCarrito = carritoSnap.documents.any { doc ->
-                carritoContieneProductoExacto(doc.data, productId)
-            }
-            if (enCarrito) {
-                return Result.failure(IllegalStateException(MENSAJE_BLOQUEO_CARRITO))
-            }
             val carritoRefs = carritoSnap.documents.map { it.reference }
             emitirProgresoBorrado(onProgreso, 4)
             // Ventas suspendidas en caja (POS)
@@ -1668,16 +2091,18 @@ class PreciosEtiquetasRepository(
             }
             val suspendidasRefs = suspSnap.documents.map { it.reference }
             emitirProgresoBorrado(onProgreso, 5)
-            // Reclamos / Canjes abiertos
-            val reclamosSnap = tiendaRef.collection("reclamos_proveedores").whereEqualTo("productoId", productId).limit(5).get().await()
-            if (!reclamosSnap.isEmpty) {
-                return Result.failure(IllegalStateException(MENSAJE_BLOQUEO_RECLAMOS))
-            }
-            val canjesSnap = tiendaRef.collection("canjes_proveedores").whereEqualTo("productoId", productId).limit(5).get().await()
-            if (!canjesSnap.isEmpty) {
+            // Reclamos abiertos: se cierran solos en la misma confirmación del
+            // borrado (prepararCierreReclamosEnTransaccion); los ya resueltos
+            // quedan como historial. Canjes: nacen completados (historial);
+            // solo un canje en estado no terminal frena el borrado.
+            val reclamosSnap = tiendaRef.collection("reclamos_proveedores").whereEqualTo("productoId", productId).limit(50).get().await()
+            val reclamosRefs = reclamosSnap.documents
+                .filter { doc -> reclamoEstaAbierto(doc.getString("estado")) }
+                .map { it.reference }
+            val canjesSnap = tiendaRef.collection("canjes_proveedores").whereEqualTo("productoId", productId).limit(50).get().await()
+            if (canjesSnap.documents.any { doc -> !canjeEsTerminal(doc.getString("estado")) }) {
                 return Result.failure(IllegalStateException(MENSAJE_BLOQUEO_CANJES))
             }
-            val reclamosRefs = reclamosSnap.documents.map { it.reference }
             val canjesRefs = canjesSnap.documents.map { it.reference }
             emitirProgresoBorrado(onProgreso, 6)
 
@@ -1733,9 +2158,12 @@ class PreciosEtiquetasRepository(
                 // Si otra terminal movió algo en el medio, el borrado se rechaza aquí
                 // con la causa real y nada se escribe.
                 reverificarPedidosEnTransaccion(tx, pedidosRefs, productId)
-                reverificarCarritoEnTransaccion(tx, carritoRefs, productId)
+                val limpiezaCarritoTx = leerLimpiezaCarritoEnTransaccion(tx, carritoRefs, productId)
                 reverificarVentasSuspendidasEnTransaccion(tx, suspendidasRefs, productId)
-                reverificarReclamosYCanjesEnTransaccion(tx, reclamosRefs, canjesRefs)
+                val cierresReclamoTx = prepararCierreReclamosEnTransaccion(
+                    tx, reclamosRefs, canjesRefs,
+                    snap.getString("nombre") ?: "", motivo, usuarioEmail
+                )
 
                 // Verdad final del kardex DENTRO del candado (CRÍTICA 5, R9): cada
                 // movimiento conocido se re-lee por referencia con tx.get y los tipos
@@ -1802,6 +2230,16 @@ class PreciosEtiquetasRepository(
                     // movimientos archivados son los re-leídos por referencia DENTRO del
                     // candado (frescos, ventas re-verificadas). Los NUEVOS nacidos en el
                     // medio los atrapa el barrido posterior con lecturas frescas.
+                    // La cédula deja de contar esta sede en el mismo instante en que
+                    // su ficha se elimina: el banner de las otras sedes no queda viejo.
+                    ProductoMaestroTransaccion.quitarSedeEnTransaccion(
+                        tx = tx,
+                        db = db,
+                        clienteId = clienteId,
+                        sucursalId = SessionManager.sucursalIdEfectiva,
+                        productoId = productId,
+                        maestroId = snap.getString("productoMaestroId").orEmpty()
+                    )
                     limpiarIndicesBorradoEnTransaccion(tx, snap, clienteId)
                     tx.set(
                         auditRefPre,
@@ -1831,6 +2269,23 @@ class PreciosEtiquetasRepository(
                     // Compatibilidad legacy (usa el mismo ID de auditoría ya creada)
                     val auditLegacy = RutasAuditoriaInventario.auditoriaPlana(tiendaRef).document(auditRefPre.id)
                     tx.set(auditLegacy, hashMapOf("refAuditoriaNueva" to auditRefPre.path, "evento" to "ELIMINACION_PRODUCTO_DEFINITIVA", "productoId" to productId, "fecha" to FieldValue.serverTimestamp()))
+                }
+                // Limpieza del carrito y cierre de reclamos al final del candado:
+                // mismo instante atómico del borrado (o de la marca de traslado
+                // en el camino masivo), pero DESPUÉS de toda lectura — la nube
+                // prohíbe leer tras escribir en la misma transacción, y la
+                // limpieza de la cédula maestra todavía lee su documento.
+                limpiezaCarritoTx.forEach { (refCarrito, datosLimpios) ->
+                    tx.set(
+                        refCarrito,
+                        datosLimpios + mapOf(
+                            "actualizadoMs" to HoraServidor.ahoraMs(),
+                            "actualizadoPor" to usuarioEmail
+                        )
+                    )
+                }
+                cierresReclamoTx.forEach { (refReclamo, datosCierre) ->
+                    tx.update(refReclamo, datosCierre)
                 }
             }.await()
             emitirProgresoBorrado(onProgreso, 8)
@@ -1917,6 +2372,38 @@ fun carritoContieneProductoExacto(datos: Map<String, Any?>?, productId: String):
 }
 
 /**
+ * Quita al producto de los datos de un carrito de reposición (comparación exacta).
+ *
+ * Dueña única de la limpieza (R25): retira la clave exacta del producto de
+ * `items` (número legado o mapa nuevo con contribuidores) y de
+ * `presentaciones`, conservando intactos los demás renglones y campos del
+ * carrito. Un id que apenas es pedazo de otra clave NO se toca.
+ * Función pura, sin red: la cubren pruebas unitarias.
+ *
+ * @param datos Contenido del carrito tal como está guardado, o null si no hay datos.
+ * @param productId Producto que se quiere quitar del carrito.
+ * @return Copia limpia lista para escribir, o null si el producto no estaba
+ * (nada que escribir).
+ */
+fun quitarProductoDeDatosCarrito(
+    datos: Map<String, Any?>?,
+    productId: String
+): Map<String, Any?>? {
+    if (datos.isNullOrEmpty() || productId.isBlank()) return null
+    val items = datos["items"] as? Map<*, *>
+    val presentaciones = datos["presentaciones"] as? Map<*, *>
+    val itemsLimpios = items?.filterKeys { it.toString() != productId }
+    val presLimpias = presentaciones?.filterKeys { it.toString() != productId }
+    val cambioItems = items != null && itemsLimpios!!.size != items.size
+    val cambioPres = presentaciones != null && presLimpias!!.size != presentaciones.size
+    if (!cambioItems && !cambioPres) return null
+    return datos.toMutableMap().apply {
+        if (items != null) put("items", itemsLimpios)
+        if (presentaciones != null) put("presentaciones", presLimpias)
+    }
+}
+
+/**
  * Dice si un valor guardado ES el producto buscado (igualdad exacta, nunca subcadena).
  *
  * Compara textos con `==`, revisa mapas por clave exacta o campo `productoId`
@@ -1948,9 +2435,50 @@ fun valorEsProductoExacto(valor: Any?, productId: String): Boolean = when (valor
  * @return true cuando el tipo es una venta que frena el borrado.
  */
 fun movimientoEsVentaQueFrenaBorrado(tipo: String?): Boolean {
-    val normalizado = (tipo ?: "").uppercase()
-    return normalizado.contains("VENTA") || normalizado.contains("DISPENSACION")
+    // Tokens exactos, nunca subcadena: "INVENTARIO_INICIAL" contiene la
+    // subcadena "VENTA" (in-VENTA-rio) y frenaba borrados sanos. Una venta
+    // real siempre trae VENTA o DISPENSACION como palabra completa
+    // (SALIDA_VENTA, VENTA_POS, ANULACION_VENTA, DISPENSACION...).
+    val tokens = (tipo ?: "").uppercase().split(Regex("[^A-Z0-9]+")).filter { it.isNotEmpty() }
+    return tokens.any { it == "VENTA" || it == "DISPENSACION" }
 }
+
+/**
+ * Dice si un reclamo a proveedor sigue abierto (falta cerrarlo).
+ *
+ * El borrado cierra los reclamos abiertos en su misma confirmación; los ya
+ * resueltos quedan como historial, igual que el kardex archivado.
+ * Función pura, sin red: la cubren pruebas unitarias.
+ *
+ * @param estado Estado guardado en el reclamo, o null si no trae estado.
+ * @return true cuando el reclamo no está resuelto todavía.
+ */
+fun reclamoEstaAbierto(estado: String?): Boolean =
+    !estado.equals("RESUELTO", ignoreCase = true)
+
+/** Estados de canje que ya son historial cerrado y jamás frenan un borrado. */
+private val ESTADOS_CANJE_TERMINALES = setOf(
+    "CANJE_COMPLETADO_MANO_A_MANO",
+    "RESUELTO",
+    "CERRADO",
+    "ANULADO",
+    "RECHAZADO",
+    "RECHAZADO_DISPUTA"
+)
+
+/**
+ * Dice si un canje a proveedor ya está en estado terminal (completado).
+ *
+ * El canje nace completado (la mercadería ya se intercambió en su propia
+ * transacción): su expediente es historial, como el kardex archivado.
+ * Solo un canje en estado desconocido/no terminal frena el borrado para
+ * revisión humana. Función pura, sin red: la cubren pruebas unitarias.
+ *
+ * @param estado Estado guardado en el canje, o null si no trae estado.
+ * @return true cuando el canje ya no está en curso.
+ */
+fun canjeEsTerminal(estado: String?): Boolean =
+    estado?.trim()?.uppercase() in ESTADOS_CANJE_TERMINALES
 
 /**
  * Dice si el historial (kardex) trae alguna venta que frene el borrado.

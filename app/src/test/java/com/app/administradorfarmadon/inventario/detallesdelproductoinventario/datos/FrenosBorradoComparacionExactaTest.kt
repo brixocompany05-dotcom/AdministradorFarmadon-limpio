@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.datos
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -130,5 +131,91 @@ class FrenosBorradoComparacionExactaTest {
         assertFalse(valorEsProductoExacto(null, "p1"))
         assertTrue(valorEsProductoExacto(mapOf("productoId" to "p1"), "p1"))
         assertTrue(valorEsProductoExacto(listOf(listOf("p1")), "p1"))
+    }
+
+    @Test
+    fun `quitar del carrito retira solo el renglon indicado y conserva el resto`() {
+        val datos = mapOf<String, Any?>(
+            "proveedorId" to "prov-1",
+            "items" to mapOf(
+                "p1" to mapOf(
+                    "cantidad" to 2,
+                    "contribuidores" to mapOf("u1" to mapOf("cantidad" to 2))
+                ),
+                "p2" to mapOf("cantidad" to 5)
+            ),
+            "presentaciones" to mapOf("p1" to "caja", "p2" to "und")
+        )
+
+        val limpio = quitarProductoDeDatosCarrito(datos, "p1")
+
+        assertEquals("prov-1", limpio?.get("proveedorId"))
+        @Suppress("UNCHECKED_CAST")
+        val items = limpio?.get("items") as? Map<String, Any?>
+        assertEquals(false, items?.containsKey("p1"))
+        assertEquals(mapOf("cantidad" to 5), items?.get("p2"))
+        @Suppress("UNCHECKED_CAST")
+        val presentaciones = limpio?.get("presentaciones") as? Map<String, Any?>
+        assertEquals(false, presentaciones?.containsKey("p1"))
+        assertEquals("und", presentaciones?.get("p2"))
+    }
+
+    @Test
+    fun `quitar del carrito acepta el formato legado de numero suelto`() {
+        val datos = mapOf<String, Any?>("items" to mapOf("p1" to 3))
+
+        val limpio = quitarProductoDeDatosCarrito(datos, "p1")
+
+        @Suppress("UNCHECKED_CAST")
+        val items = limpio?.get("items") as? Map<String, Any?>
+        assertTrue(items.isNullOrEmpty())
+    }
+
+    @Test
+    fun `quitar del carrito sin el producto no escribe nada`() {
+        val datos = mapOf<String, Any?>(
+            "items" to mapOf("p1-extra" to mapOf("cantidad" to 2))
+        )
+
+        assertEquals(null, quitarProductoDeDatosCarrito(datos, "p1"))
+        assertEquals(null, quitarProductoDeDatosCarrito(null, "p1"))
+        assertEquals(null, quitarProductoDeDatosCarrito(emptyMap(), "p1"))
+        assertEquals(null, quitarProductoDeDatosCarrito(datos, "  "))
+    }
+
+    @Test
+    fun `venta frena solo como token exacto nunca como pedazo de inventario`() {
+        // Regresión: "INVENTARIO_INICIAL" contiene la subcadena VENTA
+        // (in-VENTA-rio) y frenaba borrados sanos de productos sin ventas.
+        assertFalse(movimientoEsVentaQueFrenaBorrado("INVENTARIO_INICIAL"))
+        assertFalse(movimientoEsVentaQueFrenaBorrado("CORRECCION_VENCIMIENTO"))
+        assertFalse(movimientoEsVentaQueFrenaBorrado("ENTRADA_AJUSTE_VITRINA"))
+        assertFalse(movimientoEsVentaQueFrenaBorrado("VENDEDOR_ASIGNADO"))
+        assertFalse(movimientoEsVentaQueFrenaBorrado(null))
+        assertFalse(movimientoEsVentaQueFrenaBorrado(""))
+
+        assertTrue(movimientoEsVentaQueFrenaBorrado("SALIDA_VENTA"))
+        assertTrue(movimientoEsVentaQueFrenaBorrado("VENTA"))
+        assertTrue(movimientoEsVentaQueFrenaBorrado("VENTA_POS"))
+        assertTrue(movimientoEsVentaQueFrenaBorrado("venta_mostrador"))
+        assertTrue(movimientoEsVentaQueFrenaBorrado("ANULACION_VENTA"))
+        assertTrue(movimientoEsVentaQueFrenaBorrado("DISPENSACION"))
+    }
+
+    @Test
+    fun `reclamo abierto se reconoce y el resuelto no`() {
+        assertTrue(reclamoEstaAbierto("EN_REVISION_DROGUERIA"))
+        assertTrue(reclamoEstaAbierto(null))
+        assertFalse(reclamoEstaAbierto("RESUELTO"))
+        assertFalse(reclamoEstaAbierto("resuelto"))
+    }
+
+    @Test
+    fun `canje completado es historial y el pendiente frena`() {
+        assertTrue(canjeEsTerminal("CANJE_COMPLETADO_MANO_A_MANO"))
+        assertTrue(canjeEsTerminal("RESUELTO"))
+        assertTrue(canjeEsTerminal("cerrado"))
+        assertFalse(canjeEsTerminal("PENDIENTE"))
+        assertFalse(canjeEsTerminal(null))
     }
 }
