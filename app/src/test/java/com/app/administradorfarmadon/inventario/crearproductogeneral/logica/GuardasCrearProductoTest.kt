@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.logica
 
+import com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion
+import com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,7 +30,7 @@ class GuardasCrearProductoTest {
             "codigoBarras" to "Este código ya pertenece.",
             "categoria" to "Elige la categoría."
         )
-        val limpios = GuardasCrearProducto.erroresTrasCodigoLibre(errores)
+        val limpios = GuardasFichaProducto.erroresTrasCodigoLibre(errores)
         assertFalse(limpios.containsKey("nombre"))
         assertFalse(limpios.containsKey("codigoBarras"))
         assertEquals("Elige la categoría.", limpios["categoria"])
@@ -36,9 +38,9 @@ class GuardasCrearProductoTest {
 
     @Test
     fun respuestaViejaDeCodigo_seDescartaSoloVigentePasa() {
-        assertTrue(GuardasCrearProducto.esRespuestaVerificacionVigente(3, 3))
-        assertFalse(GuardasCrearProducto.esRespuestaVerificacionVigente(2, 3))
-        assertFalse(GuardasCrearProducto.esRespuestaVerificacionVigente(4, 3))
+        assertTrue(GuardasFichaProducto.esRespuestaVerificacionVigente(3, 3))
+        assertFalse(GuardasFichaProducto.esRespuestaVerificacionVigente(2, 3))
+        assertFalse(GuardasFichaProducto.esRespuestaVerificacionVigente(4, 3))
     }
 
     @Test
@@ -64,13 +66,13 @@ class GuardasCrearProductoTest {
     @Test
     fun codigoDeGolpe_seDetectaPeroNombreNumericoTecleadoNo() {
         assertTrue(
-            GuardasCrearProducto.esCodigoBarrasEscaneadoEnNombre(
+            GuardasFichaProducto.esCodigoBarrasEscaneadoEnNombre(
                 nombreNuevo = "7751234567890",
                 nombreAnterior = ""
             )
         )
         assertFalse(
-            GuardasCrearProducto.esCodigoBarrasEscaneadoEnNombre(
+            GuardasFichaProducto.esCodigoBarrasEscaneadoEnNombre(
                 nombreNuevo = "77512345",
                 nombreAnterior = "7751234"
             )
@@ -91,35 +93,29 @@ class GuardasCrearProductoTest {
     fun escaneo_nuncaRecortaElNombreEscrito() {
         assertEquals(
             "Paracetamol 500",
-            GuardasCrearProducto.nombreTrasEscaneo("Paracetamol 500", "0123456789")
+            GuardasFichaProducto.nombreTrasEscaneo("Paracetamol 500", "0123456789")
         )
         assertEquals(
             "Vitamina B12",
-            GuardasCrearProducto.nombreTrasEscaneo("Vitamina B12", "23456789")
+            GuardasFichaProducto.nombreTrasEscaneo("Vitamina B12", "23456789")
         )
     }
 
     @Test
-    fun medicamentoSinCondicionComercial_noLlegaALaNube() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = true,
-            condicionComercial = "",
-            codigoBarras = "",
+    fun medicamentoSinCondicionComercial_permiteGuardar() {
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "Genfar",
-            registroSanitario = "EE-01234",
+            codigoBarras = "",
             cantidadContenido = "10"
         )
-        assertTrue(errores.containsKey("condicionComercial"))
+        assertFalse(errores.containsKey("condicionComercial"))
     }
 
     @Test
     fun medicamentoConCodigoCorto_noLlegaALaNube() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = true,
-            condicionComercial = "GENERICO",
-            codigoBarras = "12",
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "Genfar",
-            registroSanitario = "EE-01234",
+            codigoBarras = "12",
             cantidadContenido = "10"
         )
         assertTrue(errores.containsKey("codigoBarras"))
@@ -127,12 +123,9 @@ class GuardasCrearProductoTest {
 
     @Test
     fun productoGeneralNoPideCondicionComercial() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = false,
-            condicionComercial = "",
-            codigoBarras = "",
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "Genfar",
-            registroSanitario = "EE-01234",
+            codigoBarras = "",
             cantidadContenido = "10"
         )
         assertFalse(errores.containsKey("condicionComercial"))
@@ -140,12 +133,9 @@ class GuardasCrearProductoTest {
 
     @Test
     fun fichaCompletaNoTieneErroresDeFicha() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = true,
-            condicionComercial = "GENERICO",
-            codigoBarras = "7751234567890",
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "Genfar",
-            registroSanitario = "EE-01234",
+            codigoBarras = "7751234567890",
             cantidadContenido = "10"
         )
         assertTrue(errores.isEmpty())
@@ -153,46 +143,41 @@ class GuardasCrearProductoTest {
 
     @Test
     fun concentracionConValor_conservaLaUnidadElegida() {
-        assertEquals("500", GuardasCrearProducto.valorConcentracion("500 mg"))
-        assertEquals("50 mg", GuardasCrearProducto.concentracionConValor("500 mg", "50"))
-        assertEquals("500", GuardasCrearProducto.concentracionConValor("", "500"))
-        assertEquals("", GuardasCrearProducto.valorConcentracion(""))
+        assertEquals("500", GuardasFichaProducto.valorConcentracion("500 mg"))
+        assertEquals("50 mg", GuardasFichaProducto.concentracionConValor("500 mg", "50"))
+        assertEquals("500", GuardasFichaProducto.concentracionConValor("", "500"))
+        assertEquals("", GuardasFichaProducto.valorConcentracion(""))
     }
 
     @Test
-    fun medicamentoSinRegistroSanitario_noLlegaALaNube() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = true,
-            condicionComercial = "GENERICO",
-            codigoBarras = "",
+    fun medicamentoSinRegistroSanitario_permiteGuardar() {
+        // El registro sanitario se completa cuando la persona lo tiene a mano:
+        // su ausencia no bloquea el alta del medicamento.
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "Genfar",
-            registroSanitario = "  ",
+            codigoBarras = "",
             cantidadContenido = "10"
         )
-        assertTrue(errores.containsKey("registroSanitario"))
+        assertFalse(errores.containsKey("registroSanitario"))
     }
 
     @Test
-    fun medicamentoSinLaboratorio_noLlegaALaNube() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = true,
-            condicionComercial = "GENERICO",
-            codigoBarras = "",
+    fun medicamentoSinLaboratorio_permiteGuardar() {
+        // El laboratorio es opcional: la ficha nace sin él y se elige del
+        // catálogo cuando la persona lo tenga.
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "  ",
-            registroSanitario = "EE-01234",
+            codigoBarras = "",
             cantidadContenido = "10"
         )
-        assertTrue(errores.containsKey("laboratorio"))
+        assertFalse(errores.containsKey("laboratorio"))
     }
 
     @Test
     fun productoGeneralNoPideLaboratorio() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = false,
-            condicionComercial = "",
-            codigoBarras = "",
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "",
-            registroSanitario = "",
+            codigoBarras = "",
             cantidadContenido = "10"
         )
         assertFalse(errores.containsKey("laboratorio"))
@@ -200,15 +185,12 @@ class GuardasCrearProductoTest {
 
     @Test
     fun laboratorioSinNombreReal_noLlegaALaNube() {
-        assertFalse(GuardasCrearProducto.laboratorioEsNombreValido("A"))
-        assertFalse(GuardasCrearProducto.laboratorioEsNombreValido(" .. "))
-        assertTrue(GuardasCrearProducto.laboratorioEsNombreValido(" Bayer "))
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = false,
-            condicionComercial = "",
-            codigoBarras = "",
+        assertFalse(GuardasFichaProducto.laboratorioEsNombreValido("A"))
+        assertFalse(GuardasFichaProducto.laboratorioEsNombreValido(" .. "))
+        assertTrue(GuardasFichaProducto.laboratorioEsNombreValido(" Bayer "))
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "A",
-            registroSanitario = "",
+            codigoBarras = "",
             cantidadContenido = "10"
         )
         assertTrue(errores.containsKey("laboratorio"))
@@ -216,28 +198,22 @@ class GuardasCrearProductoTest {
 
     @Test
     fun contenidoDesproporcionado_noLlegaALaNube() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = false,
-            condicionComercial = "",
-            codigoBarras = "",
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "",
-            registroSanitario = "",
+            codigoBarras = "",
             cantidadContenido = "99999"
         )
         assertTrue(errores.containsKey("cantidadContenido"))
-        assertTrue(GuardasCrearProducto.contenidoSuperaTope("10000.5"))
-        assertFalse(GuardasCrearProducto.contenidoSuperaTope("10000"))
-        assertFalse(GuardasCrearProducto.contenidoSuperaTope(""))
+        assertTrue(GuardasFichaProducto.contenidoSuperaTope("10000.5"))
+        assertFalse(GuardasFichaProducto.contenidoSuperaTope("10000"))
+        assertFalse(GuardasFichaProducto.contenidoSuperaTope(""))
     }
 
     @Test
     fun unidadContableConDecimales_noLlegaALaNube() {
-        val errores = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = false,
-            condicionComercial = "",
-            codigoBarras = "",
+        val errores = GuardasFichaProducto.erroresDeFicha(
             laboratorio = "",
-            registroSanitario = "",
+            codigoBarras = "",
             cantidadContenido = "1.5",
             unidadMedida = "Tab"
         )
@@ -246,7 +222,7 @@ class GuardasCrearProductoTest {
 
     @Test
     fun formaYEmpaqueIncompatibles_seDetectanEnErroresDeCoherencia() {
-        val errores = GuardasCrearProducto.erroresDeCoherencia(
+        val errores = GuardasFichaProducto.erroresDeCoherencia(
             esMedicamento = true,
             formaFarmaceutica = "TABLETA",
             unidadMedida = "Tab",

@@ -1,26 +1,19 @@
 package com.app.administradorfarmadon.compras.ui.componentes.reposicion
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,7 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.demanda.modelo.DemandaPerdidaItem
 import com.app.administradorfarmadon.compras.modelo.*
 import com.app.administradorfarmadon.compras.logica.MaquinaEstadosPedido
 import com.app.administradorfarmadon.compras.logica.agregarCarrosPlaceholder
@@ -49,12 +43,14 @@ import com.app.administradorfarmadon.compras.logica.productosDelCarrito
 import com.app.administradorfarmadon.compras.logica.resolverProveedorConAviso
 import com.app.administradorfarmadon.compras.logica.resolverProveedorUnico
 import com.app.administradorfarmadon.compras.logica.resumirCarritoProveedor
+import com.app.administradorfarmadon.compras.logica.tieneExpediente
 import com.app.administradorfarmadon.compras.ui.componentes.reposicion.*
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PresentacionResumen
 
 /**
  * Pestaña Reposición — raíz delgada.
@@ -79,6 +75,8 @@ fun PestanaReposicion(
     enviandoPedido: Boolean = false,
     generacionContexto: Int = 0,
     onModificarCantidadProducto: (PharmProduct, Int) -> Unit,
+    onPrepararPedidoSugerido: () -> Unit = {},
+    puedePrepararPedidoSugerido: Boolean = false,
     onModificarCantidadEnCarrito: (String, String, Int) -> Unit = { _, _, _ -> },
     onRealizarPedido: (PedidoProveedor) -> Unit = {},
     onLimpiarPedidoProveedor: (String) -> Unit,
@@ -86,11 +84,8 @@ fun PestanaReposicion(
     onMoverPedidoSinProveedor: (Proveedor, Boolean, ((Result<Unit>) -> Unit)?) -> Unit = { _, _, _ -> },
     onCrearProveedor: () -> Unit = {},
     enCaminoPorProducto: Map<String, ProductoEnCamino> = emptyMap(),
-    productoPendienteConfirmar: PharmProduct? = null,
-    cantidadExtraPropuesta: Int = 0,
-    onConfirmarAdicionExtra: () -> Unit = {},
-    onDescartarAdicionExtra: () -> Unit = {},
     onVincularProducto: (PharmProduct, Proveedor, Int, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
+    onVincularProductosMasivo: ((List<String>, Proveedor, (Result<Unit>) -> Unit) -> Unit)? = null,
     onRecibirMercaderia: (PedidoCompra) -> Unit = {},
     onCerrarConAjuste: (PedidoCompra, ((Boolean, String) -> Unit)?) -> Unit = { _, _ -> },
     onCancelarPedido: (String, ((Boolean, String) -> Unit)?) -> Unit = { _, _ -> },
@@ -134,10 +129,19 @@ fun PestanaReposicion(
     onReintentar: () -> Unit = {},
     onProveedorAbiertoChange: (Boolean) -> Unit = {},
     onProveedorSeleccionadoChange: (String?) -> Unit = {},
+    presentacionesCarrito: Map<String, Map<String, SeleccionPresentacionCarrito>> = emptyMap(),
+    onSeleccionarPresentacionCarrito: (String, String, String, PharmProduct, PresentacionResumen) -> Unit = { _, _, _, _, _ -> },
+    demandaPerdidaPendiente: List<DemandaPerdidaItem> = emptyList(),
+    demandaPerdidaError: String? = null,
+    procesandoDemandaId: String? = null,
+    onPedirDesdeDemanda: (DemandaPerdidaItem) -> Unit = {},
+    onCrearFichaDesdeDemanda: (DemandaPerdidaItem) -> Unit = {},
+    onDescartarDemanda: (DemandaPerdidaItem) -> Unit = {},
     simboloMoneda: String = "",
     modifier: Modifier = Modifier
 ) {
     val s = recordarMedidaAdaptativa()
+    var mostrarPanelDemanda by rememberSaveable(generacionContexto) { mutableStateOf(false) }
 
     // Navegación local de la pestaña: qué proveedor está abierto y qué búsqueda se usa.
     // Sin filtros por pestaña: una sola lista de proveedores (incluye SIN PROVEEDOR como fila).
@@ -154,10 +158,10 @@ fun PestanaReposicion(
     // al volver se celebra lo pendiente una vez y se consume.
     var exitoMostrado by remember { mutableStateOf(false) }
 
-    // La pantalla afina: con pedido abierto las pestañas se ocultan, al volver
-    // reaparecen. Al desmontar (cambio de pestaña) siempre se liberan.
+    // El flujo maestro-detalle resuelve el pedido en el panel derecho, manteniendo
+    // siempre visibles las pestañas superiores y el directorio izquierdo.
     LaunchedEffect(proveedorAbierto) {
-        onProveedorAbiertoChange(proveedorAbierto != null)
+        onProveedorAbiertoChange(false)
         onProveedorSeleccionadoChange(proveedorAbierto)
     }
     DisposableEffect(Unit) {
@@ -177,8 +181,9 @@ fun PestanaReposicion(
     val carroSinProveedor = remember(pedidosPorProveedor) {
         agregarCarrosPlaceholder(pedidosPorProveedor)
     }
-    val resumenSinProveedor = remember(productosSinProveedor, carroSinProveedor) {
-        resumirCarritoProveedor(productosSinProveedor, carroSinProveedor)
+    val seleccionesSinProveedor = presentacionesCarrito["Sin Proveedor"].orEmpty()
+    val resumenSinProveedor = remember(productosSinProveedor, carroSinProveedor, seleccionesSinProveedor) {
+        resumirCarritoProveedor(productosSinProveedor, carroSinProveedor, seleccionesSinProveedor)
     }
 
     val focusManagerRepo = LocalFocusManager.current
@@ -188,7 +193,6 @@ fun PestanaReposicion(
         androidx.compose.foundation.layout.WindowInsets.ime.getBottom(densityRepo) > 0
 
     val hayAlgoQueCerrarRepo = isKeyboardVisibleRepo ||
-        productoPendienteConfirmar != null ||
         (proveedorAbierto != null && !exitoMostrado && !enviandoPedido)
 
     BackHandler(enabled = hayAlgoQueCerrarRepo) {
@@ -198,27 +202,15 @@ fun PestanaReposicion(
                 focusManagerRepo.clearFocus(force = true)
             }
 
-            productoPendienteConfirmar != null -> onDescartarAdicionExtra()
             // Durante la celebración o el envío en vuelo no se sale a medias.
             proveedorAbierto != null -> if (!exitoMostrado && !enviandoPedido) proveedorAbierto = null
         }
     }
 
-    // Escudo anti doble pedido
-    productoPendienteConfirmar?.let { prod ->
-        DialogoAntiDoblePedido(
-            prod = prod,
-            info = enCaminoPorProducto[prod.id],
-            cantidadExtraPropuesta = cantidadExtraPropuesta,
-            onConfirmar = onConfirmarAdicionExtra,
-            onDescartar = onDescartarAdicionExtra
-        )
-    }
-
     // El detalle celebra el éxito en su panel derecho con una animación local.
-    // NO se consume el evento aquí: el banner global de ComprasScreen muestra el
-    // resultado y la persona lo cierra con ENTENDIDO cuando realmente lo leyó.
-    LaunchedEffect(envioExitosoProveedor) {
+    // El evento se consume solo desde ComprasScreen: ninguna persona tiene que
+    // cerrar un aviso para seguir trabajando (R22 / R32).
+    LaunchedEffect(envioExitosoNumeroOrden) {
         if (envioExitosoProveedor == null) {
             // Si el evento se limpió (ENTENDIDO, cambio de sede), liberar la animación
             // para no bloquear onVolver ni onModificarCantidad.
@@ -289,8 +281,8 @@ fun PestanaReposicion(
                                 nombre = clave,
                                 proveedores = proveedores
                             )
-                            if (ficha != null && ficha.activo) {
-                                base[clave] = emptyList()
+                            if (ficha != null && ficha.activo && ficha.id !in base) {
+                                base[ficha.id.ifBlank { clave }] = emptyList()
                             }
                         }
                     }
@@ -313,292 +305,315 @@ fun PestanaReposicion(
 
                 val listaStatePedidos = rememberLazyListState()
 
-                val pedidosEnCaminoList = remember(pedidosAbiertos) {
-                    pedidosAbiertos.filter { MaquinaEstadosPedido.perteneceAEnCamino(it.estado) }
-                }
-                val cantPedidosEnCamino = pedidosEnCaminoList.size
-                val montoTotalComprometido = remember(pedidosEnCaminoList) {
-                    pedidosEnCaminoList.sumOf { it.totalInversion }
-                }
-                // R7 & F3: "Sin proveedor" es un grupo de productos huérfanos, no un proveedor.
-                // Solo se cuentan los proveedores reales del catálogo.
-                val cantProveedoresReales = remember(gruposConPedido) {
-                    gruposConPedido.keys.count { !esProveedorPlaceholder(it) }
-                }
-                val cantSinAfiliar = productosSinProveedor.size
-
-                // Detección simétrica de scroll: deslizar en CUALQUIERA de las dos listas
-                // contrae la cabecera suavemente para dar máxima altura útil a las columnas.
-                // Al volver al tope superior (0), se expande de nuevo con suavidad.
-                val algunPanelConScroll by remember {
-                    derivedStateOf {
-                        (listaState.firstVisibleItemIndex > 0 || listaState.firstVisibleItemScrollOffset > 30) ||
-                        (listaStatePedidos.firstVisibleItemIndex > 0 || listaStatePedidos.firstVisibleItemScrollOffset > 30)
-                    }
-                }
-                val mostrarResumen = !algunPanelConScroll && proveedorAbierto == null
-
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
                             start = paddingHorizontal,
                             end = paddingHorizontal,
-                            top = if (proveedorAbierto != null) 0.dp else paddingVertical,
+                            top = paddingVertical,
                             bottom = paddingVertical
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AnimatedVisibility(
-                        visible = mostrarResumen,
-                        enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
-                        exit = shrinkVertically(animationSpec = tween(220)) + fadeOut(animationSpec = tween(180))
-                    ) {
-                        FranjaResumenReposicion(
-                            cantPedidosEnCamino = cantPedidosEnCamino,
-                            montoComprometido = montoTotalComprometido,
-                            simboloMoneda = simboloMoneda,
-                            cantProveedores = cantProveedoresReales,
-                            cantSinAfiliar = cantSinAfiliar
                         )
-                    }
-
+                ) {
+                    val hayProveedorAbierto = proveedorAbierto != null
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(espacioEntreColumnas)
                     ) {
-                    if (proveedorAbierto != null) {
-                        val claveAbierta = proveedorAbierto ?: return@Row
-                        val esSinProveedorAbierto = esProveedorPlaceholder(claveAbierta)
-                        val (fichaAbierta, _) = if (esSinProveedorAbierto) Pair(null, null) else {
-                            resolverProveedorConAviso(
-                                id = claveAbierta,
-                                ruc = claveAbierta,
-                                nombre = claveAbierta,
-                                proveedores = proveedores
-                            )
-                        }
-                        val nombreVisible = if (esSinProveedorAbierto) "Sin Proveedor" else (fichaAbierta?.nombre?.takeIf { it.isNotBlank() } ?: claveAbierta)
-                        val carroAbierto = if (esSinProveedorAbierto) {
-                            agregarCarrosPlaceholder(pedidosPorProveedor)
-                        } else {
-                            carritoMostradoDeFicha(
-                                claves = clavesCarritoGrupo(claveAbierta, fichaAbierta),
-                                pedidosPorProveedor = pedidosPorProveedor,
-                                ficha = fichaAbierta,
-                                proveedores = proveedores
-                            )
-                        }
-
-                        val targetProvId = (fichaAbierta?.id ?: claveAbierta).trim().takeIf {
-                            it.isNotBlank() && !esProveedorPlaceholder(it)
-                        }
-                        val targetProvNombre = (fichaAbierta?.nombre ?: claveAbierta).trim()
-
-                        val coincideProveedorOrden = remember(esSinProveedorAbierto, targetProvId, targetProvNombre) {
-                            { provIdDoc: String, provNombreDoc: String ->
-                                if (esSinProveedorAbierto) {
-                                    esProveedorPlaceholder(provNombreDoc)
-                                } else {
-                                    when {
-                                        targetProvId != null && provIdDoc.isNotBlank() -> provIdDoc == targetProvId
-                                        targetProvId != null && provIdDoc.isBlank() -> false
-                                        else -> provNombreDoc.isNotBlank() && provNombreDoc.equals(targetProvNombre, ignoreCase = true)
-                                    }
-                                }
-                            }
-                        }
-
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            // Catálogo propio del proveedor abierto.
-                            val productosBase = remember(claveAbierta, productosAgrupadosPorProveedor) {
-                                if (esSinProveedorAbierto) {
-                                    productosAgrupadosPorProveedor.entries
-                                        .filter { esProveedorPlaceholder(it.key) }
-                                        .flatMap { it.value }
-                                } else {
-                                    productosAgrupadosPorProveedor[claveAbierta]
-                                        ?: (fichaAbierta?.id?.let { productosAgrupadosPorProveedor[it] })
-                                        ?: (fichaAbierta?.nombre?.let { productosAgrupadosPorProveedor[it] })
-                                        ?: emptyList()
-                                }
-                            }
-                            // El catálogo visible suma las líneas que están en el carrito
-                            // aunque el producto no tenga este proveedor como habitual:
-                            // así se pueden ajustar cantidades antes de enviar.
-                            val productosDetalle = remember(productosBase, productosGlobales, carroAbierto) {
-                                val enPedido = productosDelCarrito(
-                                    catalogoProveedor = productosBase,
-                                    catalogoGlobal = productosGlobales.ifEmpty { productosBase },
-                                    carro = carroAbierto
-                                )
-                                (productosBase + enPedido).distinctBy { it.id }
-                            }
-                            val idsAfiliados = remember(productosBase) {
-                                productosBase.mapTo(HashSet()) { it.id }
-                            }
-                            ReposicionDetalleProveedor(
-                                proveedorNombre = nombreVisible,
-                                productos = productosDetalle,
-                                productosGlobales = productosGlobales,
-                                idsProductosAfiliados = idsAfiliados,
-                                carroProv = carroAbierto,
-                                enCaminoPorProducto = enCaminoPorProducto,
-                                proveedores = proveedores,
-                                simboloMoneda = simboloMoneda,
-                                esSinProveedor = esSinProveedorAbierto,
-                                pedidoActivo = remember(pedidosActivos, coincideProveedorOrden) {
-                                    pedidosActivos.firstOrNull { p ->
-                                        coincideProveedorOrden(p.proveedorId, p.proveedorNombre)
-                                    }
-                                },
-                                enviandoPedido = enviandoPedido,
-                                s = s,
-                                ordenEnCamino = remember(pedidosAbiertos, coincideProveedorOrden) {
-                                    pedidosAbiertos
-                                        .filter { orden ->
-                                            coincideProveedorOrden(orden.proveedorId, orden.proveedorNombre) &&
-                                                MaquinaEstadosPedido.perteneceAEnCamino(orden.estado)
-                                        }
-                                        .maxByOrNull { it.fechaEmisionMs }
-                                },
-                                contribuidoresProv = if (esSinProveedorAbierto) {
-                                    contribuidoresCarrito["Sin Proveedor"].orEmpty()
-                                } else {
-                                    clavesCarritoGrupo(claveAbierta, fichaAbierta)
-                                        .firstNotNullOfOrNull { contribuidoresCarrito[it] }
-                                        .orEmpty()
-                                },
-                                mostrarExitoEnvio = exitoMostrado,
-                                unidadesExito = unidadesExitoEnvio,
-                                numeroOrdenExito = envioExitosoNumeroOrden,
-                                estadoExito = envioExitosoEstado.orEmpty().ifBlank { "estado no confirmado" },
-                                tieneTrabajoPendiente = proveedoresConTrabajoPendiente.any { prov ->
-                                    prov == claveAbierta || prov == fichaAbierta?.id || prov.equals(fichaAbierta?.nombre ?: claveAbierta, ignoreCase = true)
-                                },
-                                onVolver = { if (!exitoMostrado && !enviandoPedido) proveedorAbierto = null },
-                                onModificarCantidad = { prod, delta ->
-                                    if (!exitoMostrado) onModificarCantidadProducto(prod, delta)
-                                },
-                                onLimpiarPedido = {
-                                    if (!exitoMostrado) {
-                                        // R1: usar clave canónica (id si existe, nombre si no).
-                                        val claveCola = if (esSinProveedorAbierto) "Sin Proveedor" else {
-                                            claveLocalProveedor(fichaAbierta?.id ?: "", fichaAbierta?.nombre ?: claveAbierta)
-                                        }
-                                        onLimpiarPedidoProveedor(claveCola)
-                                    }
-                                },
-                                onQuitarProductoCarrito = { prodId ->
-                                    if (!exitoMostrado) {
-                                        val claveCola = if (esSinProveedorAbierto) "Sin Proveedor" else {
-                                            claveLocalProveedor(fichaAbierta?.id ?: "", fichaAbierta?.nombre ?: claveAbierta)
-                                        }
-                                        onQuitarProductoDelCarrito(claveCola, prodId)
-                                    }
-                                },
-                                onRealizarPedido = { pedido ->
-                                    // El panel NO se cierra aquí: celebra 2 s y se cierra
-                                    // solo cuando el envío termina con éxito. Si falla,
-                                    // la persona queda donde estaba para reintentar.
-                                    if (!exitoMostrado) onRealizarPedido(pedido)
-                                },
-                                onElegirProveedorParaPedido = {
-                                    if (!exitoMostrado && !enviandoPedido) {
-                                        errorMoverPedido = null
-                                        elegirProveedorPedido = true
-                                    }
-                                },
-                                onModificarCantidadPedido = { prod, delta ->
-                                    if (!exitoMostrado) {
-                                        onModificarCantidadEnCarrito(claveAbierta, prod.id, delta)
-                                    }
-                                },
-                                onVincular = if (exitoMostrado) null else onVincularProducto
-                            )
-                        }
-                    } else {
-                        // ── Columna izquierda: directorio de proveedores y productos ──
-                        // MITAD Y MITAD: los dos paneles miden lo mismo y viven en
-                        // superficies separadas. El reparto desigual (58/42) hacía
-                        // pensar que el directorio era "lo importante" y el panel
-                        // de pedidos un resto.
+                        // ── Columna izquierda: 28% directorio Proveedores (superficie del tema, abraza su contenido) ──
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
+                                .weight(0.28f)
+                                .wrapContentHeight()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(EstiloApple.fondoTarjeta)
+                                .border(0.5.dp, EstiloApple.bordeTarjeta, RoundedCornerShape(20.dp))
+                                .padding(12.dp)
                         ) {
-                            // La tarjeta del directorio se dibuja desde el primer
-                            // fotograma: mientras el catálogo llega se ve el mismo
-                            // panel con su esqueleto y el contenido entra con un
-                            // fundido. Antes esta columna no tenía tarjeta: el panel
-                            // izquierdo aparecía un segundo después que el derecho,
-                            // de golpe y sin aviso (R18, R22).
                             val proveedoresActivos = remember(proveedores) { proveedores.filter { it.activo } }
-                            Crossfade(
-                                targetState = productosAgrupadosPorProveedor.isNotEmpty(),
-                                animationSpec = tween(220),
-                                label = "directorioReposicion"
-                            ) { catalogoListo ->
-                                if (catalogoListo) {
-                                    ReposicionDirectorio(
-                                        gruposFiltrados = gruposFiltrados,
-                                        pedidosPorProveedor = pedidosPorProveedor,
-                                        simboloMoneda = simboloMoneda,
-                                        busquedaProducto = busquedaProducto,
-                                        s = s,
-                                        listaState = listaState,
-                                        onCambiarBusqueda = { busquedaProducto = it },
-                                        onAbrirProveedor = { proveedorAbierto = it },
-                                        proveedores = proveedoresActivos,
-                                        gruposCompletos = productosAgrupadosPorProveedor,
-                                        productosGlobales = productosGlobales
-                                    )
-                                } else {
-                                    PanelDirectorioEnEspera(
-                                        cargando = catalogoCargando,
-                                        error = catalogoError,
-                                        cantProveedores = proveedoresActivos.size
-                                    )
-                                }
+                            if (productosAgrupadosPorProveedor.isNotEmpty()) {
+                                ReposicionDirectorio(
+                                    gruposFiltrados = gruposFiltrados,
+                                    pedidosPorProveedor = pedidosPorProveedor,
+                                    simboloMoneda = simboloMoneda,
+                                    busquedaProducto = busquedaProducto,
+                                    s = s,
+                                    listaState = listaState,
+                                    onCambiarBusqueda = { busquedaProducto = it },
+                                    onAbrirProveedor = { clave ->
+                                        if (!exitoMostrado && !enviandoPedido && !moviendoPedidoSinProveedor) {
+                                            errorMoverPedido = null
+                                            proveedorAbierto = if (proveedorAbierto == clave) null else clave
+                                        }
+                                    },
+                                    proveedorSeleccionado = proveedorAbierto,
+                                    onPrepararPedidoSugerido = onPrepararPedidoSugerido,
+                                    puedePrepararPedidoSugerido = puedePrepararPedidoSugerido,
+                                    enviandoPedido = enviandoPedido,
+                                    proveedores = proveedoresActivos,
+                                    gruposCompletos = productosAgrupadosPorProveedor,
+                                    productosGlobales = productosGlobales
+                                )
+                            } else {
+                                PanelDirectorioEnEspera(
+                                    cargando = catalogoCargando,
+                                    error = catalogoError,
+                                    cantProveedores = proveedoresActivos.size
+                                )
                             }
                         }
 
-                        // ── Columna derecha: pedidos en camino por recibir ──
-                        // El mismo ancho que el directorio: son dos paneles
-                        // independientes, no uno principal y uno secundario.
+                        // ── Columna derecha: 72% Catálogo del proveedor / Pedidos en camino ──
+                        // Sin superficie propia (como siempre): su contenido manda, sin caja vacía alrededor.
                         Box(
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(0.72f)
                                 .fillMaxHeight()
                         ) {
-                            ReposicionPanelPedidos(
-                                pedidosAbiertos = pedidosAbiertos,
-                                simboloMoneda = simboloMoneda,
-                                s = s,
-                                listaState = listaStatePedidos,
-                                paddingTarjeta = paddingTarjeta,
-                                pedidosCargando = pedidosCargando,
-                                pedidosError = pedidosError,
-                                hayMasAbiertos = hayMasAbiertos,
-                                cargandoMasAbiertos = cargandoMasAbiertos,
-                                errorMasAbiertos = errorMasAbiertos,
-                                onCargarMas = onCargarMasPedidos,
-                                onReintentar = onReintentar,
-                                onRecibirMercaderia = onRecibirMercaderia,
-                                onCerrarConAjuste = onCerrarConAjuste,
-                                onCancelarPedido = onCancelarPedido,
-                                onDescartarFaltantes = onDescartarFaltantes,
-                                anexandoFactura = anexandoFactura,
-                                errorAnexarFactura = errorAnexarFactura,
-                                onAnexarFactura = onAnexarFactura
-                            )
+                            val claveAbierta = proveedorAbierto
+                            if (claveAbierta != null) {
+                                val esSinProveedorAbierto = esProveedorPlaceholder(claveAbierta)
+                                val (fichaAbierta, _) = if (esSinProveedorAbierto) Pair(null, null) else {
+                                    resolverProveedorConAviso(
+                                        id = claveAbierta,
+                                        ruc = claveAbierta,
+                                        nombre = claveAbierta,
+                                        proveedores = proveedores
+                                    )
+                                }
+                                val nombreVisible = if (esSinProveedorAbierto) {
+                                    "Sin Proveedor"
+                                } else {
+                                    fichaAbierta?.nombre?.takeIf { it.isNotBlank() } ?: claveAbierta
+                                }
+                                val carroAbierto = if (esSinProveedorAbierto) {
+                                    agregarCarrosPlaceholder(pedidosPorProveedor)
+                                } else {
+                                    carritoMostradoDeFicha(
+                                        claves = clavesCarritoGrupo(claveAbierta, fichaAbierta),
+                                        pedidosPorProveedor = pedidosPorProveedor
+                                    )
+                                }
+
+                                val targetProvId = (fichaAbierta?.id ?: claveAbierta).trim().takeIf {
+                                    it.isNotBlank() && !esProveedorPlaceholder(it)
+                                }
+                                val targetProvNombre = (fichaAbierta?.nombre ?: claveAbierta).trim()
+
+                                val coincideProveedorOrden = remember(esSinProveedorAbierto, targetProvId, targetProvNombre) {
+                                    { provIdDoc: String, provNombreDoc: String ->
+                                        if (esSinProveedorAbierto) {
+                                            esProveedorPlaceholder(provNombreDoc)
+                                        } else {
+                                            when {
+                                                targetProvId != null && provIdDoc.isNotBlank() -> provIdDoc == targetProvId
+                                                targetProvId != null && provIdDoc.isBlank() -> false
+                                                else -> provNombreDoc.isNotBlank() && provNombreDoc.equals(targetProvNombre, ignoreCase = true)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val productosBase = remember(claveAbierta, productosAgrupadosPorProveedor) {
+                                    if (esSinProveedorAbierto) {
+                                        productosAgrupadosPorProveedor.entries
+                                            .filter { esProveedorPlaceholder(it.key) }
+                                            .flatMap { it.value }
+                                    } else {
+                                        productosAgrupadosPorProveedor[claveAbierta]
+                                            ?: (fichaAbierta?.id?.let { productosAgrupadosPorProveedor[it] })
+                                            ?: (fichaAbierta?.nombre?.let { productosAgrupadosPorProveedor[it] })
+                                            ?: emptyList()
+                                    }
+                                }
+                                val productosDetalle = remember(productosBase, productosGlobales, carroAbierto) {
+                                    val enPedido = productosDelCarrito(
+                                        catalogoProveedor = productosBase,
+                                        catalogoGlobal = productosGlobales.ifEmpty { productosBase },
+                                        carro = carroAbierto
+                                    )
+                                    (productosBase + enPedido).distinctBy { it.id }
+                                }
+                                val idsAfiliados = remember(productosBase) {
+                                    productosBase.mapTo(HashSet()) { it.id }
+                                }
+                                val seleccionesAbiertas = remember(
+                                    claveAbierta,
+                                    fichaAbierta,
+                                    presentacionesCarrito
+                                ) {
+                                    if (esSinProveedorAbierto) {
+                                        presentacionesCarrito["Sin Proveedor"].orEmpty()
+                                    } else {
+                                        clavesCarritoGrupo(claveAbierta, fichaAbierta)
+                                            .firstNotNullOfOrNull { presentacionesCarrito[it] }
+                                            .orEmpty()
+                                    }
+                                }
+
+                                val ordenesAbiertasProv = remember(pedidosAbiertos, coincideProveedorOrden) {
+                                    pedidosAbiertos.filter { orden ->
+                                        coincideProveedorOrden(orden.proveedorId, orden.proveedorNombre) &&
+                                            MaquinaEstadosPedido.perteneceAEnCamino(orden.estado)
+                                    }.sortedByDescending { it.fechaEmisionMs }
+                                }
+
+                                ReposicionDetalleProveedor(
+                                    proveedorNombre = nombreVisible,
+                                    productos = productosDetalle,
+                                    productosGlobales = productosGlobales,
+                                    idsProductosAfiliados = idsAfiliados,
+                                    carroProv = carroAbierto,
+                                    enCaminoPorProducto = enCaminoPorProducto,
+                                    proveedores = proveedores,
+                                    simboloMoneda = simboloMoneda,
+                                    esSinProveedor = esSinProveedorAbierto,
+                                    pedidoActivo = remember(pedidosActivos, coincideProveedorOrden) {
+                                        pedidosActivos.firstOrNull { p ->
+                                            coincideProveedorOrden(p.proveedorId, p.proveedorNombre)
+                                        }
+                                    },
+                                    enviandoPedido = enviandoPedido,
+                                    s = s,
+                                    ordenesAbiertasProveedor = ordenesAbiertasProv,
+                                    ordenEnCamino = remember(pedidosAbiertos, coincideProveedorOrden) {
+                                        pedidosAbiertos
+                                            .filter { orden ->
+                                                coincideProveedorOrden(orden.proveedorId, orden.proveedorNombre) &&
+                                                    MaquinaEstadosPedido.admiteSumarProductos(
+                                                        estado = orden.estado,
+                                                        recepcionesCount = orden.recepciones.size,
+                                                        unidadesRecibidas = orden.totalUnidadesRecibidas,
+                                                        montoFacturado = orden.montoFacturadoReal
+                                                    )
+                                            }
+                                            .maxByOrNull { it.fechaEmisionMs }
+                                    },
+                                    pedidoConExpediente = remember(pedidosAbiertos, coincideProveedorOrden) {
+                                        pedidosAbiertos
+                                            .filter { orden ->
+                                                coincideProveedorOrden(orden.proveedorId, orden.proveedorNombre) &&
+                                                    tieneExpediente(orden)
+                                            }
+                                            .maxByOrNull { it.fechaEmisionMs }
+                                    },
+                                    onRecibirMercaderia = onRecibirMercaderia,
+                                    contribuidoresProv = if (esSinProveedorAbierto) {
+                                        contribuidoresCarrito["Sin Proveedor"].orEmpty()
+                                    } else {
+                                        clavesCarritoGrupo(claveAbierta, fichaAbierta)
+                                            .firstNotNullOfOrNull { contribuidoresCarrito[it] }
+                                            .orEmpty()
+                                    },
+                                    presentacionesProv = seleccionesAbiertas,
+                                    onSeleccionarPresentacion = { prod, pres ->
+                                        onSeleccionarPresentacionCarrito(
+                                            claveAbierta,
+                                            targetProvId.orEmpty(),
+                                            targetProvNombre,
+                                            prod,
+                                            pres
+                                        )
+                                    },
+                                    mostrarExitoEnvio = exitoMostrado,
+                                    unidadesExito = unidadesExitoEnvio,
+                                    numeroOrdenExito = envioExitosoNumeroOrden,
+                                    estadoExito = envioExitosoEstado.orEmpty().ifBlank { "estado no confirmado" },
+                                    tieneTrabajoPendiente = proveedoresConTrabajoPendiente.any { prov ->
+                                        prov == claveAbierta || prov == fichaAbierta?.id || prov.equals(fichaAbierta?.nombre ?: claveAbierta, ignoreCase = true)
+                                    },
+                                    moviendoPedidoSinProveedor = moviendoPedidoSinProveedor,
+                                    errorMoverPedido = errorMoverPedido,
+                                    onVolver = {
+                                        if (!exitoMostrado && !enviandoPedido && !moviendoPedidoSinProveedor) {
+                                            errorMoverPedido = null
+                                            proveedorAbierto = null
+                                        }
+                                    },
+                                    onModificarCantidad = { prod, delta ->
+                                        if (!exitoMostrado) onModificarCantidadProducto(prod, delta)
+                                    },
+                                    onLimpiarPedido = {
+                                        if (!exitoMostrado) {
+                                            val claveCola = if (esSinProveedorAbierto) "Sin Proveedor" else {
+                                                claveLocalProveedor(fichaAbierta?.id ?: "", fichaAbierta?.nombre ?: claveAbierta)
+                                            }
+                                            onLimpiarPedidoProveedor(claveCola)
+                                        }
+                                    },
+                                    onQuitarProductoCarrito = { prodId ->
+                                        if (!exitoMostrado) {
+                                            val claveCola = if (esSinProveedorAbierto) "Sin Proveedor" else {
+                                                claveLocalProveedor(fichaAbierta?.id ?: "", fichaAbierta?.nombre ?: claveAbierta)
+                                            }
+                                            onQuitarProductoDelCarrito(claveCola, prodId)
+                                        }
+                                    },
+                                    onRealizarPedido = { pedido ->
+                                        if (!exitoMostrado) onRealizarPedido(pedido)
+                                    },
+                                    onElegirProveedorParaPedido = {
+                                        if (!exitoMostrado && !enviandoPedido && !moviendoPedidoSinProveedor) {
+                                            errorMoverPedido = null
+                                            elegirProveedorPedido = true
+                                        }
+                                    },
+                                    onAsignarProveedorDirecto = { proveedor, guardarComoHabitual ->
+                                        if (!exitoMostrado && !enviandoPedido && !moviendoPedidoSinProveedor) {
+                                            moviendoPedidoSinProveedor = true
+                                            errorMoverPedido = null
+                                            onMoverPedidoSinProveedor(proveedor, guardarComoHabitual) { resultado ->
+                                                moviendoPedidoSinProveedor = false
+                                                resultado
+                                                    .onSuccess {
+                                                        elegirProveedorPedido = false
+                                                        proveedorAbierto = proveedor.id.ifBlank { proveedor.nombre }
+                                                    }
+                                                    .onFailure { error ->
+                                                        errorMoverPedido = error.message?.takeIf { it.isNotBlank() }
+                                                            ?: "No se pudo pasar el pedido."
+                                                    }
+                                            }
+                                        }
+                                    },
+                                    onModificarCantidadPedido = { prod, delta ->
+                                        if (!exitoMostrado) {
+                                            onModificarCantidadEnCarrito(claveAbierta, prod.id, delta)
+                                        }
+                                    },
+                                    onVincular = if (exitoMostrado) null else onVincularProducto,
+                                    onVincularMasivo = if (exitoMostrado) null else onVincularProductosMasivo
+                                )
+                            } else {
+                                ReposicionPanelPedidos(
+                                    pedidosAbiertos = pedidosAbiertos,
+                                    simboloMoneda = simboloMoneda,
+                                    s = s,
+                                    listaState = listaStatePedidos,
+                                    paddingTarjeta = paddingTarjeta,
+                                    pedidosCargando = pedidosCargando,
+                                    pedidosError = pedidosError,
+                                    hayMasAbiertos = hayMasAbiertos,
+                                    cargandoMasAbiertos = cargandoMasAbiertos,
+                                    errorMasAbiertos = errorMasAbiertos,
+                                    onCargarMas = onCargarMasPedidos,
+                                    onReintentar = onReintentar,
+                                    onRecibirMercaderia = onRecibirMercaderia,
+                                    onCerrarConAjuste = onCerrarConAjuste,
+                                    onCancelarPedido = onCancelarPedido,
+                                    onDescartarFaltantes = onDescartarFaltantes,
+                                    demandaPerdidaCount = demandaPerdidaPendiente.size,
+                                    onAbrirDemandaPerdida = { mostrarPanelDemanda = true },
+                                    anexandoFactura = anexandoFactura,
+                                    errorAnexarFactura = errorAnexarFactura,
+                                    onAnexarFactura = onAnexarFactura
+                                )
+                            }
                         }
                     }
                 }
-            }
         }
 
     if (elegirProveedorPedido) {
@@ -635,135 +650,31 @@ fun PestanaReposicion(
             }
         )
     }
-}
-}
 
-/**
- * Franja ejecutiva minimalista de métricas de reposición y despacho.
- * Limpia, desahogada y con tipografía legible a distancia.
- * Se contrae suavemente al deslizar cualquiera de los dos paneles hacia abajo.
- */
-@Composable
-private fun FranjaResumenReposicion(
-    cantPedidosEnCamino: Int,
-    montoComprometido: Double,
-    simboloMoneda: String,
-    cantProveedores: Int,
-    cantSinAfiliar: Int = 0,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Métrica 1: En camino por recibir
-        Surface(
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(14.dp),
-            color = EstiloApple.fondoTarjeta,
-            border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
-            shadowElevation = if (FDColors.isDark) 0.dp else 1.dp
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (FDColors.isDark) Color(0xFF0C4A6E).copy(alpha = 0.5f) else Color(0xFFE0F2FE)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LocalShipping,
-                        contentDescription = null,
-                        tint = if (FDColors.isDark) Color(0xFF38BDF8) else Color(0xFF0369A1),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = "En camino por recibir",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                        color = EstiloApple.textoSecundario
-                    )
-                    Text(
-                        text = if (cantPedidosEnCamino == 1) {
-                            "1 pedido · $simboloMoneda ${String.format(Locale.US, "%.2f", montoComprometido)}"
-                        } else {
-                            "$cantPedidosEnCamino pedidos · $simboloMoneda ${String.format(Locale.US, "%.2f", montoComprometido)}"
-                        },
-                        style = EstiloApple.cuerpo.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Bold),
-                        color = EstiloApple.textoTitulo
-                    )
-                }
-            }
-        }
-
-        // Métrica 2: Proveedores en catálogo / Por reponer
-        Surface(
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(14.dp),
-            color = EstiloApple.fondoTarjeta,
-            border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
-            shadowElevation = if (FDColors.isDark) 0.dp else 1.dp
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (FDColors.isDark) Color(0xFF78350F).copy(alpha = 0.5f) else Color(0xFFFEF3C7)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Inventory2,
-                        contentDescription = null,
-                        tint = if (FDColors.isDark) Color(0xFFFBBF24) else Color(0xFFB45309),
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = "Por reponer",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                        color = EstiloApple.textoSecundario
-                    )
-                    val textoBaseProveedores = when (cantProveedores) {
-                        1 -> "1 proveedor"
-                        else -> "$cantProveedores proveedores"
-                    }
-                    val textoResumenProveedores = if (cantSinAfiliar > 0) {
-                        "$textoBaseProveedores · $cantSinAfiliar sin afiliar"
-                    } else {
-                        "$textoBaseProveedores registrados"
-                    }
-                    Text(
-                        text = textoResumenProveedores,
-                        style = EstiloApple.cuerpo.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Bold),
-                        color = EstiloApple.textoTitulo
-                    )
-                }
-            }
-        }
+    if (mostrarPanelDemanda) {
+        PanelDemandaPerdidaReposicion(
+            items = demandaPerdidaPendiente,
+            farmaciaId = SessionManager.clienteIdGarantizado,
+            sucursalId = SessionManager.sucursalIdEfectiva,
+            procesandoDemandaId = procesandoDemandaId,
+            errorLectura = demandaPerdidaError,
+            onCerrar = { mostrarPanelDemanda = false },
+            onPedirAgotado = onPedirDesdeDemanda,
+            onCrearFicha = { item ->
+                mostrarPanelDemanda = false
+                onCrearFichaDesdeDemanda(item)
+            },
+            onDescartar = onDescartarDemanda
+        )
     }
 }
+}
 
 /**
- * Tarjeta del directorio mientras el catálogo base no está disponible.
+ * Superficie en espera del directorio mientras el catálogo base no está disponible.
  *
- * Dibuja **la misma superficie** que [ReposicionDirectorio] (cabecera, pista del
- * buscador y filas) para que el panel izquierdo exista desde el primer fotograma.
- * Antes, mientras el catálogo cargaba, esta columna no dibujaba tarjeta: se veía
- * solo un texto suelto sobre el fondo y, al llegar los datos, la tarjeta aparecía
- * de golpe un segundo después que el panel derecho, sin animación ni aviso.
- *
+ * Dibuja **la misma superficie** de una sola capa que [ReposicionDirectorio]
+ * para que el panel izquierdo exista desde el primer fotograma sin parpadeos.
  * Distingue los tres estados con verdad (R3): cargando (esqueleto animado),
  * error real (con su motivo) y vacío real (sin productos registrados).
  *
@@ -786,32 +697,35 @@ private fun PanelDirectorioEnEspera(
     )
 
     Surface(
-        modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(18.dp),
-        color = EstiloApple.fondoPanel,
-        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
+        modifier = Modifier.fillMaxWidth().wrapContentHeight(),
+        shape = RoundedCornerShape(EstiloApple.radioPanel),
+        color = EstiloApple.fondoTarjeta,
+        border = BorderStroke(0.5.dp, FDColors.Border),
         shadowElevation = if (FDColors.isDark) 0.dp else 1.dp
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxWidth().wrapContentHeight()) {
             CabeceraDirectorioEnEspera(cantProveedores = cantProveedores)
-            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.4f), thickness = 1.dp)
             PistaBuscadorEnEspera()
-            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.4f), thickness = 1.dp)
+            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.35f), thickness = 0.5.dp)
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(EstiloApple.fondoLienzoInterior)
-                    .padding(PaddingValues(12.dp)),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxWidth()
+                    .wrapContentHeight()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 when {
                     cargando -> {
-                        repeat(3) { EsqueletoFilaProveedor(alfa = alfaEsqueleto) }
+                        repeat(3) { idx ->
+                            EsqueletoFilaProveedor(alfa = alfaEsqueleto)
+                            if (idx < 2) {
+                                HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.35f), thickness = 0.5.dp)
+                            }
+                        }
                         Text(
                             text = "Cargando proveedores y productos…",
                             style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
                             color = EstiloApple.textoMuted,
-                            modifier = Modifier.padding(top = 2.dp)
+                            modifier = Modifier.padding(top = 12.dp)
                         )
                     }
 
@@ -832,7 +746,7 @@ private fun PanelDirectorioEnEspera(
 }
 
 /**
- * Cabecera de la tarjeta en espera, idéntica a la del directorio real para que el
+ * Cabecera de la superficie en espera, idéntica a la del directorio real para que el
  * panel no cambie de forma al llegar la lista. El contador solo se dibuja cuando
  * ya se conoce: nunca se muestra un "0 proveedores" que no es verdad (R3).
  */
@@ -841,45 +755,27 @@ private fun CabeceraDirectorioEnEspera(cantProveedores: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(EstiloApple.fondoCabeceraPanel)
-            .padding(horizontal = 18.dp, vertical = 13.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "Proveedores",
-                style = EstiloApple.cuerpo.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                color = EstiloApple.textoTitulo
-            )
-            if (cantProveedores > 0) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE2E8F0))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "$cantProveedores",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                        color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF334155)
-                    )
-                }
-            }
-        }
         Text(
-            text = "Scroll interno",
-            style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
-            color = EstiloApple.textoMuted
+            text = "Proveedores",
+            style = EstiloApple.cuerpo.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+            color = FDColors.TextPrimary
         )
+        if (cantProveedores > 0) {
+            Text(
+                text = "· $cantProveedores",
+                style = EstiloApple.auxiliar.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                color = FDColors.TextTertiary
+            )
+        }
     }
 }
 
 /**
- * Pista del buscador con la misma altura que la real: evita que la tarjeta salte
+ * Pista del buscador con la misma altura que la real: evita que la superficie salte
  * cuando entra la lista definitiva.
  */
 @Composable
@@ -887,91 +783,57 @@ private fun PistaBuscadorEnEspera() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(EstiloApple.fondoPanel)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(start = 20.dp, end = 20.dp, bottom = 14.dp)
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth().height(42.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = EstiloApple.fondoPista,
-            border = BorderStroke(1.dp, EstiloApple.bordeTarjeta)
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = EstiloApple.fondoPista
         ) {}
     }
 }
 
 /**
- * Fila-esqueleto de un proveedor: mismo alto y misma estructura que la tarjeta
- * real (avatar, dos líneas y pie) para que el cambio no mueva la pantalla.
+ * Fila-esqueleto de un proveedor de una sola capa (sin tarjetas anidadas).
  *
  * @param alfa Opacidad del pulso suave que indica que la pantalla está trabajando.
  */
 @Composable
 private fun EsqueletoFilaProveedor(alfa: Float) {
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(alfa),
-        shape = RoundedCornerShape(14.dp),
-        color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color(0xFFF8FAFC),
-        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
-        shadowElevation = 0.dp
+            .alpha(alfa)
+            .padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(EstiloApple.fondoPista)
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(EstiloApple.fondoPista)
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.55f)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(EstiloApple.fondoPista)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.8f)
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(EstiloApple.fondoPista)
-                    )
-                }
-            }
-            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.35f), thickness = 1.dp)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(120.dp)
-                        .height(18.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(EstiloApple.fondoPista)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(44.dp)
-                        .height(11.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(EstiloApple.fondoPista)
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.55f)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(EstiloApple.fondoPista)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.75f)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(EstiloApple.fondoPista)
+            )
         }
     }
 }

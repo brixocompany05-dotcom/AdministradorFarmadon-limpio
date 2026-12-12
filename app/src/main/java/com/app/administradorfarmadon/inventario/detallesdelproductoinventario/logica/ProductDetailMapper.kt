@@ -3,13 +3,24 @@ package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.l
 import androidx.compose.ui.graphics.Color
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimiento
+import com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.OrdenLotesFefo
 import com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.VendibilidadLote
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+
+/** Estado clínico unificado del vencimiento de un lote en Detalles y Configuración. */
+enum class SaludVencimientoLote {
+    VIGENTE,
+    POR_VENCER,
+    VENCIDO,
+    SIN_FECHA
+}
 
 object ProductDetailMapper {
 
@@ -28,6 +39,7 @@ object ProductDetailMapper {
             t == "SALIDA_VENTA" || t == "VENTA" || t == "VENTA_POS" -> "Venta en Mostrador"
             t == "ANULACION_VENTA" || t == "ANULACION" || t == "ENTRADA_ANULACION" -> "Anulación de Venta"
             t == "ENTRADA_DEVOLUCION" || t == "DEVOLUCION_CLIENTE" -> "Devolución de Cliente"
+            t == "ANULACION_MERMA_DEVOLUCION" -> "Corrección de Devolución"
 
             // Compras e Ingresos
             t == "ENTRADA_COMPRA" -> "Ingreso por Compra"
@@ -35,19 +47,22 @@ object ProductDetailMapper {
             t == "REABASTECIMIENTO" -> "Reabastecimiento"
             t == "CREACION_PRODUCTO" -> "Creación de Producto"
             t == "ENTRADA_CANJE_PROVEEDOR" -> "Ingreso por Canje"
+            t == "ENTRADA_AJUSTE_CANJE" -> "Reposición de Proveedor"
             t == "EGRESO_ANULACION_FACTURA" || t == "ANULACION_FACTURA_SIN_DEVOLUCION" -> "Anulación de Compra"
 
             // Cuarentena / Bloqueo
             t == "BLOQUEO_CUARENTENA_LOTE" -> "Congelado en Cuarentena"
             t == "DESBLOQUEO_LOTE" -> "Liberado para Venta"
             t == "CORRECCION_VENCIMIENTO" -> "Corrección de Vencimiento"
-            t == "ANULACION_ENTRADA" -> "Anulación de Ingreso"
+            t == "ANULACION_ENTRADA" || t == "AJUSTE_ANULACION_INGRESO" -> "Anulación de Ingreso"
 
             // Mermas, Bajas y Proveedor
             t == "SALIDA_AJUSTE_MERMA" || t == "MERMA_DESCARTE" -> "Salida por Merma / Daño"
             t == "BAJA_LOTE" -> "Baja de Lote"
             t == "SALIDA_DEVOLUCION_PROVEEDOR" -> "Devolución a Proveedor"
             t == "SALIDA_CANJE_PROVEEDOR" -> "Salida por Canje"
+            t == "SALIDA_MUESTRA" -> "Entrega de Muestra"
+            t == "SALIDA_DESCARTE_MUESTRA" -> "Descarte de Muestra"
 
             // Ajustes de Conteo / Inventario
             t.startsWith("ENTRADA_AJUSTE_") -> when (t.removePrefix("ENTRADA_AJUSTE_")) {
@@ -85,51 +100,88 @@ object ProductDetailMapper {
 
     fun diasHastaVencer(vencimiento: String): Int? = FechaVencimientoHelper.diasHastaVencer(vencimiento)
 
+    /** Ventana de alerta real configurada en el producto (acotada a límites operativos). */
+    fun diasAlertaVencimientoEfectivo(producto: MoldeProductos): Int =
+        producto.diasAlertaVencimiento
+            .takeIf { it > 0 }
+            ?.coerceIn(AlertaVencimiento.DIAS_AVISO_MINIMO, AlertaVencimiento.DIAS_AVISO_MAXIMO)
+            ?: AlertaVencimiento.DIAS_AVISO_DEFECTO
+
+    /** Clasificación única de salud del vencimiento alineada con Inventario y Caja. */
+    fun clasificarVencimientoLote(
+        vencimiento: String,
+        diasAlerta: Int = AlertaVencimiento.DIAS_AVISO_DEFECTO
+    ): SaludVencimientoLote = when (FechaVencimientoHelper.clasificarLote(vencimiento, diasAlerta)) {
+        EstadoVencimientoLote.VENCIDO -> SaludVencimientoLote.VENCIDO
+        EstadoVencimientoLote.POR_VENCER -> SaludVencimientoLote.POR_VENCER
+        EstadoVencimientoLote.VIGENTE -> SaludVencimientoLote.VIGENTE
+        EstadoVencimientoLote.FECHA_ILEGIBLE,
+        EstadoVencimientoLote.SIN_FECHA -> SaludVencimientoLote.SIN_FECHA
+    }
+
     fun esLotePrioritario(lote: LoteProducto, prioridadId: String): Boolean {
         val id = prioridadId.trim()
         return id.isNotBlank() && (lote.loteId.equals(id, true) || lote.numero.equals(id, true))
     }
 
     /**
-     * Resuelve el lote que actualmente se consume en caja (POS) según prioridad manual o FEFO.
-     * Solo un lote con stock vendible (cantidad > 0) puede ser el lote en consumo activo.
+     * Resuelve el lote que actualmente se consume en caja (POS) según prioridad
+     * manual o FEFO, aplicando la misma regla de vendibilidad que la caja.
+     *
+     * Un lote solo puede anunciarse como "el que sale" si de verdad se puede
+     * vender: con existencia, vigente y valorizado. Una muestra o un lote sin
+     * costo se queda en la tabla con su motivo, pero no se pinta como salida.
+     *
+     * @param lotes Lotes del producto.
+     * @param prioridadId Lote fijado por el dueño (vacío = FEFO automático).
+     * @param fefoAutomatico true cuando debe mandar la fecha de vencimiento.
+     * @param precioCompraReferencia Costo de compra del producto para lotes sin costo propio.
+     * @return Lote que sale primero, o null si ningún lote es vendible.
      */
     fun resolverLoteEnConsumo(
         lotes: Collection<LoteProducto>,
         prioridadId: String,
-        fefoAutomatico: Boolean = (prioridadId.trim().isBlank())
+        fefoAutomatico: Boolean = (prioridadId.trim().isBlank()),
+        precioCompraReferencia: Double = 0.0
     ): LoteProducto? {
         val id = if (fefoAutomatico) "" else prioridadId.trim()
         val vendibles = lotes.filter {
-            it.cantidad > 0.001 &&
-                FechaVencimientoHelper.clasificarLote(it.vencimiento) != com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote.VENCIDO
-        }.sortedBy { diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
+            VendibilidadLote.esVendible(it, precioCompraReferencia)
+        }
+        val ordenadosFefo = OrdenLotesFefo.ordenar(vendibles)
         val elegido = if (id.isNotBlank()) {
-            vendibles.firstOrNull { it.loteId.equals(id, true) || it.numero.equals(id, true) }
+            ordenadosFefo.firstOrNull { it.loteId.equals(id, true) || it.numero.equals(id, true) }
         } else null
-        return elegido ?: vendibles.firstOrNull()
+        return elegido ?: ordenadosFefo.firstOrNull()
     }
 
     /**
-     * El lote en consumo activo (sea por prioridad manual asignada o por FEFO automático)
-     * se posiciona SIEMPRE de primero en la tabla para que el usuario identifique de inmediato
-     * qué lote está saliendo en caja (POS). Los demás lotes vendibles le siguen ordenados por FEFO,
-     * seguidos de los lotes en cuarentena y finalmente los agotados o vencidos.
+     * Ordena los lotes para la tabla: el lote que sale primero (FEFO o el
+     * elegido por la persona) va arriba; el resto queda por vencimiento más
+     * cercano. Al cambiar la prioridad, el lote elegido rota al primer lugar y
+     * el anterior vuelve a su posición natural por fecha.
+     *
+     * @param lotes Lotes del producto.
+     * @param prioridadId Lote fijado por el dueño (vacío = FEFO automático).
+     * @param fefoAutomatico true cuando debe mandar la fecha de vencimiento.
+     * @param precioCompraReferencia Costo de compra del producto para lotes sin costo propio.
      */
     fun ordenarLotesParaConsumo(
         lotes: Collection<LoteProducto>,
         prioridadId: String,
-        fefoAutomatico: Boolean = (prioridadId.trim().isBlank())
+        fefoAutomatico: Boolean = (prioridadId.trim().isBlank()),
+        precioCompraReferencia: Double = 0.0
     ): List<LoteProducto> {
-        val loteEnConsumo = resolverLoteEnConsumo(lotes, prioridadId, fefoAutomatico)
+        val loteEnConsumo = resolverLoteEnConsumo(
+            lotes = lotes,
+            prioridadId = prioridadId,
+            fefoAutomatico = fefoAutomatico,
+            precioCompraReferencia = precioCompraReferencia
+        )
+        val ordenFefo = OrdenLotesFefo.comparador()
         return lotes.sortedWith(
             compareByDescending<LoteProducto> { it == loteEnConsumo }
-                .thenByDescending {
-                    it.cantidad > 0.001 &&
-                        FechaVencimientoHelper.clasificarLote(it.vencimiento) != com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote.VENCIDO
-                }
-                .thenByDescending { it.cantidadBloqueada > 0.001 }
-                .thenBy { diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
+                .then(ordenFefo)
         )
     }
 

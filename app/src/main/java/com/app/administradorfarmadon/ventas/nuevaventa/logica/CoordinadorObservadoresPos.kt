@@ -22,6 +22,8 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoOperativoTur
 import com.app.administradorfarmadon.ventas.compartido.modelo.VENTANA_RECUPERACION_VENTA_SUSPENDIDA_MS
 import com.app.administradorfarmadon.ventas.nuevaventa.borrador.logica.GestorBorradorPos
 import com.app.administradorfarmadon.ventas.nuevaventa.borrador.logica.ResultadoRecuperacionBorrador
+import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.DisponibilidadStockPos
+import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.logica.FusionSuspendidaPos
 import com.app.administradorfarmadon.ventas.nuevaventa.cobro.logica.ValidadorCobroPos
 import com.app.administradorfarmadon.ventas.nuevaventa.sesion.logica.GestorSesionPos
 import kotlinx.coroutines.CoroutineScope
@@ -50,7 +52,9 @@ internal class CoordinadorObservadoresPos(
     private val frescura: VigilanteFrescuraPos,
     private val alTurnoCambiado: () -> Unit,
     private val alPersistir: () -> Unit,
-    private val alCancelarBusqueda: () -> Unit
+    private val alLimpiarBorrador: () -> Boolean,
+    private val alCancelarBusqueda: () -> Unit,
+    private val alPosConfigActualizada: () -> Unit = {}
 ) {
     companion object {
         private const val TAG = "ObservadoresPos"
@@ -72,6 +76,21 @@ internal class CoordinadorObservadoresPos(
                         isOnline = estadoRed.tieneSalidaInternet,
                         conexionLenta = estadoRed.esConexionLenta
                     )
+                }
+            }
+        }
+        scope.launch {
+            SessionManager.fidelizacionConfigFlow.collect { fidConfig ->
+                actualizar { current ->
+                    val actualizado = current.copy(
+                        fidelizacionConfig = fidConfig,
+                        canjearPuntosActivos = if (fidConfig.activo) current.canjearPuntosActivos else false
+                    )
+                    if (actualizado.canjearPuntosActivos != current.canjearPuntosActivos) {
+                        ValidadorCobroPos.autoAjustarLineasPago(actualizado)
+                    } else {
+                        actualizado
+                    }
                 }
             }
         }
@@ -126,6 +145,9 @@ internal class CoordinadorObservadoresPos(
                 errorFrescura = null,
                 error = null,
                 mensajeExito = "Cambiaste de sede: tu canasta anterior quedó guardada en el borrador.",
+                pulsoDiaTickets = 0,
+                pulsoDiaNeto = 0.0,
+                pulsoDiaListo = false,
                 imprimiendoTicket = false,
                 mensajeImpresion = null,
                 errorImpresion = null,
@@ -171,9 +193,18 @@ internal class CoordinadorObservadoresPos(
 
                     if (cambioTurno || pasoANoOperativo || operNuevo == EstadoOperativoTurno.TURNO_VENCIDO) {
                         if (leer().carrito.isNotEmpty()) {
-                            alPersistir()
-                            actualizar { it.copy(mensajeExito = "Tu venta quedó guardada; recupérala al abrir el próximo turno.") }
+                            // Regla de POS: al cerrar el turno no se arrastra la
+                            // canasta de la jornada anterior. Se borra el borrador
+                            // local de ESTA cuenta y se vacía la pantalla; nada
+                            // queda pendiente del turno que terminó.
+                            alLimpiarBorrador()
                             alTurnoCambiado()
+                            actualizar {
+                                it.copy(
+                                    error = null,
+                                    mensajeExito = "El turno cerró: la canasta en curso se vació para no arrastrar productos de la jornada anterior."
+                                )
+                            }
                         }
                         // Reiniciar la bandera para que el nuevo turno verifique el borrador (Punto 1).
                         borradorYaVerificado = false
@@ -196,10 +227,28 @@ internal class CoordinadorObservadoresPos(
                         borradorYaVerificado = true
                         if (operNuevo == EstadoOperativoTurno.OPERATIVO) {
                             verificarYRecuperarBorrador(nuevoEstado)
+                            verificarYRecuperarRescate(nuevoEstado)
                         }
-                        // Si no es operativo, no se borra el borrador: queda pendiente
-                        // hasta que se recupere o se descarte explícitamente (Punto 1).
+                        // Si no es operativo, el borrador no se toca todavía; cuando el
+                        // turno vuelva a ser operativo se evalúa: los de jornadas
+                        // anteriores se descartan solos y se anuncian en pantalla.
                     }
+                }
+        }
+
+        // 1.5 Pulso del día (informativo): comprobantes de hoy con su neto real.
+        // No bloquea nada ni muestra error en mostrador; si falla la escucha, la
+        // franja simplemente no aparece (pulsoDiaListo = false).
+        observadoresJobs += scope.launch {
+            ventasRepository.observarVentasDelDia(cajeroId)
+                .catch { e ->
+                    Log.e(TAG, "Error escuchando ventas del día (pulso): ${e.message}", e)
+                    actualizar { it.copy(pulsoDiaListo = false) }
+                }
+                .collect { ventasHoy ->
+                    val tickets = ventasHoy.size
+                    val neto = ventasHoy.sumOf { it.totalNetoComprobante }
+                    actualizar { it.copy(pulsoDiaTickets = tickets, pulsoDiaNeto = neto, pulsoDiaListo = true) }
                 }
         }
 
@@ -332,6 +381,9 @@ internal class CoordinadorObservadoresPos(
                 .collect { config ->
                     actualizar { it.copy(posConfig = config, errorLecturaPos = null) }
                     recalcularChecklist()
+                    // Las reglas de la sede cambian lo que el cliente puede
+                    // fiar (interruptor maestro): recargar su cuenta.
+                    alPosConfigActualizada()
                 }
         }
     }
@@ -377,6 +429,94 @@ internal class CoordinadorObservadoresPos(
         }
     }
 
+    /**
+     * Rescate de una pausa que se estaba guardando en segundo plano cuando la
+     * tablet cerró: al abrir se confirma por huella si la pausa llegó a la
+     * nube; si llegó, el rescate se descarta; si no llegó, la venta vuelve al
+     * carrito (fusión sin duplicar líneas, con revalidación fresca de stock,
+     * precios y vencimientos).
+     */
+    private fun verificarYRecuperarRescate(estadoCaja: EstadoCaja = leer().estadoCaja) {
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        val cajeroId = SessionManager.idCajera
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || cajeroId.isBlank()) return
+        if (estadoCaja.estadoOperativo != EstadoOperativoTurno.OPERATIVO) return
+        scope.launch {
+            val rescate = VentaBorradorLocalStore.obtenerRescateSuspendida(
+                farmaciaId = farmaciaId,
+                sucursalId = sucursalId,
+                cajeroId = cajeroId
+            ) ?: return@launch
+            if (rescate.items.isEmpty()) {
+                VentaBorradorLocalStore.limpiarRescateSuspendida(farmaciaId = farmaciaId, sucursalId = sucursalId, cajeroId = cajeroId)
+                return@launch
+            }
+            // 1) ¿La pausa llegó al servidor? (documento determinístico por huella)
+            val resPausa = ventasRepository.obtenerSuspendidaPorHuella(cajeroId, rescate.idempotenciaId)
+            val pausa = resPausa.getOrNull()
+            if (pausa != null) {
+                VentaBorradorLocalStore.limpiarRescateSuspendida(farmaciaId = farmaciaId, sucursalId = sucursalId, cajeroId = cajeroId)
+                actualizar { it.copy(mensajeExito = "Tu pausa «${pausa.nota.ifBlank { "Pausa" }}» está en Pausadas.") }
+                return@launch
+            }
+            if (resPausa.isFailure) {
+                // Sin red: se conserva el rescate y se reintenta en el próximo arranque.
+                return@launch
+            }
+            // 2) No llegó: la venta vuelve al carrito con los datos frescos del servidor.
+            val resFrescos = inventarioRepository.obtenerMoldesFrescos(
+                farmaciaId, sucursalId, rescate.items.map { it.productoId }
+            )
+            if (resFrescos.isFailure) return@launch // Sin datos frescos no se adivina; se reintenta al abrir.
+            val frescos = resFrescos.getOrThrow()
+            frescura.mapaMoldes.clear()
+            frescos.forEach { (id, molde) -> frescura.mapaMoldes[id] = molde }
+
+            val revalidado = DisponibilidadStockPos.revalidarItemsPausados(
+                items = rescate.items,
+                moldesFrescos = frescos
+            )
+            if (revalidado.items.isEmpty()) {
+                VentaBorradorLocalStore.limpiarRescateSuspendida(farmaciaId = farmaciaId, sucursalId = sucursalId, cajeroId = cajeroId)
+                return@launch
+            }
+            val fusion = FusionSuspendidaPos.fusionar(itemsRescatados = revalidado.items, carritoActual = leer().carrito)
+            val mapa = DisponibilidadStockPos.calcularMapaDisponibilidad(carrito = fusion, mapaProductos = frescura.mapaMoldes)
+            val avisoCambios = buildList {
+                if (revalidado.eliminados.isNotEmpty()) add("se retiraron ${revalidado.eliminados.size} sin stock")
+                if (revalidado.ajustados.isNotEmpty()) add("se ajustaron ${revalidado.ajustados.size} a lo disponible")
+                if (revalidado.preciosActualizados.isNotEmpty()) add("se actualizaron ${revalidado.preciosActualizados.size} precios")
+            }.joinToString(". ")
+            actualizar { actual ->
+                val hayCarritoPrevio = actual.carrito.isNotEmpty()
+                val subtotalRestaurado = kotlin.math.round(
+                    revalidado.items.sumOf { it.precioUnitario * it.cantidad } * 100.0
+                ) / 100.0
+                val descuentoRestaurado = if (rescate.descuento >= subtotalRestaurado && subtotalRestaurado > 0.0) {
+                    DisponibilidadStockPos.topeDescuentoPermitido(subtotalRestaurado, actual.posConfig)
+                } else {
+                    rescate.descuento
+                }
+                actual.copy(
+                    carrito = fusion,
+                    mapaDisponibilidad = mapa,
+                    cliente = if (!hayCarritoPrevio) rescate.cliente else actual.cliente,
+                    descuento = if (!hayCarritoPrevio) descuentoRestaurado else actual.descuento,
+                    mensajeExito = if (avisoCambios.isBlank()) {
+                        "Recuperamos la venta que se estaba pausando."
+                    } else {
+                        "Venta recuperada. $avisoCambios."
+                    }
+                )
+            }
+            alPersistir()
+            alPosConfigActualizada()
+            frescura.sincronizar()
+            VentaBorradorLocalStore.limpiarRescateSuspendida(farmaciaId = farmaciaId, sucursalId = sucursalId, cajeroId = cajeroId)
+        }
+    }
+
     private fun verificarYRecuperarBorrador(estadoCaja: EstadoCaja = leer().estadoCaja) {
         val farmaciaId = SessionManager.clienteIdGarantizado
         val sucursalId = SessionManager.sucursalIdEfectiva
@@ -411,6 +551,10 @@ internal class CoordinadorObservadoresPos(
                         }
                         base.copy(mensajeExito = res.mensajeExito)
                     }
+                }
+                is ResultadoRecuperacionBorrador.BorradorDescartadoPorOtroDia -> {
+                    // No se arrastró nada: se empieza limpio y se anuncia.
+                    actualizar { it.copy(mensajeExito = res.motivo) }
                 }
                 is ResultadoRecuperacionBorrador.Descartado -> {
                     actualizar { actual ->
@@ -463,6 +607,8 @@ internal class CoordinadorObservadoresPos(
                     // solo se cierra cuando su canasta ya quedó aplicada en esta tablet.
                     if (recuperacionAplicada) {
                         alPersistir()
+                        // El borrador trajo cliente: su cuenta se recarga ya.
+                        alPosConfigActualizada()
                         if (res.pausaOrigenId.isNotBlank()) {
                             ventasRepository.consumirPausa(res.pausaOrigenId)
                             ventasRepository.purgarPausasConsumidas()

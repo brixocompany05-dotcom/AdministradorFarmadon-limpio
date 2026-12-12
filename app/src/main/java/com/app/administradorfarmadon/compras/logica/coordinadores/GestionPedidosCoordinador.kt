@@ -106,16 +106,12 @@ class GestionPedidosCoordinador(
             proveedores = uiState.value.proveedores
         )?.id ?: pedido.proveedorId.takeIf { it.isNotBlank() }
 
-        // R1: el borrador legado por nombre se suma al envío solo cuando ese
-        // nombre identifica una única ficha (homónimos: no se atribuye).
-        val absorberLegado = provId != null && nombreIdentificaUnicamenteA(
-            idFicha = provId,
-            nombre = pedido.proveedorNombre,
-            proveedores = uiState.value.proveedores
-        )
-
         val claveIntento = provId ?: pedido.proveedorNombre
         val idEnvio = carritoGestor.obtenerOCrearIdEnvio(claveIntento)
+        val seleccionesUi = uiState.value.presentacionesCarrito[provKey]
+            ?: provId?.let { uiState.value.presentacionesCarrito[it] }
+            ?: uiState.value.presentacionesCarrito[pedido.proveedorNombre]
+            ?: emptyMap()
 
         val genCapturada = generacionContexto.get()
         uiState.update { it.copy(enviandoPedido = true) }
@@ -146,7 +142,8 @@ class GestionPedidosCoordinador(
                     usuarioNombre = SessionManager.nombreUsuario,
                     farmaciaIdParam = farmaciaCapturada,
                     sucursalIdParam = sucursalCapturada,
-                    absorberBorradorLegado = absorberLegado
+                    sumarAOrdenExistente = pedido.sumarAOrdenExistente,
+                    seleccionesUi = seleccionesUi
                 )
 
                 if (esRespuestaTardiaDeSede(genCapturada, generacionContexto.get())) {
@@ -166,7 +163,7 @@ class GestionPedidosCoordinador(
                             estado = pedidoCreado.estado
                         )
                         val mensaje = if (pedidoCreado.bitacora.lastOrNull()?.tipo == "EDICION") {
-                            "Se agregaron los productos a la orden en camino (${pedidoCreado.numeroOrden})."
+                            "Se agregaron los productos a la orden por recibir (${pedidoCreado.numeroOrden})."
                         } else {
                             "Orden creada correctamente (${pedidoCreado.numeroOrden})."
                         }
@@ -178,15 +175,22 @@ class GestionPedidosCoordinador(
                         }
                     },
                     onFailure = { e ->
-                        procesarFallaEnvio(
-                            e = e,
-                            pedido = pedido,
-                            provId = provId,
-                            claveIntento = claveIntento,
-                            provKey = provKey,
-                            farmaciaCapturada = farmaciaCapturada,
-                            sucursalCapturada = sucursalCapturada
-                        )
+                        if (e is ErrorEnvioPedido.ProveedorConExpedientePendiente) {
+                            // La escucha viva convierte la pantalla en el expediente
+                            // pendiente y desactiva el envío; no se interrumpe con
+                            // un aviso que la persona tendría que cerrar.
+                            uiState.update { it.copy(mensajeError = null) }
+                        } else {
+                            procesarFallaEnvio(
+                                e = e,
+                                pedido = pedido,
+                                provId = provId,
+                                claveIntento = claveIntento,
+                                provKey = provKey,
+                                farmaciaCapturada = farmaciaCapturada,
+                                sucursalCapturada = sucursalCapturada
+                            )
+                        }
                     }
                 )
             } catch (e: CancellationException) {

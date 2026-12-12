@@ -22,18 +22,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,8 +52,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Users
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.app.administradorfarmadon.configuracion.usuarios.logica.UsuariosViewModel
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
 import com.app.administradorfarmadon.configuracion.usuarios.ui.componentes.DialogoConfirmarEliminarUsuario
 import com.app.administradorfarmadon.configuracion.usuarios.ui.componentes.DialogoConfirmarSuspension
 import com.app.administradorfarmadon.configuracion.usuarios.ui.componentes.DialogoDescartarCambiosUsuarios
@@ -91,14 +95,16 @@ fun UsuariosScreen(
 
     val focusManagerUsuarios = LocalFocusManager.current
     val keyboardControllerUsuarios = LocalSoftwareKeyboardController.current
+    val controllerVioraUsuarios = LocalVioraKeyboardController.current
     val densityUsuarios = LocalDensity.current
-    val isKeyboardVisibleUsuarios = WindowInsets.ime.getBottom(densityUsuarios) > 0
+    val isKeyboardVisibleUsuarios = (controllerVioraUsuarios?.visible == true) || WindowInsets.ime.getBottom(densityUsuarios) > 0
 
     var avisoExito by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = true) {
         when {
             isKeyboardVisibleUsuarios -> {
+                controllerVioraUsuarios?.cerrar()
                 keyboardControllerUsuarios?.hide()
                 focusManagerUsuarios.clearFocus(force = true)
             }
@@ -152,27 +158,38 @@ fun UsuariosScreen(
         modifier = modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars)
-            .imePadding()
-            .background(EstiloApple.fondoAgrupado)
+            .despejarTecladoViora()
+            .background(EstiloApple.fondoAgrupado),
+        contentAlignment = Alignment.TopCenter
     ) {
-        val isWide = maxWidth >= 880.dp
+        val isWide = maxWidth >= 820.dp
+        val compactarPorTeclado = panelAbierto && isKeyboardVisibleUsuarios
 
         Column(
             modifier = Modifier
+                .widthIn(max = 1080.dp)
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(
+                    horizontal = 24.dp,
+                    vertical = if (compactarPorTeclado) 8.dp else 20.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (compactarPorTeclado) 10.dp else 18.dp)
         ) {
-            // ── 1. CABECERA ──
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            // ── 1. CABECERA (se repliega al escribir en el formulario para priorizar campos visibles sobre Viora) ──
+            AnimatedVisibility(
+                visible = !compactarPorTeclado,
+                enter = fadeIn(tween(150)) + expandVertically(tween(160)),
+                exit = fadeOut(tween(110)) + shrinkVertically(tween(130))
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 Box(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(EstiloApple.fondoPista)
+                        .background(EstiloApple.fondoTarjeta)
                         .clickable { viewModel.solicitarVolver(onVolver) },
                     contentAlignment = Alignment.Center
                 ) {
@@ -190,7 +207,7 @@ fun UsuariosScreen(
                     Text(
                         text = "Expedientes de personal",
                         style = EstiloApple.cuerpo.copy(
-                            fontSize = 24.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.4).sp
                         ),
@@ -198,14 +215,24 @@ fun UsuariosScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val hayOtrasSedesUsuarios = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                        .hayOtrasSedesOperativas(state.planPermiteMultiSede, state.sucursales.count { it.activa })
                     Text(
-                        text = "Gestión de cuentas, roles, sucursales asignadas y credenciales de acceso",
+                        text = if (hayOtrasSedesUsuarios) {
+                            "Gestión de cuentas, roles, sucursales asignadas y credenciales de acceso"
+                        } else {
+                            "Gestión de cuentas, roles y credenciales de acceso"
+                        },
                         style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                         color = FDColors.TextSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                BotonGuiaDirecta(tutorialId = "personal_permisos")
 
                 Spacer(modifier = Modifier.width(10.dp))
 
@@ -218,7 +245,7 @@ fun UsuariosScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Group,
+                        imageVector = FeatherIcons.Users,
                         contentDescription = null,
                         tint = EstiloApple.indigo,
                         modifier = Modifier.size(14.dp)
@@ -233,6 +260,7 @@ fun UsuariosScreen(
                         maxLines = 1
                     )
                 }
+                }
             }
 
             // ── 2. AVISO DE ÉXITO ──
@@ -243,7 +271,7 @@ fun UsuariosScreen(
                 exit = fadeOut(tween(140)) + shrinkVertically(tween(140))
             ) {
                 AvisoApple(
-                    icono = Icons.Default.Group,
+                    icono = FeatherIcons.Users,
                     colorIcono = EstiloApple.verde,
                     titulo = avisoExito.orEmpty(),
                     modifier = Modifier.fillMaxWidth(),
@@ -251,17 +279,23 @@ fun UsuariosScreen(
                 )
             }
 
-            // ── 3. FILTROS POR ROL ──
-            UsuariosFilterTabs(
-                selectedRol = state.filtroRol,
-                roles = state.roles,
-                usuarios = state.usuarios,
-                onRolSelected = { viewModel.setFiltroRol(it) },
-                verDadasDeBaja = state.verDadasDeBaja,
-                totalDadasDeBaja = state.totalDadasDeBaja,
-                onToggleDadasDeBaja = { viewModel.solicitarToggleDadasDeBaja() },
-                modifier = Modifier.fillMaxWidth()
-            )
+            // ── 3. FILTROS POR ROL (se repliega al escribir en el formulario para ampliar la ventana de scroll) ──
+            AnimatedVisibility(
+                visible = !compactarPorTeclado,
+                enter = fadeIn(tween(150)) + expandVertically(tween(160)),
+                exit = fadeOut(tween(110)) + shrinkVertically(tween(130))
+            ) {
+                UsuariosFilterTabs(
+                    selectedRol = state.filtroRol,
+                    roles = state.roles,
+                    usuarios = state.usuarios,
+                    onRolSelected = { viewModel.setFiltroRol(it) },
+                    verDadasDeBaja = state.verDadasDeBaja,
+                    totalDadasDeBaja = state.totalDadasDeBaja,
+                    onToggleDadasDeBaja = { viewModel.solicitarToggleDadasDeBaja() },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             // ── 4. PANELES DE TRABAJO ──
             if (isWide) {
@@ -269,9 +303,10 @@ fun UsuariosScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    // Directorio de personal (35%)
+                    // Directorio de personal (36%, abraza los registros sin vacío inferior)
                     UsuariosDirectorioPanel(
                         state = state,
                         onQueryChange = viewModel::setBusquedaQuery,
@@ -284,16 +319,12 @@ fun UsuariosScreen(
                         s = s,
                         listState = listState,
                         botonNuevoEnCabecera = false,
-                        modifier = Modifier
-                            .weight(0.35f)
-                            .fillMaxHeight()
+                        modifier = Modifier.weight(0.36f)
                     )
 
-                    // Expediente del colaborador (65%)
+                    // Expediente del colaborador (64%)
                     Box(
-                        modifier = Modifier
-                            .weight(0.65f)
-                            .fillMaxHeight()
+                        modifier = Modifier.weight(0.64f)
                     ) {
                         if (panelAbierto) {
                             UsuarioFormularioPanel(
@@ -303,6 +334,8 @@ fun UsuariosScreen(
                                 onSucursalSelected = viewModel::onSucursalSelected,
                                 onAccesoChanged = viewModel::onAccesoChanged,
                                 onPermisoModuloChanged = viewModel::onPermisoModuloChanged,
+                                onPermisoEspecialChanged = viewModel::onPermisoEspecialChanged,
+                                onAplicarRecomendados = viewModel::aplicarRecomendadosDelRol,
                                 onToggleTodosPermisos = viewModel::onToggleTodosPermisos,
                                 onReintentarHerramientas = { viewModel.reintentarHerramientas() },
                                 onGuardar = { viewModel.guardarUsuario() },
@@ -312,6 +345,8 @@ fun UsuariosScreen(
                                 onSolicitarEliminar = { viewModel.solicitarEliminar() },
                                 onEnviarRestablecimiento = { viewModel.solicitarEnviarRestablecimiento() },
                                 onDominioSeleccionado = viewModel::aplicarDominioEmail,
+                                onSugerenciaCorreo = viewModel::aplicarSugerenciaCorreo,
+                                onGenerarClaveFacil = viewModel::generarClaveFacilInicial,
                                 onCerrarPanel = { viewModel.solicitarCerrarPanel() },
                                 onPestanaSelected = viewModel::setPestanaActiva,
                                 s = s
@@ -332,6 +367,8 @@ fun UsuariosScreen(
                             onSucursalSelected = viewModel::onSucursalSelected,
                             onAccesoChanged = viewModel::onAccesoChanged,
                             onPermisoModuloChanged = viewModel::onPermisoModuloChanged,
+                            onPermisoEspecialChanged = viewModel::onPermisoEspecialChanged,
+                            onAplicarRecomendados = viewModel::aplicarRecomendadosDelRol,
                             onToggleTodosPermisos = viewModel::onToggleTodosPermisos,
                             onReintentarHerramientas = { viewModel.reintentarHerramientas() },
                             onGuardar = { viewModel.guardarUsuario() },
@@ -341,6 +378,8 @@ fun UsuariosScreen(
                             onSolicitarEliminar = { viewModel.solicitarEliminar() },
                             onEnviarRestablecimiento = { viewModel.solicitarEnviarRestablecimiento() },
                             onDominioSeleccionado = viewModel::aplicarDominioEmail,
+                            onSugerenciaCorreo = viewModel::aplicarSugerenciaCorreo,
+                            onGenerarClaveFacil = viewModel::generarClaveFacilInicial,
                             onCerrarPanel = { viewModel.solicitarCerrarPanel() },
                             onPestanaSelected = viewModel::setPestanaActiva,
                             s = s
@@ -375,9 +414,9 @@ fun UsuariosScreen(
 private fun TarjetaApple(contenido: @Composable () -> Unit) {
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(0.5.dp, FDColors.Border),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxWidth()
     ) {
         contenido()
     }

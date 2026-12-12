@@ -1,6 +1,12 @@
 package com.app.administradorfarmadon.disenotemaapp.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Typography
@@ -8,9 +14,15 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.*
 
 /**
@@ -28,6 +40,33 @@ fun FarmadonAppTheme(
     // Provee la densidad escalada canónica del Padre manteniendo fontScale intacto.
     // Si ya fue aplicada en la raíz, preserva la densidad actual sin volver a multiplicar.
     val scaledDensity = if (yaEscalado) density else PadreDisenoFarmadon.crearDensidadEscalada(density)
+
+    // Transición tipo foco con cuerda: se ejecuta únicamente en fase de dibujo
+    // (Canvas) sin recomponer el árbol de la app ni retrasar status bar / navigation bar.
+    var inicializado by remember { mutableStateOf(false) }
+    var ultimoTema by remember { mutableStateOf(darkTheme) }
+    val veloFocoAlpha = remember { Animatable(0f) }
+    var apagandoFoco by remember { mutableStateOf(darkTheme) }
+
+    LaunchedEffect(darkTheme) {
+        if (!inicializado) {
+            inicializado = true
+            ultimoTema = darkTheme
+            return@LaunchedEffect
+        }
+        if (darkTheme != ultimoTema) {
+            ultimoTema = darkTheme
+            apagandoFoco = darkTheme
+            veloFocoAlpha.snapTo(if (darkTheme) 0.56f else 0.42f)
+            veloFocoAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 420,
+                    easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                )
+            )
+        }
+    }
 
     val coloresFarmadon = PadreDisenoFarmadon.resolverColores(darkTheme)
     val espaciadoFarmadon = EspaciadoFarmadon()
@@ -94,10 +133,33 @@ fun FarmadonAppTheme(
             typography = appTypography,
             shapes = MaterialTheme.shapes,
             content = {
-                Surface(
-                    color = coloresFarmadon.fondoBase
-                ) {
-                    content()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Surface(
+                        color = coloresFarmadon.fondoBase,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        content()
+                    }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val alphaActual = veloFocoAlpha.value
+                        if (alphaActual <= 0.001f) return@Canvas
+                        val colorCentro = if (apagandoFoco) {
+                            Color(0xFF0A0A0D).copy(alpha = alphaActual * 0.65f)
+                        } else {
+                            Color(0xFFFFF5DC).copy(alpha = alphaActual)
+                        }
+                        val colorBorde = if (apagandoFoco) {
+                            Color.Black.copy(alpha = alphaActual)
+                        } else {
+                            Color(0xFFFFFBF0).copy(alpha = alphaActual * 0.72f)
+                        }
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(colorCentro, colorBorde),
+                                radius = size.maxDimension * 0.85f
+                            )
+                        )
+                    }
                 }
             }
         )

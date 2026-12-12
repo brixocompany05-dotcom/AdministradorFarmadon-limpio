@@ -71,7 +71,9 @@ class MonedaPadreUnicoTest {
     private fun presentacionSinPrecio(): PresentacionProducto = PresentacionProducto(
         presentacionId = "p-1",
         nombre = "Caja x 30",
+        empaque = "Caja",
         cantidad = 30.0,
+        unidadMedida = "Tab",
         precioventa = 0.0
     )
 

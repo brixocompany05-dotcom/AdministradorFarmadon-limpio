@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +36,7 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.IconoAjusteApple
@@ -71,7 +73,7 @@ fun UsuariosDirectorioPanel(
 ) {
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(0.5.dp, FDColors.Border),
         modifier = modifier
     ) {
@@ -95,7 +97,6 @@ fun UsuariosDirectorioPanel(
                     BotonPastilla(
                         texto = "Nuevo",
                         onClick = onNuevoUsuarioClick,
-                        icono = Icons.Default.PersonAdd,
                         principal = true,
                         habilitado = !state.esModoCreacion && !state.cargando
                     )
@@ -121,13 +122,6 @@ fun UsuariosDirectorioPanel(
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.WarningAmber,
-                        contentDescription = null,
-                        tint = EstiloApple.rojo,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = state.mensajeError,
                         style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
@@ -145,12 +139,15 @@ fun UsuariosDirectorioPanel(
             // Lista de colaboradores
             if (state.cargando) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = EstiloApple.acento, strokeWidth = 3.dp)
+                    CargaApple(color = EstiloApple.acento, strokeWidth = 2.5.dp, size = 28.dp)
                 }
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f),
+                    flingBehavior = com.app.administradorfarmadon.inventario.compartido.ui.apple.recuerdoFlingAppleSuave(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     if (state.esModoCreacion) {
@@ -161,11 +158,6 @@ fun UsuariosDirectorioPanel(
                                     .padding(vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconoAjusteApple(
-                                    icono = Icons.Default.PersonAdd,
-                                    color = EstiloApple.acento
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
                                 Column {
                                     Text(
                                         text = "Nuevo colaborador",
@@ -220,6 +212,8 @@ fun UsuariosDirectorioPanel(
                             }
                         }
                     } else {
+                        val mostrarSedeEnTarjetas = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                            .hayOtrasSedesOperativas(state.planPermiteMultiSede, state.sucursales.count { it.activa })
                         itemsIndexed(state.usuariosFiltrados, key = { _, usuario -> usuario.id }) { indice, usuario ->
                             Column {
                                 if (indice > 0) {
@@ -229,6 +223,7 @@ fun UsuariosDirectorioPanel(
                                     usuario = usuario,
                                     estaSeleccionado = !state.esModoCreacion && state.usuarioSeleccionado?.id == usuario.id,
                                     esUsuarioActual = state.usuarioActualUid == usuario.id,
+                                    mostrarSede = mostrarSedeEnTarjetas,
                                     onClick = { onUsuarioClick(usuario) }
                                 )
                             }
@@ -242,7 +237,6 @@ fun UsuariosDirectorioPanel(
                 BotonPastilla(
                     texto = if (state.esModoCreacion) "Registrando..." else "Registrar nuevo colaborador",
                     onClick = onNuevoUsuarioClick,
-                    icono = Icons.Default.PersonAdd,
                     principal = true,
                     habilitado = !state.esModoCreacion && !state.cargando,
                     modifier = Modifier.fillMaxWidth()

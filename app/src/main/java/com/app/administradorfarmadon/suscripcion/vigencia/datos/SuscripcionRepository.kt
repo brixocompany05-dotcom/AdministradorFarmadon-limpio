@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.suscripcion.vigencia.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
@@ -35,7 +36,7 @@ class SuscripcionRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando suscripciones: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 

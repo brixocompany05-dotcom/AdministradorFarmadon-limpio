@@ -10,6 +10,7 @@ import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
 import com.app.administradorfarmadon.inventario.compartido.logica.StockLotesContrato
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,8 +77,14 @@ internal object IngresoNoCompraHandler {
             )
         }
 
-        val tipoLimpio = cmd.tipo.trim().uppercase()
-        if (tipoLimpio !in listOf("MUESTRA", "DONACION", "SOBRANTE", "INVENTARIO_INICIAL")) {
+        // Alias semántico: «carga inicial» ES el inventario inicial. Nadie se
+        // bloquea por un sinónimo: se normaliza (sin tildes/guiones) y se mapea.
+        val tipoCrudo = Normalizer
+            .normalize(cmd.tipo.trim().uppercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+            .replace(Regex("[\\s-]+"), "_")
+        val tipoLimpio = if (tipoCrudo == "CARGA_INICIAL") "INVENTARIO_INICIAL" else tipoCrudo
+        if (tipoLimpio !in listOf("MUESTRA", "DONACION", "SOBRANTE", "INVENTARIO_INICIAL", "CANJE")) {
             return ResultadoOperacionFinanciera.ErrorPermanente(
                 IllegalArgumentException("Tipo de ingreso no comercial no reconocido: ${cmd.tipo}"),
                 "Tipo de ingreso no comercial no reconocido: ${cmd.tipo}"
@@ -92,8 +99,9 @@ internal object IngresoNoCompraHandler {
         val ahoraMs = HoraServidor.ahoraMs()
         val fechaLegible = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(ahoraMs))
 
-        // Solo el inventario inicial acepta costo real; lo demás entra sin valorizar.
-        val costoUnitarioFinal = if (tipoLimpio == "INVENTARIO_INICIAL") {
+        // El inventario inicial, la reposición de un canje y el sobrante de conteo
+        // conservan el costo real/referencial del producto. Muestras y donaciones entran en 0.
+        val costoUnitarioFinal = if (tipoLimpio in listOf("INVENTARIO_INICIAL", "CANJE", "SOBRANTE")) {
             cmd.costoUnitario.coerceAtLeast(0.0)
         } else {
             0.0
@@ -187,7 +195,9 @@ internal object IngresoNoCompraHandler {
                 val cantidadAnterior = (loteActual?.get("cantidad") as? Number)?.toDouble() ?: 0.0
                 val nuevaCantidad = cantidadAnterior + cmd.cantidad
 
-                val esNoValorizado = (tipoLimpio in listOf("MUESTRA", "DONACION", "SOBRANTE")) || (costoUnitarioFinal <= 0.0)
+                // Solo muestras y donaciones nacen no valorizadas; un sobrante de conteo
+                // es inventario real de la farmacia aunque su costo esté por definir.
+                val esNoValorizado = tipoLimpio in listOf("MUESTRA", "DONACION")
 
                 val proveedorFinal = cmd.proveedorNombre.trim().ifBlank {
                     (loteActual?.get("proveedor") as? String)?.takeIf { it.isNotBlank() } ?: "Sin proveedor identificado"
@@ -226,7 +236,7 @@ internal object IngresoNoCompraHandler {
                 loteActual?.get("motivoBloqueo")?.let { preservados["motivoBloqueo"] = it }
                 loteActual?.get("fechaIngreso")?.let { preservados["fechaIngreso"] = it }
                 loteActual?.get("createdAt")?.let { preservados["createdAt"] = it }
-                currentLotes[keyLoteDestino] = AjusteContrato.loteIngreso(
+                val loteIngresado = AjusteContrato.loteIngreso(
                     loteNumero = loteLimpio,
                     vencimiento = vencimientoFinal,
                     cantidad = nuevaCantidad,
@@ -240,10 +250,29 @@ internal object IngresoNoCompraHandler {
                     preservados = preservados,
                     esNuevo = loteActual == null,
                     comerciales = comerciales
-                )
+                ).toMutableMap()
+                // Trazabilidad de la reposición: el lote de canje debe poder
+                // distinguirse de una compra o de una carga manual.
+                if (tipoLimpio == "CANJE") {
+                    loteIngresado["esCanje"] = true
+                    if (cmd.reclamoId.isNotBlank()) {
+                        loteIngresado["reclamoId"] = cmd.reclamoId.trim()
+                    }
+                    if (cmd.facturaOrigen.isNotBlank()) {
+                        loteIngresado["factura"] = cmd.facturaOrigen.trim()
+                        loteIngresado["nroFactura"] = cmd.facturaOrigen.trim()
+                    }
+                }
+                currentLotes[keyLoteDestino] = loteIngresado
 
                 // Paquete de stock único: mismos totales y marca en todos los caminos.
                 val updatesProducto = StockLotesContrato.paqueteStock(currentLotes)
+                val stockAnteriorKardex = productSnap.getDouble("stockTotal")
+                    ?: productSnap.getDouble("stock")
+                    ?: 0.0
+                val stockResultanteKardex = (updatesProducto["stockTotal"] as? Number)?.toDouble()
+                    ?: (updatesProducto["stock"] as? Number)?.toDouble()
+                    ?: 0.0
                 // Puntero de lote prioritario: no dejarlo huérfano si el lote no existe
                 val prioId = productSnap.getString("lotePrioritarioId")?.trim().orEmpty()
                 if (prioId.isNotBlank() && !currentLotes.containsKey(prioId)) {
@@ -268,7 +297,9 @@ internal object IngresoNoCompraHandler {
                     usuarioEmail = cmd.usuarioEmail,
                     usuarioNombre = cmd.usuarioNombre,
                     motivo = cmd.motivo.trim(),
-                    ahoraMs = ahoraMs
+                    ahoraMs = ahoraMs,
+                    stockAnterior = stockAnteriorKardex,
+                    stockResultante = stockResultanteKardex
                 )
                 tx.set(movRef, movData)
                 tx.set(opRef, journalData)
@@ -311,10 +342,20 @@ internal object IngresoNoCompraHandler {
                 ?.let { datos[llave] = it }
         }
         (lote["noValorizado"] as? Boolean)?.let { datos["noValorizado"] = it }
-        (lote["origen"] as? String)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?.let { datos["origen"] = it }
+        // El origen se deriva de los hechos, no del texto anterior: un lote con
+        // factura formal o costo real nació de una compra, aunque un ajuste
+        // viejo haya dejado escrito "SOBRANTE". Así un sobrante nunca reescribe
+        // la identidad comercial del lote (R25).
+        val esCanje = (lote["esCanje"] as? Boolean) == true ||
+            (lote["reclamoId"] as? String)?.isNotBlank() == true
+        val tieneCosto = listOf("costoCompra", "costoUnitario", "costoCompraUnitario", "costoUnitarioReal")
+            .any { ((lote[it] as? Number)?.toDouble() ?: 0.0) > 0.0 }
+        val origenReal = when {
+            esCanje -> "CANJE"
+            ProductoParser.esLoteFormal(lote) || tieneCosto -> "COMPRA"
+            else -> (lote["origen"] as? String)?.trim().orEmpty()
+        }
+        if (origenReal.isNotBlank()) datos["origen"] = origenReal
         return datos
     }
 }

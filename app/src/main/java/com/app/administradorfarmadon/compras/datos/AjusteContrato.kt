@@ -215,7 +215,9 @@ object AjusteContrato {
         "motivo",
         "notas",
         "fecha",
-        "fechaMs"
+        "fechaMs",
+        "stockAnterior",
+        "stockResultante"
     )
 
     /**
@@ -508,7 +510,9 @@ object AjusteContrato {
         usuarioEmail: String,
         usuarioNombre: String,
         motivo: String,
-        ahoraMs: Long
+        ahoraMs: Long,
+        stockAnterior: Double = 0.0,
+        stockResultante: Double = 0.0
     ): Map<String, Any> = mapOf(
         "id" to movId,
         "tipo" to "ENTRADA_AJUSTE_$tipoLimpio",
@@ -528,7 +532,11 @@ object AjusteContrato {
         "esLoteExistente" to esLoteExistente,
         "proveedorNombre" to proveedorNombre,
         "facturaNumero" to "AJUSTE",
-        "referenciaNumero" to if (tipoLimpio == "INVENTARIO_INICIAL") "Inventario Inicial (+)" else "Ajuste (+)",
+        "referenciaNumero" to when (tipoLimpio) {
+            "INVENTARIO_INICIAL" -> "Inventario Inicial (+)"
+            "CANJE" -> "Reposición de proveedor (+)"
+            else -> "Ajuste (+)"
+        },
         "condicionPago" to "",
         "usuarioEmail" to usuarioEmail,
         "usuarioNombre" to usuarioNombre,
@@ -537,7 +545,9 @@ object AjusteContrato {
         "motivo" to motivo,
         "notas" to "Entrada no comercial ($tipoLimpio): $motivo",
         "fecha" to FieldValue.serverTimestamp(),
-        "fechaMs" to ahoraMs
+        "fechaMs" to ahoraMs,
+        "stockAnterior" to stockAnterior,
+        "stockResultante" to stockResultante
     )
 
     /**
@@ -565,7 +575,9 @@ object AjusteContrato {
         usuarioEmail: String,
         usuarioNombre: String,
         motivo: String,
-        ahoraMs: Long
+        ahoraMs: Long,
+        stockAnterior: Double = 0.0,
+        stockResultante: Double = 0.0
     ): Map<String, Any> = mapOf(
         "id" to movId,
         "tipo" to tipoKardex,
@@ -589,6 +601,8 @@ object AjusteContrato {
         "motivo" to motivo,
         "notas" to "Ajuste de salida ($tipoAjuste) $mermaNumero: $motivo",
         "fecha" to FieldValue.serverTimestamp(),
-        "fechaMs" to ahoraMs
+        "fechaMs" to ahoraMs,
+        "stockAnterior" to stockAnterior,
+        "stockResultante" to stockResultante
     )
 }

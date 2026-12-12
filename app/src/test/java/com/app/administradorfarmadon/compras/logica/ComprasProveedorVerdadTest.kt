@@ -124,30 +124,32 @@ class ComprasProveedorVerdadTest {
         assertFalse(perteneceAProveedor(producto, provAlfa))
     }
 
-    // -- 3. Fallback honesto para productos legados (proveedorId en blanco) --
+    // -- 3. Sin respaldo por nombre/RUC: un producto sin ID es "Sin Proveedor" --
 
     @Test
-    fun `producto legado sin proveedorId resuelve por nombre exacto ignoreCase`() {
+    fun `producto sin proveedorId no se resuelve por nombre`() {
         val producto = crearProducto(
             proveedorId = "",
             proveedor = "droguería alfa s.a.c."
         )
         val res = proveedorDeProducto(producto, proveedores)
-        assertEquals(provAlfa, res)
-        assertTrue(perteneceAProveedor(producto, provAlfa))
+        assertNull(res)
+        assertFalse(perteneceAProveedor(producto, provAlfa))
         assertFalse(perteneceAProveedor(producto, provBeta))
+        assertTrue(estaSinProveedor(producto, proveedores))
+        assertEquals("Sin Proveedor", resolverProveedorProducto(producto, proveedores))
     }
 
     @Test
-    fun `producto legado sin proveedorId resuelve por RUC o idFiscal`() {
+    fun `producto sin proveedorId no se resuelve por RUC`() {
         val producto = crearProducto(
             proveedorId = "",
             proveedor = "20200000002"
         )
         val res = proveedorDeProducto(producto, proveedores)
-        assertEquals(provBeta, res)
-        assertTrue(perteneceAProveedor(producto, provBeta))
-        assertFalse(perteneceAProveedor(producto, provAlfa))
+        assertNull(res)
+        assertFalse(perteneceAProveedor(producto, provBeta))
+        assertTrue(estaSinProveedor(producto, proveedores))
     }
 
     @Test
@@ -186,17 +188,17 @@ class ComprasProveedorVerdadTest {
     }
 
     @Test
-    fun `resolverProveedorProducto resuelve nombre correcto en match legado`() {
+    fun `resolverProveedorProducto devuelve Sin Proveedor si no hay ID`() {
         val producto = crearProducto(proveedorId = "", proveedor = provAlfa.nombre)
-        assertEquals(provAlfa.nombre, resolverProveedorProducto(producto, proveedores))
+        assertEquals("Sin Proveedor", resolverProveedorProducto(producto, proveedores))
     }
 
     // -- 5. productosDelProveedorSeleccionado (Catalogo del Directorio) --
 
     @Test
-    fun `productosDelProveedorSeleccionado lista productos asignados y legados del proveedor`() {
+    fun `productosDelProveedorSeleccionado lista solo productos asignados por ID`() {
         val p1 = crearProducto(id = "p1", proveedorId = provAlfa.id)
-        val p2 = crearProducto(id = "p2", proveedorId = "", proveedor = provAlfa.nombre) // legado Alfa
+        val p2 = crearProducto(id = "p2", proveedorId = "", proveedor = provAlfa.nombre) // sin ID
         val p3 = crearProducto(id = "p3", proveedorId = provBeta.id) // Beta
         val p4 = crearProducto(id = "p4", proveedorId = "", proveedor = "Sin Proveedor") // Sin prov
 
@@ -207,7 +209,7 @@ class ComprasProveedorVerdadTest {
             proveedorSeleccionadoId = provAlfa.id
         )
 
-        assertEquals(listOf(p1, p2), catalogoAlfa)
+        assertEquals(listOf(p1), catalogoAlfa)
     }
 
     @Test
@@ -242,12 +244,10 @@ class ComprasProveedorVerdadTest {
     // ── C1. claveCarritoDocPorId (Idempotencia y aislamiento por proveedorId) ──
 
     @Test
-    fun `C1 claveCarritoDocPorId genera clave prefijada con prov y slug si no hay id`() {
+    fun `C1 claveCarritoDocPorId genera clave prefijada con prov`() {
         val repo = PedidoCompraRepository(mockk(relaxed = true))
         assertEquals("prov_12345", repo.claveCarritoDocPorId("12345"))
         assertEquals("prov_12345", repo.claveCarritoDocPorId("prov_12345"))
-        assertEquals("prov_nom_drogueria_central", repo.claveCarritoDocPorId(null, "Drogueria Central"))
-        assertEquals("prov_nom_drogueria_central", repo.claveCarritoDocPorId("", "Drogueria Central"))
     }
 
     // ── C4. Seleccion estricta sin saltos no autorizados a otro proveedor o factura ──
@@ -292,20 +292,19 @@ class ComprasProveedorVerdadTest {
         )
 
         // Prov 1 es el dueño
-        assertTrue(facturaPerteneceAProveedor(facturaProv1, provMismoNombre1, listaMismoNombre))
+        assertTrue(facturaPerteneceAProveedor(facturaProv1, provMismoNombre1))
         // Prov 2 NO debe recibir la deuda de Prov 1 aunque compartan nombre
-        assertFalse(facturaPerteneceAProveedor(facturaProv1, provMismoNombre2, listaMismoNombre))
+        assertFalse(facturaPerteneceAProveedor(facturaProv1, provMismoNombre2))
 
         // Deuda de prov1 es 500, deuda de prov2 es 0.0
-        assertEquals(500.0, deudaPendienteProveedor(listOf(facturaProv1), provMismoNombre1, listaMismoNombre), 0.001)
-        assertEquals(0.0, deudaPendienteProveedor(listOf(facturaProv1), provMismoNombre2, listaMismoNombre), 0.001)
+        assertEquals(500.0, deudaPendienteProveedor(listOf(facturaProv1), provMismoNombre1), 0.001)
+        assertEquals(0.0, deudaPendienteProveedor(listOf(facturaProv1), provMismoNombre2), 0.001)
     }
 
     @Test
-    fun `C5 factura sin id pero con RUC coincide por RUC y no por nombre de otro`() {
+    fun `C5 factura sin proveedorId no se atribuye por RUC ni por nombre`() {
         val provMismoNombre1 = Proveedor(id = "prov-id-1", nombre = "Droguería Central", idFiscal = "20111111111")
         val provMismoNombre2 = Proveedor(id = "prov-id-2", nombre = "Droguería Central", idFiscal = "20222222222")
-        val listaMismoNombre = listOf(provMismoNombre1, provMismoNombre2)
 
         val facturaSoloRuc = FacturaCompra(
             id = "fact-2",
@@ -316,8 +315,8 @@ class ComprasProveedorVerdadTest {
             montoTotal = 300.0
         )
 
-        assertFalse(facturaPerteneceAProveedor(facturaSoloRuc, provMismoNombre1, listaMismoNombre))
-        assertTrue(facturaPerteneceAProveedor(facturaSoloRuc, provMismoNombre2, listaMismoNombre))
+        assertFalse(facturaPerteneceAProveedor(facturaSoloRuc, provMismoNombre1))
+        assertFalse(facturaPerteneceAProveedor(facturaSoloRuc, provMismoNombre2))
     }
 
     @Test
@@ -336,10 +335,10 @@ class ComprasProveedorVerdadTest {
         )
 
         // Ambigüedad detectada: ninguno se queda con la deuda hasta que el usuario la vincule
-        assertFalse(facturaPerteneceAProveedor(facturaHuerfana, provMismoNombre1, listaMismoNombre))
-        assertFalse(facturaPerteneceAProveedor(facturaHuerfana, provMismoNombre2, listaMismoNombre))
-        assertEquals(0.0, deudaPendienteProveedor(listOf(facturaHuerfana), provMismoNombre1, listaMismoNombre), 0.001)
-        assertEquals(0.0, deudaPendienteProveedor(listOf(facturaHuerfana), provMismoNombre2, listaMismoNombre), 0.001)
+        assertFalse(facturaPerteneceAProveedor(facturaHuerfana, provMismoNombre1))
+        assertFalse(facturaPerteneceAProveedor(facturaHuerfana, provMismoNombre2))
+        assertEquals(0.0, deudaPendienteProveedor(listOf(facturaHuerfana), provMismoNombre1), 0.001)
+        assertEquals(0.0, deudaPendienteProveedor(listOf(facturaHuerfana), provMismoNombre2), 0.001)
     }
 
     // ── D3. Puerta única resolverProveedorUnico / resolverProveedorConAviso ──
@@ -453,36 +452,25 @@ class ComprasProveedorVerdadTest {
     // ── D5. Verdad de llaves del carrito de reposición (clavesCarritoGrupo) ──
 
     @Test
-    fun `clavesCarritoGrupo retorna id de ficha, luego nombre y luego clave sin duplicados`() {
+    fun `clavesCarritoGrupo devuelve solo el ID o la clave del grupo`() {
         val prov = Proveedor(id = "prov-alfa-id", nombre = "Droguería Alfa S.A.C.", idFiscal = "20100000001")
 
-        // Caso 1: Clave es el id del proveedor
-        val llavesPorId = clavesCarritoGrupo("prov-alfa-id", prov)
-        assertEquals(listOf("prov-alfa-id", "Droguería Alfa S.A.C."), llavesPorId)
-
-        // Caso 2: Clave es un RUC o texto adicional distinto
-        val llavesPorRuc = clavesCarritoGrupo("20100000001", prov)
-        assertEquals(listOf("prov-alfa-id", "Droguería Alfa S.A.C.", "20100000001"), llavesPorRuc)
-
-        // Caso 3: Proveedor sin ficha (placeholder o no registrado)
-        val llavesSinFicha = clavesCarritoGrupo("Sin Proveedor", null)
-        assertEquals(listOf("Sin Proveedor"), llavesSinFicha)
+        assertEquals(listOf("prov-alfa-id"), clavesCarritoGrupo("prov-alfa-id", prov))
+        assertEquals(listOf("prov-alfa-id"), clavesCarritoGrupo("20100000001", prov))
+        assertEquals(listOf("Sin Proveedor"), clavesCarritoGrupo("Sin Proveedor", null))
     }
 
     @Test
-    fun `regresion carrito guardado con nombre se ve al abrir por codigo`() {
+    fun `un carrito viejo guardado por nombre ya no se mezcla con el carrito por ID`() {
         val prov = Proveedor(id = "prov-alfa-id", nombre = "Droguería Alfa S.A.C.")
-        // El carrito legado se guardó bajo el nombre del proveedor
         val pedidosPorProveedor = mapOf(
             "Droguería Alfa S.A.C." to mapOf("prod-1" to 12)
         )
 
-        // Al abrir por ID / código del proveedor, clavesCarritoGrupo prioriza ID pero encuentra el fallback de nombre
         val llaves = clavesCarritoGrupo("prov-alfa-id", prov)
         val carroResuelto = llaves.firstNotNullOfOrNull { pedidosPorProveedor[it] } ?: emptyMap()
 
-        assertEquals(1, carroResuelto.size)
-        assertEquals(12, carroResuelto["prod-1"])
+        assertTrue(carroResuelto.isEmpty())
     }
 
     @Test

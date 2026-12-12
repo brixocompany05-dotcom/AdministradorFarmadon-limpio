@@ -37,6 +37,17 @@ object CalculadoraArqueoPos {
     }
 
     /**
+     * Convierte el texto del teclado propio en cantidad de billetes o
+     * monedas: solo entran dígitos, sin letras ni decimales. Vacío vale 0
+     * y el tope es 9999 para que un golpe de dedo no simule un error.
+     */
+    fun parsearCantidadArqueo(texto: String): Int {
+        val soloDigitos = texto.filter(Char::isDigit)
+        if (soloDigitos.isEmpty()) return 0
+        return soloDigitos.toIntOrNull()?.coerceAtMost(9999) ?: 9999
+    }
+
+    /**
      * Determina el estado del cuadre según la diferencia.
      */
     fun evaluarEstadoCuadre(diferencia: Double): EstadoCuadre {

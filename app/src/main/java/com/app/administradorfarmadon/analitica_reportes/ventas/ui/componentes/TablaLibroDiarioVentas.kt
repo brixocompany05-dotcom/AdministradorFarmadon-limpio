@@ -2,6 +2,8 @@ package com.app.administradorfarmadon.analitica_reportes.ventas.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -35,31 +37,32 @@ fun TabFiltroVenta(
 ) {
     Surface(
         onClick = onClick,
-        color = if (seleccionado) colorActivo.copy(alpha = 0.12f) else EstiloApple.fondoPista,
+        color = if (seleccionado) EstiloApple.textoTitulo else EstiloApple.fondoPista,
         shape = RoundedCornerShape(50),
-        border = if (seleccionado) BorderStroke(0.5.dp, colorActivo.copy(alpha = 0.4f)) else null,
-        modifier = Modifier.heightIn(min = 32.dp)
+        border = if (seleccionado) null else BorderStroke(0.8.dp, EstiloApple.bordeTarjeta),
+        modifier = Modifier.heightIn(min = 30.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = label,
                 style = EstiloApple.cuerpo.copy(
-                    fontSize = 13.sp,
-                    fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (seleccionado) colorActivo else FDColors.TextPrimary
+                    fontSize = 12.sp,
+                    fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (seleccionado) EstiloApple.fondoTarjeta else EstiloApple.textoSecundario
                 ),
                 maxLines = 1
             )
             Text(
                 text = conteo.toString(),
                 style = EstiloApple.cuerpoPequeno.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (seleccionado) colorActivo else FDColors.TextTertiary
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                    color = if (seleccionado) EstiloApple.fondoTarjeta.copy(alpha = 0.85f) else EstiloApple.textoMuted
                 )
             )
         }
@@ -155,89 +158,87 @@ fun TablaLibroDiarioVentas(
 
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Cabecera superior con título y buscador
+            // Cabecera superior con título + filtros en línea y buscador cómodo abajo
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Libro diario de comprobantes",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FDColors.TextPrimary
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Historial auditable de boletas y facturas",
-                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                        color = FDColors.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                BuscadorApple(
-                    texto = filtroBusqueda,
-                    onTextoCambiado = { filtroBusqueda = it },
-                    marcador = "Buscar serie, cliente o motivo",
-                    modifier = Modifier.width(300.dp)
+                Text(
+                    text = "Libro diario",
+                    style = EstiloApple.tituloSeccion.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EstiloApple.textoTitulo
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TabFiltroVenta("Todos", totalEmitidos, tabSeleccionado == "TODOS") { tabSeleccionado = "TODOS" }
+                    if (boletasCount > 0 || tabSeleccionado == "BOLETAS") {
+                        TabFiltroVenta("Boletas", boletasCount, tabSeleccionado == "BOLETAS") { tabSeleccionado = "BOLETAS" }
+                    }
+                    if (facturasCount > 0 || tabSeleccionado == "FACTURAS") {
+                        TabFiltroVenta("Facturas", facturasCount, tabSeleccionado == "FACTURAS") { tabSeleccionado = "FACTURAS" }
+                    }
+                    if (conDevolucionCount > 0 || tabSeleccionado == "CON_DEVOLUCION") {
+                        TabFiltroVenta("Devolución", conDevolucionCount, tabSeleccionado == "CON_DEVOLUCION") { tabSeleccionado = "CON_DEVOLUCION" }
+                    }
+                    if (anuladosCount > 0 || tabSeleccionado == "ANULADOS") {
+                        TabFiltroVenta("Anulados", anuladosCount, tabSeleccionado == "ANULADOS") { tabSeleccionado = "ANULADOS" }
+                    }
+                }
             }
 
-            // Pestañas de filtrado rápido
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TabFiltroVenta("Todos", totalEmitidos, tabSeleccionado == "TODOS") { tabSeleccionado = "TODOS" }
-                TabFiltroVenta("Boletas", boletasCount, tabSeleccionado == "BOLETAS", EstiloApple.acento) { tabSeleccionado = "BOLETAS" }
-                TabFiltroVenta("Facturas", facturasCount, tabSeleccionado == "FACTURAS", EstiloApple.verde) { tabSeleccionado = "FACTURAS" }
-                TabFiltroVenta("Con devolución", conDevolucionCount, tabSeleccionado == "CON_DEVOLUCION", EstiloApple.ambar) { tabSeleccionado = "CON_DEVOLUCION" }
-                TabFiltroVenta("Anulados", anuladosCount, tabSeleccionado == "ANULADOS", EstiloApple.rojo) { tabSeleccionado = "ANULADOS" }
-            }
+            BuscadorApple(
+                texto = filtroBusqueda,
+                onTextoCambiado = { filtroBusqueda = it },
+                marcador = "Buscar por serie, cliente o medio de pago…",
+                modifier = Modifier.fillMaxWidth()
+            )
 
             LineaFina()
 
-            // Encabezados de tabla
+            // Encabezados de tabla (5 columnas limpias sin amontonamiento)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Fecha y hora", style = EstiloApple.tituloColumna, modifier = Modifier.weight(1.2f))
-                Text("Comprobante", style = EstiloApple.tituloColumna, modifier = Modifier.weight(1.5f))
-                Text("Cliente", style = EstiloApple.tituloColumna, modifier = Modifier.weight(2.0f))
-                Text("Medio de pago", style = EstiloApple.tituloColumna, modifier = Modifier.weight(1.3f))
-                Text("Cajero", style = EstiloApple.tituloColumna, modifier = Modifier.weight(1.3f))
-                Text("Estado", style = EstiloApple.tituloColumna.copy(textAlign = TextAlign.Center), modifier = Modifier.weight(1.1f))
-                Text("Total ($monedaSimbolo)", style = EstiloApple.tituloColumna.copy(textAlign = TextAlign.End), modifier = Modifier.weight(1.1f))
+                Text("Fecha", style = EstiloApple.tituloColumna, modifier = Modifier.weight(1.0f))
+                Text("Comprobante", style = EstiloApple.tituloColumna, modifier = Modifier.weight(1.35f))
+                Text("Cliente · Pago", style = EstiloApple.tituloColumna, modifier = Modifier.weight(1.45f))
+                Text("Estado", style = EstiloApple.tituloColumna.copy(textAlign = TextAlign.Center), modifier = Modifier.weight(1.0f))
+                Text("Total ($monedaSimbolo)", style = EstiloApple.tituloColumna.copy(textAlign = TextAlign.End), modifier = Modifier.weight(0.95f))
             }
 
             LineaFina()
 
             // Filas de comprobantes
             if (ventasPaginadas.isEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
                         text = if (filtroBusqueda.isNotBlank()) {
                             "No se encontraron comprobantes para '$filtroBusqueda'"
@@ -245,7 +246,7 @@ fun TablaLibroDiarioVentas(
                             "Sin comprobantes en esta categoría"
                         },
                         style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                        color = FDColors.TextTertiary,
+                        color = EstiloApple.textoMuted,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -256,10 +257,16 @@ fun TablaLibroDiarioVentas(
                     }
                 }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth()
+                LazyColumn(
+                    flingBehavior = com.app.administradorfarmadon.inventario.compartido.ui.apple.recuerdoFlingAppleSuave(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 ) {
-                    ventasPaginadas.forEach { v ->
+                    itemsIndexed(
+                        items = ventasPaginadas,
+                        key = { idx, v -> v.id.ifBlank { "${v.serie}-${v.correlativo}-$idx" } }
+                    ) { _, v ->
                         FilaLibroDiarioVenta(
                             venta = v,
                             formatoHora = formatoHora,

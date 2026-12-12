@@ -3,7 +3,7 @@ package com.app.administradorfarmadon.inventario.compartido.logica
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -425,9 +425,12 @@ object IdentidadProductoHelper {
      *     sin depender de las primeras letras. Es completa por sí sola para los
      *     productos que ya tienen huella (nuevos y reparados).
      *  2. Presentación exacta: rescata fichas viejas sin claves difusas
-     *     (mismo envase, mismo contenido, misma unidad). Se omite cuando la sede
-     *     ya fue reparada (marca en configuración), porque todas las fichas
-     *     tienen huella y esta red solo agregaría lecturas.
+     *     (mismo envase, mismo contenido, misma unidad). Es la red que
+     *     atrapa cualquier typo —en cualquier posición de la palabra—
+     *     siempre que la presentación coincida. No se omite nunca: tras la
+     *     reparación la huella difusa ya cubre casi todo, pero los typos de
+     *     2 letras fuera de la primera palabra solo los detecta esta red.
+     *     Son dos consultas extra por creación.
      * Cada red se pagina HASTA AGOTAR las coincidencias (sin topes) y se corta
      * apenas aparece la clave exacta, que es lo único que bloquea.
      * Se deduplican por id; la comparación fina la hace [mejorCoincidencia].
@@ -516,7 +519,11 @@ object IdentidadProductoHelper {
         val emp = empaque.trim()
         val cant = contenido.trim()
         val uni = unidad.trim()
-        if (!sedeYaReparada(db, clienteId, sucursalId) && emp.isNotBlank() && cant.isNotBlank() && uni.isNotBlank()) {
+        // La red de presentación exacta se mantiene siempre: atrapa cualquier
+        // typo (en cualquier posición) mientras coincida la presentación.
+        // Omitirla en sedes reparadas reabría el hueco de los typos de 2
+        // letras en palabras internas. Son 2 consultas extra por creación.
+        if (emp.isNotBlank() && cant.isNotBlank() && uni.isNotBlank()) {
             consultas += inv.whereEqualTo("empaque", emp)
                 .whereEqualTo("contenido", cant)
                 .whereEqualTo("contenidoUnidad", uni)
@@ -532,21 +539,6 @@ object IdentidadProductoHelper {
             consultas.map { base -> async { paginar(base) } }.awaitAll()
         }
         return encontrados.values.toList()
-    }
-
-    /**
-     * ¿La sede ya fue reparada? Ante cualquier duda (red, marca ausente) se
-     * responde "no": nunca se salta una red por optimismo.
-     */
-    suspend fun sedeYaReparada(
-        db: FirebaseFirestore,
-        clienteId: String,
-        sucursalId: String
-    ): Boolean = try {
-        val marca = FarmadonPaths.marcaIdentidadSede(db, clienteId, sucursalId).get().await()
-        (marca.getLong("identidadReparadaVersion") ?: 0L) >= 1L
-    } catch (e: Exception) {
-        false
     }
 
     // ── Candado atómico por índice (sin carrera) ────────────────────

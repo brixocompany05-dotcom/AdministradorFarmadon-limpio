@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Viora mascota farmacéutica, expresión feliz">
+  <title>Viora — Feliz / Happy</title>
+  <desc>Mascota Viora feliz: ojos cerrados en arco, sonrisa abierta, cejas levantadas, rubor marcado. Fondo transparente.</desc>
+
+  <g id="cuello-neck">
+    <path d="M232 292 L232 350 C232 366 243 376 256 376 C269 376 280 366 280 350 L280 292 C267 306 245 306 232 292 Z" fill="#FFDCB8"/>
+    <path d="M232 296 C245 313 267 313 280 296 L280 326 C267 338 245 338 232 326 Z" fill="#EFB98A"/>
+  </g>
+
+  <g id="torso-pijama_teal-scrubs">
+    <path d="M104 512 C108 430 130 375 181 343 C206 327 231 319 256 319 C281 319 306 327 331 343 C382 375 404 430 408 512 Z" fill="#0E9594"/>
+    <path d="M214 324 L256 386 L298 324 C284 336 228 336 214 324 Z" fill="#FFDCB8"/>
+    <path d="M214 324 L256 386 L298 324" fill="none" stroke="#0B7A79" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <g id="bata-coat">
+    <path d="M212 326 C188 334 162 344 146 360 C118 390 106 440 102 512 L198 512 C204 468 224 424 256 386 C240 366 224 344 212 326 Z" fill="#FFFFFF"/>
+    <path d="M300 326 C324 334 350 344 366 360 C394 390 406 440 410 512 L314 512 C308 468 288 424 256 386 C272 366 288 344 300 326 Z" fill="#FFFFFF"/>
+    <path d="M146 360 C118 390 106 440 102 512 L134 512 C130 456 136 402 146 360 Z" fill="#E4ECF8"/>
+    <path d="M366 360 C394 390 406 440 410 512 L378 512 C382 456 376 402 364 356 Z" fill="#E4ECF8"/>
+    <path d="M256 386 C224 424 204 468 198 512 L214 512 C222 466 240 420 260 392 Z" fill="#E4ECF8"/>
+    <path d="M256 386 C288 424 308 468 314 512 L298 512 C290 466 272 420 252 392 Z" fill="#E4ECF8"/>
+    <g id="solapas-lapels">
+      <path d="M214 324 C230 348 244 368 256 386 L232 402 C220 374 212 348 214 324 Z" fill="#FFFFFF" stroke="#DCE7F5" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M298 324 C282 348 268 368 256 386 L280 402 C292 374 300 348 298 324 Z" fill="#FFFFFF" stroke="#DCE7F5" stroke-width="3" stroke-linejoin="round"/>
+    </g>
+    <g id="bolsillo-pocket">
+      <path d="M138 438 L184 438 L178 480 L144 480 Z" fill="#F8FBFF" stroke="#CBDDF3" stroke-width="4" stroke-linejoin="round"/>
+    </g>
+    <g id="botones-buttons">
+      <g><circle cx="216" cy="414" r="7" fill="#FFFFFF" stroke="#A9BEDB" stroke-width="3"/><circle cx="216" cy="414" r="2" fill="#8AA3C4"/></g>
+      <g><circle cx="206" cy="448" r="7" fill="#FFFFFF" stroke="#A9BEDB" stroke-width="3"/><circle cx="206" cy="448" r="2" fill="#8AA3C4"/></g>
+      <g><circle cx="202" cy="482" r="7" fill="#FFFFFF" stroke="#A9BEDB" stroke-width="3"/><circle cx="202" cy="482" r="2" fill="#8AA3C4"/></g>
+    </g>
+  </g>
+
+  <g id="cruz_roja-red_cross">
+    <path d="M334 372 L350 372 L350 386 L364 386 L364 402 L350 402 L350 416 L334 416 L334 402 L320 402 L320 386 L334 386 Z" fill="#EF4444" stroke="#EF4444" stroke-width="5" stroke-linejoin="round"/>
+  </g>
+
+  <g id="tarjeta_nombre-name_badge">
+    <rect x="146" y="366" width="54" height="25" rx="6" fill="#0E9594"/>
+    <rect x="155" y="374" width="34" height="4.5" rx="2.25" fill="#FFFFFF" opacity="0.92"/>
+    <rect x="155" y="382" width="22" height="4" rx="2" fill="#FFFFFF" opacity="0.65"/>
+  </g>
+
+  <g id="estetoscopio-stethoscope">
+    <g fill="none" stroke="#334155" stroke-linecap="round">
+      <path d="M232 316 C214 340 205 364 207 390 C209 416 224 434 246 441 C260 445 274 442 286 434 C302 423 308 404 306 382 C304 356 296 334 284 316" stroke-width="13"/>
+      <path d="M256 440 L256 452" stroke-width="11"/>
+    </g>
+    <circle cx="256" cy="442" r="10" fill="#94A3B8" stroke="#334155" stroke-width="4"/>
+    <g id="diafragma-diaphragm">
+      <circle cx="256" cy="474" r="27" fill="#CBD5E1" stroke="#334155" stroke-width="6"/>
+      <circle cx="256" cy="474" r="16" fill="#334155"/>
+      <circle cx="248" cy="466" r="5" fill="#FFFFFF" opacity="0.85"/>
+    </g>
+  </g>
+
+  <g id="cabeza-head">
+    <g id="pelo_trasero_y_mono-back_hair_and_bun">
+      <circle cx="256" cy="56" r="37" fill="#4A3226"/>
+      <path d="M232 38 C242 28 260 26 272 34" fill="none" stroke="#7A563E" stroke-width="7" stroke-linecap="round" opacity="0.9"/>
+      <path d="M256 64 C176 64 138 140 142 228 C143 258 150 282 160 296 C168 307 184 306 190 294 C196 282 194 260 196 242 L316 242 C318 260 316 282 322 294 C328 306 344 307 352 296 C362 282 369 258 370 228 C374 140 336 64 256 64 Z" fill="#4A3226"/>
+    </g>
+    <g id="orejas-ears">
+      <ellipse cx="163" cy="240" rx="17" ry="25" fill="#FFDCB8" transform="rotate(-8 163 240)"/>
+      <ellipse cx="349" cy="240" rx="17" ry="25" fill="#FFDCB8" transform="rotate(8 349 240)"/>
+      <path d="M160 228 C168 236 168 248 161 255" fill="none" stroke="#E0A878" stroke-width="4" stroke-linecap="round"/>
+      <path d="M352 228 C344 236 344 248 351 255" fill="none" stroke="#E0A878" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <g id="rostro-face">
+      <path d="M256 108 C310 108 346 152 348 218 C349 268 330 312 282 330 C266 336 246 336 230 330 C182 312 163 268 164 218 C166 152 202 108 256 108 Z" fill="#FFDCB8"/>
+      <path d="M214 322 C236 338 276 338 298 322 C284 340 228 340 214 322 Z" fill="#F5C99B" opacity="0.65"/>
+    </g>
+    <g id="flequillo-hair-fringe">
+      <path d="M154 238 C146 136 184 70 256 68 C328 70 366 136 358 238 C344 196 332 174 314 164 C302 157 292 166 288 178 C282 194 268 202 256 196 C244 202 230 194 224 178 C220 166 210 157 198 164 C180 174 168 196 154 238 Z" fill="#4A3226"/>
+      <path d="M186 118 C206 88 238 76 268 82" fill="none" stroke="#6F4B34" stroke-width="8" stroke-linecap="round" opacity="0.85"/>
+      <path d="M284 86 C306 94 322 112 330 138" fill="none" stroke="#6F4B34" stroke-width="6" stroke-linecap="round" opacity="0.7"/>
+      <g id="coletero-scrunchie">
+        <path d="M220 72 C242 90 270 90 292 72 C290 84 284 93 274 97 C258 103 238 99 226 89 C221 84 219 77 220 72 Z" fill="#0E9594"/>
+        <circle cx="238" cy="85" r="3" fill="#FFFFFF" opacity="0.85"/>
+        <circle cx="256" cy="90" r="3" fill="#FFFFFF" opacity="0.85"/>
+        <circle cx="274" cy="85" r="3" fill="#FFFFFF" opacity="0.85"/>
+      </g>
+    </g>
+
+    <!-- RASGOS: FELIZ -->
+    <g id="mejillas_felices-cheeks_strong" fill="#FB7185" opacity="0.8">
+      <ellipse cx="202" cy="263" rx="27" ry="15"/>
+      <ellipse cx="310" cy="263" rx="27" ry="15"/>
+    </g>
+    <g id="cejas_levantadas-brows_raised" fill="none" stroke="#4A3226" stroke-width="7" stroke-linecap="round">
+      <path id="ceja_izquierda_feliz" d="M186 170 C202 156 226 154 242 166"/>
+      <path id="ceja_derecha_feliz" d="M270 166 C286 154 310 156 326 170"/>
+    </g>
+    <g id="ojos_felices_cerrados-eyes_closed_happy" fill="none" stroke="#33231B" stroke-width="8" stroke-linecap="round">
+      <path id="ojo_izquierdo_feliz" d="M188 232 C196 208 228 204 240 230"/>
+      <path id="ojo_derecho_feliz" d="M324 232 C316 208 284 204 272 230"/>
+      <path d="M188 232 L180 226" stroke-width="6"/>
+      <path d="M324 232 L332 226" stroke-width="6"/>
+    </g>
+    <g id="nariz-nose">
+      <path d="M258 244 C254 256 250 263 254 268 C257 271 263 270 266 267" fill="none" stroke="#D99A63" stroke-width="4.5" stroke-linecap="round"/>
+    </g>
+    <g id="boca_feliz-mouth_open_big_smile">
+      <path d="M214 274 C222 314 290 314 298 274 C282 286 230 286 214 274 Z" fill="#7C2D2E"/>
+      <path d="M226 280 C240 289 272 289 286 280 C284 288 280 293 274 295 C262 290 250 290 238 295 C232 292 228 287 226 280 Z" fill="#FFFFFF"/>
+      <path d="M238 302 C248 311 264 311 274 302 C266 307 246 307 238 302 Z" fill="#F472B6"/>
+    </g>
+  </g>
+</svg>

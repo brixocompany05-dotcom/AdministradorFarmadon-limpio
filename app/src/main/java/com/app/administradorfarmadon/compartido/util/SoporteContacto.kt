@@ -39,7 +39,7 @@ object SoporteContacto {
         usuario: String
     ) {
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-        val cuerpo = "Hola Viora, necesito ayuda con Farmadon ($origen).\n\n" +
+        val cuerpo = "Hola Viora, necesito ayuda con Viora ($origen).\n\n" +
                 "Detalles:\n" +
                 "- Incidente: $tipoIncidente\n" +
                 "- Usuario: $usuario\n" +

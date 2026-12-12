@@ -4,6 +4,8 @@ import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.AbonoFactura
 import com.app.administradorfarmadon.inventario.compartido.modelo.AjusteFactura
 import com.app.administradorfarmadon.inventario.compartido.modelo.ItemFacturaCompra
+import com.app.administradorfarmadon.inventario.compartido.modelo.LineaAjusteFactura
+import com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades
 
 /**
  * Cálculos contables y financieros puros para Facturas de Compra (R1, R3, R14).
@@ -255,6 +257,7 @@ object CalculoFinancieroFactura {
      * - CUBIERTA POR CRÉDITO: cubierta expresamente con saldo a favor/crédito aplicado.
      * - CUBIERTA POR NC: cubierta mediante nota de crédito.
      * - ABONO PARCIAL: existe pago, pero todavía queda saldo.
+     * - AJUSTE PARCIAL: existe una nota de crédito, pero todavía queda saldo.
      * - PENDIENTE: no existe cobertura suficiente.
      * - ANULADA: factura cancelada/anulada.
      */
@@ -276,7 +279,11 @@ object CalculoFinancieroFactura {
             }
         }
         return if (totalAbonadoVigente > TOLERANCIA_CENTIMOS || totalAjustes > TOLERANCIA_CENTIMOS) {
-            "ABONO PARCIAL"
+            if (totalAbonadoVigente <= TOLERANCIA_CENTIMOS && totalAjustes > TOLERANCIA_CENTIMOS) {
+                "AJUSTE PARCIAL"
+            } else {
+                "ABONO PARCIAL"
+            }
         } else {
             "PENDIENTE"
         }
@@ -303,8 +310,236 @@ object CalculoFinancieroFactura {
      * Llave canónica para identificar una línea de ítem dentro de la factura
      * compuesta por su productoId y loteNumero (R13, R25, R26).
      */
-    fun claveLineaFactura(productoId: String, loteNumero: String): String =
-        "${productoId.trim()}_#_${loteNumero.trim().uppercase()}"
+    /**
+     * Presentaciones que se cuentan por unidades completas. La decisión no se
+     * toma con una lista de nombres de esta pantalla: la gobierna el perfil
+     * físico central ([PerfilUnidades]), que cubre líquidos, peso y conteo de
+     * cualquier producto (Caja, Blíster, Tableta, Botella, kg, ml...).
+     */
+    fun esPresentacionDiscreta(unidad: String): Boolean =
+        PerfilUnidades.perfilDeUnidad(unidad) == PerfilUnidades.PerfilFisico.CONTEO
+
+    /**
+     * Cantidad que la persona puede seleccionar para una presentación.
+     * En Caja/Blíster/Botella se redondea hacia abajo para no prometer
+     * fracciones de unidad; en kg/ml se conserva el decimal real.
+     */
+    fun cantidadSeleccionable(cantidad: Double, empaque: String): Double {
+        if (!esPresentacionDiscreta(empaque)) return cantidad.coerceAtLeast(0.0)
+        return kotlin.math.floor(cantidad + 1e-9).coerceAtLeast(0.0)
+    }
+
+    fun claveLineaFactura(productoId: String, loteNumero: String, empaque: String = ""): String =
+        "${productoId.trim()}_#_${loteNumero.trim().uppercase()}_#_${empaque.trim().uppercase()}"
+
+    /**
+     * Presentación que la persona puede elegir al acreditar una línea.
+     *
+     * @param nombre Nombre visible ("Caja", "Blíster", "Tableta").
+     * @param contenido Cuántas unidades de contenido trae una pieza.
+     * @param esEmpaqueFacturado true para la presentación que el proveedor facturó.
+     */
+    data class PresentacionSeleccionable(
+        val nombre: String,
+        val contenido: Double,
+        val esEmpaqueFacturado: Boolean
+    )
+
+    /**
+     * Presentaciones seleccionables de una línea de factura, de mayor a menor.
+     *
+     * La presentación facturada siempre existe. Las sub-presentaciones (blíster,
+     * tableta, botella) solo aparecen si la línea guardó su contenido al recibir
+     * la factura; si es una factura antigua, se mantiene el comportamiento
+     * seguro de acreditar únicamente el empaque facturado.
+     *
+     * @param item Línea de factura con su contenido congelado.
+     * @return Lista ordenada; nunca vacía.
+     */
+    fun presentacionesSeleccionables(item: ItemFacturaCompra): List<PresentacionSeleccionable> {
+        val nombreEmpaque = nombrePresentacionVisible(item.empaque.ifBlank { "Unidad" })
+        val contenidoEmpaque = if (item.factorContenido > 0.0) item.factorContenido else 1.0
+        val base = PresentacionSeleccionable(
+            nombre = nombreEmpaque,
+            contenido = contenidoEmpaque,
+            esEmpaqueFacturado = true
+        )
+        val extras = item.contenidoPresentaciones
+            .mapNotNull { (nombre, contenido) ->
+                val limpio = nombrePresentacionVisible(nombre)
+                if (limpio.isBlank() || contenido <= 0.0) return@mapNotNull null
+                if (limpio.equals(nombreEmpaque, ignoreCase = true)) return@mapNotNull null
+                PresentacionSeleccionable(
+                    nombre = limpio,
+                    contenido = contenido,
+                    esEmpaqueFacturado = false
+                )
+            }
+            .distinctBy { it.nombre.trim().lowercase() }
+            .sortedByDescending { it.contenido }
+
+        return listOf(base) + extras
+    }
+
+    /**
+     * Contenido de la presentación elegida, en la unidad de contenido.
+     *
+     * @param item Línea de factura.
+     * @param presentacion Nombre elegido; vacío usa el empaque facturado.
+     * @return Contenido de una pieza; 1.0 si la factura no guardó el dato.
+     */
+    fun contenidoDePresentacion(item: ItemFacturaCompra, presentacion: String): Double {
+        val opciones = presentacionesSeleccionables(item)
+        val elegida = opciones.firstOrNull {
+            it.nombre.trim().equals(presentacion.trim(), ignoreCase = true)
+        } ?: opciones.first()
+        return elegida.contenido.takeIf { it > 0.0 } ?: 1.0
+    }
+
+    /**
+     * Convierte una cantidad de la presentación elegida al empaque facturado.
+     *
+     * Ejemplo: 1 blíster de 10 tabletas dentro de una caja de 100 tabletas
+     * devuelve 0.1 caja. Sin datos de contenido devuelve la misma cantidad.
+     *
+     * @param item Línea de factura.
+     * @param cantidad Cantidad en la presentación elegida.
+     * @param contenidoPresentacion Contenido de esa presentación.
+     * @return Cantidad en la unidad del empaque facturado.
+     */
+    /**
+     * Nombre visible de una presentación, sin el contenido pegado al nombre.
+     *
+     * El catálogo guarda "Caja x 100" o "Blisterx10"; la persona solo debe ver
+     * "Caja" o "Blister". El contenido va aparte, en la píldora.
+     *
+     * @param nombre Nombre tal como viene del catálogo o de una factura vieja.
+     * @return Nombre limpio; si no hay patrón, el mismo nombre.
+     */
+    fun nombrePresentacionVisible(nombre: String): String =
+        nombre.trim()
+            .replace(Regex("(?i)\\s*x\\s*\\d+(?:[.,]\\d+)?(?:\\s+[\\p{L}.%]+)?\\s*$"), "")
+            .replace(Regex("(?i)x\\d+(?:[.,]\\d+)?(?:\\s*[\\p{L}.%]+)?\\s*$"), "")
+            .replace(
+                Regex(
+                    "(?i)(?:\\s*\\(\\d+(?:[.,]\\d+)?\\s*[\\p{L}.%]+\\)|\\s*\\((?:ml|l|lt|litro|litros|g|gr|kg|mg|mcg|tab|tableta|tabletas|cap|cáp|capsula|cápsula|sob|und|unidad|unid|dosis|ui|iu)\\))\\s*$"
+                ),
+                ""
+            )
+            .trim()
+            .ifBlank { nombre.trim() }
+
+    fun cantidadEnEmpaqueFacturado(
+        item: ItemFacturaCompra,
+        cantidad: Double,
+        contenidoPresentacion: Double
+    ): Double {
+        val factor = item.factorContenido
+        if (factor <= 0.0 || contenidoPresentacion <= 0.0) return cantidad.coerceAtLeast(0.0)
+        return (cantidad * contenidoPresentacion / factor).coerceAtLeast(0.0)
+    }
+
+    /**
+     * Cantidad que realmente descuenta una línea de nota ya guardada.
+     *
+     * Las notas nuevas guardan [LineaAjusteFactura.cantidadEnEmpaque]; las
+     * antiguas solo guardaban la cantidad en el empaque facturado.
+     *
+     * @param linea Línea de ajuste.
+     * @return Cantidad en la unidad del empaque facturado.
+     */
+    fun cantidadEnEmpaqueFacturado(linea: LineaAjusteFactura): Double =
+        if (linea.cantidadEnEmpaque > 0.0) linea.cantidadEnEmpaque else linea.cantidad
+
+    /**
+     * Costo de una pieza de la presentación elegida, siempre al costo del
+     * proveedor. Ejemplo: caja de 100 tabletas a S/ 20.00 → blíster de 10 a
+     * S/ 2.00. Nunca usa el precio de venta de la farmacia.
+     *
+     * @param item Línea de factura.
+     * @param contenidoPresentacion Contenido de la presentación elegida.
+     * @return Costo unitario de esa presentación.
+     */
+    fun costoUnitarioPresentacion(
+        item: ItemFacturaCompra,
+        contenidoPresentacion: Double
+    ): Double {
+        val factor = item.factorContenido
+        if (factor <= 0.0 || contenidoPresentacion <= 0.0) return item.costoUnitario
+        // El costo unitario de la línea está expresado en la unidad física del
+        // estante (caja), no en el empaque facturado (blíster). La verdad del
+        // costo por empaque es costoTotal / cantidadComprada.
+        val costoBaseEmpaque = if (item.cantidadComprada > 0.0 && item.costoTotal > 0.0) {
+            item.costoTotal / item.cantidadComprada
+        } else {
+            item.costoUnitario
+        }
+        return redondear2(costoBaseEmpaque * contenidoPresentacion / factor)
+    }
+
+    /**
+     * Cuántas piezas de la presentación elegida caben en lo que queda del
+     * empaque facturado. Ejemplo: quedan 7 cajas de 100 tabletas → 70 blísters.
+     *
+     * @param item Línea de factura.
+     * @param disponibleEmpaque Unidades disponibles en el empaque facturado.
+     * @param contenidoPresentacion Contenido de la presentación elegida.
+     * @return Disponibilidad expresada en la presentación elegida.
+     */
+    fun cantidadDisponibleEnPresentacion(
+        item: ItemFacturaCompra,
+        disponibleEmpaque: Double,
+        contenidoPresentacion: Double
+    ): Double {
+        val factor = item.factorContenido
+        if (factor <= 0.0 || contenidoPresentacion <= 0.0) return disponibleEmpaque.coerceAtLeast(0.0)
+        return (disponibleEmpaque * factor / contenidoPresentacion).coerceAtLeast(0.0)
+    }
+
+    /**
+     * Presentaciones que todavía permiten acreditar al menos una pieza completa.
+     *
+     * Si la Caja tiene 0.9 disponibles, no se ofrece "Caja": una fracción de una
+     * presentación discreta no es una opción real. Sí se ofrece Blíster si sus
+     * 9 piezas alcanzan. Es la única fuente para las píldoras y el desplegable,
+     * así la pantalla no muestra opciones que no dan (R13, R31).
+     *
+     * @param item Línea de factura con su contenido congelado.
+     * @param disponibleEmpaque Unidades que quedan en el empaque facturado.
+     * @return Presentaciones con al menos una unidad seleccionable.
+     */
+    fun presentacionesDisponibles(
+        item: ItemFacturaCompra,
+        disponibleEmpaque: Double
+    ): List<PresentacionSeleccionable> =
+        presentacionesSeleccionables(item).filter { opcion ->
+            val cantidad = cantidadDisponibleEnPresentacion(
+                item = item,
+                disponibleEmpaque = disponibleEmpaque,
+                contenidoPresentacion = opcion.contenido
+            )
+            cantidadSeleccionable(cantidad, opcion.nombre) > 0.0
+        }
+
+    /**
+     * Devuelve las líneas físicas de un ajuste, conservando compatibilidad con
+     * las notas antiguas de una sola línea.
+     */
+    fun lineasDeAjuste(ajuste: AjusteFactura): List<LineaAjusteFactura> =
+        if (ajuste.lineas.isNotEmpty()) {
+            ajuste.lineas
+        } else {
+            listOf(
+                LineaAjusteFactura(
+                    productoId = ajuste.productoId,
+                    productoNombre = ajuste.productoNombre,
+                    loteNumero = ajuste.loteNumero,
+                    cantidad = ajuste.cantidad,
+                    monto = ajuste.monto,
+                    cantidadTexto = ajuste.cantidadTexto
+                )
+            )
+        }
 
     /**
      * Calcula el tope de unidades que pueden acreditarse en dinero para una línea de factura (R13).
@@ -325,17 +560,24 @@ object CalculoFinancieroFactura {
     ): Double {
         val itemsMismoProducto = itemsFactura.filter { it.productoId == item.productoId }
         val esUnicoItemProducto = itemsMismoProducto.size <= 1
-        return ajustes.filter { a ->
-            if (a.productoId != item.productoId) return@filter false
-            if (a.loteNumero.isNotBlank() && item.loteNumero.isNotBlank()) {
-                a.loteNumero.trim().equals(item.loteNumero.trim(), ignoreCase = true)
-            } else if (a.loteNumero.isBlank() && item.loteNumero.isBlank()) {
+        return ajustes.flatMap { lineasDeAjuste(it) }.filter { linea ->
+            if (linea.productoId != item.productoId) return@filter false
+            val loteOk = if (linea.loteNumero.isNotBlank() && item.loteNumero.isNotBlank()) {
+                linea.loteNumero.trim().equals(item.loteNumero.trim(), ignoreCase = true)
+            } else if (linea.loteNumero.isBlank() && item.loteNumero.isBlank()) {
                 true
             } else {
-                // Si el ajuste previo no capturó loteNumero, solo se asocia a esta línea si es el único ítem de ese producto
+                // Si el ajuste previo no capturó lote, solo se asocia a esta línea
+                // si es el único ítem de ese producto.
                 esUnicoItemProducto
             }
-        }.sumOf { it.cantidad }
+            val empaqueOk = if (linea.empaque.isNotBlank() && item.empaque.isNotBlank()) {
+                linea.empaque.trim().equals(item.empaque.trim(), ignoreCase = true)
+            } else {
+                true
+            }
+            loteOk && empaqueOk
+        }.sumOf { cantidadEnEmpaqueFacturado(it) }
     }
 
     /**
@@ -359,11 +601,18 @@ object CalculoFinancieroFactura {
     fun buscarItemFactura(
         items: List<ItemFacturaCompra>,
         productoId: String,
-        loteNumero: String
+        loteNumero: String,
+        empaque: String = ""
     ): ItemFacturaCompra? {
         if (productoId.isBlank()) return null
-        val candidatos = items.filter { it.productoId == productoId }
+        var candidatos = items.filter { it.productoId == productoId }
         if (candidatos.isEmpty()) return null
+        if (empaque.isNotBlank()) {
+            val conEmpaque = candidatos.filter {
+                it.empaque.trim().equals(empaque.trim(), ignoreCase = true)
+            }
+            if (conEmpaque.isNotEmpty()) candidatos = conEmpaque
+        }
         if (loteNumero.isNotBlank()) {
             val conLote = candidatos.find { it.loteNumero.trim().equals(loteNumero.trim(), ignoreCase = true) }
             if (conLote != null) return conLote

@@ -1,6 +1,11 @@
 package com.app.administradorfarmadon.inventario.compartido.logica
 
+import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
+import com.app.administradorfarmadon.inventario.compartido.modelo.LoteInfo
+import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.modelo.PrecioStock
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
+import com.app.administradorfarmadon.inventario.compartido.modelo.ProductoBase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -139,5 +144,49 @@ class UnidadVentaHelperTest {
     fun `cantidad cero no es una venta valida`() {
         assertFalse(UnidadVentaHelper.esFraccionCoherente(0.0, 100.0, permiteFraccionar = true))
         assertEquals(0.0, UnidadVentaHelper.stockFisicoParaVender(0.0, 100.0), 0.000001)
+    }
+
+    @Test
+    fun `botella 750 ml con presentacion Botella 1 ml equivale a 1 envase fisico y formatea en botellas`() {
+        val presBotellaMl = PresentacionProducto("bot", "Botella", "Botella", 1.0, "ml", 12.0, "")
+        val presBotellaEnvase = PresentacionProducto("bot2", "Botella", "Botella", 1.0, "Botella", 12.0, "")
+        val producto = MoldeProductos(
+            productoBase = ProductoBase(
+                indice = "alc70",
+                nombre = "Alcohol 70 Corregido",
+                contenido = "750",
+                contenidoUnidad = "ml"
+            ),
+            precioStock = PrecioStock(
+                empaque = "Botella",
+                unidadBase = "Botella",
+                precioCompra = 8.0,
+                presentaciones = mutableListOf(presBotellaMl)
+            ),
+            loteInfo = LoteInfo(
+                lotes = mapOf(
+                    "L1" to LoteProducto(
+                        numero = "L1",
+                        vencimiento = "12/2028",
+                        cantidad = 10.0,
+                        costoCompraUnitario = 8.0
+                    )
+                )
+            )
+        )
+
+        assertEquals(1.0, UnidadVentaHelper.resolverFisicoPorUnidad(producto, presBotellaMl), 0.000001)
+        assertEquals(1.0, UnidadVentaHelper.resolverFisicoPorUnidad(producto, presBotellaEnvase), 0.000001)
+
+        val descuento = UnidadVentaHelper.calcularDescuentoFEFO(
+            producto = producto,
+            presentacion = presBotellaMl,
+            cantidadUnidades = 6
+        ).getOrThrow()
+        assertEquals(6.0, descuento.sumOf { it.cantidadADescontar }, 0.000001)
+
+        val textoStock = FormatoCantidadInventario.formatear(6.0, producto)
+        assertTrue("Esperaba formato en botellas y obtuvo '$textoStock'", textoStock.contains("botella", ignoreCase = true))
+        assertFalse("No debía formatearse en ml: '$textoStock'", textoStock.contains("ml", ignoreCase = true))
     }
 }

@@ -60,17 +60,8 @@ class AplicarRecepcionPedido(
             )
         }
 
-        val esContado = comando.condicionPago.contains("Contado", ignoreCase = true)
-        if (esContado && !esSC && CalculoFinancieroFactura.tieneImporte(comando.montoFactura)) {
-            val totalPagado = comando.montoPagadoEnRecepcion + comando.saldoAFavorUsado
-            if (totalPagado < comando.montoFactura - CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) {
-                val faltante = String.format(Locale.US, "%.2f", (comando.montoFactura - totalPagado))
-                return ResultadoOperacionFinanciera.ErrorPermanente(
-                    IllegalArgumentException("Factura al contado: registra el pago completo al recibir (faltan $faltante). Si se pagará después, elige Crédito."),
-                    "Factura al contado: registra el pago completo al recibir (faltan $faltante). Si se pagará después, elige Crédito."
-                )
-            }
-        }
+        // La validación de pago completo al contado vive en la transacción, donde
+        // se conoce la orden real y si la entrega deja unidades pendientes.
 
         // 4. Huella canónica y delegación transaccional
         val huella = comando.calcularHuella()

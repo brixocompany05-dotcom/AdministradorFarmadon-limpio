@@ -133,7 +133,7 @@ class LoginViewModelTest {
         advanceUntilIdle()
 
         // Respuesta clara y directa al usuario
-        assertEquals(LoginIncidenteTipo.CREDENCIALES_INCORRECTAS, viewModel.uiState.value.incidente?.tipo)
+        assertEquals(LoginIncidenteTipo.USUARIO_NO_REGISTRADO, viewModel.uiState.value.incidente?.tipo)
         assertFalse(viewModel.uiState.value.cargando)
     }
 
@@ -196,14 +196,40 @@ class LoginViewModelTest {
     }
 
     @Test
-    fun `recuperar contrasena envia email a Firebase Auth`() = runTest {
-        every { mockAuth.sendPasswordResetEmail("admin@farmacia.com") } returns Tasks.forResult(null)
-
-        viewModel.recuperarContrasena("admin@farmacia.com")
+    fun `abrirChatRecuperacion abre chat con Soporte BRIXO sin usar sendPasswordResetEmail`() = runTest {
+        viewModel.abrirChatRecuperacion("admin@farmacia.com")
         advanceUntilIdle()
 
-        verify { mockAuth.sendPasswordResetEmail("admin@farmacia.com") }
-        assertEquals("Correo Enviado", viewModel.uiState.value.mensajeDialogo?.first)
+        val chat = viewModel.uiState.value.chatRecuperacion
+        assertNotNull("Debe abrir el chat de recuperación con Soporte BRIXO", chat)
+        assertEquals("admin@farmacia.com", chat?.email)
+        assertTrue("El ticketId secreto debe tener al menos 24 caracteres", (chat?.ticketId?.length ?: 0) >= 24)
+        verify(exactly = 0) { mockAuth.sendPasswordResetEmail(any()) }
+
+        viewModel.cerrarChatRecuperacion()
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.chatRecuperacion)
+    }
+
+    @Test
+    fun `usarClaveRecuperadaEnLogin rellena credenciales y cierra chat`() = runTest {
+        viewModel.abrirChatRecuperacion("cajero@botica.com")
+        advanceUntilIdle()
+        assertNotNull(viewModel.uiState.value.chatRecuperacion)
+
+        viewModel.usarClaveRecuperadaEnLogin("cajero@botica.com", "ClaveNueva99")
+        advanceUntilIdle()
+
+        assertEquals("cajero@botica.com", viewModel.uiState.value.usuario)
+        assertEquals("ClaveNueva99", viewModel.uiState.value.contrasena)
+        assertNull(viewModel.uiState.value.chatRecuperacion)
+    }
+
+    @Test
+    fun `extraerClaveDeMensajeSoporte extrae clave desde respuesta oficial de BrixoPanel`() {
+        val clave = com.app.administradorfarmadon.autenticacion.login.ui.componentes
+            .extraerClaveDeMensajeSoporte("Hola María, tu contraseña registrada de acceso es: Farmadon2026")
+        assertEquals("Farmadon2026", clave)
     }
 
 @Test
@@ -228,29 +254,49 @@ class LoginViewModelTest {
         every { mockAuth.signInWithEmailAndPassword(any(), any()) } returns Tasks.forResult(mockAuthResult)
 
         // Perfil en usuarios_farmacia (farmacia activa de BRIXO con 1 sede)
-        val userDoc = mockk<DocumentSnapshot>()
+        val userDoc = mockk<DocumentSnapshot>(relaxed = true)
         every { userDoc.exists() } returns true
         every { userDoc.getString("clienteId") } returns "cli-1"
         every { userDoc.get("acceso") } returns true
+        every { userDoc.getBoolean("dadoDeBaja") } returns false
         every { userDoc.getString("nombre") } returns "Admin"
         every { userDoc.getString("rol") } returns "Administrador"
         every { userDoc.getString("rolId") } returns "rol-admin"
         every { userDoc.getString("sucursalId") } returns "principal"
         every { userDoc.getString("sucursalNombre") } returns "Sede Principal"
+        every { userDoc.getString("ultimaSedeOperadaId") } returns "principal"
         every { userDoc.getString("dni") } returns "12345678"
         every { mockUserDocRef.get() } returns Tasks.forResult(userDoc)
+        every { mockUserDocRef.get(com.google.firebase.firestore.Source.SERVER) } returns Tasks.forResult(userDoc)
+        every { mockUserDocRef.update(any<Map<String, Any>>()) } returns Tasks.forResult(null)
 
-        val farmaciaDoc = mockk<DocumentSnapshot>()
+        val farmaciaDoc = mockk<DocumentSnapshot>(relaxed = true)
         every { farmaciaDoc.exists() } returns true
         every { farmaciaDoc.getString("estado") } returns "activo"
+        every { farmaciaDoc.getString("pais") } returns "PE"
+        every { farmaciaDoc.getString("monedaCodigo") } returns "PEN"
         every { mockFarmaciaDocRef.get() } returns Tasks.forResult(farmaciaDoc)
+        every { mockFarmaciaDocRef.get(com.google.firebase.firestore.Source.SERVER) } returns Tasks.forResult(farmaciaDoc)
+
+        val subsCol = mockk<CollectionReference>(relaxed = true)
+        val subsSnap = mockk<com.google.firebase.firestore.QuerySnapshot>(relaxed = true)
+        every { mockFarmaciaDocRef.collection("suscripciones") } returns subsCol
+        every { subsCol.get(com.google.firebase.firestore.Source.SERVER) } returns Tasks.forResult(subsSnap)
+        every { subsSnap.documents } returns emptyList()
 
         val sucursalCol = mockk<CollectionReference>(relaxed = true)
         val sucursalDocRef = mockk<DocumentReference>(relaxed = true)
-        val sucursalDoc = mockk<DocumentSnapshot>()
+        val sucursalDoc = mockk<com.google.firebase.firestore.QueryDocumentSnapshot>(relaxed = true)
+        val sucursalQuerySnap = mockk<com.google.firebase.firestore.QuerySnapshot>()
         every { mockFarmaciaDocRef.collection("sucursales") } returns sucursalCol
         every { sucursalCol.document("principal") } returns sucursalDocRef
         every { sucursalDocRef.get() } returns Tasks.forResult(sucursalDoc)
+        every { sucursalDocRef.get(com.google.firebase.firestore.Source.SERVER) } returns Tasks.forResult(sucursalDoc)
+        every { sucursalCol.get(com.google.firebase.firestore.Source.SERVER) } returns Tasks.forResult(sucursalQuerySnap)
+        every { sucursalQuerySnap.documents } returns listOf(sucursalDoc)
+        every { sucursalQuerySnap.isEmpty } returns false
+        every { sucursalQuerySnap.iterator() } answers { mutableListOf(sucursalDoc).iterator() }
+        every { sucursalDoc.id } returns "principal"
         every { sucursalDoc.exists() } returns true
         every { sucursalDoc.getBoolean("activa") } returns true
         every { sucursalDoc.getString("nombre") } returns "Sede Principal"
@@ -261,6 +307,7 @@ class LoginViewModelTest {
         every { mockAppDoc.collection("clientes") } returns clientesCol
         every { clientesCol.document("cli-1") } returns clienteDocRef
         every { clienteDocRef.get() } returns Tasks.forResult(clienteDoc)
+        every { clienteDocRef.get(com.google.firebase.firestore.Source.SERVER) } returns Tasks.forResult(clienteDoc)
         every { clienteDoc.getString("monedaOperativa") } returns "PEN"
         every { clienteDoc.getString("simboloMoneda") } returns "S/"
 
@@ -286,10 +333,9 @@ class LoginViewModelTest {
         val estadoFinal = viewModel.uiState.value
         // ── Diagnóstico: marcar hasta dónde avanzó la coroutine del reintento ──
         verify(atLeast = 2) { mockAuth.signInWithEmailAndPassword(any(), any()) }
-        verify { mockUserDocRef.get() }
-        verify { mockFarmaciaDocRef.get() }
-        verify { sucursalDocRef.get() }
-        verify { clienteDocRef.get() }
+        verify { mockUserDocRef.get(com.google.firebase.firestore.Source.SERVER) }
+        verify { mockFarmaciaDocRef.get(com.google.firebase.firestore.Source.SERVER) }
+        verify { sucursalCol.get(com.google.firebase.firestore.Source.SERVER) }
         assertTrue(
             "Tras reintentar con red recuperada debe entrar. " +
                 "loginExitoso=${estadoFinal.loginExitoso}, cargando=${estadoFinal.cargando}, " +

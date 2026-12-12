@@ -30,7 +30,6 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.ProductDetailMapper
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
 
@@ -38,7 +37,25 @@ import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.mo
 
 @Composable
 internal fun EnterpriseStatusPill(text: String, color: Color) {
-    InsigniaCapsula(texto = text, color = color)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .background(color, CircleShape)
+        )
+        Text(
+            text = text,
+            style = EstiloApple.cuerpoPequeno.copy(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = FDColors.TextPrimary
+            ),
+            maxLines = 1
+        )
+    }
 }
 
 @Composable

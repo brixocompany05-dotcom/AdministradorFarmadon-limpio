@@ -1,14 +1,19 @@
 package com.app.administradorfarmadon.compras.ui.componentes.reposicion
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,23 +23,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Medication
-import androidx.compose.material.icons.filled.Warning
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.AlertTriangle
+import compose.icons.feathericons.ArrowRight
+import compose.icons.feathericons.Check
+import compose.icons.feathericons.Package
+import compose.icons.feathericons.Repeat
+import compose.icons.feathericons.Tag
+import compose.icons.feathericons.X
+import compose.icons.feathericons.Zap
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,13 +47,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
@@ -58,46 +63,51 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.app.administradorfarmadon.compras.modelo.LoteExistenteVista
 import com.app.administradorfarmadon.compras.recepcion.logica.RecepcionMercaderiaEstado
+import com.app.administradorfarmadon.compras.recepcion.logica.RecepcionMercaderiaEstado.ResultadoEscaneoRecepcion
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
-import com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoCompactoApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoCompactoSelectorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.MINIMO_ITEMS_PARA_MOSTRAR_BUSCADOR
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.NotaEnLineaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoAppleControl
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFino
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
-import kotlinx.coroutines.launch
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.visibleSobreTeclado
 import java.util.Locale
 
 /**
- * Lista de productos por recibir, con el aire de una app de iOS.
+ * Matriz izquierda de productos por recibir bajo el estándar R31 «Interfaz Táctil, Visual y Silenciosa»
+ * (Apple HIG + Linear + Stripe).
  *
- * Cada producto se lee en dos partes: arriba su nombre, cuánto se pidió y cuánto
- * falta; abajo los datos de la entrega —recibir, lote, vencimiento, costo y
- * bonificación— en cápsulas con la etiqueta a la izquierda. Nunca una tabla ni
- * una hoja de cálculo: los campos se leen como una lista de ajustes y se pueden
- * tocar sin apuntar a una celda diminuta.
- *
- * Regla de concurrencia (R26): si `presenciaAjena` indica que otro compañero está recibiendo
- * esta orden, TODA la edición viene bloqueada desde el primer segundo para que la segunda
- * persona no trabaje en vano tecleando datos que no podrá asentar.
- *
- * Incluye una guía de progreso, un salto a la primera fila pendiente y un filtro de
- * pendientes. Son decisiones de vista: la verdad de negocio sigue viviendo en
- * [RecepcionMercaderiaEstado].
+ * Incluye inteligencia de escaneo sin foco previo:
+ * - Si se escanea un N° de lote que ya existe en el inventario de la sucursal y pertenece a un
+ *   producto de esta orden, el sistema lo detecta automáticamente aunque ningún campo esté enfocado,
+ *   rellena el lote, su fecha de vencimiento registrada, suma `+1` unidad y enfoca ese producto.
+ * - Si se escanea un lote nuevo (que aún no existe) sin haber enfocado ningún producto:
+ *   - Si solo hay 1 producto pendiente en el pedido, se lo asigna directo sin preguntar.
+ *   - Si hay varios productos pendientes, despliega una barra táctil con píldoras para tocar en
+ *     1 segundo a cuál producto asignarle ese lote nuevo, sin perder lo escaneado.
+ * - Si el lote escaneado existe en el inventario pero pertenece a otro medicamento que NO está
+ *   en esta orden, avisa con claridad a qué producto pertenece para evitar cruces de stock.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecepcionMatrizProductos(
     estado: RecepcionMercaderiaEstado,
+    simboloMoneda: String = "",
     indiceLotes: Map<String, List<LoteExistenteVista>>,
     procesando: Boolean,
     presenciaAjena: String?,
@@ -105,22 +115,26 @@ fun RecepcionMatrizProductos(
     indexFilaEnFoco: Int,
     rootY: Float,
     onFilaEnFoco: (Int, Float) -> Unit,
-    onAgregarProductoAdicional: () -> Unit,
     onDescartarFaltante: (String) -> Unit = {},
+    /** Resultado del último escaneo: lo resuelve la pantalla (que consume el teclado de la pistola). */
+    resultadoEscaneo: ResultadoEscaneoRecepcion? = null,
+    /** Cierra el aviso de escaneo cuando la persona lo descarta. */
+    onCerrarResultadoEscaneo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colores = TokensFarmadon.colores
-    // Regla única de edición (R25/R26): la define el estado de la recepción, no cada pantalla.
     val bloqueada = estado.edicionBloqueada(procesando, presenciaAjena)
 
-    // Filtro por segmentos, búsqueda/escáner y navegación local de la tabla
-    var filtroVista by remember { mutableStateOf("TODOS") } // "TODOS" | "PENDIENTES" | "COTEJADOS"
-    var busquedaOEscaner by remember { mutableStateOf("") }
+    var filtroVista by remember { mutableStateOf("TODOS") }
+    var busquedaProducto by remember { mutableStateOf("") }
+    var filaCambiandoPresentacion by remember { mutableStateOf<RecepcionMercaderiaEstado.ItemEdicionFila?>(null) }
     val listaState = rememberLazyListState()
-    val alcanceVista = rememberCoroutineScope()
 
-    val filasVisibles = remember(filtroVista, busquedaOEscaner, estado.items.toList(), indexFilaEnFoco) {
-        val q = busquedaOEscaner.trim()
+    val filasVisibles = remember(filtroVista, busquedaProducto, estado.items.toList(), indexFilaEnFoco, indiceLotes) {
+        val q = busquedaProducto.trim()
+        val loteCand = q.uppercase()
+        val idsConEseLoteEnInv = indiceLotes[loteCand].orEmpty().map { it.productoId }.toSet()
+
         val filtradasPorEstado = when (filtroVista) {
             "PENDIENTES" -> estado.items.withIndex().filter { it.index == indexFilaEnFoco || !estado.filaResuelta(it.value) }
             "COTEJADOS" -> estado.items.withIndex().filter { it.index == indexFilaEnFoco || estado.filaResuelta(it.value) }
@@ -129,140 +143,131 @@ fun RecepcionMatrizProductos(
         if (q.isBlank()) {
             filtradasPorEstado.toList()
         } else {
-            filtradasPorEstado.filter { it.value.coincideConBusqueda(q) }.toList()
+            val coincidencias = filtradasPorEstado.filter {
+                it.value.coincideConBusqueda(q) || it.value.productoId in idsConEseLoteEnInv
+            }.toList()
+            // Si está escribiendo/escaneando un lote nuevo que no coincide con nombres ni lotes previos,
+            // mantenemos las filas visibles para que nunca desaparezca la lista frente a la persona.
+            coincidencias.ifEmpty { filtradasPorEstado.toList() }
         }
     }
 
-    val procesarEscaneoPistola = {
-        val codigo = busquedaOEscaner.trim()
-        if (codigo.isNotBlank()) {
-            val coincidencia = estado.items.withIndex().firstOrNull { it.value.esCoincidenciaExactaCodigo(codigo) }
-                ?: estado.items.withIndex().firstOrNull { it.value.coincideConBusqueda(codigo) }
-            if (coincidencia != null) {
-                val idx = coincidencia.index
-                onFilaEnFoco(idx, 0f)
-                val cantActual = coincidencia.value.cantidadRecibir.toIntOrNull() ?: 0
-                if (cantActual == 0 && coincidencia.value.cantidadPendiente > 0) {
-                    coincidencia.value.cantidadRecibir = "1"
-                }
-                alcanceVista.launch {
-                    val pos = filasVisibles.indexOfFirst { it.index == idx }
-                    if (pos >= 0) listaState.animateScrollToItem(pos)
-                }
-                busquedaOEscaner = ""
-            }
+    // El escaneo se resuelve en la pantalla (que consume el teclado de la pistola);
+    // aquí solo se refleja el resultado y se lleva la vista a la fila tocada.
+    LaunchedEffect(resultadoEscaneo) {
+        val indexFila = when (val res = resultadoEscaneo) {
+            is ResultadoEscaneoRecepcion.Exito -> res.indexFila
+            is ResultadoEscaneoRecepcion.CodigoAsignado -> res.indexFila
+            else -> -1
         }
+        if (indexFila < 0) return@LaunchedEffect
+        onFilaEnFoco(indexFila, 0f)
+        val pos = filasVisibles.indexOfFirst { it.index == indexFila }
+        if (pos >= 0) listaState.animateScrollToItem(pos)
     }
 
-    // Al cambiar el filtro volvemos arriba:
+    val controllerTeclado = LocalVioraKeyboardController.current
+    val sesionTecladoActiva = controllerTeclado?.sesionActiva != null
+    val sesionActivaId = controllerTeclado?.sesionActiva?.idCampo
+
     LaunchedEffect(filtroVista) {
         listaState.scrollToItem(0)
+    }
+
+    LaunchedEffect(indexFilaEnFoco, sesionTecladoActiva) {
+        if (sesionTecladoActiva && indexFilaEnFoco >= 0) {
+            val pos = filasVisibles.indexOfFirst { it.index == indexFilaEnFoco }
+            if (pos >= 0) {
+                val yaVisible = listaState.layoutInfo.visibleItemsInfo.any { it.index == pos }
+                if (!yaVisible) {
+                    listaState.animateScrollToItem(pos)
+                }
+            }
+        }
     }
 
     Surface(
         modifier = modifier.fillMaxSize(),
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        shape = RoundedCornerShape(EstiloApple.radioPanel),
         border = BorderStroke(0.5.dp, FDColors.Border)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Guía de progreso: cuánto se lleva capturado, qué falta revisar y un toque
-            // para saltar a la primera fila que necesita atención (R3, R18).
             val totalProductos = estado.items.size
-            // Solo cuentan como parte de esta entrega las filas con saldo por recibir.
             val totalCapturables = estado.items.count { !it.esCompleta }
             val conCantidad = estado.filasConCantidad
             val progreso = if (totalCapturables == 0) 1f else conCantidad.toFloat() / totalCapturables
-            val pendientesDatos = buildList {
-                val nLote = estado.itemsSinLote.size
-                val nVto = estado.itemsVtoInvalido.size
-                val nCosto = estado.itemsSinCosto.size
-                if (nLote > 0) add(textoCantidad(nLote, "lote", "lotes"))
-                if (nVto > 0) add(textoCantidad(nVto, "vencimiento", "vencimientos"))
-                if (nCosto > 0) add(textoCantidad(nCosto, "costo", "costos"))
-            }
-            val tienePendientesSinLlenar = estado.items.any { it.cantidadPendiente > 0 && it.cantidadRecibir.isBlank() }
-            val indicePendiente = estado.primerIndicePendiente
+            val itemEnFoco = estado.items.getOrNull(indexFilaEnFoco)
 
             if (totalProductos > 0) {
+                val ocultarBuscadorSecundario = tecladoAbierto &&
+                    sesionActivaId != "rec_buscar_producto" &&
+                    busquedaProducto.isEmpty()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 20.dp, vertical = if (tecladoAbierto) 8.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (tecladoAbierto) 6.dp else 10.dp)
                 ) {
+                    // Cabecera en dos pisos: título/estado arriba y captura abajo.
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = "Productos por recibir",
-                                style = EstiloApple.cuerpo.copy(
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = (-0.3).sp
-                                ),
-                                color = colores.textoPrincipal
+                        Text(
+                            text = "Productos",
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp
+                            ),
+                            color = colores.textoPrincipal,
+                            maxLines = 1
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(EstiloApple.fondoPista)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (progreso >= 1f && totalCapturables > 0) EstiloApple.verde else EstiloApple.acento)
                             )
                             Text(
                                 text = if (totalCapturables == 0) {
-                                    "Todos los productos ya estaban completos"
+                                    "Completos"
                                 } else {
-                                    "$conCantidad de $totalCapturables con cantidad"
+                                    "$conCantidad de $totalCapturables recibidos"
                                 },
-                                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                                color = colores.textoSecundario
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = colores.textoPrincipal,
+                                maxLines = 1
                             )
                         }
+
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+
                         Text(
                             text = "${(progreso * 100).toInt()}%",
-                            style = EstiloApple.cuerpo.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
                             ),
-                            color = if (progreso >= 1f) EstiloApple.verde else colores.textoSecundario
+                            color = colores.textoSecundario,
+                            maxLines = 1
                         )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(EstiloApple.fondoCampo)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(progreso)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(50))
-                                .background(EstiloApple.acento)
-                        )
-                    }
-                    if (pendientesDatos.isNotEmpty()) {
-                        NotaEnLineaApple(
-                            icono = Icons.Default.Info,
-                            texto = "Por revisar: ${pendientesDatos.joinToString(" · ")}",
-                            color = EstiloApple.ambar
-                        )
-                    }
 
-                    // Buscador y lector universal con pistola de código de barras
-                    BuscadorApple(
-                        texto = busquedaOEscaner,
-                        onTextoCambiado = { busquedaOEscaner = it },
-                        marcador = "Escanear código de barras con pistola o buscar…",
-                        onEnviar = procesarEscaneoPistola,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // Barra de navegación de filtros: solo se muestra en pedidos de 5 o más productos (Opción 1)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         if (totalProductos >= 5) {
                             SegmentoAppleControl(
                                 segmentos = listOf(
@@ -280,35 +285,157 @@ fun RecepcionMatrizProductos(
                                 ),
                                 seleccionado = filtroVista,
                                 onSeleccion = { filtroVista = it },
-                                modifier = Modifier.wrapContentWidth(),
-                                colorPista = EstiloApple.fondoCampo
+                                compacta = true,
+                                colorPista = EstiloApple.fondoPista
                             )
-                        } else {
-                            Spacer(Modifier.width(1.dp))
+                        }
+                    }
+
+                    // Barra de progreso de recepción (R31: estado visual sin prosa)
+                    val progresoAnimado by animateFloatAsState(
+                        targetValue = progreso.coerceIn(0f, 1f),
+                        label = "progreso_recepcion"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(EstiloApple.fondoPista)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progresoAnimado)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (progreso >= 1f) EstiloApple.verde else EstiloApple.acento)
+                        )
+                    }
+
+                    // El buscador solo aparece cuando la lista es larga o ya hay
+                    // una búsqueda escrita: con pocos productos, la lista cabe
+                    // a la vista y el campo solo ocupa espacio (R31, R33).
+                    if (!ocultarBuscadorSecundario &&
+                        (totalProductos >= MINIMO_ITEMS_PARA_MOSTRAR_BUSCADOR ||
+                        busquedaProducto.isNotEmpty())
+                    ) {
+                        BuscadorApple(
+                            texto = busquedaProducto,
+                            onTextoCambiado = { busquedaProducto = it },
+                            marcador = "Buscar producto en el pedido…",
+                            colorPista = EstiloApple.fondoPista,
+                            campoModifier = Modifier.vioraKeyboard(
+                                idCampo = "rec_buscar_producto",
+                                etiqueta = "Buscar en el pedido",
+                                valorActual = busquedaProducto,
+                                modo = ModoTecladoViora.ALFANUMERICO,
+                                placeholder = "Producto o código…",
+                                alCambiarValor = { busquedaProducto = it }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // ── RESPUESTA INTELIGENTE AL ESCÁNER (LOTE DETECTADO / ELEGIR PRODUCTO / FUERA DE ORDEN) ──
+                    when (val res = resultadoEscaneo) {
+                        is ResultadoEscaneoRecepcion.RequiereElegirProductoParaCodigo -> {
+                            // El CASO B se resuelve en el selector superpuesto de la pantalla.
+                            // Aquí no hay nada que pintar.
+                            Unit
                         }
 
-                        if (!tecladoAbierto) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (estado.puedeDeshacerLlenado) {
-                                    BotonPastilla(
-                                        texto = "Deshacer cantidades",
-                                        onClick = { estado.deshacerLlenado() },
-                                        icono = Icons.AutoMirrored.Filled.Undo,
-                                        habilitado = !bloqueada
-                                    )
-                                } else if (tienePendientesSinLlenar) {
-                                    BotonPastilla(
-                                        texto = "Recibir todo",
-                                        onClick = {
-                                            filtroVista = "TODOS"
-                                            estado.completarCantidadesPendientes()
-                                        },
-                                        icono = Icons.Default.Check,
-                                        habilitado = !bloqueada
-                                    )
+                        is ResultadoEscaneoRecepcion.LoteDeOtroProductoFueraDeOrden -> {
+                            NotaEnLineaApple(
+                                icono = FeatherIcons.AlertTriangle,
+                                texto = "El lote ${res.loteNumero} ya existe en inventario y pertenece a '${res.productoNombre}'" +
+                                    (if (res.vencimiento.isNotBlank()) " (vence ${res.vencimiento})" else "") +
+                                    ", que no está en esta orden.",
+                                color = EstiloApple.ambar,
+                                accionTexto = "Entendido",
+                                onAccion = { onCerrarResultadoEscaneo() }
+                            )
+                        }
+
+                        is ResultadoEscaneoRecepcion.SinProductosPendientes -> {
+                            NotaEnLineaApple(
+                                icono = FeatherIcons.Check,
+                                texto = "Todos los productos de esta orden ya están completos.",
+                                color = EstiloApple.verde,
+                                accionTexto = "Cerrar",
+                                onAccion = { onCerrarResultadoEscaneo() }
+                            )
+                        }
+
+                        is ResultadoEscaneoRecepcion.Exito -> {
+                            FilaAvisoEscaneoRecepcion(
+                                texto = res.resumenAccion,
+                                icono = null
+                            )
+                        }
+
+                        is ResultadoEscaneoRecepcion.CodigoAsignado -> {
+                            FilaAvisoEscaneoRecepcion(
+                                texto = res.resumenAccion,
+                                icono = FeatherIcons.Tag
+                            )
+                        }
+
+                        null -> {
+                            // Si no hay un resultado de escaneo reciente pero sí hay una fila con foco activo
+                            // y el teclado no está comprimiendo la vista, mostramos a qué producto pertenece el lote.
+                            if (!tecladoAbierto && itemEnFoco != null && !itemEnFoco.esCompleta) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(EstiloApple.fondoPista)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = FeatherIcons.Tag,
+                                            contentDescription = null,
+                                            tint = FDColors.TextSecondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Capturando lote de:",
+                                            style = EstiloApple.auxiliar.copy(
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = FDColors.TextSecondary,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = itemEnFoco.productoNombre,
+                                            style = EstiloApple.cuerpo.copy(
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = FDColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (itemEnFoco.loteNumero.isNotBlank()) {
+                                        Text(
+                                            text = "Lote: ${itemEnFoco.loteNumero}",
+                                            style = EstiloApple.auxiliar.copy(
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = FDColors.TextPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -317,46 +444,50 @@ fun RecepcionMatrizProductos(
                 SeparadorFino()
             }
 
-            LazyColumn(state = listaState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listaState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = if (tecladoAbierto) 56.dp else 24.dp)
+            ) {
                 if (filasVisibles.isEmpty()) {
                     item(key = "sin_pendientes") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 40.dp),
+                                .padding(horizontal = 20.dp, vertical = 48.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "No quedan productos pendientes en este pedido.",
-                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                                style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
                                 color = colores.textoTerciario,
                                 textAlign = TextAlign.Center
                             )
                         }
                     }
                 }
+
                 items(filasVisibles, key = { it.value.productoId }) { fila ->
                     val index = fila.index
                     val item = fila.value
-                    val subtotal = (item.cantidadRecibir.toDoubleOrNull() ?: 0.0) * (item.costoUnitario.replace(',', '.').toDoubleOrNull() ?: 0.0)
+                    val subtotal = (item.cantidadRecibir.toDoubleOrNull() ?: 0.0) *
+                        (item.costoUnitario.replace(',', '.').toDoubleOrNull() ?: 0.0)
                     val enfocado = indexFilaEnFoco == index
-                    val coincidencias = item.coincidenciasLote(indiceLotes)
                     val conflictoOtro = item.conflictoConOtroProducto(indiceLotes)
                     val mismoProducto = item.loteExistenteMismoProducto(indiceLotes)
                     val loteNumNorm = item.loteNumero.trim().uppercase()
                     val repetidoEnOtraFila = if (loteNumNorm.isNotBlank()) {
                         estado.items.firstOrNull { it !== item && it.loteNumero.trim().uppercase() == loteNumNorm }
                     } else null
-                    
-                    // Auditoría de Verdad en tiempo real (R13)
 
                     val vtoNorm = FechaVencimientoHelper.normalizar(item.vencimiento)
                     val diasVto = vtoNorm?.let { FechaVencimientoHelper.diasHastaVencer(it) }
                     val vtoInvalido = item.vencimiento.isNotBlank() && (diasVto == null || diasVto <= 0)
-                    val vtoCortaFecha = item.vencimiento.isNotBlank() && diasVto != null && diasVto in 1..90
-                    val vtoMuyLejano = item.vencimiento.isNotBlank() && diasVto != null && diasVto > 3650
                     val discordanciaVencimiento = if (mismoProducto != null && item.vencimiento.isNotBlank()) {
-                        val vtoExistenteNorm = FechaVencimientoHelper.normalizar(mismoProducto.vencimiento.trim()) ?: mismoProducto.vencimiento.trim()
+                        val vtoExistenteNorm = FechaVencimientoHelper.normalizar(mismoProducto.vencimiento.trim())
+                            ?: mismoProducto.vencimiento.trim()
                         vtoNorm != null && vtoExistenteNorm.isNotBlank() && vtoNorm != vtoExistenteNorm
                     } else false
 
@@ -371,7 +502,7 @@ fun RecepcionMatrizProductos(
                     if (mostrarSelectorVencimiento) {
                         SelectorMesAnioVencimiento(
                             valorActual = item.vencimiento,
-                            onFechaSeleccionada = { 
+                            onFechaSeleccionada = {
                                 item.vencimiento = it
                                 mostrarSelectorVencimiento = false
                             },
@@ -379,554 +510,703 @@ fun RecepcionMatrizProductos(
                         )
                     }
 
-                    Surface(
+                    val cantRecibidaActual = item.cantidadRecibir.toIntOrNull() ?: 0
+                    val cantRegaloActual = item.bonificacionGratis.toIntOrNull() ?: 0
+                    val totalUnidadesFila = cantRecibidaActual + cantRegaloActual
+                    val filaLista = estado.filaResuelta(item) && totalUnidadesFila > 0
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .onGloballyPositioned { 
+                            .background(
+                                when {
+                                    enfocado -> EstiloApple.acento.copy(alpha = 0.06f)
+                                    filaLista -> EstiloApple.verde.copy(alpha = 0.04f)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            .onGloballyPositioned {
                                 if (enfocado) onFilaEnFoco(index, it.positionInRoot().y - rootY + (it.size.height / 2f))
                             }
-                            .clickable(enabled = !bloqueada) { onFilaEnFoco(index, 0f) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (enfocado) {
-                            if (FDColors.isDark) Color(0xFF161F2E) else Color(0xFFF0F9FF)
-                        } else {
-                            EstiloApple.fondoTarjeta
-                        },
-                        border = BorderStroke(1.dp, if (enfocado) EstiloApple.acento else FDColors.Border)
+                            .clickable(enabled = !bloqueada) { onFilaEnFoco(index, 0f) }
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                            // ── PISO 1: Identidad del Producto y Estado del Cotejo ──
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        // ── PISO 1: Identidad limpia y silenciosa ──
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(
+                                        if (filaLista) {
+                                            EstiloApple.verde.copy(alpha = 0.14f)
+                                        } else {
+                                            EstiloApple.fondoPista
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
-                                // Icono clínico universal neutro
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (FDColors.isDark) Color(0xFF27272A) else Color(0xFFF1F5F9)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Medication,
-                                        contentDescription = null,
-                                        tint = if (FDColors.isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(10.dp))
+                                Icon(
+                                    imageVector = if (filaLista) FeatherIcons.Check else FeatherIcons.Package,
+                                    contentDescription = null,
+                                    tint = if (filaLista) EstiloApple.verde else EstiloApple.grisIcono,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
 
-                                Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Text(
                                         text = item.productoNombre,
                                         style = EstiloApple.cuerpo.copy(
-                                            fontSize = 14.5.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.SemiBold
                                         ),
                                         color = if (item.esCompleta) colores.textoTerciario else colores.textoPrincipal,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    Spacer(Modifier.height(3.dp))
-                                    
-                                    // Detalle limpio en 1 sola línea compacta: Presentación · Pedido: X und · Falta: Y und
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
+                                    if (item.esAdicional) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(EstiloApple.fondoPista)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(EstiloApple.acento)
+                                            )
+                                            Text(
+                                                text = "Adicional",
+                                                style = EstiloApple.auxiliar.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                                color = colores.textoSecundario
+                                            )
+                                        }
+                                    }
+                                    if (mismoProducto != null) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(EstiloApple.fondoPista)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(EstiloApple.verde)
+                                            )
+                                            Text(
+                                                text = "Lote registrado",
+                                                style = EstiloApple.auxiliar.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                                color = colores.textoSecundario
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    EtiquetaGraficaPresentacionApple(
+                                        presentacion = com.app.administradorfarmadon.compras.logica
+                                            .CalculoFinancieroFactura.nombrePresentacionVisible(item.presentacionRecibida)
+                                            .ifBlank { "Und" },
+                                        contenido = item.contenidoPresentacion.toInt(),
+                                        unidadBase = item.unidadBaseNombre.ifBlank { "und" }
+                                    )
+
+                                    if (item.presentacionesProducto.size > 1 && !bloqueada) {
                                         Text(
-                                            text = item.presentacion.ifBlank { "Und" },
+                                            text = "Cambiar",
+                                            style = EstiloApple.auxiliar.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = EstiloApple.acento,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { filaCambiandoPresentacion = item }
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+
+                                    if (!item.esAdicional) {
+                                        Text(
+                                            text = "·",
                                             style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                                            color = colores.textoTerciario
+                                        )
+                                        val resumenCantidades = buildString {
+                                            append("Pedido ${item.cantidadPedida}")
+                                            if (item.cantidadPrevia > 0) {
+                                                append(" · Recibido ${item.cantidadPrevia}")
+                                            }
+                                            if (item.cantidadPendiente > 0 && !item.faltanteDescartado) {
+                                                append(" · Pendiente ${item.cantidadPendiente}")
+                                            }
+                                        }
+                                        Text(
+                                            text = resumenCantidades,
+                                            style = EstiloApple.auxiliar.copy(
+                                                fontSize = 12.sp,
+                                                fontFeatureSettings = "tnum"
+                                            ),
                                             color = colores.textoSecundario,
                                             maxLines = 1
                                         )
-                                        Text("·", style = EstiloApple.auxiliar.copy(fontSize = 12.sp), color = colores.textoTerciario)
-                                        
-                                        if (item.esAdicional) {
-                                            Text(
-                                                text = "Adicional",
-                                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                                color = EstiloApple.ambar,
-                                                maxLines = 1
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "Pedido: ${item.cantidadPedida} und",
-                                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                                color = EstiloApple.acento,
-                                                maxLines = 1
-                                            )
-                                        }
 
-                                        if (!item.esAdicional) {
-                                            if (item.cantidadPrevia > 0) {
-                                                Text("·", style = EstiloApple.auxiliar.copy(fontSize = 12.sp), color = colores.textoTerciario)
-                                                Text(
-                                                    text = "Recibido: ${item.cantidadPrevia}",
-                                                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                                                    color = colores.textoTerciario,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                            if (item.cantidadPendiente > 0) {
-                                                Text("·", style = EstiloApple.auxiliar.copy(fontSize = 12.sp), color = colores.textoTerciario)
-                                                if (item.faltanteDescartado) {
-                                                    Text(
-                                                        text = "Descartado",
-                                                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                                        color = colores.textoTerciario,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                    Text("·", style = EstiloApple.auxiliar.copy(fontSize = 12.sp), color = colores.textoTerciario)
-                                                    Text(
-                                                        text = "Deshacer",
-                                                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                                                        color = EstiloApple.acento,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier.clickable(enabled = !bloqueada) {
-                                                            onDescartarFaltante(item.productoId)
-                                                        }
-                                                    )
-                                                } else {
-                                                    Text(
-                                                        text = "Falta: ${item.cantidadPendiente} und",
-                                                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                                        color = EstiloApple.ambar,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                    Text("·", style = EstiloApple.auxiliar.copy(fontSize = 12.sp), color = colores.textoTerciario)
-                                                    Text(
-                                                        text = "Descartar",
-                                                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                                                        color = EstiloApple.rojo,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier.clickable(enabled = !bloqueada) {
-                                                            onDescartarFaltante(item.productoId)
-                                                        }
-                                                    )
-                                                }
-                                            } else if (item.esCompleta) {
-                                                Text("·", style = EstiloApple.auxiliar.copy(fontSize = 12.sp), color = colores.textoTerciario)
-                                                Text(
-                                                    text = "✓ Completo",
-                                                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                                    color = EstiloApple.verde,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                Column(
-                                    horizontalAlignment = Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (!item.esCompleta) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
+                                        if (item.cantidadPendiente > 0) {
                                             Text(
-                                                text = String.format(Locale.US, "%.2f", subtotal),
-                                                style = EstiloApple.cuerpo.copy(
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                ),
-                                                color = colores.textoPrincipal
-                                            )
-                                            Text(
-                                                text = "subtotal",
-                                                style = EstiloApple.auxiliar.copy(fontSize = 10.5.sp),
+                                                text = "·",
+                                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
                                                 color = colores.textoTerciario
                                             )
+                                            Text(
+                                                text = if (item.faltanteDescartado) "Restaurar" else "No llegará",
+                                                style = EstiloApple.auxiliar.copy(
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                color = colores.textoSecundario,
+                                                maxLines = 1,
+                                                modifier = Modifier.clickable(enabled = !bloqueada) {
+                                                    onDescartarFaltante(item.productoId)
+                                                }
+                                            )
+                                        } else if (item.esCompleta) {
+                                            Text(
+                                                text = "· Completo",
+                                                style = EstiloApple.auxiliar.copy(
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                color = colores.textoSecundario,
+                                                maxLines = 1
+                                            )
                                         }
-                                    }
-
-                                    val cantRecibidaActual = item.cantidadRecibir.toIntOrNull() ?: 0
-                                    val estaCompleto = item.esCompleta || (cantRecibidaActual >= item.cantidadPedida && item.cantidadPedida > 0)
-                                    val faltaCantidad = (item.cantidadPendiente - cantRecibidaActual).coerceAtLeast(0)
-
-                                    if (estaCompleto) {
-                                        InsigniaCapsula(
-                                            texto = "✓ Completo",
-                                            color = EstiloApple.verde
-                                        )
-                                    } else if (cantRecibidaActual > 0) {
-                                        InsigniaCapsula(
-                                            texto = "Falta $faltaCantidad und",
-                                            color = EstiloApple.ambar
-                                        )
-                                    } else {
-                                        InsigniaCapsula(
-                                            texto = "Por cotejar",
-                                            color = EstiloApple.grafito
-                                        )
                                     }
                                 }
                             }
 
-                            if (!item.esCompleta) {
-                                SeparadorFino()
-
-                                // ── PISO 2: Controles Ergonómicos en 2 Zonas (Cantidad + Trazabilidad) ──
-                                BoxWithConstraints(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                val anchoFila = maxWidth
-                                if (anchoFila >= 580.dp) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                if (!item.esCompleta && !item.faltanteDescartado) {
+                                    ControlCantidadTactilApple(
+                                        cantidad = item.cantidadRecibir,
+                                        cantidadPendiente = if (item.presentacionCambiada) 0 else item.cantidadPendiente,
+                                        onCantidadCambio = { entrada ->
+                                            onFilaEnFoco(index, 0f)
+                                            item.cantidadRecibir = entrada
+                                            estado.invalidarDeshacerLlenado()
+                                        },
+                                        onCompletarTodo = {
+                                            onFilaEnFoco(index, 0f)
+                                            item.cantidadRecibir = item.cantidadPendiente.toString()
+                                            estado.invalidarDeshacerLlenado()
+                                        },
+                                        habilitado = !bloqueada,
+                                        campoTactilId = "rec_cant_${item.productoId}",
+                                        etiquetaTactil = "Cantidad · ${item.productoNombre}",
+                                        onEnfocado = { onFilaEnFoco(index, 0f) }
+                                    )
+                                }
+
+                                if (!item.esCompleta) {
+                                    Text(
+                                        text = (if (simboloMoneda.isNotBlank()) "$simboloMoneda " else "") +
+                                            String.format(Locale.US, "%.2f", subtotal),
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = if (subtotal > 0.0) colores.textoPrincipal else colores.textoTerciario,
+                                        textAlign = TextAlign.End,
+                                        maxLines = 1,
+                                        modifier = Modifier.width(88.dp)
+                                    )
+                                }
+
+                                if (item.esAdicional && !bloqueada) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(EstiloApple.fondoPista)
+                                            .toqueApple {
+                                                if (indexFilaEnFoco == index) {
+                                                    onFilaEnFoco(-1, 0f)
+                                                }
+                                                estado.removerProductoAdicional(item.productoId)
+                                            },
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        // Zona A: Stepper de conteo táctil (integra botón Todo interno)
-                                        ControlCantidadTactilApple(
-                                            cantidad = item.cantidadRecibir,
-                                            cantidadPendiente = item.cantidadPendiente,
-                                            onCantidadCambio = { entrada ->
-                                                item.cantidadRecibir = entrada
-                                                estado.invalidarDeshacerLlenado()
-                                            },
-                                            onCompletarTodo = {
-                                                item.cantidadRecibir = item.cantidadPendiente.toString()
-                                                estado.invalidarDeshacerLlenado()
-                                            },
-                                            habilitado = !bloqueada
+                                        Icon(
+                                            imageVector = FeatherIcons.X,
+                                            contentDescription = "Quitar producto adicional",
+                                            tint = FDColors.TextSecondary,
+                                            modifier = Modifier.size(15.dp)
                                         )
+                                    }
+                                }
+                            }
+                        }
 
-                                        // Zona B: Bloque Agrupado de Trazabilidad
-                                        Row(
-                                            modifier = Modifier.weight(1f),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            CeldaTrazabilidadApple(
-                                                etiqueta = "Lote",
-                                                valor = item.loteNumero,
-                                                onValorCambio = { entrada ->
-                                                    val nuevoLote = entrada.uppercase()
-                                                        .replace("\n", "").replace("\r", "").replace("\t", "")
-                                                    item.loteNumero = nuevoLote
-                                                    val loteExistente = item.loteExistenteMismoProducto(indiceLotes)
-                                                    if (loteExistente != null && loteExistente.vencimiento.isNotBlank() && item.vencimiento.isBlank()) {
-                                                        item.vencimiento = loteExistente.vencimiento
-                                                    }
-                                                },
-                                                placeholder = "LOTE",
-                                                habilitado = !bloqueada,
-                                                alerta = (item.loteNumero.isBlank() && (item.cantidadRecibir.toIntOrNull() ?: 0) > 0) || conflictoOtro != null || repetidoEnOtraFila != null,
-                                                modifier = Modifier.weight(1.2f)
-                                            )
-
-                                            CeldaTrazabilidadSelectorApple(
-                                                etiqueta = "Vence",
-                                                valor = item.vencimiento,
+                        // ── PISO 2: Cuadrícula limpia y amplia de 4 columnas (Lote, Vence, Costo, Bonif.) ──
+                        if (!item.esCompleta && !item.faltanteDescartado) {
+                            val etiquetaCosto = if (simboloMoneda.isNotBlank()) "Costo real $simboloMoneda" else "Costo real"
+                            val tieneConflictoLote = conflictoOtro != null || repetidoEnOtraFila != null
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CeldaTrazabilidadApple(
+                                    etiqueta = "Lote",
+                                    valor = item.loteNumero,
+                                    onValorCambio = { entrada ->
+                                        val nuevoLote = entrada.uppercase()
+                                            .replace("\n", "").replace("\r", "").replace("\t", "")
+                                        item.loteNumero = nuevoLote
+                                        val loteExistente = item.loteExistenteMismoProducto(indiceLotes)
+                                        if (loteExistente != null && loteExistente.vencimiento.isNotBlank() && item.vencimiento.isBlank()) {
+                                            item.vencimiento = loteExistente.vencimiento
+                                        }
+                                    },
+                                    placeholder = "LOT-01",
+                                    habilitado = !bloqueada,
+                                    alerta = tieneConflictoLote,
+                                    onEnfocado = { onFilaEnFoco(index, 0f) },
+                                    campoTactilId = "rec_lote_${item.productoId}",
+                                    modoTecladoTactil = ModoTecladoViora.CODIGO_DOCUMENTO,
+                                    accionDerecha = if (!bloqueada) {
+                                        {
+                                            MicroBotonCeldaApple(
+                                                texto = "Autogenerar lote",
+                                                icono = FeatherIcons.Zap,
                                                 onClick = {
-                                                    if (!bloqueada) {
-                                                        onFilaEnFoco(index, 0f)
-                                                        if (mismoProducto != null && mismoProducto.vencimiento.isNotBlank()) {
-                                                            item.vencimiento = mismoProducto.vencimiento
-                                                        } else {
-                                                            mostrarSelectorVencimiento = true
-                                                        }
-                                                    }
-                                                },
-                                                placeholder = "MM/AA",
-                                                habilitado = !bloqueada && !(mismoProducto != null && mismoProducto.vencimiento.isNotBlank()),
-                                                alerta = vtoInvalido || discordanciaVencimiento || (item.vencimiento.isBlank() && (item.cantidadRecibir.toIntOrNull() ?: 0) > 0),
-                                                modifier = Modifier.weight(1f)
-                                            )
-
-                                            CeldaTrazabilidadApple(
-                                                etiqueta = "Costo",
-                                                valor = item.costoUnitario,
-                                                onValorCambio = { entrada ->
-                                                    item.costoUnitario = entrada.filter { c -> c.isDigit() || c == '.' || c == ',' }
-                                                },
-                                                teclado = KeyboardType.Decimal,
-                                                habilitado = !bloqueada,
-                                                alerta = item.leFaltaCosto,
-                                                modifier = Modifier.weight(1f)
-                                            )
-
-                                            CeldaTrazabilidadApple(
-                                                etiqueta = "Bonif.",
-                                                valor = item.bonificacionGratis,
-                                                onValorCambio = { entrada ->
-                                                    item.bonificacionGratis = entrada.filter { c -> c.isDigit() }
-                                                },
-                                                teclado = KeyboardType.Number,
-                                                placeholder = "0",
-                                                habilitado = !bloqueada,
-                                                modifier = Modifier.weight(0.85f)
+                                                    onFilaEnFoco(index, 0f)
+                                                    item.loteNumero = generarCodigoLoteRapido()
+                                                }
                                             )
                                         }
-                                    }
-                                } else {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        // Zona A (Arriba): Stepper de conteo táctil (integra botón Todo interno)
-                                        ControlCantidadTactilApple(
-                                            cantidad = item.cantidadRecibir,
-                                            cantidadPendiente = item.cantidadPendiente,
-                                            onCantidadCambio = { entrada ->
-                                                item.cantidadRecibir = entrada
-                                                estado.invalidarDeshacerLlenado()
-                                            },
-                                            onCompletarTodo = {
-                                                item.cantidadRecibir = item.cantidadPendiente.toString()
-                                                estado.invalidarDeshacerLlenado()
-                                            },
-                                            habilitado = !bloqueada
-                                        )
+                                    } else null,
+                                    protegerEscaner = true,
+                                    modifier = Modifier.weight(1.2f)
+                                )
 
-                                        // Zona B (Abajo)
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            CeldaTrazabilidadApple(
-                                                etiqueta = "Lote",
-                                                valor = item.loteNumero,
-                                                onValorCambio = { entrada ->
-                                                    val nuevoLote = entrada.uppercase()
-                                                        .replace("\n", "").replace("\r", "").replace("\t", "")
-                                                    item.loteNumero = nuevoLote
-                                                    val loteExistente = item.loteExistenteMismoProducto(indiceLotes)
-                                                    if (loteExistente != null && loteExistente.vencimiento.isNotBlank() && item.vencimiento.isBlank()) {
-                                                        item.vencimiento = loteExistente.vencimiento
-                                                    }
-                                                },
-                                                placeholder = "LOTE",
-                                                habilitado = !bloqueada,
-                                                alerta = (item.loteNumero.isBlank() && (item.cantidadRecibir.toIntOrNull() ?: 0) > 0) || conflictoOtro != null || repetidoEnOtraFila != null,
-                                                modifier = Modifier.weight(1.2f)
-                                            )
-
-                                            CeldaTrazabilidadSelectorApple(
-                                                etiqueta = "Vence",
-                                                valor = item.vencimiento,
+                                CeldaTrazabilidadSelectorApple(
+                                    etiqueta = "Vence",
+                                    valor = item.vencimiento,
+                                    onClick = {
+                                        if (!bloqueada) {
+                                            onFilaEnFoco(index, 0f)
+                                            if (mismoProducto != null && mismoProducto.vencimiento.isNotBlank()) {
+                                                item.vencimiento = mismoProducto.vencimiento
+                                            } else {
+                                                mostrarSelectorVencimiento = true
+                                            }
+                                        }
+                                    },
+                                    placeholder = "MM/AAAA",
+                                    habilitado = !bloqueada && !(mismoProducto != null && mismoProducto.vencimiento.isNotBlank()),
+                                    alerta = vtoInvalido || discordanciaVencimiento,
+                                    accionDerecha = if (!bloqueada && !(mismoProducto != null && mismoProducto.vencimiento.isNotBlank())) {
+                                        {
+                                            MicroBotonCeldaApple(
+                                                texto = "+2a",
                                                 onClick = {
-                                                    if (!bloqueada) {
-                                                        onFilaEnFoco(index, 0f)
-                                                        if (mismoProducto != null && mismoProducto.vencimiento.isNotBlank()) {
-                                                            item.vencimiento = mismoProducto.vencimiento
-                                                        } else {
-                                                            mostrarSelectorVencimiento = true
-                                                        }
+                                                    onFilaEnFoco(index, 0f)
+                                                    item.vencimiento = fechaVencimientoDosAnios()
+                                                }
+                                            )
+                                        }
+                                    } else null,
+                                    modifier = Modifier.weight(1.1f)
+                                )
+
+                                CeldaTrazabilidadApple(
+                                    etiqueta = etiquetaCosto,
+                                    valor = item.costoUnitario,
+                                    onValorCambio = { entrada ->
+                                        item.costoUnitario = entrada.filter { c -> c.isDigit() || c == '.' || c == ',' }
+                                        item.costoModificado = true
+                                    },
+                                    teclado = KeyboardType.Decimal,
+                                    placeholder = item.costoReferenciaPlaceholder,
+                                    nota = if (item.fechaCostoRecordada.isNotBlank()) {
+                                        "últ. ${item.fechaCostoRecordada}"
+                                    } else "",
+                                    habilitado = !bloqueada,
+                                    alerta = item.leFaltaCosto,
+                                    onEnfocado = { onFilaEnFoco(index, 0f) },
+                                    campoTactilId = "rec_costo_${item.productoId}",
+                                    modoTecladoTactil = ModoTecladoViora.NUMERICO_DECIMAL,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                StepperBonificacionApple(
+                                    valor = item.bonificacionGratis,
+                                    habilitado = !bloqueada,
+                                    onCambio = { nuevo ->
+                                        onFilaEnFoco(index, 0f)
+                                        item.bonificacionGratis = nuevo
+                                    },
+                                    modifier = Modifier.weight(0.85f)
+                                )
+                            }
+
+                            // Sugerencia de 1 toque si este producto ya recibió lotes en entregas previas de esta orden (R33)
+                            if (item.lotesPreviosOrden.isNotEmpty() && !bloqueada) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (item.lotesPreviosOrden.size == 1) {
+                                            "Entrega previa:"
+                                        } else {
+                                            "Lotes previos:"
+                                        },
+                                        style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
+                                        color = colores.textoSecundario,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                    item.lotesPreviosOrden.forEach { previo ->
+                                        val seleccionado = item.loteNumero.trim().equals(previo.loteNumero, ignoreCase = true)
+                                        val etiquetaChip = buildString {
+                                            append(if (seleccionado) "Usando ${previo.loteNumero}" else "Usar mismo lote ${previo.loteNumero}")
+                                            if (previo.vencimiento.isNotBlank()) append(" · ${previo.vencimiento}")
+                                            if (previo.cantidadPrevia > 0) append(" (${previo.cantidadPrevia} und.)")
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (seleccionado) EstiloApple.fondoTarjeta else EstiloApple.fondoPista
+                                                )
+                                                .border(
+                                                    width = 0.5.dp,
+                                                    color = if (seleccionado) FDColors.Border else EstiloApple.bordeSubbloque,
+                                                    shape = CircleShape
+                                                )
+                                                .clickable {
+                                                    onFilaEnFoco(index, 0f)
+                                                    item.loteNumero = previo.loteNumero
+                                                    val loteInv = item.loteExistenteMismoProducto(indiceLotes)
+                                                    val vtoSugerido = loteInv?.vencimiento?.takeIf { it.isNotBlank() }
+                                                        ?: previo.vencimiento
+                                                    if (vtoSugerido.isNotBlank()) {
+                                                        item.vencimiento = vtoSugerido
                                                     }
-                                                },
-                                                placeholder = "MM/AA",
-                                                habilitado = !bloqueada && !(mismoProducto != null && mismoProducto.vencimiento.isNotBlank()),
-                                                alerta = vtoInvalido || discordanciaVencimiento || (item.vencimiento.isBlank() && (item.cantidadRecibir.toIntOrNull() ?: 0) > 0),
-                                                modifier = Modifier.weight(1f)
-                                            )
-
-                                            CeldaTrazabilidadApple(
-                                                etiqueta = "Costo",
-                                                valor = item.costoUnitario,
-                                                onValorCambio = { entrada ->
-                                                    item.costoUnitario = entrada.filter { c -> c.isDigit() || c == '.' || c == ',' }
-                                                },
-                                                teclado = KeyboardType.Decimal,
-                                                habilitado = !bloqueada,
-                                                alerta = item.leFaltaCosto,
-                                                modifier = Modifier.weight(1f)
-                                            )
-
-                                            CeldaTrazabilidadApple(
-                                                etiqueta = "Bonif.",
-                                                valor = item.bonificacionGratis,
-                                                onValorCambio = { entrada ->
-                                                    item.bonificacionGratis = entrada.filter { c -> c.isDigit() }
-                                                },
-                                                teclado = KeyboardType.Number,
-                                                placeholder = "0",
-                                                habilitado = !bloqueada,
-                                                modifier = Modifier.weight(0.85f)
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            if (seleccionado) {
+                                                Icon(
+                                                    imageVector = FeatherIcons.Check,
+                                                    contentDescription = null,
+                                                    tint = EstiloApple.verde,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = etiquetaChip,
+                                                style = EstiloApple.auxiliar.copy(
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = if (seleccionado) FDColors.TextPrimary else EstiloApple.acento,
+                                                maxLines = 1
                                             )
                                         }
                                     }
                                 }
                             }
+                        }
 
-                            // Inteligencia de lote en vivo: protege contra duplicados y mezclas (R1, R3, R18)
+                        if (item.presentacionCambiada) {
+                                NotaEnLineaApple(
+                                    icono = FeatherIcons.Repeat,
+                                    texto = "Cambio de presentación: pediste ${item.presentacion} · recibes " +
+                                        "${item.presentacionRecibida} " +
+                                        "(${com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper.formatearCantidad(item.contenidoPresentacion)} " +
+                                        "${item.unidadBaseNombre.ifBlank { "und" }}). " +
+                                        "La cantidad y el costo se reiniciaron.",
+                                    color = EstiloApple.acento,
+                                    accionTexto = if (bloqueada) null else "Volver a ${item.presentacion}",
+                                    onAccion = if (bloqueada) null else ({
+                                        estado.volverPresentacionPedida(item)
+                                    })
+                                )
+                            }
+
+                            // ── ALERTAS HONESTAS DE CONFLICTO REAL EN LA FILA (R3 / R19) ──
                             if (conflictoOtro != null) {
                                 NotaEnLineaApple(
-                                    icono = Icons.Default.Warning,
-                                    texto = "Lote existente N° ${conflictoOtro.numero} pertenece a '${conflictoOtro.productoNombre}' (stock: ${conflictoOtro.cantidad.toInt()} und, vence ${conflictoOtro.vencimiento.ifBlank { "?" }}). Cada medicamento debe tener su propio lote físico.",
+                                    icono = FeatherIcons.AlertTriangle,
+                                    texto = "El lote ${conflictoOtro.numero} ya pertenece a '${conflictoOtro.productoNombre}' (vence ${conflictoOtro.vencimiento.ifBlank { "?" }}).",
                                     color = EstiloApple.rojo,
-                                    accionTexto = if (bloqueada) null else "Borrar",
-                                    onAccion = if (bloqueada) null else ({ item.loteNumero = "" }),
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                                    accionTexto = if (bloqueada) null else "Limpiar lote",
+                                    onAccion = if (bloqueada) null else ({ item.loteNumero = "" })
                                 )
                             } else if (repetidoEnOtraFila != null) {
                                 NotaEnLineaApple(
-                                    icono = Icons.Default.Warning,
-                                    texto = "Le estás asignando este lote a '${repetidoEnOtraFila.productoNombre}'. Bórralo en esa fila si quieres asignarlo a este producto, o cambia el número aquí.",
+                                    icono = FeatherIcons.AlertTriangle,
+                                    texto = "Lote ${item.loteNumero} duplicado con '${repetidoEnOtraFila.productoNombre}'.",
                                     color = EstiloApple.rojo,
-                                    accionTexto = if (bloqueada) null else "Borrar de aquí",
-                                    onAccion = if (bloqueada) null else ({ item.loteNumero = "" }),
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                                    accionTexto = if (bloqueada) null else "Limpiar aquí",
+                                    onAccion = if (bloqueada) null else ({ item.loteNumero = "" })
                                 )
-                            } else if (mismoProducto != null) {
+                            } else if (discordanciaVencimiento && mismoProducto != null) {
                                 NotaEnLineaApple(
-                                    icono = Icons.Default.Info,
-                                    texto = "Lote existente en este producto · Se sumará al stock actual (${mismoProducto.cantidad.toInt()} und) · Vence: ${mismoProducto.vencimiento.ifBlank { "?" }} (fijo)",
-                                    color = EstiloApple.ambar,
-                                    accionTexto = if (
-                                        !bloqueada &&
-                                        item.vencimiento != mismoProducto.vencimiento &&
-                                        mismoProducto.vencimiento.isNotBlank()
-                                    ) {
-                                        "Fijar vto."
-                                    } else {
-                                        null
-                                    },
-                                    onAccion = if (
-                                        !bloqueada &&
-                                        item.vencimiento != mismoProducto.vencimiento &&
-                                        mismoProducto.vencimiento.isNotBlank()
-                                    ) {
-                                        ({ item.vencimiento = mismoProducto.vencimiento })
-                                    } else {
-                                        null
-                                    },
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
-                                )
-                            }
-
-                            if (discordanciaVencimiento && mismoProducto != null) {
-                                NotaEnLineaApple(
-                                    icono = Icons.Default.Warning,
-                                    texto = "Discordancia: En inventario este lote vence ${mismoProducto.vencimiento}. Ingresaste ${item.vencimiento}.",
+                                    icono = FeatherIcons.AlertTriangle,
+                                    texto = "Este lote ya existe con vencimiento ${mismoProducto.vencimiento}.",
                                     color = EstiloApple.rojo,
-                                    accionTexto = if (bloqueada) null else "Fijar ${mismoProducto.vencimiento}",
-                                    onAccion = if (bloqueada) null else ({
-                                        item.vencimiento = mismoProducto.vencimiento
-                                    }),
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                                    accionTexto = if (bloqueada) null else "Usar ${mismoProducto.vencimiento}",
+                                    onAccion = if (bloqueada) null else ({ item.vencimiento = mismoProducto.vencimiento })
                                 )
-                            }
-
-                            if (vtoCortaFecha && !vtoInvalido) {
+                            } else if (item.esSobrante) {
+                                val exceso = (item.cantidadPrevia + cantRecibidaActual) - item.cantidadPedida
                                 NotaEnLineaApple(
-                                    icono = Icons.Default.Warning,
-                                    texto = "Lote de corta fecha: Vence en $diasVto días ($vtoNorm). Verifica que la rotación o política del proveedor lo admita.",
-                                    color = EstiloApple.ambar,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                                    icono = FeatherIcons.AlertTriangle,
+                                    texto = "Supera lo pedido por $exceso und (el exceso va en Bonif.).",
+                                    color = EstiloApple.ambar
                                 )
                             }
-
-                            if (vtoMuyLejano && !vtoInvalido) {
-                                NotaEnLineaApple(
-                                    icono = Icons.Default.Info,
-                                    texto = "Vencimiento a más de 10 años ($vtoNorm). Verifica que el año sea correcto.",
-                                    color = EstiloApple.ambar,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
-                                )
-                            }
-
-                            if (item.costoModificado && item.precioCompraInicial > 0.0) {
-                                val costUn = item.costoUnitario.replace(',', '.').toDoubleOrNull() ?: 0.0
-                                val dif = costUn - item.precioCompraInicial
-                                val signo = if (dif > 0) "+" else ""
-                                NotaEnLineaApple(
-                                    icono = Icons.Default.Info,
-                                    texto = "Precio cambiado: En la orden costaba ${String.format(Locale.US, "%.2f", item.precioCompraInicial)} y hoy ingresa a ${String.format(Locale.US, "%.2f", costUn)} ($signo${String.format(Locale.US, "%.2f", dif)}). Confirma este costo con la factura física.",
-                                    color = EstiloApple.ambar,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
-                                )
-                            }
-
-
-
-                            // Aviso de sobreentrega
-                            if (item.esSobrante && !item.esCompleta) {
-                                val exceso = (item.cantidadPrevia + (item.cantidadRecibir.toIntOrNull() ?: 0)) - item.cantidadPedida
-                                NotaEnLineaApple(
-                                    icono = Icons.Default.Warning,
-                                    texto = "Excede lo pedido en $exceso und. (entrega mayor a la orden)",
-                                    color = EstiloApple.ambar,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
-                                )
-                            }
-
-                            // Traducción de presentación al contenido
-                            val cantRec = item.cantidadRecibir.toIntOrNull() ?: 0
-                            val cantReg = item.bonificacionGratis.toIntOrNull() ?: 0
-                            val totRec = cantRec + cantReg
-                            val contenidoPres = item.contenidoPresentacion
-                            val factorInv = item.factorContenido
-                            if (totRec > 0 && contenidoPres > 1.0) {
-                                val equivaleContenido = (totRec * contenidoPres).toInt()
-                                val fisicoEstante = UnidadVentaHelper
-                                    .unidadesFisicasParaEstante(totRec.toDouble(), contenidoPres, factorInv)
-                                val unidadNombre = item.unidadBaseNombre.ifBlank { "unidades" }
-                                NotaEnLineaApple(
-                                    icono = Icons.Default.Calculate,
-                                    texto = "Equivale a $equivaleContenido $unidadNombre · Entra al estante: $fisicoEstante und. del lote",
-                                    color = EstiloApple.acento,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
-                                )
-                            }
-                            }
-
-                            if (fila != filasVisibles.lastOrNull()) SeparadorFino()
                         }
                     }
                 }
             }
+        }
 
-            // Botón para agregar producto adicional de la factura.
-            // Se oculta mientras el teclado está abierto para dejar aire al campo.
-            if (!tecladoAbierto) {
-                BotonPastilla(
-                    texto = "Agregar producto de la factura",
-                    onClick = { onAgregarProductoAdicional() },
-                    icono = Icons.Default.Add,
-                    habilitado = !bloqueada,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                )
+    filaCambiandoPresentacion?.let { fila ->
+        DialogoCambiarPresentacionRecepcion(
+            fila = fila,
+            onDismiss = { filaCambiandoPresentacion = null },
+            onConfirmar = { nueva ->
+                estado.cambiarPresentacionRecibida(fila, nueva)
+                filaCambiandoPresentacion = null
+            }
+        )
+    }
+}
+
+/**
+ * Diálogo de confirmación para cuando el proveedor trae una presentación distinta.
+ *
+ * No cambia nada por sí solo: la persona ve qué pidió, elige qué llegó y confirma.
+ * La cantidad y el costo se reinician para que la factura no herede una deducción.
+ */
+@Composable
+private fun DialogoCambiarPresentacionRecepcion(
+    fila: RecepcionMercaderiaEstado.ItemEdicionFila,
+    onDismiss: () -> Unit,
+    onConfirmar: (PresentacionProducto) -> Unit
+) {
+    var elegida by remember(fila) {
+        mutableStateOf(
+            fila.presentacionesProducto.firstOrNull {
+                it.presentacionId.isNotBlank() && it.presentacionId == fila.presentacionIdRecibida
+            } ?: fila.presentacionesProducto.firstOrNull()
+        )
+    }
+    val nombreVisible = { pres: PresentacionProducto? ->
+        pres?.let {
+            com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
+                .nombrePresentacionVisible(it.empaque.ifBlank { it.nombre })
+        }.orEmpty()
+    }
+    val puedeCambiar = elegida != null && (
+        (elegida!!.presentacionId.isNotBlank() &&
+            elegida!!.presentacionId != fila.presentacionIdRecibida) ||
+            (elegida!!.presentacionId.isBlank() &&
+                !elegida!!.nombre.equals(fila.presentacionRecibida, ignoreCase = true))
+        )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        AplicarBloqueoTecladoVentana()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.70f else 0.45f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .padding(24.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = EstiloApple.fondoTarjeta,
+                border = BorderStroke(0.5.dp, FDColors.Border)
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "¿Qué llegó?",
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp
+                        ),
+                        color = FDColors.TextPrimary
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = EstiloApple.fondoPista
+                    ) {
+                        Text(
+                            text = "Pediste ${fila.presentacion}",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = FDColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                    val opcionesPresentacion = fila.presentacionesProducto
+                        .sortedByDescending { it.cantidad }
+                    val claveElegida = elegida
+                        ?.presentacionId
+                        ?.ifBlank { elegida?.nombre.orEmpty() }
+                        .orEmpty()
+                    SegmentoAppleControl(
+                        segmentos = opcionesPresentacion.map { pres ->
+                            SegmentoApple(
+                                clave = pres.presentacionId.ifBlank { pres.nombre },
+                                etiqueta = nombreVisible(pres)
+                            )
+                        },
+                        seleccionado = claveElegida,
+                        onSeleccion = { clave ->
+                            elegida = opcionesPresentacion.firstOrNull {
+                                it.presentacionId.ifBlank { it.nombre } == clave
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colorPista = EstiloApple.fondoPista
+                    )
+                    val presElegida = elegida
+                    if (presElegida != null) {
+                        Text(
+                            text = "${com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper.formatearCantidad(presElegida.cantidad)} " +
+                                "${fila.unidadBaseNombre.ifBlank { "und" }} por ${nombreVisible(presElegida)}",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = FDColors.TextSecondary
+                        )
+                    }
+                    Text(
+                        text = "La cantidad y el costo se reinician.",
+                        style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
+                        color = FDColors.TextTertiary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BotonPastilla(
+                            texto = "Cancelar",
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f)
+                        )
+                        BotonPastilla(
+                            texto = "Cambiar a ${nombreVisible(elegida)}",
+                            onClick = { elegida?.let(onConfirmar) },
+                            principal = true,
+                            habilitado = puedeCambiar,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 /**
- * Redacta un conteo con su sustantivo en singular o plural.
- *
- * @param cantidad Número de elementos.
- * @param singular Forma para una sola unidad (ej. "lote").
- * @param plural Forma para dos o más unidades (ej. "lotes").
+ * Etiqueta gráfica compacta de presentación y equivalencia de unidades (R31 §3).
  */
-private fun textoCantidad(cantidad: Int, singular: String, plural: String): String =
-    "$cantidad ${if (cantidad == 1) singular else plural}"
+@Composable
+private fun EtiquetaGraficaPresentacionApple(
+    presentacion: String,
+    contenido: Int,
+    unidadBase: String
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(EstiloApple.fondoPista)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = presentacion,
+            style = EstiloApple.auxiliar.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = FDColors.TextSecondary,
+            maxLines = 1
+        )
+        if (contenido > 1) {
+            Icon(
+                imageVector = FeatherIcons.ArrowRight,
+                contentDescription = null,
+                tint = FDColors.TextTertiary,
+                modifier = Modifier.size(10.dp)
+            )
+            Text(
+                text = "$contenido $unidadBase",
+                style = EstiloApple.auxiliar.copy(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = FDColors.TextSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
 
 /**
- * Selector numérico táctil estilo Apple para recepciones físicas de mercadería.
- *
- * Ofrece pulsadores táctiles circulares [-] y [+] para conteo rápido con un solo toque,
- * entrada de texto directa y botón pastilla "Todo" para cotejar la cantidad pendiente al instante.
- *
- * @param cantidad Valor actual digitado en el campo.
- * @param cantidadPendiente Unidades restantes pedidas en la orden.
- * @param onCantidadCambio Aviso con la nueva cantidad digitada o incrementada.
- * @param onCompletarTodo Asigna la totalidad de la cantidad pendiente en un solo toque.
- * @param habilitado Permite la edición si la orden no está bloqueada ni procesando.
- * @param modifier Modificador de diseño del contenedor.
+ * Cápsula interactiva de cantidad bajo el estándar R31 §2 (`−` / `+` y píldora `Todo`).
  */
 @Composable
 private fun ControlCantidadTactilApple(
@@ -935,108 +1215,242 @@ private fun ControlCantidadTactilApple(
     onCantidadCambio: (String) -> Unit,
     onCompletarTodo: () -> Unit,
     habilitado: Boolean,
+    campoTactilId: String? = null,
+    etiquetaTactil: String = "Cantidad",
+    onEnfocado: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cantNum = cantidad.toIntOrNull() ?: 0
     Row(
-        modifier = modifier
-            .heightIn(min = 42.dp)
-            .clip(RoundedCornerShape(EstiloApple.radioCampo))
-            .background(EstiloApple.fondoCampo)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Botón Circular Menos
-        Box(
+        Row(
             modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
+                .clip(RoundedCornerShape(50))
                 .background(EstiloApple.fondoPista)
-                .toqueApple(enabled = habilitado && cantNum > 0) {
-                    val nueva = (cantNum - 1).coerceAtLeast(0)
-                    onCantidadCambio(if (nueva == 0) "" else nueva.toString())
-                },
-            contentAlignment = Alignment.Center
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = "−",
-                style = EstiloApple.cuerpo.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
-                color = if (habilitado && cantNum > 0) FDColors.TextPrimary else FDColors.TextTertiary
-            )
-        }
-
-        // Input Numérico Central
-        BasicTextField(
-            value = cantidad,
-            onValueChange = { str ->
-                onCantidadCambio(str.filter { it.isDigit() })
-            },
-            enabled = habilitado,
-            singleLine = true,
-            textStyle = EstiloApple.cuerpo.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                color = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary
-            ),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            cursorBrush = SolidColor(EstiloApple.acento),
-            modifier = Modifier.width(38.dp),
-            decorationBox = { campo ->
-                Box(contentAlignment = Alignment.Center) {
-                    if (cantidad.isEmpty()) {
-                        Text(
-                            text = "0",
-                            style = EstiloApple.cuerpo.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            ),
-                            color = FDColors.TextTertiary
-                        )
+            Surface(
+                shape = CircleShape,
+                color = EstiloApple.fondoTarjeta,
+                modifier = Modifier
+                    .size(34.dp)
+                    .toqueApple(enabled = habilitado && cantNum > 0) {
+                        val nueva = (cantNum - 1).coerceAtLeast(0)
+                        onCantidadCambio(if (nueva == 0) "" else nueva.toString())
                     }
-                    campo()
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "−",
+                        style = EstiloApple.cuerpo.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                        color = if (habilitado && cantNum > 0) FDColors.TextPrimary else FDColors.TextTertiary
+                    )
                 }
             }
-        )
 
-        // Botón Circular Más
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(EstiloApple.fondoPista)
-                .toqueApple(enabled = habilitado) {
-                    val nueva = cantNum + 1
-                    onCantidadCambio(nueva.toString())
+            val estadoCantidad = rememberTextoSincronizado(cantidad) { str ->
+                onCantidadCambio(str.filter { it.isDigit() })
+            }
+            BasicTextFieldAutoAjustable(
+                value = estadoCantidad.value,
+                onValueChange = { nuevo ->
+                    val soloDigitos = nuevo.text.filter { it.isDigit() }
+                    estadoCantidad.onValueChange(nuevo.copy(text = soloDigitos, selection = androidx.compose.ui.text.TextRange(soloDigitos.length.coerceAtMost(nuevo.selection.start))))
                 },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "+",
-                style = EstiloApple.cuerpo.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
-                color = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary
+                enabled = habilitado,
+                singleLine = true,
+                textStyle = EstiloApple.cuerpo.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                    textAlign = TextAlign.Center,
+                    color = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    autoCorrectEnabled = false
+                ),
+                cursorBrush = SolidColor(EstiloApple.acento),
+                modifier = Modifier
+                    .width(36.dp)
+                    .visibleSobreTeclado(40.dp)
+                    .then(
+                        if (campoTactilId != null) {
+                            Modifier.vioraKeyboard(
+                                idCampo = campoTactilId,
+                                etiqueta = etiquetaTactil,
+                                valorActual = estadoCantidad.value.text,
+                                modo = ModoTecladoViora.NUMERICO_ENTERO,
+                                habilitado = habilitado,
+                                placeholder = "0",
+                                longitudMaxima = 6,
+                                alCambiarValor = { str -> estadoCantidad.onTextoDirecto(str.filter { it.isDigit() }) }
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .onFocusChanged { focusState ->
+                        if (focusState.isFocused) {
+                            onEnfocado?.invoke()
+                        }
+                    },
+                decorationBox = { campo ->
+                    Box(contentAlignment = Alignment.Center) {
+                        if (cantidad.isEmpty()) {
+                            Text(
+                                text = "0",
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                    textAlign = TextAlign.Center
+                                ),
+                                color = FDColors.TextTertiary
+                            )
+                        }
+                        campo()
+                    }
+                }
             )
+
+            Surface(
+                shape = CircleShape,
+                color = if (habilitado) EstiloApple.acento else EstiloApple.fondoTarjeta,
+                modifier = Modifier
+                    .size(34.dp)
+                    .toqueApple(enabled = habilitado) {
+                        val nueva = cantNum + 1
+                        onCantidadCambio(nueva.toString())
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "+",
+                        style = EstiloApple.cuerpo.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                        color = if (habilitado) Color.White else FDColors.TextTertiary
+                    )
+                }
+            }
         }
 
-        // Botón Pastilla Todo
-        if (cantidadPendiente > 0 && cantNum != cantidadPendiente) {
+        // Slot fijo para "Todo (N)" / "Completo": al mantener su ancho reservado, la cápsula
+        // − [cant] + jamás salta de izquierda a derecha al llegar al total o al restar.
+        if (cantidadPendiente > 0) {
+            val completo = cantNum == cantidadPendiente
             Box(
-                modifier = Modifier
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(EstiloApple.acento.copy(alpha = 0.12f))
-                    .toqueApple(enabled = habilitado, onClick = onCompletarTodo)
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.Center
+                modifier = Modifier.width(96.dp),
+                contentAlignment = Alignment.CenterEnd
             ) {
-                Text(
-                    text = "Todo",
-                    style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                    color = EstiloApple.acento
-                )
+                if (!completo) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(EstiloApple.acento.copy(alpha = 0.16f))
+                            .toqueApple(enabled = habilitado, onClick = onCompletarTodo)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Todo ($cantidadPendiente)",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = EstiloApple.acento,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(EstiloApple.fondoPista)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(EstiloApple.verde)
+                        )
+                        Text(
+                            text = "Completo",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = FDColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+/**
+ * Aviso en línea del resultado de un escaneo (código asignado o lote detectado).
+ *
+ * Es informativo y se retira solo: nunca bloquea a quien recibe.
+ */
+@Composable
+private fun FilaAvisoEscaneoRecepcion(
+    texto: String,
+    icono: ImageVector?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(EstiloApple.fondoPista)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = icono ?: FeatherIcons.Check,
+            contentDescription = null,
+            tint = EstiloApple.verde,
+            modifier = Modifier.size(15.dp)
+        )
+        Text(
+            text = texto,
+            style = EstiloApple.auxiliar.copy(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = FDColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+private fun generarCodigoLoteRapido(): String {
+    val cal = java.util.Calendar.getInstance(com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria())
+    val anio = cal.get(java.util.Calendar.YEAR) % 100
+    val mes = cal.get(java.util.Calendar.MONTH) + 1
+    val num = (10..99).random()
+    val letra = ('A'..'Z').filter { it != 'I' && it != 'O' }.random()
+    return String.format(java.util.Locale.US, "L%02d%02d-%02d%c", anio, mes, num, letra)
+}
+
+private fun fechaVencimientoDosAnios(): String {
+    val cal = java.util.Calendar.getInstance(com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria())
+    val mes = cal.get(java.util.Calendar.MONTH) + 1
+    val anio = cal.get(java.util.Calendar.YEAR) + 2
+    return String.format(java.util.Locale.US, "%02d/%04d", mes, anio)
 }

@@ -2,6 +2,8 @@ package com.app.administradorfarmadon.compras.logica.coordinadores
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.demanda.datos.DemandaPerdidaRepository
+import com.app.administradorfarmadon.compartido.demanda.datos.EstadoLecturaDemandaPerdida
 import com.app.administradorfarmadon.compras.logica.ComprasUiState
 import com.app.administradorfarmadon.configuracion.metodospago.datos.MetodosPagoRepository
 import com.app.administradorfarmadon.inventario.compartido.datos.FacturaCompraRepository
@@ -40,7 +42,8 @@ class SincronizacionComprasCoordinador(
     private val onReasegurarEscritoresCarrito: () -> Unit,
     private val onEstablecerProveedorAbierto: (String?) -> Unit,
     private val getProveedorAbiertoActual: () -> String?,
-    private val getEstaEscuchaProveedorAbiertoActiva: () -> Boolean
+    private val getEstaEscuchaProveedorAbiertoActiva: () -> Boolean,
+    private val demandaPerdidaRepository: DemandaPerdidaRepository = DemandaPerdidaRepository()
 ) {
     companion object {
         private const val TAG = "SincronizacionCompras"
@@ -48,6 +51,23 @@ class SincronizacionComprasCoordinador(
 
     private var sucursalObserverJob: Job? = null
     private val escuchasJobs = mutableListOf<Job>()
+    private var lecturaCatalogoJob: Job? = null
+    /** Solo la lectura más nueva puede pintar el catálogo. Una más vieja no lo pisa. */
+    private val lecturaCatalogo = AtomicInteger(0)
+    /**
+     * Fichas creadas en esta sesión que la foto del catálogo todavía no trae.
+     * Se descartan solas cuando una lectura completa las incluye, y al cambiar
+     * de farmacia o sede. Así ninguna foto vieja las borra de «Vincular
+     * producto» ni de «Sin proveedor» (R1, R7).
+     */
+    private val productosRecienCreados = LinkedHashMap<String, FichaReciente>()
+
+    /** Ficha recién creada junto al contexto exacto que la leyó (R1). */
+    private data class FichaReciente(
+        val producto: PharmProduct,
+        val farmaciaId: String,
+        val sucursalId: String
+    )
 
     fun observarCambiosDeSucursal() {
         sucursalObserverJob?.cancel()
@@ -94,6 +114,15 @@ class SincronizacionComprasCoordinador(
     fun iniciarEscuchasTiempoReal() {
         val farmaciaId = SessionManager.clienteIdGarantizado
         val sucursalId = SessionManager.sucursalIdEfectiva
+
+        // 0. Unir la agenda global una vez por proceso. Es idempotente y no
+        // bloquea la pantalla: si falla, la lista local sigue funcionando y el
+        // próximo intento la retoma.
+        escuchasJobs.add(scope.launch {
+            proveedorRepository.sincronizarAgendaMaestra().onFailure { e ->
+                Log.w(TAG, "No se pudo unir la agenda de proveedores: ${e.message}", e)
+            }
+        })
 
         // 1. Escuchar Proveedores en tiempo real
         escuchasJobs.add(scope.launch {
@@ -149,7 +178,8 @@ class SincronizacionComprasCoordinador(
                 }
         })
 
-        // 4. Catálogo de Productos Base para Compras (Lectura puntual .get(), R8 Verdad Vigente)
+        // 4. Catálogo base: foto al entrar. Al volver a Compras se vuelve a leer,
+        // porque un producto creado en Inventario no existe en la foto anterior.
         if (farmaciaId.isNotBlank() && sucursalId.isNotBlank()) {
             cargarInventarioInicial(farmaciaId, sucursalId)
         }
@@ -161,7 +191,32 @@ class SincronizacionComprasCoordinador(
             escuchasJobs.add(onSuscribirHistorial())
         }
 
-        // 6. Mantenimiento de sesión: backfill legacy una vez por sesión
+        // 6. Demanda perdida del mostrador POS para esta sucursal (R1, R7, R35)
+        escuchasJobs.add(scope.launch {
+            demandaPerdidaRepository.observarPendientesEnSedeActiva()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    Log.e(TAG, "Error observando demanda perdida en Compras: ${e.message}", e)
+                    uiState.update { it.copy(demandaPerdidaError = e.message ?: e.toString()) }
+                }
+                .collect { lectura ->
+                    when (lectura) {
+                        is EstadoLecturaDemandaPerdida.Exito -> {
+                            uiState.update {
+                                it.copy(
+                                    demandaPerdidaPendiente = lectura.items,
+                                    demandaPerdidaError = null
+                                )
+                            }
+                        }
+                        is EstadoLecturaDemandaPerdida.Error -> {
+                            uiState.update { it.copy(demandaPerdidaError = lectura.mensaje) }
+                        }
+                    }
+                }
+        })
+
+        // 7. Mantenimiento de sesión: completar fechaEmisionMs en pedidos viejos
         onEjecutarBackfill()
     }
 
@@ -170,22 +225,105 @@ class SincronizacionComprasCoordinador(
     }
 
     fun cargarInventarioInicial(farmaciaId: String, sucursalId: String) {
-        val genCapturada = generacionContexto.get()
-        // El catálogo tiene su propia verdad de carga (SSOT por dato): hasta que esta
-        // lectura responda, la pantalla muestra su tarjeta con esqueleto. Antes el
-        // indicador global se apagaba con la llegada de proveedores y la columna
-        // izquierda se declaraba "vacía" sin serlo (R3, R25).
-        uiState.update { it.copy(catalogoCargando = true, catalogoError = null) }
-        scope.launch {
+        leerCatalogo(farmaciaId, sucursalId, mostrarEsqueleto = true)
+    }
+
+    fun recargarInventarioSilencioso() {
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
+        leerCatalogo(farmaciaId, sucursalId, mostrarEsqueleto = false)
+    }
+
+    /**
+     * Suma al catálogo una ficha creada en esta sesión.
+     *
+     * La foto del catálogo puede tardar en traerla. Se guarda como aviso y se
+     * vuelve a unir a cada lectura hasta que una la incluya; así aparece de
+     * inmediato en «Vincular producto» y en «Sin proveedor» sin inventar datos
+     * ni escuchar toda la colección (R5.1, R34).
+     *
+     * Solo se acepta si la farmacia y sede capturadas siguen siendo las de la
+     * sesión: una lectura vieja jamás cruza de sede (R1).
+     */
+    fun incorporarProductoRecienCreado(
+        producto: PharmProduct,
+        farmaciaId: String,
+        sucursalId: String
+    ) {
+        if (producto.id.isBlank()) return
+        if (farmaciaId != SessionManager.clienteIdGarantizado ||
+            sucursalId != SessionManager.sucursalIdEfectiva
+        ) {
+            return
+        }
+        productosRecienCreados[producto.id] = FichaReciente(producto, farmaciaId, sucursalId)
+        uiState.update { actual ->
+            if (actual.todosLosProductos.any { it.id == producto.id }) actual
+            else actual.copy(todosLosProductos = actual.todosLosProductos + producto)
+        }
+    }
+
+    /**
+     * Une la foto leída con las fichas recién creadas que aún no llegaron.
+     * Cuando la lectura ya las trae, retira el aviso para no retenerlas de más.
+     * Los avisos de otra farmacia o sede se descartan sin mostrarse.
+     */
+    private fun fusionarCatalogoLeido(
+        productos: List<PharmProduct>,
+        farmaciaId: String,
+        sucursalId: String
+    ): List<PharmProduct> {
+        if (productosRecienCreados.isEmpty()) return productos
+        val idsLeidos = productos.mapTo(mutableSetOf()) { it.id }
+        productosRecienCreados.entries.removeAll { (_, ficha) ->
+            ficha.farmaciaId != farmaciaId ||
+                ficha.sucursalId != sucursalId ||
+                ficha.producto.id in idsLeidos
+        }
+        if (productosRecienCreados.isEmpty()) return productos
+        return productos + productosRecienCreados.values.map { it.producto }
+    }
+
+    /**
+     * Vuelve a leer el catálogo al entrar a Compras.
+     *
+     * La foto del arranque no conoce el producto que se acaba de crear.
+     * Sin esta lectura, no sale en «Vincular producto» ni en «Sin proveedor»
+     * hasta cerrar la app.
+     */
+    fun refrescarCatalogoAlVolverAPantalla() {
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
+        val aunNoHayLista = uiState.value.todosLosProductos.isEmpty() && !uiState.value.catalogoCargando
+        leerCatalogo(farmaciaId, sucursalId, mostrarEsqueleto = aunNoHayLista)
+    }
+
+    /**
+     * Lee el catálogo de la sede y deja en pantalla solo el resultado más nuevo.
+     *
+     * @param mostrarEsqueleto true solo cuando todavía no hay lista que mostrar.
+     */
+    private fun leerCatalogo(farmaciaId: String, sucursalId: String, mostrarEsqueleto: Boolean) {
+        val genContexto = generacionContexto.get()
+        val genLectura = lecturaCatalogo.incrementAndGet()
+        lecturaCatalogoJob?.cancel()
+        if (mostrarEsqueleto) {
+            // Hasta que esta lectura responda, la columna no se declara vacía (R3).
+            uiState.update { it.copy(catalogoCargando = true, catalogoError = null) }
+        }
+        lecturaCatalogoJob = scope.launch {
             try {
                 val productos = inventarioRepository.leerTodosLosProductos(farmaciaId, sucursalId)
-                if (generacionContexto.get() != genCapturada) {
-                    Log.w(TAG, "Resultado de cargarInventarioInicial de sede anterior descartado (gen capturada: $genCapturada, actual: ${generacionContexto.get()})")
+                if (!lecturaSigueVigente(genContexto, genLectura)) {
+                    Log.w(TAG, "Lectura de catálogo descartada (sede o lectura más nueva)")
                     return@launch
                 }
+                val visibles = fusionarCatalogoLeido(productos, farmaciaId, sucursalId)
                 uiState.update {
                     it.copy(
-                        todosLosProductos = productos,
+                        todosLosProductos = visibles,
                         cargando = false,
                         catalogoCargando = false,
                         catalogoError = null
@@ -193,39 +331,19 @@ class SincronizacionComprasCoordinador(
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (generacionContexto.get() != genCapturada) return@launch
+                if (!lecturaSigueVigente(genContexto, genLectura)) return@launch
                 Log.e(TAG, "Error cargando catálogo base de compras: ${e.message}", e)
-                // El panel izquierdo declara este fallo con SU causa (catalogoError) y
-                // el aviso global conserva el botón único "Reintentar" de la barra (R3, R19).
-                uiState.update {
-                    it.copy(
-                        cargando = false,
-                        catalogoCargando = false,
-                        catalogoError = e.message ?: e.toString()
-                    )
+                val detalle = e.message ?: e.toString()
+                if (mostrarEsqueleto || uiState.value.todosLosProductos.isEmpty()) {
+                    uiState.update {
+                        it.copy(
+                            cargando = false,
+                            catalogoCargando = false,
+                            catalogoError = detalle
+                        )
+                    }
                 }
-                marcarErrorEscucha(e.message ?: e.toString())
-            }
-        }
-    }
-
-    fun recargarInventarioSilencioso() {
-        val farmaciaId = SessionManager.clienteIdGarantizado
-        val sucursalId = SessionManager.sucursalIdEfectiva
-        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
-        val genCapturada = generacionContexto.get()
-        scope.launch {
-            try {
-                val productos = inventarioRepository.leerTodosLosProductos(farmaciaId, sucursalId)
-                if (generacionContexto.get() != genCapturada) {
-                    Log.w(TAG, "Recarga silenciosa de catálogo descartada por cambio de sede")
-                    return@launch
-                }
-                uiState.update { it.copy(todosLosProductos = productos) }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Log.e(TAG, "Error en recarga silenciosa de inventario: ${e.message}", e)
-                marcarErrorEscucha("No se pudo refrescar el catálogo tras el pedido: ${e.message ?: e.toString()}")
+                marcarErrorEscucha(detalle)
             }
         }
     }
@@ -236,14 +354,25 @@ class SincronizacionComprasCoordinador(
         if (farmaciaId.isBlank() || sucursalId.isBlank()) {
             return Result.failure(IllegalStateException("No hay una farmacia activa."))
         }
-        val genCapturada = generacionContexto.get()
+        val genContexto = generacionContexto.get()
+        val genLectura = lecturaCatalogo.incrementAndGet()
+        lecturaCatalogoJob?.cancel()
         return try {
-            val frescos = inventarioRepository.leerTodosLosProductos(farmaciaId, sucursalId)
-            if (generacionContexto.get() != genCapturada) {
+            val leidos = inventarioRepository.leerTodosLosProductos(farmaciaId, sucursalId)
+            val frescos = fusionarCatalogoLeido(leidos, farmaciaId, sucursalId)
+            if (generacionContexto.get() != genContexto) {
                 Log.w(TAG, "Catálogo fresco descartado por cambio de sede")
                 return Result.failure(IllegalStateException("Cambiaste de sede; vuelve a intentar la acción en la sede correcta."))
             }
-            uiState.update { it.copy(todosLosProductos = frescos) }
+            if (lecturaCatalogo.get() == genLectura) {
+                uiState.update {
+                    it.copy(
+                        todosLosProductos = frescos,
+                        catalogoCargando = false,
+                        catalogoError = null
+                    )
+                }
+            }
             Result.success(frescos)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -252,12 +381,27 @@ class SincronizacionComprasCoordinador(
         }
     }
 
+    private fun lecturaSigueVigente(genContexto: Int, genLectura: Int): Boolean =
+        generacionContexto.get() == genContexto && lecturaCatalogo.get() == genLectura
+
     fun limpiarPorCambioDeSucursal() {
+        lecturaCatalogo.incrementAndGet()
+        lecturaCatalogoJob?.cancel()
+        lecturaCatalogoJob = null
+        val farmaciaActual = SessionManager.clienteIdGarantizado
+        val sucursalActual = SessionManager.sucursalIdEfectiva
+        productosRecienCreados.entries.removeAll { (_, ficha) ->
+            ficha.farmaciaId != farmaciaActual || ficha.sucursalId != sucursalActual
+        }
         escuchasJobs.forEach { it.cancel() }
         escuchasJobs.clear()
     }
 
     fun limpiar() {
+        lecturaCatalogo.incrementAndGet()
+        lecturaCatalogoJob?.cancel()
+        lecturaCatalogoJob = null
+        productosRecienCreados.clear()
         sucursalObserverJob?.cancel()
         escuchasJobs.forEach { it.cancel() }
         escuchasJobs.clear()

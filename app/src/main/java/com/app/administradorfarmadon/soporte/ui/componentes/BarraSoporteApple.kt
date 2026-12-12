@@ -1,118 +1,137 @@
 package com.app.administradorfarmadon.soporte.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import com.app.administradorfarmadon.soporte.modelo.CanalesSoporteOficial
 
 /**
- * Cabecera de iOS del módulo Soporte.
+ * Cabecera única de una sola línea para Soporte (Apple HIG 2026).
  *
- * Título grande arriba y su subtítulo debajo, sin recuadros: la navegación la
- * da el menú lateral, así que no hay "volver" que tenga sentido. Los canales
- * oficiales (WhatsApp y correo) viven en su propia fila y **solo aparecen si
- * la central los publicó**: nunca se inventa un dato de contacto (R11).
- *
- * @param sede Nombre de la sede desde la que se escribe.
- * @param casosAbiertos Cuántas solicitudes siguen abiertas.
- * @param cargando true mientras llegan los datos del servidor.
- * @param canales Canales oficiales publicados por la central.
- * @param onCanalWhatsApp Aviso al abrir el canal de WhatsApp.
- * @param onCanalEmail Aviso al abrir el canal de correo.
- * @param modifier Modificador del contenedor.
+ * Muestra directamente el título de la bandeja de chats (`Soporte`) + el
+ * contador de conversaciones abiertas a la izquierda y los canales rápidos +
+ * el botón `+ Nuevo chat` a la derecha.
  */
 @Composable
 fun BarraSoporteApple(
-    sede: String,
     casosAbiertos: Int,
-    cargando: Boolean,
     canales: CanalesSoporteOficial,
+    onCanalLlamar: () -> Unit,
     onCanalWhatsApp: () -> Unit,
     onCanalEmail: () -> Unit,
+    onNuevoCaso: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .padding(top = 8.dp, bottom = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(horizontal = 24.dp)
+            .padding(top = 14.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Título grande: manda la pantalla, como en iOS.
-        Text(
-            text = "Soporte BRIXO",
-            style = EstiloApple.tituloGrande,
-            color = FDColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Soporte",
+                color = EstiloApple.textoTitulo,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (casosAbiertos > 0) {
+                Surface(
+                    color = EstiloApple.acento.copy(alpha = 0.12f),
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = if (casosAbiertos == 1) "1 activo" else "$casosAbiertos activos",
+                        color = EstiloApple.acento,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
 
-        // Subtítulo: dónde escribe y cuántas solicitudes tiene abiertas.
-        Text(
-            text = when {
-                cargando -> "Cargando tus solicitudes…"
-                casosAbiertos == 0 -> "Sede: $sede · sin casos abiertos"
-                casosAbiertos == 1 -> "Sede: $sede · 1 caso abierto"
-                else -> "Sede: $sede · $casosAbiertos casos abiertos"
-            },
-            style = EstiloApple.auxiliar.copy(color = FDColors.TextSecondary),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (canales.tieneTelefono) {
+                CanalSoportePilla(
+                    texto = "Llamar",
+                    icono = Icons.Rounded.Call,
+                    onClick = onCanalLlamar
+                )
+            }
+            if (canales.tieneWhatsapp) {
+                CanalSoportePilla(
+                    texto = "WhatsApp",
+                    icono = null,
+                    onClick = onCanalWhatsApp
+                )
+            }
+            if (canales.tieneEmail) {
+                CanalSoportePilla(
+                    texto = "Correo",
+                    icono = Icons.Rounded.Email,
+                    onClick = onCanalEmail
+                )
+            }
 
-        // Canales oficiales: fila propia, nunca junto al título.
-        if (canales.tieneWhatsapp || canales.tieneEmail) {
             Row(
-                modifier = Modifier.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .height(38.dp)
+                    .clip(CircleShape)
+                    .background(EstiloApple.acento)
+                    .toqueApple(onClick = onNuevoCaso)
+                    .padding(horizontal = 15.dp)
             ) {
-                if (canales.tieneWhatsapp) {
-                    CanalSoportePilla(
-                        texto = "WhatsApp",
-                        icono = null,
-                        onClick = onCanalWhatsApp
-                    )
-                }
-                if (canales.tieneEmail) {
-                    CanalSoportePilla(
-                        texto = "Correo",
-                        icono = Icons.Default.Email,
-                        onClick = onCanalEmail
-                    )
-                }
+                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Nuevo chat",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }
 }
 
-/**
- * Píldora de canal oficial: blanca, con borde de pelo y con la forma totalmente
- * redondeada de iOS.
- *
- * @param texto Nombre del canal.
- * @param icono Icono opcional a la izquierda.
- * @param onClick Aviso al tocarla.
- */
 @Composable
 private fun CanalSoportePilla(
     texto: String,
@@ -120,14 +139,16 @@ private fun CanalSoportePilla(
     onClick: () -> Unit
 ) {
     Surface(
-        onClick = onClick,
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(50),
-        border = BorderStroke(0.5.dp, FDColors.Border),
-        modifier = Modifier.heightIn(min = 32.dp)
+        shape = CircleShape,
+        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+        modifier = Modifier
+            .height(38.dp)
+            .clip(CircleShape)
+            .toqueApple(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -135,17 +156,15 @@ private fun CanalSoportePilla(
                 Icon(
                     imageVector = icono,
                     contentDescription = null,
-                    tint = FDColors.TextSecondary,
-                    modifier = Modifier.size(14.dp)
+                    tint = EstiloApple.textoSecundario,
+                    modifier = Modifier.size(15.dp)
                 )
             }
             Text(
                 text = texto,
-                style = EstiloApple.cuerpo.copy(
-                    fontSize = 13.sp,
-                    color = FDColors.TextPrimary,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                ),
+                color = EstiloApple.textoTitulo,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1
             )
         }

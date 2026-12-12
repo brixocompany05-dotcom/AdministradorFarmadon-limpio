@@ -27,6 +27,9 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -139,7 +142,9 @@ class LoginRepository(
 
         if (clienteId.isBlank()) return ResultadoVerificacionPostLogin.PerfilEnProceso
 
-        if (!FirestoreFieldUtils.parseBoolean(userDoc.get("acceso"))) {
+        val accesoPermitido = FirestoreFieldUtils.parseBoolean(userDoc.get("acceso")) &&
+            userDoc.getBoolean("dadoDeBaja") != true
+        if (!accesoPermitido) {
             val motivo = if (userDoc.getBoolean("dadoDeBaja") == true)
                 "Tu ficha fue dada de baja por la administración de la farmacia."
             else
@@ -148,11 +153,48 @@ class LoginRepository(
             return ResultadoVerificacionPostLogin.AccesoDenegado(motivo)
         }
 
+        // Las tres lecturas de la verificación viajan en paralelo (ninguna
+        // depende de otra: todas cuelgan del clienteId ya confirmado contra
+        // la ficha del usuario). El orden de las puertas NO cambia: la
+        // farmacia manda primero, y plan/sedes se juzgan después, igual que
+        // siempre; solo se ahorra el tiempo de espera entre lecturas.
+        var subResultado: Result<com.google.firebase.firestore.QuerySnapshot>? = null
+        var sedesResultado: Result<List<DocumentSnapshot>>? = null
         val farmaciaDoc = try {
             // La farmacia suspendida se decide con la verdad del servidor,
             // nunca con la copia del teléfono.
-            leerDeLaCentral {
-                FarmadonPaths.farmacia(firestore, clienteId).get(Source.SERVER).await()
+            coroutineScope {
+                val diferidoFarmacia = async {
+                    leerDeLaCentral {
+                        FarmadonPaths.farmacia(firestore, clienteId).get(Source.SERVER).await()
+                    }
+                }
+                val diferidoSub = async {
+                    leerDeLaCentral {
+                        FarmadonPaths.suscripciones(firestore, clienteId).get(Source.SERVER).await()
+                    }
+                }
+                val diferidoSedes = async {
+                    leerDeLaCentral {
+                        FarmadonPaths.sucursales(firestore, clienteId).get(Source.SERVER).await().documents
+                    }
+                }
+                val docFarmacia = diferidoFarmacia.await()
+                subResultado = try {
+                    Result.success(diferidoSub.await())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                sedesResultado = try {
+                    Result.success(diferidoSedes.await())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                docFarmacia
             }
         } catch (e: Exception) {
             Log.e(TAG, "[LOGIN] Error de red al consultar farmacia (clienteId=$clienteId)", e)
@@ -181,7 +223,7 @@ class LoginRepository(
                 )
             )
         }
-        if (estadoFarmacia == "suspendido") {
+        if (estadoFarmacia.trim().lowercase() == "suspendido") {
             return ResultadoVerificacionPostLogin.AccesoDenegado(
                 "El acceso está restringido porque la farmacia fue suspendida por la " +
                     "administración. Contacta a soporte para reactivarla."
@@ -235,9 +277,7 @@ class LoginRepository(
             // de la vigente la hace la regla única, no el orden de Firestore.
             // Source.SERVER: una decisión de a dónde se entra no se toma con una
             // copia vieja guardada en el teléfono.
-            val subSnap = leerDeLaCentral {
-                FarmadonPaths.suscripciones(firestore, clienteId).get(Source.SERVER).await()
-            }
+            val subSnap = (subResultado ?: Result.failure(Exception("plan no leído"))).getOrThrow()
             planPermiteMultiSede = PermisoSede.permiteMultiSede(
                 PermisoSede.elegirVigente(subSnap.documents)?.data
             )
@@ -256,9 +296,7 @@ class LoginRepository(
             // con la verdad del servidor, no con la copia guardada en el teléfono.
             // Se leen TODAS una sola vez y se separan acá: así el resolvedor puede
             // distinguir "en mantenimiento" de "cerrada" sin otra lectura.
-            val docsSedes = leerDeLaCentral {
-                FarmadonPaths.sucursales(firestore, clienteId).get(Source.SERVER).await()
-            }.documents
+            val docsSedes = (sedesResultado ?: Result.failure<List<DocumentSnapshot>>(Exception("sedes no leídas"))).getOrThrow()
             fun vivaDe(doc: DocumentSnapshot) =
                 ResolvedorSede.SedeViva(
                     id = doc.id,
@@ -277,7 +315,20 @@ class LoginRepository(
 
         // REGLA ÚNICA de sede: una sola función decide a dónde entra la persona.
         // El login ya no inventa sede ni degrada el rol cuando el servidor falla.
-        val esDueno = PuertaDueno.esDueno(rolNombre = rol)
+        // La marca de dueño manda junto con el rol: una ficha con esDueno=true y
+        // un rol viejo sigue siendo tratada como dueño, no como sede fija.
+        val esDueno = PuertaDueno.esDueno(esDueno = marcaDueno, rolNombre = rol)
+        if (!esDueno && sedeAsignada.isBlank()) {
+            return ResultadoVerificacionPostLogin.AccesoNoVerificable(
+                CausaVerificacion(
+                    codigo = "SEDE_NO_ASIGNADA",
+                    detalle = "Tu ficha no tiene una sede asignada, así que no podemos " +
+                        "confirmar dónde debes operar. Pide a la administración de tu " +
+                        "farmacia que te asigne una sede.",
+                    reintentable = false
+                )
+            )
+        }
         val ultimaSedeNubeId = userDoc.getString("ultimaSedeOperadaId").orEmpty()
         val destino = ResolvedorSede.resolver(
             ResolvedorSede.Entrada(

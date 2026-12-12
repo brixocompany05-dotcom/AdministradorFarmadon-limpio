@@ -6,6 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,7 +19,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
@@ -28,8 +33,10 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logi
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.diasAutonomia
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.tieneMercaderiaPorRetirar
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.cantidadPorRetirar
+import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.TextoAutoAjustadoApple
 import java.util.Locale
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.comunes.*
 
@@ -38,7 +45,9 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.c
  *
  * Muestra el nombre comercial, presentación y estado operativo con tipografía nítida
  * y sangría perfecta alineada a la cabecera (Cero avatares de fantasía o emojis artificiales).
- * Columnas: NOMBRE | CÓDIGO | EMPAQUE | STOCK ACTUAL | STOCK MÍNIMO | VENCE
+ * Columnas: PRODUCTO | STOCK ACTUAL | STOCK MÍNIMO | VENCE. La presentación
+ * física (envase · contenido · unidad) se lee UNA sola vez: como subtítulo
+ * discreto bajo el nombre, sin columna propia que la repita.
  */
 @Composable
 fun ProductRow(
@@ -50,22 +59,101 @@ fun ProductRow(
     isAlternate: Boolean = false,
     onProductClick: (PharmProduct) -> Unit
 ) {
-    val textPrimary = SaaSTextPrimary
-    val textSecondary = SaaSTextSecondary
-    val borderColor = SaaSBorder
-    val horizontalPad = s.padScreenH + 16.dp
+    val textPrimary = EstiloApple.textoTitulo
+    val textSecondary = EstiloApple.textoSecundario
+    val horizontalPad = 24.dp
 
-    val contenidoTexto = when {
-        product.presentation.isNotBlank() -> product.presentation
-        product.content.isNotBlank() -> {
-            if (product.contentUnit.isNotBlank() && !product.content.endsWith(product.contentUnit, ignoreCase = true)) {
-                "${product.content} ${product.contentUnit}"
-            } else {
-                product.content
-            }
+    val (subtitulo, stockTexto, stockColor, textoVence, colorVence, esAlertaVence, etiquetasExtra) = androidx.compose.runtime.remember(product) {
+        val etiquetas = buildList {
+            if (product.salePrice <= 0.0) add("Sin precio")
+            if (product.controlReceta) add("Rx")
+            if (product.requiereRefrigeracion) add("2-8°C")
+            if (!product.activo) add("Pausado")
         }
-        product.empaque.isNotBlank() -> product.empaque
-        else -> "—"
+
+        val subtituloBase = when {
+            product.presentation.isNotBlank() && product.concentration.isNotBlank() -> {
+                if (product.presentation.contains(product.concentration, ignoreCase = true)) {
+                    product.presentation
+                } else {
+                    "${product.presentation} · ${product.concentration}"
+                }
+            }
+            product.presentation.isNotBlank() -> product.presentation
+            product.concentration.isNotBlank() -> product.concentration
+            product.category.isNotBlank() -> product.category
+            else -> ""
+        }
+        val sub = if (product.laboratorio.isNotBlank()) {
+            if (subtituloBase.isNotBlank()) "$subtituloBase · ${product.laboratorio.trim()}"
+            else product.laboratorio.trim()
+        } else subtituloBase
+
+        val tieneStockVendible = product.stockFisico > 0.001
+        val tienePorRetirar = product.stockPorRetirar > 0.001
+        val tieneIlegible = product.stockFechaIlegible > 0.001
+        val enCuarentenaSola = !tieneStockVendible && product.stockBloqueado > 0
+        val esStockBajo = InventarioFilterLogic.esStockBajo(product)
+        val diasAutonomia = product.diasAutonomia
+        val diasEnRiesgo = if (
+            tieneStockVendible &&
+            product.activo &&
+            diasAutonomia != null &&
+            diasAutonomia <= RotacionStockHelper.DIAS_AUTONOMIA_ALERTA
+        ) {
+            diasAutonomia
+        } else null
+
+        val (stTxt, stCol) = when {
+            tieneStockVendible -> {
+                val baseTxt = product.stockHumanReadable.ifBlank { "${product.stock} und" }
+                val txt = if (diasEnRiesgo != null) "$baseTxt · ${diasEnRiesgo}d" else baseTxt
+                val col = if (esStockBajo || diasEnRiesgo != null) EstiloApple.ambar else EstiloApple.verde
+                txt to col
+            }
+            tieneIlegible -> {
+                val cantFmt = if (product.stockFechaIlegible % 1.0 == 0.0) product.stockFechaIlegible.toLong().toString() else String.format(Locale.US, "%.1f", product.stockFechaIlegible)
+                "$cantFmt por revisar" to EstiloApple.ambar
+            }
+            tienePorRetirar -> {
+                val cantFmt = if (product.stockPorRetirar % 1.0 == 0.0) product.stockPorRetirar.toLong().toString() else String.format(Locale.US, "%.1f", product.stockPorRetirar)
+                "$cantFmt por retirar" to EstiloApple.rojo
+            }
+            enCuarentenaSola -> "${product.stockBloqueado} en cuarentena" to EstiloApple.ambar
+            else -> "Sin stock" to EstiloApple.rojo
+        }
+
+        val tienePorRetirarVence = product.tieneMercaderiaPorRetirar()
+        val cantPorRetirar = product.cantidadPorRetirar()
+        val cantIlegible = product.stockFechaIlegible
+        val hayVendibles = product.stockFisico > 0.001 || product.stock > 0
+
+        fun fmtCant(v: Double): String =
+            if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.US, "%.1f", v)
+
+        val (txtV, colV, esAlV) = when {
+            tienePorRetirarVence && tieneIlegible -> {
+                val totalNoVendible = cantPorRetirar + cantIlegible
+                Triple("${fmtCant(totalNoVendible)} no vendibles", FDColors.Error, true)
+            }
+            tienePorRetirarVence && !tieneIlegible -> {
+                val cantStr = fmtCant(cantPorRetirar)
+                val txt = if (hayVendibles) "$cantStr por retirar" else "$cantStr por retirar · 0 vendibles"
+                Triple(txt, FDColors.Error, true)
+            }
+            !tienePorRetirarVence && tieneIlegible -> {
+                val cantStr = fmtCant(cantIlegible)
+                Triple("Fecha por revisar · $cantStr", textSecondary, false)
+            }
+            product.expiryDate.isNotBlank() && product.expiryDate != "—" -> {
+                val color = if (product.status == "Por vencer") FDColors.Warning else textSecondary
+                val isAlerta = product.status == "Por vencer"
+                Triple(product.expiryDate, color, isAlerta)
+            }
+            else -> Triple("—", textSecondary, false)
+        }
+
+        Tuple7(sub, stTxt, stCol, txtV, colV, esAlV, etiquetas)
     }
 
     Row(
@@ -85,19 +173,12 @@ fun ProductRow(
                         strokeWidth = strokeWidth
                     )
                 }
-                val lineY = size.height - s.separatorH.toPx()
-                drawLine(
-                    color = borderColor,
-                    start = Offset(horizontalPad.toPx(), lineY),
-                    end = Offset(size.width - horizontalPad.toPx(), lineY),
-                    strokeWidth = s.separatorH.toPx() * 0.8f
-                )
             }
             .clickable { onProductClick(product) }
-            .padding(horizontal = horizontalPad, vertical = 12.dp),
+            .padding(horizontal = horizontalPad, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Col 1: Nombre del Producto y presentación/concentración (Tipografía limpia)
+        // Col 1: Nombre del Producto y presentación/concentración (Tipografía limpia, sin insignias)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -110,61 +191,47 @@ fun ProductRow(
                     text = product.name,
                     color = if (!product.activo) textSecondary else textPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.5.sp,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (product.salePrice <= 0.0) {
-                    // Pendiente comercial: el producto existe, pero la caja no
-                    // lo puede vender hasta que tenga precio de venta.
-                    InsigniaCapsula(
-                        texto = "Sin precio",
-                        color = FDColors.Warning
-                    )
-                }
-                if (product.controlReceta) {
-                    InsigniaCapsula(
-                        texto = "Rx",
-                        color = FDColors.TextSecondary
-                    )
-                }
-                if (product.requiereRefrigeracion) {
-                    InsigniaCapsula(
-                        texto = "❄️ 2°-8°C",
-                        color = Color(0xFF0284C7)
-                    )
-                }
-                if (!product.activo) {
-                    InsigniaCapsula(
-                        texto = "Pausado",
-                        color = FDColors.TextTertiary
-                    )
+                // Alertas operativas con dueño visual: el color vive solo en
+                // el punto; el texto queda neutro y legible (sin precio = ámbar).
+                etiquetasExtra.forEach { etiqueta ->
+                    val colorPunto = when (etiqueta) {
+                        "Sin precio" -> EstiloApple.ambar
+                        "Rx" -> EstiloApple.acento
+                        "Pausado" -> EstiloApple.rojo
+                        else -> textSecondary
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(colorPunto)
+                        )
+                        Text(
+                            text = etiqueta,
+                            color = textSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
-            // Subtítulo limpio: presentación, concentración y laboratorio.
-            val subtituloBase = when {
-                product.presentation.isNotBlank() && product.concentration.isNotBlank() -> {
-                    if (product.presentation.contains(product.concentration, ignoreCase = true)) {
-                        product.presentation
-                    } else {
-                        "${product.presentation} · ${product.concentration}"
-                    }
-                }
-                product.presentation.isNotBlank() -> product.presentation
-                product.concentration.isNotBlank() -> product.concentration
-                product.category.isNotBlank() -> product.category
-                else -> ""
-            }
-            val subtitulo = listOf(subtituloBase, product.laboratorio.trim())
-                .filter { it.isNotBlank() }
-                .joinToString(" · ")
             if (subtitulo.isNotBlank()) {
                 Text(
                     text = subtitulo,
                     color = textSecondary.copy(alpha = 0.85f),
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -176,187 +243,119 @@ fun ProductRow(
             Box(modifier = Modifier.width(cols.codigo), contentAlignment = Alignment.Center) {
                 Text(
                     text = product.code.ifBlank { "—" },
+                    color = textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // Col 2b: Precio de venta vigente (el que decide la reposición)
+        if (cols.mostrarPrecio) {
+            Box(modifier = Modifier.width(cols.precio), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (product.salePrice > 0.0) {
+                        "${MonedaHelper.simboloMoneda()} ${String.format(Locale.US, "%.2f", product.salePrice)}"
+                    } else {
+                        "—"
+                    },
+                    color = if (product.salePrice > 0.0) textPrimary else textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = EstiloApple.cuerpo.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // Col 3: Stock
+        Box(modifier = Modifier.width(cols.stock), contentAlignment = Alignment.Center) {
+            val tieneStockVendible = product.stockFisico > 0.001
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(stockColor))
+                Text(
+                    text = stockTexto,
+                    color = if (tieneStockVendible) textPrimary else textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // Col 5: Mínimo (centrado en su columna, como el resto de valores)
+        if (cols.mostrarMinimo) {
+            Box(
+                modifier = Modifier.width(cols.min),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    // Sin mínimo definido se lee «—»: «0 Frascos» no dice nada.
+                    text = if (product.minStock <= 0) "—" else product.minStockHumanReadable.ifBlank { "${product.minStock} und" },
                     color = textSecondary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
             }
         }
 
-        // Col 3: Empaque / Presentación
-        if (cols.mostrarEmpaque) {
-            Box(modifier = Modifier.width(cols.content), contentAlignment = Alignment.Center) {
-                Text(
-                    text = contenidoTexto,
-                    color = textSecondary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Col 4: Stock (con la inteligencia de rotación: días de autonomía y compra sugerida)
-        Box(modifier = Modifier.width(cols.stock), contentAlignment = Alignment.Center) {
-            val tieneStockVendible = product.stockFisico > 0.001
-            val tienePorRetirar = product.stockPorRetirar > 0.001
-            val tieneIlegible = product.stockFechaIlegible > 0.001
-            val enCuarentenaSola = !tieneStockVendible && product.stockBloqueado > 0
-            val colorCuarentena = Color(0xFFA78BFA)
-            val esStockBajo = InventarioFilterLogic.esStockBajo(product)
-            val sugeridoCompra = product.cantidadSugeridaCompra
-            val diasAutonomia = product.diasAutonomia
-            val diasEnRiesgo = if (
-                product.activo && diasAutonomia != null &&
-                diasAutonomia <= RotacionStockHelper.DIAS_AUTONOMIA_ALERTA
-            ) {
-                diasAutonomia
-            } else {
-                null
-            }
-
-            val (stockTexto, stockColor, esAlertaPill) = when {
-                tieneStockVendible -> {
-                    val txt = product.stockHumanReadable.ifBlank { "${product.stock} und" }
-                    val col = if (esStockBajo) FDColors.Warning else textPrimary
-                    Triple(txt, col, esStockBajo)
-                }
-                tieneIlegible -> {
-                    val cantFmt = if (product.stockFechaIlegible % 1.0 == 0.0) product.stockFechaIlegible.toLong().toString() else String.format(Locale.US, "%.1f", product.stockFechaIlegible)
-                    Triple("$cantFmt por revisar", FDColors.Warning, true)
-                }
-                tienePorRetirar -> {
-                    val cantFmt = if (product.stockPorRetirar % 1.0 == 0.0) product.stockPorRetirar.toLong().toString() else String.format(Locale.US, "%.1f", product.stockPorRetirar)
-                    Triple("$cantFmt por retirar", FDColors.Error, true)
-                }
-                enCuarentenaSola -> {
-                    Triple("${product.stockBloqueado} en cuarentena", colorCuarentena, true)
-                }
-                else -> Triple("Sin stock", FDColors.Error, true)
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (esAlertaPill) {
+        // Col 6: Vence (opcional)
+        if (cols.mostrarVence) {
+            Box(modifier = Modifier.width(cols.vence), contentAlignment = Alignment.Center) {
+                if (esAlertaVence) {
                     Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(stockColor.copy(alpha = 0.12f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(Modifier.size(5.dp).clip(CircleShape).background(stockColor))
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(colorVence)
+                        )
                         Text(
-                            text = stockTexto,
-                            color = stockColor,
+                            text = textoVence,
+                            color = textPrimary,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 } else {
                     Text(
-                        text = stockTexto,
-                        color = stockColor,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
-                    )
-                }
-
-                if (diasEnRiesgo != null) {
-                    Text(
-                        text = if (sugeridoCompra != null) {
-                            "~$diasEnRiesgo días · pedir $sugeridoCompra"
-                        } else {
-                            "~$diasEnRiesgo días"
-                        },
-                        color = if (diasEnRiesgo <= 2) FDColors.Error else FDColors.Warning,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 9.5.sp,
+                        text = textoVence,
+                        color = colorVence,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
-
-        // Col 5: Mínimo
-        if (cols.mostrarMinimo) {
-            Box(modifier = Modifier.width(cols.min), contentAlignment = Alignment.Center) {
-                Text(
-                    text = product.minStockHumanReadable.ifBlank { "${product.minStock} und" },
-                    color = textSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
-        // Col 6: Vence
-        Box(modifier = Modifier.width(cols.vence), contentAlignment = Alignment.Center) {
-            val tienePorRetirar = product.tieneMercaderiaPorRetirar()
-            val cantPorRetirar = product.cantidadPorRetirar()
-            val tieneIlegible = product.stockFechaIlegible > 0.001
-            val cantIlegible = product.stockFechaIlegible
-            val hayVendibles = product.stockFisico > 0.001 || product.stock > 0
-
-            fun fmtCant(v: Double): String =
-                if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.US, "%.1f", v)
-
-            val (textoVence, colorVence, esAlertaVence) = when {
-                tienePorRetirar && tieneIlegible -> {
-                    val totalNoVendible = cantPorRetirar + cantIlegible
-                    Triple("⚠ ${fmtCant(totalNoVendible)} no vendibles", FDColors.Error, true)
-                }
-                tienePorRetirar && !tieneIlegible -> {
-                    val cantStr = fmtCant(cantPorRetirar)
-                    val txt = if (hayVendibles) {
-                        "⚠ $cantStr por retirar"
-                    } else {
-                        "⚠ $cantStr por retirar · 0 vendibles"
-                    }
-                    Triple(txt, FDColors.Error, true)
-                }
-                !tienePorRetirar && tieneIlegible -> {
-                    val cantStr = fmtCant(cantIlegible)
-                    Triple("Fecha por revisar · $cantStr", textSecondary, false)
-                }
-                product.expiryDate.isNotBlank() && product.expiryDate != "—" -> {
-                    val color = if (product.status == "Por vencer") FDColors.Warning else textSecondary
-                    val isAlerta = product.status == "Por vencer"
-                    Triple(product.expiryDate, color, isAlerta)
-                }
-                else -> Triple("—", textSecondary, false)
-            }
-
-            if (esAlertaVence) {
-                Text(
-                    text = textoVence,
-                    color = colorVence,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(colorVence.copy(alpha = 0.12f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            } else {
-                Text(
-                    text = textoVence,
-                    color = colorVence,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
     }
 }
+
+private data class Tuple7<A, B, C, D, E, F, G>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+    val fifth: E,
+    val sixth: F,
+    val seventh: G
+)

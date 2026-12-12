@@ -155,10 +155,10 @@ fun VisorComprobanteRemoto(
                     contentScale = ContentScale.Fit,
                     loading = {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(
+                            com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
                                 color = EstiloApple.acento,
-                                modifier = Modifier.size(32.dp),
-                                strokeWidth = 2.dp
+                                size = 32.dp,
+                                strokeWidth = 2.2.dp
                             )
                         }
                     },

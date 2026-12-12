@@ -15,7 +15,7 @@ import java.util.UUID
  * Todo procede directo con los candados vigentes (turno, topes, motivo).
  */
 class GestorMovimientosCaja(
-    private val cajaRepository: CajaRepository = CajaRepository()
+    private val cajaRepository: CajaRepository? = null
 ) {
 
     sealed class EvaluacionAjuste {
@@ -34,10 +34,13 @@ class GestorMovimientosCaja(
         observacion: String
     ): Result<Unit> {
         val cajeroId = SessionManager.idCajera
+        // Declaración de conciliación: el turno vencido pero aún abierto
+        // admite ingreso/egreso del propio cajero; ventas y devoluciones no.
         val validacionTurno = ReglaBloqueoTurnoCaja.validarOperacionMutante(
             estadoCaja,
             "registrar ingresos o retiros de caja",
-            cajeroId
+            cajeroId,
+            permiteVencido = true
         )
         if (validacionTurno.isFailure) {
             return Result.failure(validacionTurno.exceptionOrNull() ?: IllegalStateException("Turno bloqueado."))
@@ -66,7 +69,7 @@ class GestorMovimientosCaja(
     ): Result<MovimientoCaja> = withContext(Dispatchers.IO) {
         val cajeroId = SessionManager.idCajera
         val idemMov = "m_${UUID.randomUUID()}"
-        cajaRepository.registrarMovimientoManual(
+        requireNotNull(cajaRepository).registrarMovimientoManual(
             tipo = tipo,
             monto = monto,
             motivo = motivo,
@@ -122,7 +125,7 @@ class GestorMovimientosCaja(
     ): Result<MovimientoCaja> = withContext(Dispatchers.IO) {
         val cajeroId = SessionManager.idCajera
         val idemMov = "m_${UUID.randomUUID()}"
-        cajaRepository.registrarMovimientoManual(
+        requireNotNull(cajaRepository).registrarMovimientoManual(
             tipo = MovimientoCaja.TIPO_AJUSTE_CIERRE,
             monto = monto,
             motivo = motivo,

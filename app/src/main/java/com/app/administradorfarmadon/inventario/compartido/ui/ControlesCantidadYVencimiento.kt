@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.inventario.compartido.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -35,8 +37,13 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.compartido.logica.ZonaComercial
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
+import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.SelectorMesFlotanteApple
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Calendar
+import compose.icons.feathericons.ChevronDown
 import java.util.Calendar
 
 /**
@@ -118,6 +125,7 @@ internal fun StepperCantidadDecimal(
     maximo: Double = Double.MAX_VALUE,
     paso: Double = 1.0,
     unidad: String = "",
+    producto: MoldeProductos? = null,
     modifier: Modifier = Modifier
 ) {
     val techo = maximo.coerceAtLeast(minimo)
@@ -136,15 +144,26 @@ internal fun StepperCantidadDecimal(
             color = FDColors.SurfaceElevated,
             shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, FDColors.BorderStrong),
-            modifier = Modifier.weight(1f).height(52.dp)
+            modifier = Modifier.weight(1f).heightIn(min = 52.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(vertical = 6.dp)
+            ) {
                 val texto = formatearCantidadDecimal(actual)
                 Text(
                     if (unidad.isBlank()) texto else "$texto $unidad",
                     style = FDType.Numeric.copy(fontSize = 22.sp, fontWeight = FontWeight.Black),
                     color = FDColors.TextPrimary
                 )
+                if (producto != null) {
+                    Text(
+                        text = FormatoCantidadInventario.formatear(actual, producto),
+                        style = FDType.Caption.copy(fontSize = 10.5.sp),
+                        color = FDColors.TextSecondary
+                    )
+                }
             }
         }
         BotonStepper(
@@ -270,15 +289,24 @@ internal fun armarVencimientoSiCompleto(mes: Int?, anio: Int?): String? =
  * @param onVencimientoChange Callback al seleccionar la fecha completa.
  * @param label Etiqueta superior del campo (opcional).
  * @param modifier Modificador externo.
+ * @param abrirAlAparecer true para abrir el selector una sola vez al
+ * aparecer en pantalla; por defecto false conserva el comportamiento normal.
  */
 @Composable
 internal fun SelectorVencimientoPadre(
     vencimiento: String,
     onVencimientoChange: (String) -> Unit,
     label: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    abrirAlAparecer: Boolean = false
 ) {
     var mostrarModal by remember { mutableStateOf(false) }
+
+    // La corrección de vencimiento abre el calendario en el mismo toque en que
+    // la persona pide cambiar la fecha; fuera de ese caso no se abre solo.
+    LaunchedEffect(abrirAlAparecer) {
+        if (abrirAlAparecer) mostrarModal = true
+    }
 
     val ahora = remember { Calendar.getInstance(ZonaComercial.horaria()) }
     val anioActual = ahora.get(Calendar.YEAR)
@@ -304,10 +332,11 @@ internal fun SelectorVencimientoPadre(
         }
     }
 
+    // El color vive solo en el punto de estado (7.dp); el texto va neutro.
     val colorEstado = when (estadoVencimiento) {
-        "Vencido" -> FDColors.Error
-        "Por vencer" -> Color(0xFFF59E0B)
-        "Vigente" -> Color(0xFF10B981)
+        "Vencido" -> EstiloApple.rojo
+        "Por vencer" -> EstiloApple.ambar
+        "Vigente" -> EstiloApple.verde
         else -> Color.Transparent
     }
 
@@ -332,78 +361,81 @@ internal fun SelectorVencimientoPadre(
         // debajo del campo y el resto de la pantalla sigue a la vista.
         Box(modifier = Modifier.fillMaxWidth()) {
         Surface(
-            color = EstiloApple.fondoCampo,
-            shape = RoundedCornerShape(EstiloApple.radioCampo),
-            border = BorderStroke(
-                1.dp,
-                if (vencimiento.isNotBlank()) EstiloApple.acento.copy(alpha = 0.45f) else FDColors.BorderStrong
-            ),
+            color = EstiloApple.fondoPista,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(0.5.dp, EstiloApple.separador),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
-                .clip(RoundedCornerShape(EstiloApple.radioCampo))
+                .height(56.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .clickable { mostrarModal = true }
                 .bounceClick()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CalendarMonth,
+                        imageVector = FeatherIcons.Calendar,
                         contentDescription = null,
-                        tint = if (vencimiento.isNotBlank()) EstiloApple.acento else FDColors.TextTertiary,
-                        modifier = Modifier.size(18.dp)
+                        tint = FDColors.TextSecondary,
+                        modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = if (vencimiento.isNotBlank()) vencimiento else "MM / AAAA",
                         style = if (vencimiento.isNotBlank()) {
-                            EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold)
+                            EstiloApple.cuerpo.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         } else {
-                            EstiloApple.cuerpo.copy()
+                            EstiloApple.cuerpo.copy(fontSize = 17.sp)
                         },
-                        color = if (vencimiento.isNotBlank()) FDColors.TextPrimary else FDColors.TextTertiary
+                        color = if (vencimiento.isNotBlank()) FDColors.TextPrimary else FDColors.TextTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false
                     )
                 }
 
                 if (estadoVencimiento != null) {
-                    Surface(
-                        color = colorEstado.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, colorEstado.copy(alpha = 0.35f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(colorEstado, CircleShape)
+                        )
                         Text(
                             text = estadoVencimiento,
-                            style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                            color = colorEstado,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            style = FDType.Caption.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                            color = FDColors.TextSecondary
                         )
                     }
                 } else {
                     Icon(
-                        imageVector = Icons.Default.ArrowDropDown,
+                        imageVector = FeatherIcons.ChevronDown,
                         contentDescription = null,
                         tint = FDColors.TextTertiary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
         }
 
         if (mostrarModal) {
-            // El calendario se ancla al campo (popover de iPadOS): aparece
-            // justo debajo y el resto de la pantalla sigue a la vista.
+            // Flotante de verdad (iPadOS): centrado bajo el campo, con aire
+            // alrededor y sombra suave para despegarse de la hoja de atrás.
             Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(x = 0, y = with(LocalDensity.current) { 50.dp.roundToPx() }),
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(x = 0, y = with(LocalDensity.current) { 60.dp.roundToPx() }),
                 onDismissRequest = { mostrarModal = false },
                 properties = PopupProperties(
                     focusable = true,

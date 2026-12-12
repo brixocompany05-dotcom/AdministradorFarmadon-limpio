@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,23 +70,31 @@ fun PanelDetalleTipo(
 ) {
     val scrollState = rememberScrollState()
     val esUnico = tipo.unica
+    val canalActivo = if (esUnico) tipoUnicoActivo else cuentaActual?.activa == true
+    val textoEstado = when {
+        canalActivo -> "Activo"
+        cuentaActual != null -> "Inactivo"
+        else -> "Sin configurar"
+    }
+    val colorEstado = if (canalActivo) EstiloApple.verde else FDColors.TextSecondary
 
     Column(
         modifier = modifier
-            .fillMaxSize()
+            .fillMaxWidth()
             .verticalScroll(scrollState)
             .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Cabecera del canal
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Cabecera compacta con insignia de estado visual (R31)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             IconoAjusteApple(
                 icono = tipo.icono,
                 color = tipo.colorMarca,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(38.dp)
             )
-
-            Spacer(modifier = Modifier.width(12.dp))
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -94,7 +103,7 @@ fun PanelDetalleTipo(
                 Text(
                     text = tipo.nombre,
                     style = EstiloApple.cuerpo.copy(
-                        fontSize = 19.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     color = FDColors.TextPrimary,
@@ -104,9 +113,27 @@ fun PanelDetalleTipo(
                 Text(
                     text = tipo.descripcion,
                     style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                    color = FDColors.TextSecondary
+                    color = FDColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Text(
+                text = textoEstado,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = colorEstado,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (canalActivo) EstiloApple.verde.copy(alpha = 0.14f)
+                        else EstiloApple.fondoPista
+                    )
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            )
         }
 
         LineaFina()
@@ -117,7 +144,7 @@ fun PanelDetalleTipo(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(EstiloApple.rojo.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                    .padding(14.dp),
+                    .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -141,7 +168,7 @@ fun PanelDetalleTipo(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(EstiloApple.verde.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                    .padding(14.dp),
+                    .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -159,21 +186,6 @@ fun PanelDetalleTipo(
                 )
             }
         }
-
-        // Explicación del canal
-        Text(
-            text = if (esUnico) {
-                "Este medio de pago funciona directamente en el mostrador. Al activarlo, el personal de caja podrá registrar pagos usando este canal."
-            } else {
-                "Registra los datos oficiales de cobro (número de teléfono, CCI o titular) para que el personal de caja valide las transferencias de los clientes en esta sede."
-            },
-            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp, lineHeight = 18.sp),
-            color = FDColors.TextSecondary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-                .padding(14.dp)
-        )
 
         if (esUnico) {
             PanelTipoUnico(

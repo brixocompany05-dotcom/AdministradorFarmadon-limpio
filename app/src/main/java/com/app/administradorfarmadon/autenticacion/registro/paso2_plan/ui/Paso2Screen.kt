@@ -7,8 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,9 +33,7 @@ fun PasoSeleccionPlan(
     onRetryCargaPlanes: () -> Unit,
     onBackClick: () -> Unit,
     cargando: Boolean,
-    resumenNombre: String,
     resumenRuc: String,
-    resumenEmail: String,
     paisNombre: String = "",
     s: MedidaAdaptativa
 ) {
@@ -47,13 +43,11 @@ fun PasoSeleccionPlan(
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val alturaDisponible = maxHeight
             val compacto = alturaDisponible < 700.dp
-            val scrollState = rememberScrollState()
 
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight()
-                    .verticalScroll(scrollState),
+                    .fillMaxSize()
+                    .padding(top = 6.dp),
                 verticalArrangement = Arrangement.Top,
                 horizontalAlignment = Alignment.Start
             ) {
@@ -73,35 +67,46 @@ fun PasoSeleccionPlan(
                     BannerSugerenciaCambioPlan(s)
                 }
 
-                ResumenPaso1(resumenNombre, resumenRuc, resumenEmail, s)
-
-                Spacer(modifier = Modifier.height(s.gapXXLarge))
+                val mostrarVacio = state.errorPlanes == null &&
+                    !state.cargandoPlanes &&
+                    state.planesDisponibles.isEmpty()
 
                 val errorPlanes = state.errorPlanes
                 when {
                     errorPlanes != null -> {
                         ErrorLecturaCatalogo(mensaje = errorPlanes, onReintentar = onRetryCargaPlanes, s = s)
                     }
-                    !state.cargandoPlanes && state.planesDisponibles.isEmpty() -> {
-                        CatalogoVacio(paisNombre = paisNombre, s = s)
+                    mostrarVacio -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = alturaDisponible * 0.85f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CatalogoVacio(
+                                paisNombre = paisNombre,
+                                s = s
+                            )
+                        }
                     }
-                    // LECTURA SANA: skeletons mientras carga, tarjetas cuando llegan.
+                    // LECTURA SANA: skeletons mientras carga, lista maestro-detalle cuando llegan.
                     else -> {
                         val planEnCampos = camposACorregir.any { it == "planId" || it == "plan" }
-                        RejillaPlanes(
-                            planes = state.planesDisponibles,
-                            planSeleccionadoId = state.planSeleccionado?.id,
-                            cargandoLista = state.cargandoPlanes,
-                            cargandoEnvio = cargando,
-                            esCorreccion = esCorreccion,
-                            puedeElegir = !esCorreccion || planEnCampos,
-                            compacto = compacto,
-                            onPlanSelected = onPlanSelected,
-                            s = s
-                        )
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            RejillaPlanes(
+                                planes = state.planesDisponibles,
+                                planSeleccionadoId = state.planSeleccionado?.id,
+                                cargandoLista = state.cargandoPlanes,
+                                cargandoEnvio = cargando,
+                                esCorreccion = esCorreccion,
+                                puedeElegir = !esCorreccion || planEnCampos,
+                                compacto = compacto,
+                                onPlanSelected = onPlanSelected,
+                                s = s
+                            )
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(140.dp))
             }
         }
 

@@ -21,7 +21,10 @@ import com.app.administradorfarmadon.analitica_reportes.logica.AnaliticaUiState
 import com.app.administradorfarmadon.analitica_reportes.modelo.PeriodoAnalitica
 import com.app.administradorfarmadon.analitica_reportes.modelo.FuenteDatos
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
+import com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorriente
+import com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
+import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -95,7 +98,10 @@ class AnaliticaCalculadoraTest {
         monto: Double,
         costoDevuelto: Double,
         diaClave: String = "2026-09-02",
-        metodoReembolso: String = "EFECTIVO"
+        metodoReembolso: String = "EFECTIVO",
+        condicion: String = "APTA",
+        productoId: String = "prod-1",
+        nombreProducto: String = "Paracetamol 500mg"
     ): DevolucionVenta {
         return DevolucionVenta(
             id = id,
@@ -106,13 +112,14 @@ class AnaliticaCalculadoraTest {
             metodoReembolso = metodoReembolso,
             items = listOf(
                 ItemDevolucion(
-                    productoId = "prod-1",
-                    nombreProducto = "Paracetamol 500mg",
+                    productoId = productoId,
+                    nombreProducto = nombreProducto,
                     cantidad = 1,
                     precioUnitario = monto,
                     monto = monto,
                     costoUnitarioReal = costoDevuelto,
-                    montoCosto = costoDevuelto
+                    montoCosto = costoDevuelto,
+                    condicion = condicion
                 )
             )
         )
@@ -169,6 +176,71 @@ class AnaliticaCalculadoraTest {
         assertEquals(30.0, res.costoNeto, 0.001)
         assertEquals(20.0, res.utilidadBruta, 0.001)
         assertEquals(40.0, res.margenBruto, 0.001)
+    }
+
+    @Test
+    fun devolucionMerma_noReversaElCostoDeVenta() {
+        val venta = crearVenta("V-MERMA", total = 100.0, costoTotal = 60.0)
+        val merma = crearDevolucion(
+            id = "D-MERMA",
+            ventaId = "V-MERMA",
+            monto = 20.0,
+            costoDevuelto = 10.0,
+            condicion = "DANADA"
+        )
+
+        val res = AnaliticaCalculadora.calcular(listOf(venta), listOf(merma))
+
+        // La venta baja a 80, pero el costo de la merma sigue siendo COGS.
+        assertEquals(80.0, res.ventasNetas, 0.001)
+        assertEquals(0.0, res.costoDevuelto, 0.001)
+        assertEquals(60.0, res.costoNeto, 0.001)
+        assertEquals(20.0, res.utilidadBruta, 0.001)
+    }
+
+    @Test
+    fun devolucionApta_siReversaElCostoDeVenta() {
+        val venta = crearVenta("V-APTA", total = 100.0, costoTotal = 60.0)
+        val apta = crearDevolucion(
+            id = "D-APTA",
+            ventaId = "V-APTA",
+            monto = 20.0,
+            costoDevuelto = 10.0,
+            condicion = "APTA"
+        )
+
+        val res = AnaliticaCalculadora.calcular(listOf(venta), listOf(apta))
+
+        assertEquals(80.0, res.ventasNetas, 0.001)
+        assertEquals(10.0, res.costoDevuelto, 0.001)
+        assertEquals(50.0, res.costoNeto, 0.001)
+        assertEquals(30.0, res.utilidadBruta, 0.001)
+    }
+
+    @Test
+    fun rentabilidadMerma_mantieneCostoDelProducto() {
+        val venta = crearVenta(
+            "V-MERMA-P",
+            total = 100.0,
+            costoTotal = 60.0,
+            productoId = "p1",
+            nombreProducto = "Paracetamol"
+        )
+        val merma = crearDevolucion(
+            id = "D-MERMA-P",
+            ventaId = "V-MERMA-P",
+            monto = 20.0,
+            costoDevuelto = 10.0,
+            condicion = "DANADA",
+            productoId = "p1",
+            nombreProducto = "Paracetamol"
+        )
+
+        val rent = AnaliticaCalculadora.calcularRentabilidad(listOf(venta), listOf(merma))
+        val producto = rent.todosLosProductos.first()
+
+        assertEquals(60.0, producto.costoNeto, 0.001)
+        assertEquals(20.0, producto.utilidad, 0.001)
     }
 
     // ── 4. CAMBIO DE COSTO EN CATÁLOGO NO ALTERA VENTA PASADA ──────────────────
@@ -1180,6 +1252,89 @@ class AnaliticaCalculadoraTest {
         assertEquals(900.0, res.cajaEsperadaTotal, 0.001)
         assertEquals(0.0, res.cajaContadaTotal, 0.001)
         assertEquals(0.0, res.diferenciaCajaTotal, 0.001)
+    }
+
+    @Test
+    fun fiado_separaVendidoAbonadoYSaldoSinMezclarCaja() {
+        val ahora = 1_700_000_000_000L
+        val ventas = listOf(
+            crearVenta(id = "v-fiado", total = 21.0, costoTotal = 10.0, metodoPago = CuentaCorrienteContrato.TIPO_PAGO),
+            crearVenta(id = "v-efectivo", total = 10.0, costoTotal = 5.0, metodoPago = "EFECTIVO")
+        )
+        val metricas = AnaliticaCalculadora.calcular(ventas, emptyList())
+        assertEquals(21.0, metricas.fiadoOtorgado, 0.001)
+        assertEquals(10.0, metricas.vendidoCobradoEnElActo, 0.001)
+
+        val movimientos = listOf(
+            MovimientoCaja(
+                id = "abono-1", tipo = MovimientoCaja.TIPO_INGRESO,
+                metodoTipo = "EFECTIVO", metodoNombre = CuentaCorrienteContrato.NOMBRE_VISIBLE,
+                monto = 8.50, fechaMs = ahora - 1000L
+            ),
+            MovimientoCaja(
+                id = "abono-2", tipo = MovimientoCaja.TIPO_INGRESO,
+                metodoTipo = "YAPE", metodoNombre = CuentaCorrienteContrato.NOMBRE_VISIBLE,
+                monto = 12.50, fechaMs = ahora - 500L
+            ),
+            // Ingreso manual común: jamás cuenta como abono de fiado.
+            MovimientoCaja(
+                id = "manual-1", tipo = MovimientoCaja.TIPO_INGRESO,
+                metodoTipo = "EFECTIVO", metodoNombre = "Efectivo",
+                monto = 99.0, fechaMs = ahora - 100L
+            )
+        )
+        val cuentas = listOf(
+            CuentaCorriente(
+                clienteId = "cta_1", nombreCliente = "Ana Prueba",
+                saldoCentimos = 1250L, proximoVencimientoMs = ahora - 86_400_000L
+            ),
+            CuentaCorriente(
+                clienteId = "cta_2", nombreCliente = "Luis Prueba",
+                saldoCentimos = 800L, proximoVencimientoMs = ahora + 86_400_000L
+            )
+        )
+
+        val fiado = AnaliticaCalculadora.calcularFiado(metricas, movimientos, cuentas, ahora)
+
+        assertEquals(21.0, fiado.vendidoFiadoPeriodo, 0.001)
+        assertEquals(1, fiado.ticketsFiadoPeriodo)
+        assertEquals(21.0, fiado.abonosCobradosPeriodo, 0.001)
+        assertEquals(2, fiado.cantidadAbonosPeriodo)
+        assertEquals(8.50, fiado.abonosPorMetodoPeriodo["EFECTIVO"] ?: 0.0, 0.001)
+        assertEquals(12.50, fiado.abonosPorMetodoPeriodo["YAPE"] ?: 0.0, 0.001)
+        assertEquals(0.0, fiado.netoPeriodo, 0.001)
+        assertEquals(20.50, fiado.saldoPorCobrarActual, 0.001)
+        assertEquals(2, fiado.clientesConDeuda)
+        assertEquals(1, fiado.cantidadVencidas)
+        assertEquals(12.50, fiado.montoVencido, 0.001)
+        assertEquals("Ana Prueba", fiado.deudores.first().nombre)
+        assertTrue(fiado.deudores.first().estaVencida)
+        assertTrue(fiado.hayDatosFiado)
+    }
+
+    @Test
+    fun fiado_saldoNoLeido_noSeDisfrazaDeCero() {
+        val ahora = 1_700_000_000_000L
+        val metricas = AnaliticaCalculadora.calcular(
+            listOf(crearVenta(id = "v-fiado", total = 15.0, costoTotal = 7.0, metodoPago = CuentaCorrienteContrato.TIPO_PAGO)),
+            emptyList()
+        )
+        val fiado = AnaliticaCalculadora.calcularFiado(
+            metricas = metricas,
+            movimientosCajaPeriodo = emptyList(),
+            cuentasConDeuda = listOf(
+                CuentaCorriente(clienteId = "cta_1", saldoCentimos = 1500L, proximoVencimientoMs = ahora - 1000L)
+            ),
+            ahoraMs = ahora,
+            saldoActualLegible = false,
+            abonosLegibles = false
+        )
+        assertEquals(15.0, fiado.vendidoFiadoPeriodo, 0.001)
+        assertEquals(0.0, fiado.saldoPorCobrarActual, 0.001)
+        assertEquals(0, fiado.clientesConDeuda)
+        assertTrue(fiado.deudores.isEmpty())
+        assertFalse(fiado.saldoActualLegible)
+        assertFalse(fiado.abonosLegibles)
     }
 
     private fun redondear2(v: Double): Double = kotlin.math.round(v * 100.0) / 100.0

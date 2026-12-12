@@ -81,15 +81,16 @@ class CuentasPorPagarLogicaTest {
     }
 
     @Test
-    fun `la busqueda encuentra factura proveedor sin tildes RUC y orden`() {
+    fun `la busqueda encuentra solo por numero de comprobante`() {
         val f = factura("1", numero = "F001-000123")
 
         assertTrue(filtrarFacturasPorBusqueda(listOf(f), "F001-000123").isNotEmpty())
-        assertTrue(filtrarFacturasPorBusqueda(listOf(f), "drogueria").isNotEmpty())
-        assertTrue(filtrarFacturasPorBusqueda(listOf(f), "Los Andes Droguería").isNotEmpty())
-        assertTrue(filtrarFacturasPorBusqueda(listOf(f), "20123456789").isNotEmpty())
-        assertTrue(filtrarFacturasPorBusqueda(listOf(f), "ORD-2026-0001").isNotEmpty())
         assertTrue(filtrarFacturasPorBusqueda(listOf(f), "000123").isNotEmpty())
+        // Decisión del dueño: el buscador de facturas no busca por proveedor,
+        // RUC ni orden; solo por número de comprobante.
+        assertTrue(filtrarFacturasPorBusqueda(listOf(f), "drogueria").isEmpty())
+        assertTrue(filtrarFacturasPorBusqueda(listOf(f), "20123456789").isEmpty())
+        assertTrue(filtrarFacturasPorBusqueda(listOf(f), "ORD-2026-0001").isEmpty())
         assertTrue(filtrarFacturasPorBusqueda(listOf(f), "Bayer").isEmpty())
     }
 

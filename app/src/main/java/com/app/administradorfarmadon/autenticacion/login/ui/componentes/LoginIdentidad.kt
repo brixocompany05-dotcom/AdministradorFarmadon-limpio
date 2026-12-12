@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import com.app.administradorfarmadon.autenticacion.compartido.ui.AnimacionesM3E
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,29 +51,27 @@ fun LoginIdentidad(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val specEntrada = AnimacionesM3E.defaultSpatial<Float>()
             "VIORA".forEachIndexed { indice, letra ->
                 val entrada = remember { Animatable(0f) }
                 LaunchedEffect(indice) {
                     delay(70L * indice)
                     entrada.animateTo(
                         targetValue = 1f,
-                        animationSpec = spring(
-                            stiffness = Spring.StiffnessMedium,
-                            dampingRatio = Spring.DampingRatioNoBouncy
-                        )
+                        animationSpec = specEntrada
                     )
                 }
                 Text(
                     text = letra.toString(),
                     style = EstiloApple.cuerpo.copy(
-                        fontSize = 56.sp,
-                        fontWeight = FontWeight.Thin,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Light,
                         letterSpacing = 6.sp
                     ),
                     color = colorTitulo,
                     modifier = Modifier.graphicsLayer {
                         alpha = entrada.value
-                        translationY = (1f - entrada.value) * 36.dp.toPx()
+                        translationY = (1f - entrada.value) * 28.dp.toPx()
                     }
                 )
             }
@@ -90,13 +89,7 @@ fun LoginIdentidad(
             color = colorSecundario
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-        Text(
-            text = "El mostrador de tu farmacia, en un solo lugar.",
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-            color = colorSecundario,
-            textAlign = TextAlign.Center
-        )
     }
 }

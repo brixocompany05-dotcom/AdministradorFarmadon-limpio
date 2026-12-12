@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.AvisoSesionPendiente
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.ConfigNacional
+import com.app.administradorfarmadon.compartido.logica.PermisosSesion
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.organizacion.datos.CatalogoPaises
 import com.app.administradorfarmadon.organizacion.datos.PaisNacionalRepository
@@ -13,6 +15,7 @@ import com.app.administradorfarmadon.sesion.datos.PresenciaSesion
 import com.app.administradorfarmadon.sesion.datos.SesionRepository
 import com.app.administradorfarmadon.sesion.modelo.AvisoCambioSede
 import com.app.administradorfarmadon.sesion.modelo.BloqueoSesion
+import com.app.administradorfarmadon.sesion.modelo.CambioSedeEnCurso
 import com.app.administradorfarmadon.sesion.modelo.FarmaciaSesion
 import com.app.administradorfarmadon.sesion.modelo.UsuarioSesion
 import com.app.administradorfarmadon.suscripcion.vigencia.modelo.EstadoComercialFarmacia
@@ -72,16 +75,18 @@ class SesionViewModel @JvmOverloads constructor(
         ): String = if (!nombreEnLista.isNullOrBlank()) nombreEnLista else nombreSesionPrevia
     }
 
-    private val _nombreFarmacia = MutableStateFlow("Mi Farmacia")
+    // Vacío honesto: ningún nombre inventado mientras no llega el real.
+    private val _nombreFarmacia = MutableStateFlow("")
     val nombreFarmacia: StateFlow<String> = _nombreFarmacia.asStateFlow()
 
-    private val _sucursalNombre = MutableStateFlow("Sede Principal")
+    private val _sucursalNombre = MutableStateFlow("")
     val sucursalNombre: StateFlow<String> = _sucursalNombre.asStateFlow()
 
-    private val _estadoComercial = MutableStateFlow(EstadoComercialFarmacia())
+    // Sin estado afirmado hasta que la escucha lo publique (nada de "activo" de fábrica).
+    private val _estadoComercial = MutableStateFlow(EstadoComercialFarmacia(estado = ""))
     val estadoComercial: StateFlow<EstadoComercialFarmacia> = _estadoComercial.asStateFlow()
 
-    private val _usuarioNombre = MutableStateFlow("Personal")
+    private val _usuarioNombre = MutableStateFlow("")
     val usuarioNombre: StateFlow<String> = _usuarioNombre.asStateFlow()
 
     private val _rolNombre = MutableStateFlow("")
@@ -90,7 +95,7 @@ class SesionViewModel @JvmOverloads constructor(
     private val _rolIdEfectivo = MutableStateFlow("")
     val rolIdEfectivo: StateFlow<String> = _rolIdEfectivo.asStateFlow()
 
-    private val _sucursalIdEfectiva = MutableStateFlow("principal")
+    private val _sucursalIdEfectiva = MutableStateFlow("")
     val sucursalIdEfectiva: StateFlow<String> = _sucursalIdEfectiva.asStateFlow()
 
     /** Sede FIJA de la ficha del usuario (sucursalId). Es la regla, no dónde está parado. */
@@ -108,6 +113,14 @@ class SesionViewModel @JvmOverloads constructor(
 
     private val _notificacionFlotante = MutableStateFlow<String?>(null)
     val notificacionFlotante: StateFlow<String?> = _notificacionFlotante.asStateFlow()
+
+    /**
+     * Cambio de sede en curso: alimenta la pantalla completa de transición.
+     * Mientras no sea null, la app cubre el cambio para que no se vea el salto
+     * brusco entre las listas y contadores de una sede y otra.
+     */
+    private val _cambioSedeEnCurso = MutableStateFlow<CambioSedeEnCurso?>(null)
+    val cambioSedeEnCurso: StateFlow<CambioSedeEnCurso?> = _cambioSedeEnCurso.asStateFlow()
 
     private val _errorCarga = MutableStateFlow<String?>(null)
     val errorCarga: StateFlow<String?> = _errorCarga.asStateFlow()
@@ -207,16 +220,44 @@ class SesionViewModel @JvmOverloads constructor(
 
         val nombreFinal = sedeValida.nombre.ifBlank { sucursalNombre }
 
-        _sucursalIdEfectiva.value = sucursalId
-        _sucursalNombre.value = nombreFinal
-        SessionManager.sucursalId = sucursalId
-        SessionManager.sucursalNombre = nombreFinal
+        // Tocar la sede en la que ya se está no dispara ninguna transición.
+        if (sucursalId == _sucursalIdEfectiva.value) return
 
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.guardarUltimaSedeOperada(cid, uid, sucursalId, nombreFinal)
+        // Primero cubrimos la pantalla con la transición opaca y luego aplicamos el cambio
+        // de sede debajo, evitando el doble parpadeo (ver sede nueva -> animar -> ver sede nueva).
+        _notificacionFlotante.value = null
+        _cambioSedeEnCurso.value = CambioSedeEnCurso(sucursalId, nombreFinal)
+
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(90L)
+            _sucursalIdEfectiva.value = sucursalId
+            _sucursalNombre.value = nombreFinal
+            SessionManager.sucursalId = sucursalId
+            SessionManager.sucursalNombre = nombreFinal
+            SessionManager.sedeAutenticadaId = sucursalId
+            SessionManager.sedeAutenticadaNombre = nombreFinal
+            SessionManager.nuevaEpocaSesion()
+
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                try {
+                    repository.guardarUltimaSedeOperada(cid, uid, sucursalId, nombreFinal)
+                } catch (e: Exception) {
+                    Log.e(TAG, "No se pudo guardar la última sede operada: ${e.message}", e)
+                }
+            }
         }
+    }
 
-        _notificacionFlotante.value = "Operando ahora en: $nombreFinal"
+    /**
+     * Retira la pantalla de transición cuando la sede destino ya está lista.
+     *
+     * @param sedeId Sede que terminó de prepararse. Si ya hay otro cambio en
+     *   curso, no se toca: gana el más reciente.
+     */
+    fun finalizarCambioSede(sedeId: String) {
+        if (_cambioSedeEnCurso.value?.sedeId == sedeId) {
+            _cambioSedeEnCurso.value = null
+        }
     }
 
     fun recargarSesion() {
@@ -226,18 +267,34 @@ class SesionViewModel @JvmOverloads constructor(
         escuchaUsuarioJob?.cancel()
         escuchaFarmaciaJob?.cancel()
         escuchaSucursalesJob?.cancel()
+        // Se limpian las referencias: un job cancelado puede seguir "activo"
+        // unos instantes y bloquear el arranque de la escucha nueva. Sin esto,
+        // la lista de sedes quedaba vacía y el dueño no podía cambiar de sede.
+        escuchaUsuarioJob = null
+        escuchaFarmaciaJob = null
+        escuchaSucursalesJob = null
 
         _permisosUsuario.value = emptyMap()
         _featureOverrides.value = emptyMap()
         _esDueno.value = false
+        PermisosSesion.limpiar()
         sucursalIdInicialCargada = false
 
-        _usuarioNombre.value = "Personal"
+        _usuarioNombre.value = ""
         _rolNombre.value = ""
         _rolIdEfectivo.value = ""
+        // Ni un frame pinta el contexto anterior NI uno inventado: vacío
+        // honesto hasta que las escuchas nuevas publiquen lo real.
+        _nombreFarmacia.value = ""
+        _sucursalNombre.value = ""
+        _estadoComercial.value = EstadoComercialFarmacia(estado = "")
+        _clienteIdActivo.value = ""
+        _sedeFichaId.value = ""
+        _sucursalIdEfectiva.value = ""
         _sesionRevocada.value = null
         _notificacionFlotante.value = null
         _avisoCambioSede.value = null
+        _cambioSedeEnCurso.value = null
         _errorCarga.value = null
         _esItinerante.value = false
         _sucursalesDisponibles.value = emptyList()
@@ -295,12 +352,29 @@ class SesionViewModel @JvmOverloads constructor(
                     val rolId = usuario.rolId
                     val rolNombreDirecto = usuario.rolNombre
 
-                    _sedeFichaId.value = rawSucursalId
+                    // El rol verificado por el login manda sobre una ficha local
+                    // que pudo quedar vieja (por ejemplo, dueño con esDueno=false
+                    // y una sede fija heredada). Sin esto, el dueño quedaba atado
+                    // a la sede equivocada.
+                    val esDuenoVerificado = usuario.esDueno ||
+                        PuertaDueno.esDueno(rolNombre = SessionManager.rol)
+
+                    // Ancla de sede: la que verificó el login (o el último cambio
+                    // legítimo). Una ficha vieja no puede reemplazarla.
+                    if (esDuenoVerificado) {
+                        val anclaId = SessionManager.sedeAutenticadaId
+                        if (anclaId.isNotBlank() && SessionManager.sucursalId != anclaId) {
+                            SessionManager.sucursalId = anclaId
+                            SessionManager.sucursalNombre = SessionManager.sedeAutenticadaNombre
+                        }
+                    }
+
+                    _sedeFichaId.value = if (esDuenoVerificado) "" else rawSucursalId
 
                     // REGLA ÚNICA de itinerancia (ResolvedorSede): "sin código de
                     // rol" NO convierte a nadie en itinerante. Una cajera de sede
                     // fija sin rolId sigue siendo de sede fija.
-                    val esItin = ResolvedorSede.esItinerante(rawSucursalId, usuario.esDueno)
+                    val esItin = ResolvedorSede.esItinerante(rawSucursalId, esDuenoVerificado)
                     _esItinerante.value = esItin
 
                     val previousSucursalId = _sucursalIdEfectiva.value
@@ -315,7 +389,13 @@ class SesionViewModel @JvmOverloads constructor(
                             mostrarAvisoCambioSede(AvisoCambioSede.alEntrar(aviso))
                         }
                     } else {
-                        if (previousSucursalId.isNotBlank() && previousSucursalId != rawSucursalId && !esItin) {
+                        val anclaVerificada = SessionManager.sedeAutenticadaId
+                        val esReubicacionReal = rawSucursalId.isNotBlank() &&
+                            previousSucursalId.isNotBlank() &&
+                            previousSucursalId != rawSucursalId &&
+                            !esItin &&
+                            (anclaVerificada.isBlank() || previousSucursalId == anclaVerificada)
+                        if (esReubicacionReal) {
                             // La reubicaron mientras está conectada: se le AVISA con el
                             // destino real que ya está en su ficha (no se la mueve a ciegas)
                             // en un diálogo Origen → Destino que espera su "Entendido".
@@ -340,16 +420,27 @@ class SesionViewModel @JvmOverloads constructor(
                                     }
                                 }
                             }
-                        } else if (rawSucursalId == "todas" && previousSucursalId != "todas") {
-                            _notificacionFlotante.value = "Acceso itinerante habilitado: ahora podés elegir sede desde el menú"
+                        } else if (
+                            previousSucursalId.isNotBlank() &&
+                            rawSucursalId == "todas" &&
+                            previousSucursalId != "todas" &&
+                            _sucursalesDisponibles.value.count { it.activa } > 1
+                        ) {
+                            _notificacionFlotante.value = "Ahora puedes cambiar de sede desde el menú"
                         }
                     }
 
                     if (!esItin) {
-                        _sucursalNombre.value = rawSucursalNombre
-                        _sucursalIdEfectiva.value = rawSucursalId.ifBlank { "principal" }
-                        SessionManager.sucursalId = rawSucursalId.ifBlank { "principal" }
-                        SessionManager.sucursalNombre = rawSucursalNombre
+                        // La sede del login es el ancla. La ficha solo se refleja;
+                        // no vuelve a escribir SessionManager ni puede mover a la
+                        // persona por una foto vieja.
+                        val sedeVerificada = SessionManager.sedeAutenticadaId
+                            .ifBlank { rawSucursalId }
+                            .ifBlank { "principal" }
+                        val nombreVerificado = SessionManager.sedeAutenticadaNombre
+                            .ifBlank { rawSucursalNombre }
+                        _sucursalIdEfectiva.value = sedeVerificada
+                        _sucursalNombre.value = nombreVerificado
                     } else {
                         val actualId = SessionManager.sucursalId
                         val actualNombre = SessionManager.sucursalNombre
@@ -361,8 +452,14 @@ class SesionViewModel @JvmOverloads constructor(
 
                     _rolNombre.value = rolNombreDirecto
                     _rolIdEfectivo.value = if (rolId.isNotBlank()) rolId else rolNombreDirecto
-                    _esDueno.value = usuario.esDueno
+                    _esDueno.value = esDuenoVerificado
                     _permisosUsuario.value = usuario.permisosModulos
+                    PermisosSesion.aplicar(
+                        esDueno = esDuenoVerificado,
+                        rolNombre = rolNombreDirecto,
+                        permisos = usuario.permisosEspeciales,
+                        permisosModulos = usuario.permisosModulos
+                    )
 
                     val clienteId = usuario.clienteId
                     if (clienteId.isBlank()) {
@@ -381,6 +478,19 @@ class SesionViewModel @JvmOverloads constructor(
     }
 
     private fun conectarFarmaciaYSucursales(clienteId: String) {
+        // Lectura puntual de respaldo: el selector de sede y la importación
+        // necesitan la lista real aunque el listener no entregue su primer
+        // evento en este entorno.
+        viewModelScope.launch {
+            try {
+                val lista = repository.leerSucursales(clienteId)
+                if (_sucursalesDisponibles.value.isEmpty() && lista.isNotEmpty()) {
+                    _sucursalesDisponibles.value = lista
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo leer las sedes una vez: ${e.message}", e)
+            }
+        }
         if (escuchaFarmaciaJob?.isActive != true) {
             escuchaFarmaciaJob = viewModelScope.launch {
                 repository.observarFarmacia(clienteId)
@@ -446,8 +556,17 @@ class SesionViewModel @JvmOverloads constructor(
                             // la principal con la MISMA regla que el login
                             // (ResolvedorSede): si solo se le avisara, seguiría
                             // cobrando sobre la sede apagada.
-                            val sedeSigueViva = list.filter { it.activa }.any { it.id == sedeActual }
-                            if (!sedeSigueViva) {
+                            //
+                            // La escucha puede entregar primero una lista PARCIAL
+                            // desde la caché local (sin la Principal). Con esa foto
+                            // incompleta la sede actual parecía muerta y el sistema
+                            // movía a la persona a otra sede sin que nadie lo pidiera.
+                            // Solo se mueve cuando la lista ya conoce una Principal:
+                            // mientras no la conozca, se espera la verdad del servidor.
+                            val activasConocidas = list.filter { it.activa }
+                            val hayPrincipalConocida = activasConocidas.any { it.esPrincipal }
+                            val sedeSigueViva = activasConocidas.any { it.id == sedeActual }
+                            if (!sedeSigueViva && hayPrincipalConocida) {
                                 val destino = ResolvedorSede.resolver(
                                     ResolvedorSede.Entrada(
                                         sedeAsignadaId = sedeAsignadaFicha,
@@ -555,6 +674,48 @@ class SesionViewModel @JvmOverloads constructor(
         viewModelScope.launch(Dispatchers.IO) {
             repository.registrarActividadInicial(clienteId, uid, _sucursalIdEfectiva.value)
         }
+    }
+
+    /**
+     * Desmontaje total al cerrar sesión: cancela el timeout y las tres
+     * escuchas vivas (usuario, farmacia, sucursales) y devuelve cada estado
+     * a su valor inicial. El ViewModel vive a nivel de Activity: sin esto
+     * seguiría escuchando y consumiendo fuera de sesión, con los datos de
+     * la cuenta que se fue (riesgo de mezcla entre cuentas en tablet
+     * compartida).
+     */
+    fun alCerrarSesion() {
+        timeoutJob?.cancel()
+        timeoutJob = null
+        escuchaUsuarioJob?.cancel()
+        escuchaUsuarioJob = null
+        escuchaFarmaciaJob?.cancel()
+        escuchaFarmaciaJob = null
+        escuchaSucursalesJob?.cancel()
+        escuchaSucursalesJob = null
+        sucursalIdInicialCargada = false
+        actividadInicialRegistrada = false
+        _nombreFarmacia.value = "Mi Farmacia"
+        _sucursalNombre.value = "Sede Principal"
+        _estadoComercial.value = EstadoComercialFarmacia()
+        _usuarioNombre.value = "Personal"
+        _rolNombre.value = ""
+        _rolIdEfectivo.value = ""
+        _sucursalIdEfectiva.value = "principal"
+        _sedeFichaId.value = ""
+        _sucursalesDisponibles.value = emptyList()
+        _esItinerante.value = false
+        _planPermiteMultiSede.value = false
+        _notificacionFlotante.value = null
+        _cambioSedeEnCurso.value = null
+        _errorCarga.value = null
+        _sesionRevocada.value = null
+        _avisoCambioSede.value = null
+        _isLoading.value = true
+        _clienteIdActivo.value = ""
+        _featureOverrides.value = emptyMap()
+        _permisosUsuario.value = emptyMap()
+        _esDueno.value = false
     }
 
     fun registrarCierreSesionUsuario() {

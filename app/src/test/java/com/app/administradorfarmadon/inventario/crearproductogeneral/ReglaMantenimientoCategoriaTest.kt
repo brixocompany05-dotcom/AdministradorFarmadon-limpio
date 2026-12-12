@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.logica
 
 import com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto
+import com.app.administradorfarmadon.inventario.compartido.logica.ReglaMantenimientoCategoria
 import org.junit.Assert.*
 import org.junit.Test
 

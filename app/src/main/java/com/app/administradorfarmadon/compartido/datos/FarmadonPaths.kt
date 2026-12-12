@@ -11,9 +11,13 @@ import com.google.firebase.firestore.FirebaseFirestore
  * - clientes/{clienteId}          → SOLO identidad del cliente (dueño): dueno, nombre, email, dni.
  * - farmacias/{farmaciaId}        → LA FARMACIA (farmaciaId == clienteId, vínculo 1:1 por uid del dueño,
  *                                    con su campo clienteId adentro): nombreFarmacia, ruc, plan, estado.
+ *   - farmacias/{f}/proveedores_maestros → AGENDA GLOBAL de proveedores: UNA identidad fiscal
+ *     (nombre, RUC, contacto, teléfono, email, dirección) visible en todas las sedes.
  *   - farmacias/{f}/sucursales/{sucursalId} → LAS TIENDAS, y debajo TODO el operativo de esa sede:
  *     inventario, movimientos, alertasInventario, compras_facturas, proveedores, indices_codigos,
  *     reclamos_proveedores, canjes_proveedores, catalogos, auditoria, auditorias.
+ *     La ficha de proveedor de la sede conserva SOLO su estado local: mínimo de pedido, saldo a
+ *     favor, facturas, historial de compras y pausa operativa. Nunca se mezcla dinero entre sedes.
  *
  * R1: cada farmacia ve y toca SOLO sus datos; la regla del servidor aísla por farmaciaId.
  */
@@ -31,6 +35,10 @@ object FarmadonPaths {
 
     fun usuarios(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
         farmacia(db, farmaciaId).collection("usuarios")
+
+    /** Respaldo aislado de acceso inicial de colaboradores (solo lectura desde BrixoPanel). */
+    fun accesosBrixo(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("accesos_brixo")
 
     fun sucursales(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
         farmacia(db, farmaciaId).collection("sucursales")
@@ -53,22 +61,82 @@ object FarmadonPaths {
     fun proveedores(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("proveedores")
 
-    fun proveedoresNombres(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
-        sucursal(db, farmaciaId, sucursalId).collection("proveedores_nombres")
+    /**
+     * Agenda maestra de proveedores: UNA identidad por farmacia, compartida por todas sus sedes.
+     *
+     * Documento: farmacias/{f}/proveedores_maestros/{proveedorId}
+     * - Identidad compartida: nombre, nombreKey, idFiscal, contacto, teléfono, email y dirección.
+     * - `sedes`: mapa {sedeId: {nombre, activo}} para saber dónde se usa y contar "X sedes".
+     * - `activo`: false solo cuando la identidad fue archivada para toda la farmacia.
+     *
+     * El saldo a favor, las facturas y el historial siguen viviendo en la ficha de cada sede.
+     */
+    fun proveedoresMaestros(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("proveedores_maestros")
 
-    /** Reserva única del documento fiscal (RUC/DNI) por sede: candado en la MISMA transacción que la ficha. */
-    fun proveedoresRuc(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
-        sucursal(db, farmaciaId, sucursalId).collection("proveedores_ruc")
+    /** Candado único de nombre en TODA la farmacia (misma transacción que la identidad maestra). */
+    fun proveedoresMaestrosNombres(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("proveedores_maestros_nombres")
+
+    /** Candado único de RUC/DNI en TODA la farmacia: impide duplicar el mismo proveedor entre sedes. */
+    fun proveedoresMaestrosRuc(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("proveedores_maestros_ruc")
 
     /** Diccionario propio de categorías: UNO por farmacia, compartido entre sus sucursales. */
     fun categorias(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
         farmacia(db, farmaciaId).collection("categorias")
+
+    /**
+     * Catálogo maestro de productos: UNA identidad por farmacia, compartida por
+     * todas sus sedes.
+     *
+     * Documento: farmacias/{f}/productos_maestros/{productoMaestroId}
+     * - Identidad compartida: nombre, código(s), categoría, principio activo,
+     *   laboratorio, forma farmacéutica, concentración, presentaciones, receta.
+     * - `sedes`: mapa {sedeId: productoId} con las fichas hijas activas.
+     * - `archivadoGlobal`: campo reservado. El archivado global todavía no
+     *   tiene flujo de UI; no se debe presentar como una función disponible.
+     *
+     * El stock, los lotes, el costo de compra, el mínimo, la ubicación y el
+     * proveedor siguen viviendo en la ficha de cada sede. El precio de venta se
+     * gobierna desde la cédula maestra y se comparte entre las sedes.
+     */
+    fun productosMaestros(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("productos_maestros")
+
+    fun productoMaestro(
+        db: FirebaseFirestore,
+        farmaciaId: String,
+        productoMaestroId: String
+    ): DocumentReference = productosMaestros(db, farmaciaId).document(productoMaestroId)
+
+    /** Candado único de código de barras en TODA la farmacia. */
+    fun productosMaestrosCodigos(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("productos_maestros_codigos")
+
+    /** Candado único de identidad (nombre + presentación + laboratorio + dosis). */
+    fun productosMaestrosIdentidad(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("productos_maestros_identidad")
+
+    /**
+     * Retiros de lote compartidos por toda la farmacia (R25).
+     *
+     * Documento: farmacias/{f}/retiros_lote/{clave}
+     * La clave es producto maestro + lote + vencimiento. Es el Padre; cada
+     * ficha de lote de cada sede lleva la marca local para bloquear la venta.
+     */
+    fun retirosLote(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("retiros_lote")
 
     fun indicesCodigos(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("indices_codigos")
 
     fun indicesFichas(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
         sucursal(db, farmaciaId, sucursalId).collection("indices_fichas")
+
+    /** Demanda perdida anotada desde el mostrador POS (agotados o sin ficha) por sede (R1, R7). */
+    fun demandaPerdida(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
+        sucursal(db, farmaciaId, sucursalId).collection("demanda_perdida")
 
     /** Marca de mantenimiento de identidad de la sede (una sola, por sede). */
     fun marcaIdentidadSede(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): DocumentReference =
@@ -201,9 +269,29 @@ object FarmadonPaths {
     fun facturacionEmisorHistorial(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
         facturacionConfig(db, farmaciaId).document("emisor").collection("historial")
 
+    /** Configuración fiscal aislada de una sucursal específica (emisor, auditoría propia). */
+    fun facturacionConfigSede(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): CollectionReference =
+        sucursal(db, farmaciaId, sucursalId).collection("facturacion_config")
+
+    /** Documento del emisor fiscal exclusivo de la sucursal indicada. */
+    fun facturacionEmisorSede(db: FirebaseFirestore, farmaciaId: String, sucursalId: String): DocumentReference =
+        facturacionConfigSede(db, farmaciaId, sucursalId).document("emisor")
+
+    /** Historial append-only de auditoría fiscal exclusivo de la sucursal indicada. */
+    fun facturacionEmisorHistorialSede(
+        db: FirebaseFirestore,
+        farmaciaId: String,
+        sucursalId: String
+    ): CollectionReference =
+        facturacionEmisorSede(db, farmaciaId, sucursalId).collection("historial")
+
     /** Tickets de soporte e incidencias de la farmacia dirigidos a BRIXO Central (R1). */
     fun soporteTickets(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
         farmacia(db, farmaciaId).collection("soporte_tickets")
+
+    /** Traslados de mercadería entre sucursales de la misma farmacia (R1, R25). */
+    fun traslados(db: FirebaseFirestore, farmaciaId: String): CollectionReference =
+        farmacia(db, farmaciaId).collection("traslados")
 
     /**
      * Mensajes de una conversación de soporte como SUBCOLECCIÓN (contrato oficial).

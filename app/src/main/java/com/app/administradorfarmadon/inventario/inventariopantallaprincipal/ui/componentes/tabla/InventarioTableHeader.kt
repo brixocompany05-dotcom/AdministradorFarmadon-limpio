@@ -3,6 +3,7 @@ package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,7 +19,7 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.comunes.SaaSBackground
 
 /**
- * Encabezado de la tabla de inventario: NOMBRE | CÓDIGO | EMPAQUE | STOCK | MÍNIMO | VENCE
+ * Encabezado de la tabla de inventario: PRODUCTO | STOCK | MÍN. | VENCE
  *
  * Con tipografía pura de iOS: etiquetas en mayúsculas grises y chevron de texto en la
  * columna por la que se está ordenando (Cero íconos pesados de Material).
@@ -32,18 +33,18 @@ fun InventarioTableHeader(
     columnaOrden: InventarioSortColumn? = null,
     direccionOrden: InventarioSortDirection? = null
 ) {
-    val horizontalPad = s.padScreenH + 16.dp
+    val horizontalPad = 24.dp
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(SaaSBackground)
+                .background(EstiloApple.fondoTarjeta)
                 .padding(horizontal = horizontalPad, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             EncabezadoColumna(
-                titulo = "Nombre",
+                titulo = "Producto",
                 modifier = Modifier
                     .weight(1f)
                     .clickable { onToggleSort(InventarioSortColumn.PRODUCTO) },
@@ -53,30 +54,35 @@ fun InventarioTableHeader(
             if (cols.mostrarCodigo) {
                 ColumnaFija(titulo = "Código", ancho = cols.codigo)
             }
-            if (cols.mostrarEmpaque) {
-                ColumnaFija(titulo = "Empaque", ancho = cols.content)
+            if (cols.mostrarPrecio) {
+                ColumnaFija(titulo = "Precio", ancho = cols.precio)
             }
             ColumnaFija(titulo = "Stock", ancho = cols.stock)
             if (cols.mostrarMinimo) {
-                ColumnaFija(titulo = "Mínimo", ancho = cols.min)
+                Box(
+                    modifier = Modifier.width(cols.min),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Mínimo",
+                        style = EstiloApple.tituloColumna,
+                        maxLines = 1
+                    )
+                }
             }
-            EncabezadoColumna(
-                titulo = "Vence",
-                modifier = Modifier
-                    .width(cols.vence)
-                    .clickable { onToggleSort(InventarioSortColumn.VENCE) },
-                esColumnaOrden = columnaOrden == InventarioSortColumn.VENCE,
-                direccion = direccionOrden,
-                centrado = true
-            )
+            if (cols.mostrarVence) {
+                EncabezadoColumna(
+                    titulo = "Vence",
+                    modifier = Modifier
+                        .width(cols.vence)
+                        .clickable { onToggleSort(InventarioSortColumn.VENCE) },
+                    esColumnaOrden = columnaOrden == InventarioSortColumn.VENCE,
+                    direccion = direccionOrden,
+                    centrado = true
+                )
+            }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalPad)
-                .height(s.separatorH)
-                .background(FDColors.Border.copy(alpha = 0.6f))
-        )
+        HorizontalDivider(color = EstiloApple.bordeTarjeta.copy(alpha = 0.6f), thickness = 0.5.dp)
     }
 }
 
@@ -104,11 +110,11 @@ private fun EncabezadoColumna(
         horizontalArrangement = if (centrado) Arrangement.Center else Arrangement.Start
     ) {
         Text(
-            text = titulo.uppercase(),
+            text = titulo,
             style = EstiloApple.tituloColumna,
             maxLines = 1
         )
-        if (esColumnaOrden) {
+        if (esColumnaOrden && !titulo.equals("Producto", ignoreCase = true)) {
             Text(
                 text = if (direccion == InventarioSortDirection.DESC) " ↓" else " ↑",
                 style = EstiloApple.tituloColumna.copy(
@@ -134,7 +140,7 @@ private fun ColumnaFija(titulo: String, ancho: androidx.compose.ui.unit.Dp) {
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = titulo.uppercase(),
+            text = titulo,
             style = EstiloApple.tituloColumna,
             maxLines = 1
         )

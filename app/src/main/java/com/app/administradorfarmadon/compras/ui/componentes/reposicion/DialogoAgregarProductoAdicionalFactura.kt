@@ -17,8 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Medication
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Package
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,6 +39,7 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.MINIMO_ITEMS_PARA_MOSTRAR_BUSCADOR
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFino
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
@@ -74,11 +75,15 @@ fun PanelAgregarProductoAdicionalFacturaApple(
     modifier: Modifier = Modifier
 ) {
     var busqueda by remember { mutableStateOf("") }
+    val esCompraSinProveedor = proveedorId.isBlank() &&
+        com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor(proveedorNombre)
 
-    // Filtro exclusivo: solo productos de este proveedor que aún no estén en la orden
-    val productosDisponiblesDelProveedor = remember(catalogoProductos, proveedorId, productosEnOrden) {
+    // En compras con proveedor, filtra su catálogo; en compras sin proveedor,
+    // permite agregar cualquier producto del inventario que aún no esté en la orden.
+    val productosDisponiblesDelProveedor = remember(catalogoProductos, proveedorId, esCompraSinProveedor, productosEnOrden) {
         catalogoProductos.filter { p ->
-            p.proveedorId == proveedorId && p.id !in productosEnOrden
+            val coincideOrigen = if (esCompraSinProveedor) true else p.proveedorId == proveedorId
+            coincideOrigen && p.id !in productosEnOrden
         }
     }
 
@@ -139,14 +144,18 @@ fun PanelAgregarProductoAdicionalFacturaApple(
                                 Text(
                                     text = proveedorNombre,
                                     style = EstiloApple.auxiliar.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                    color = EstiloApple.acento,
+                                    color = FDColors.TextSecondary,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
                     Text(
-                        text = "Catálogo exclusivo de este proveedor",
+                        text = if (esCompraSinProveedor) {
+                            "Productos del catálogo de la farmacia"
+                        } else {
+                            "Catálogo exclusivo de este proveedor"
+                        },
                         style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
                         color = FDColors.TextSecondary
                     )
@@ -159,13 +168,21 @@ fun PanelAgregarProductoAdicionalFacturaApple(
                 )
             }
 
-            // Buscador Spotlight
-            BuscadorApple(
-                texto = busqueda,
-                onTextoCambiado = { busqueda = it },
-                marcador = if (proveedorNombre.isNotBlank()) "Buscar producto de $proveedorNombre…" else "Buscar por nombre o código…",
-                modifier = Modifier.fillMaxWidth()
-            )
+            // Buscador Spotlight: solo cuando el catálogo es largo o ya hay una búsqueda escrita.
+            if (productosDisponiblesDelProveedor.size >= MINIMO_ITEMS_PARA_MOSTRAR_BUSCADOR ||
+                busqueda.isNotBlank()
+            ) {
+                BuscadorApple(
+                    texto = busqueda,
+                    onTextoCambiado = { busqueda = it },
+                    marcador = when {
+                        esCompraSinProveedor -> "Buscar producto por nombre o código…"
+                        proveedorNombre.isNotBlank() -> "Buscar producto de $proveedorNombre…"
+                        else -> "Buscar por nombre o código…"
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             // Lista de resultados o estado vacío honesto
             if (filtrados.isEmpty()) {
@@ -185,7 +202,7 @@ fun PanelAgregarProductoAdicionalFacturaApple(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Medication,
+                            imageVector = FeatherIcons.Package,
                             contentDescription = null,
                             tint = FDColors.TextTertiary,
                             modifier = Modifier.size(22.dp)
@@ -193,20 +210,30 @@ fun PanelAgregarProductoAdicionalFacturaApple(
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = if (busqueda.isBlank()) {
-                            "Ya no hay más productos vinculados a este proveedor"
-                        } else {
-                            "Ningún otro producto de este proveedor coincide con la búsqueda"
+                        text = when {
+                            esCompraSinProveedor && busqueda.isBlank() ->
+                                "Ya agregaste todos los productos del catálogo"
+                            esCompraSinProveedor ->
+                                "Ningún producto coincide con la búsqueda"
+                            busqueda.isBlank() ->
+                                "Ya no hay más productos vinculados a este proveedor"
+                            else ->
+                                "Ningún otro producto de este proveedor coincide con la búsqueda"
                         },
                         style = EstiloApple.cuerpo.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                         color = FDColors.TextPrimary,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = if (busqueda.isBlank()) {
-                            "Todos los productos registrados de $proveedorNombre ya están en la orden o necesitas dar de alta uno nuevo."
-                        } else {
-                            "Si este producto de $proveedorNombre es nuevo en la farmacia, regístralo formalmente en Inventario."
+                        text = when {
+                            esCompraSinProveedor && busqueda.isBlank() ->
+                                "Si compraste un producto que aún no existe en la farmacia, regístralo en Inventario."
+                            esCompraSinProveedor ->
+                                "Si este producto es nuevo en la farmacia, regístralo en Inventario."
+                            busqueda.isBlank() ->
+                                "Todos los productos registrados de $proveedorNombre ya están en la orden o necesitas dar de alta uno nuevo."
+                            else ->
+                                "Si este producto de $proveedorNombre es nuevo en la farmacia, regístralo formalmente en Inventario."
                         },
                         style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
                         color = FDColors.TextSecondary,
@@ -214,10 +241,18 @@ fun PanelAgregarProductoAdicionalFacturaApple(
                         modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
                     )
                     BotonPastilla(
-                        texto = "¿Deseas registrar un producto nuevo para este proveedor?",
+                        texto = if (esCompraSinProveedor) {
+                            "Registrar producto nuevo"
+                        } else {
+                            "¿Deseas registrar un producto nuevo para este proveedor?"
+                        },
                         onClick = {
                             onCerrar()
-                            onRegistrarNuevoProducto(proveedorId, proveedorNombre)
+                            if (esCompraSinProveedor) {
+                                onRegistrarNuevoProducto("", "")
+                            } else {
+                                onRegistrarNuevoProducto(proveedorId, proveedorNombre)
+                            }
                         },
                         principal = true,
                         habilitado = !procesando
@@ -276,10 +311,10 @@ private fun FilaProductoAdicionalRecepcionApple(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Default.Medication,
+                imageVector = FeatherIcons.Package,
                 contentDescription = null,
                 tint = FDColors.TextSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
 
@@ -332,13 +367,20 @@ private fun FilaProductoAdicionalRecepcionApple(
                     style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
                     color = FDColors.TextTertiary
                 )
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (producto.stock > 0) EstiloApple.verde else EstiloApple.grafito)
+                )
                 Text(
                     text = "Stock: ${producto.stock} und",
                     style = EstiloApple.auxiliar.copy(
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum"
                     ),
-                    color = EstiloApple.verde
+                    color = FDColors.TextSecondary
                 )
             }
         }

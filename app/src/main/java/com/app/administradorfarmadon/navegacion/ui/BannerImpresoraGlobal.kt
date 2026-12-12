@@ -133,8 +133,8 @@ fun BannerImpresoraGlobal() {
                         modifier = Modifier.height(28.dp)
                     ) {
                         if (reconectando) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
+                            com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
+                                size = 12.dp,
                                 strokeWidth = 1.8.dp,
                                 color = Color.White
                             )

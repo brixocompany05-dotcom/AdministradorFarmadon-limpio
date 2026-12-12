@@ -36,10 +36,12 @@ class MetodosPagoViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(sucursalConfiguradaId = inicial) }
 
         viewModelScope.launch {
-            val puedeMulti = PuertaMultisede.puedeOperarMultisede()
+            val puedeMulti = PuertaMultisede.puedeOperarConVariasSedes()
             _uiState.update { current ->
-                val nuevoId = if (!puedeMulti && current.sucursalConfiguradaId != sesionSucursal) {
-                    sesionSucursal.ifBlank { "principal" }
+                val sesionActiva = sesionSucursal.ifBlank { "principal" }
+                val puedeMostrarVarias = puedeMulti && (current.sucursales.isEmpty() || current.sucursales.count { it.activa } > 1)
+                val nuevoId = if (!puedeMostrarVarias && current.sucursalConfiguradaId != sesionActiva) {
+                    sesionActiva
                 } else {
                     current.sucursalConfiguradaId
                 }

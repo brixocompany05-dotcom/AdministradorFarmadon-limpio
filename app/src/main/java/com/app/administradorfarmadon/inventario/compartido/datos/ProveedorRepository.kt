@@ -5,8 +5,10 @@ import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.inventario.compartido.logica.AgendaProveedores
+import com.app.administradorfarmadon.inventario.compartido.logica.ConflictoAgendaProveedor
+import com.app.administradorfarmadon.inventario.compartido.logica.InformeAgendaProveedores
 import com.app.administradorfarmadon.inventario.compartido.logica.ProveedorContrato
-import com.app.administradorfarmadon.compras.logica.agruparLegadosPorProveedor
 import com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor
 import com.app.administradorfarmadon.compras.logica.formatearCantidadPedidosEnCamino
 import com.app.administradorfarmadon.compras.logica.mensajeFalloDeLote
@@ -14,6 +16,8 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.EntradaHistori
 import com.app.administradorfarmadon.inventario.compartido.modelo.EstadoCatalogo
 import com.app.administradorfarmadon.inventario.compartido.modelo.MovimientoSaldoProveedor
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
+import com.app.administradorfarmadon.inventario.compartido.modelo.normalizarEmailProveedor
+import com.app.administradorfarmadon.inventario.compartido.modelo.normalizarTelefonoProveedor
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.CollectionReference
@@ -24,6 +28,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Transaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.tasks.await
@@ -32,13 +37,25 @@ import java.util.UUID
 
 /**
  * Repositorio de Proveedores / Distribuidores en Cloud Firestore (Multi-Tenant).
- * Permite listar, observar en tiempo real y registrar proveedores reutilizables por sede.
+ *
+ * MODO PRUEBA DECLARADO: la base se corrige a la estructura definitiva. La
+ * identidad vive SOLO en `farmacias/{f}/proveedores_maestros`; la ficha de cada
+ * sucursal guarda SOLO operación y dinero. No se conserva compatibilidad con la
+ * identidad duplicada ni con los candados por sede del esquema anterior.
+ *
+ * @see docs/migracion-proveedor-global.md
  */
 class ProveedorRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db
 ) {
     companion object {
         private const val TAG = "ProveedorRepository"
+
+        /**
+         * Evita que la unión de la agenda maestra se repita en cada pantalla del
+         * mismo proceso. Si falla de verdad, se libera para poder reintentar.
+         */
+        private val agendaSincronizada = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
         /**
          * Entrada canónica del historial de vínculo (una sola dueña, R25).
@@ -102,158 +119,354 @@ class ProveedorRepository(
     }
 
     fun llaveNombre(name: String): String {
-        // Una sola dueña de la llave (F1): la misma que usan las reservas y los
-        // caminos legados que solo conocen el nombre del proveedor.
+        // Una sola dueña de la llave (F1): la misma que usan la agenda global,
+        // el formulario y la migración.
         return ProveedorContrato.llaveNombre(name)
     }
 
-    // ── FASE 1 · Extracciones mínimas testeables (misma lógica, mismo orden, solo movida) ──
+    // ── ESCRITURA DEL PROVEEDOR GLOBAL (R25) ────────────────────────────────
+    //
+    // Modo prueba declarado: la base se corrige a la estructura definitiva.
+    // La identidad vive SOLO en `proveedores_maestros`; la ficha de la sede
+    // guarda SOLO operación y dinero. No se conserva compatibilidad con la
+    // identidad duplicada ni con los candados por sede del esquema anterior.
 
     /**
-     * D4: Transacción atómica de creación de proveedor con reserva única en
-     * proveedores_nombres Y proveedores_ruc (G3). TODAS las lecturas primero,
-     * TODAS las escrituras después.
+     * Crea la ficha maestra de la farmacia y la ficha operativa de la sede en
+     * una sola transacción.
+     *
+     * La maestra guarda solo la identidad. La hija guarda solo operación y
+     * dinero: mínimo de pedido, saldo, facturas e historial. Nunca se copia
+     * nombre, RUC, teléfono ni dirección a la hija.
      */
+    @Suppress("LongParameterList")
     internal fun aplicarCreacionProveedorEnTx(
         tx: Transaction,
-        docRef: DocumentReference,
-        nombreDocRef: DocumentReference,
-        rucDocRef: DocumentReference,
+        maestroRef: DocumentReference,
+        maestroNombreRef: DocumentReference,
+        maestroRucRef: DocumentReference,
+        localRef: DocumentReference,
         provId: String,
         nomLimpio: String,
-        dataNueva: Map<String, Any?>
+        nomKey: String,
+        rucLimpio: String,
+        contacto: String,
+        telefono: String,
+        email: String,
+        direccion: String,
+        montoMinimo: Double,
+        sedeId: String,
+        sedeNombre: String
     ) {
         // 1. TODAS LAS LECTURAS PRIMERO
-        val snap = tx.get(docRef)
-        val snapNombre = tx.get(nombreDocRef)
-        val snapRuc = tx.get(rucDocRef)
+        val snapMaestro = tx.get(maestroRef)
+        val snapMaestroNombre = tx.get(maestroNombreRef)
+        val snapMaestroRuc = tx.get(maestroRucRef)
+        val snapLocal = tx.get(localRef)
 
-        // El documento fiscal ya reservado por OTRO (nombre distinto o id ajeno) rebota
-        // con el dueño real: dos tablets con el mismo RUC a la vez → 1 gana, 1 ve "es de X".
-        if (snapRuc.exists()) {
-            val titularRuc = snapRuc.getString("proveedorId").orEmpty()
-            val nombreTitularRuc = snapRuc.getString("nombre").orEmpty()
-            val esPropia = titularRuc == provId &&
-                (nombreTitularRuc.isBlank() || nombreTitularRuc.equals(nomLimpio, ignoreCase = true))
-            if (!esPropia) {
+        // 2. VALIDACIONES DE LA AGENDA GLOBAL
+        validarCandadosMaestros(
+            snapNombre = snapMaestroNombre,
+            snapRuc = snapMaestroRuc,
+            provId = provId,
+            nomLimpio = nomLimpio,
+            rucLimpio = rucLimpio
+        )
+        if (snapMaestro.exists()) {
+            if (snapMaestro.getBoolean("activo") == false) {
                 throw IllegalStateException(
-                    "Ese documento ya es de '${nombreTitularRuc.ifBlank { "otro proveedor" }}'."
+                    "El proveedor '$nomLimpio' está archivado en toda la farmacia. " +
+                        "Reactívalo desde su ficha antes de usarlo en esta sede."
+                )
+            }
+            val rucMaestro = snapMaestro.getString("idFiscal").orEmpty().trim()
+            if (rucMaestro.isNotBlank() && !rucMaestro.equals(rucLimpio, ignoreCase = true)) {
+                throw IllegalStateException(
+                    "La agenda global ya tiene a '$nomLimpio' con el documento fiscal $rucMaestro. " +
+                        "Revisa la ficha maestra antes de usarla en esta sede."
+                )
+            }
+            val nombreMaestro = snapMaestro.getString("nombre").orEmpty().trim()
+            if (nombreMaestro.isNotBlank() && !nombreMaestro.equals(nomLimpio, ignoreCase = true)) {
+                throw IllegalStateException(
+                    "El documento fiscal $rucLimpio ya pertenece a '$nombreMaestro' en la agenda de la farmacia. " +
+                        "Ábrelo desde la agenda y úsalo en esta sede."
                 )
             }
         }
 
-        // El documento ya existe: o es un proveedor distinto (se rechaza con la verdad)
-        // o es EL MISMO intento que ya había quedado guardado cuando se cortó la
-        // respuesta de la red. Mismo contenido = éxito honesto: no se duplica nada y
-        // a quien acaba de registrarlo no se le suelta un "ya existe" falso (R9, F10).
-        if (snap.exists()) {
-            if (ProveedorContrato.esMismaFichaCreacion(snap.data, dataNueva)) return
-            throw IllegalStateException("Ya existe un proveedor con este RUC o identificador ('${nomLimpio}'). Revisa la lista antes de registrarlo.")
-        }
-        val titular = snapNombre.getString("proveedorId")
-        if (snapNombre.exists() && !titular.isNullOrBlank() && titular != provId) {
-            throw IllegalStateException("Ya existe el proveedor '$nomLimpio'. Usa otro nombre o edita la ficha.")
-        }
-
-        // 2. TODAS LAS ESCRITURAS DESPUÉS
-        // Un solo reloj (F2): las reservas usan la hora del servidor, igual que
-        // la ficha (actualizadoEl). El reloj de la tablet puede estar movido y
-        // partiría la operación en dos tiempos distintos.
-        val ahoraServidor = FieldValue.serverTimestamp()
-        tx.set(docRef, dataNueva, com.google.firebase.firestore.SetOptions.merge())
-        tx.set(nombreDocRef, ProveedorContrato.reservaNombre(provId, ahoraServidor, true))
-        tx.set(rucDocRef, ProveedorContrato.reservaRuc(provId, nomLimpio, ahoraServidor, true))
-    }
-
-    /**
-     * D4: Transacción atómica de edición con migración de reserva de nombre y de
-     * documento fiscal (G3). El candado del RUC vive DENTRO de la misma escritura:
-     * reservar el nuevo, liberar el viejo y actualizar la ficha van juntos.
-     * TODAS las lecturas primero, TODAS las escrituras después.
-     */
-    internal fun aplicarEdicionProveedorEnTx(
-        tx: Transaction,
-        docRef: DocumentReference,
-        nombresCol: CollectionReference,
-        nombreDocRef: DocumentReference,
-        rucCol: CollectionReference,
-        rucDocRef: DocumentReference,
-        provId: String,
-        nomLimpio: String,
-        newKey: String,
-        data: Map<String, Any?>
-    ) {
-        // 1. TODAS LAS LECTURAS PRIMERO
-        val snap = tx.get(docRef)
-        if (!snap.exists()) {
-            throw IllegalStateException(
-                "El proveedor fue eliminado mientras lo editabas; no se guardó. " +
-                    "Cierra el formulario y revisa la lista de proveedores."
-            )
-        }
-        val oldNombre = snap.getString("nombre")?.trim().orEmpty()
-        val oldKey = snap.getString("nombreKey")?.trim().takeIf { !it.isNullOrBlank() } ?: llaveNombre(oldNombre)
-        val oldRuc = snap.getString("idFiscal")?.trim().orEmpty()
-        val newRuc = data["idFiscal"]?.toString()?.trim().orEmpty()
-
-        val snapNuevoNombre = if (oldKey != newKey) tx.get(nombreDocRef) else null
-
-        if (snapNuevoNombre != null && snapNuevoNombre.exists()) {
-            val titular = snapNuevoNombre.getString("proveedorId")
-            if (!titular.isNullOrBlank() && titular != provId) {
-                throw IllegalStateException("Ya existe el proveedor '$nomLimpio'. Usa otro nombre o edita la ficha.")
-            }
-        }
-
-        // Documento nuevo (o el mismo, por migración de fichas viejas sin reserva).
-        val snapRucNuevo = tx.get(rucDocRef)
-        if (snapRucNuevo.exists()) {
-            val titularRuc = snapRucNuevo.getString("proveedorId").orEmpty()
-            if (!titularRuc.isNullOrBlank() && titularRuc != provId) {
-                val nombreTitular = snapRucNuevo.getString("nombre").orEmpty()
-                throw IllegalStateException(
-                    "Ese documento ya es de '${nombreTitular.ifBlank { "otro proveedor" }}'."
-                )
-            }
-        }
-
-        val rucCambio = newRuc.isNotBlank() && !oldRuc.equals(newRuc, ignoreCase = true)
-        val rucViejoRef = if (rucCambio && oldRuc.isNotBlank()) rucCol.document(oldRuc) else null
-        val snapRucViejo = rucViejoRef?.let { tx.get(it) }
-
-        // 2. TODAS LAS ESCRITURAS DESPUÉS
-        if (oldKey != newKey && oldKey.isNotBlank()) {
-            tx.delete(nombresCol.document(oldKey))
-            tx.set(nombreDocRef, ProveedorContrato.reservaNombre(provId, FieldValue.serverTimestamp(), false))
-        } else if (oldKey == newKey) {
-            // Padre (R25/F2): la reserva nace del contrato con sello del
-            // servidor; el merge conserva el creadoEl de la creación.
-            tx.set(nombreDocRef, ProveedorContrato.reservaNombre(provId, FieldValue.serverTimestamp(), false), com.google.firebase.firestore.SetOptions.merge())
-        }
-
-        // Reserva del documento fiscal en la MISMA transacción que la ficha.
-        if (rucCambio) {
-            if (snapRucViejo != null && snapRucViejo.exists()) {
-                val titularViejo = snapRucViejo.getString("proveedorId")
-                if (titularViejo.isNullOrBlank() || titularViejo == provId) {
-                    tx.delete(rucViejoRef)
-                }
-            }
-            tx.set(rucDocRef, ProveedorContrato.reservaRuc(provId, nomLimpio, FieldValue.serverTimestamp(), false))
-        } else if (newRuc.isNotBlank()) {
-            // Misma ficha, misma RUC: crea la reserva si faltaba (migración al editar).
-            // Padre (R25/F2) con sello del servidor; el merge conserva el creadoEl.
+        // 3. TODAS LAS ESCRITURAS DESPUÉS
+        if (snapMaestro.exists()) {
+            // La identidad ya existe: solo se suma esta sede. No se reescribe
+            // la identidad ni se reactiva una ficha archivada.
             tx.set(
-                rucDocRef,
-                ProveedorContrato.reservaRuc(provId, nomLimpio, FieldValue.serverTimestamp(), false),
+                maestroRef,
+                mapOf(
+                    "sedes" to mapOf(sedeId to ProveedorContrato.entradaSede(sedeNombre, true)),
+                    "actualizadoEl" to FieldValue.serverTimestamp()
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        } else {
+            tx.set(
+                maestroRef,
+                ProveedorContrato.fichaMaestraCreacion(
+                    provId = provId,
+                    nomLimpio = nomLimpio,
+                    nomKey = nomKey,
+                    rucLimpio = rucLimpio,
+                    contacto = contacto,
+                    telefono = telefono,
+                    email = email,
+                    direccion = direccion,
+                    sedeId = sedeId,
+                    sedeNombre = sedeNombre
+                ),
                 com.google.firebase.firestore.SetOptions.merge()
             )
         }
 
-        // Preservar explícitamente saldoAFavor e historialSaldoAFavor del proveedor:
-        // SetOptions.merge() garantiza que campos no incluidos en data (saldoAFavor, historialSaldoAFavor, creditoId)
-        // se mantengan intactos en Firestore sin ser sobrescritos.
-        tx.set(docRef, data, com.google.firebase.firestore.SetOptions.merge())
+        if (snapLocal.exists()) {
+            // Reintento o ficha que ya existía: jamás se resetea su saldo.
+            tx.set(
+                localRef,
+                mapOf(
+                    "maestroId" to provId,
+                    "actualizadoEl" to FieldValue.serverTimestamp()
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        } else {
+            tx.set(
+                localRef,
+                ProveedorContrato.fichaLocalCreacion(provId, montoMinimo),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        }
+
+        tx.set(
+            maestroNombreRef,
+            ProveedorContrato.reservaNombre(
+                proveedorId = provId,
+                momento = FieldValue.serverTimestamp(),
+                esCreacion = snapMaestroNombre.exists().not()
+            ),
+            com.google.firebase.firestore.SetOptions.merge()
+        )
+        if (rucLimpio.isNotBlank()) {
+            tx.set(
+                maestroRucRef,
+                ProveedorContrato.reservaRuc(
+                    proveedorId = provId,
+                    nombre = nomLimpio,
+                    momento = FieldValue.serverTimestamp(),
+                    esCreacion = snapMaestroRuc.exists().not()
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        }
+    }
+
+    /**
+     * Valida los candados de la agenda global dentro de la transacción.
+     *
+     * El mismo RUC o nombre no puede pertenecer a dos proveedores de la
+     * farmacia, aunque estén en sedes distintas. Dos terminales que guardan a
+     * la vez: una gana, la otra recibe el nombre del dueño real (R26).
+     */
+    private fun validarCandadosMaestros(
+        snapNombre: DocumentSnapshot?,
+        snapRuc: DocumentSnapshot?,
+        provId: String,
+        nomLimpio: String,
+        rucLimpio: String
+    ) {
+        if (snapRuc?.exists() == true) {
+            val titular = snapRuc.getString("proveedorId").orEmpty()
+            if (titular.isNotBlank() && titular != provId) {
+                val nombreTitular = snapRuc.getString("nombre").orEmpty()
+                throw IllegalStateException(
+                    "El documento fiscal '$rucLimpio' ya está registrado como " +
+                        "'${nombreTitular.ifBlank { "otro proveedor" }}' en la agenda de la farmacia. " +
+                        "Ábrelo y úsalo en esta sede; no se puede duplicar."
+                )
+            }
+        }
+        if (snapNombre?.exists() == true) {
+            val titular = snapNombre.getString("proveedorId").orEmpty()
+            if (titular.isNotBlank() && titular != provId) {
+                throw IllegalStateException(
+                    "Ya existe el proveedor '$nomLimpio' en la agenda de la farmacia. " +
+                        "Ábrelo y edítalo ahí."
+                )
+            }
+        }
+    }
+
+    /**
+     * Edita la identidad maestra y, si hace falta, la ficha operativa de la
+     * sede. La identidad se escribe SOLO en la maestra; la hija solo recibe su
+     * mínimo de pedido y el enlace `maestroId`.
+     *
+     * TODAS las lecturas primero, TODAS las escrituras después.
+     */
+    @Suppress("LongParameterList")
+    internal fun aplicarEdicionProveedorEnTx(
+        tx: Transaction,
+        maestroRef: DocumentReference,
+        maestroNombresCol: CollectionReference,
+        maestroNombreRef: DocumentReference,
+        maestroRucCol: CollectionReference,
+        maestroRucRef: DocumentReference,
+        localRef: DocumentReference,
+        provId: String,
+        nomLimpio: String,
+        nomKey: String,
+        rucLimpio: String,
+        contacto: String,
+        telefono: String,
+        email: String,
+        direccion: String,
+        montoMinimo: Double,
+        fotoOriginal: Map<String, Any?>?,
+        sedeId: String,
+        sedeNombre: String
+    ) {
+        // 1. TODAS LAS LECTURAS PRIMERO
+        val snapMaestro = tx.get(maestroRef)
+        val snapMaestroNombre = tx.get(maestroNombreRef)
+        val snapMaestroRuc = tx.get(maestroRucRef)
+        val snapLocal = tx.get(localRef)
+
+        val maestroExiste = snapMaestro.exists()
+        val oldMaestroKey = snapMaestro.getString("nombreKey")?.trim()
+            .takeIf { !it.isNullOrBlank() }
+            .orEmpty()
+        val oldMaestroRuc = snapMaestro.getString("idFiscal")?.trim().orEmpty()
+        val oldMaestroNombreRef = if (maestroExiste && oldMaestroKey.isNotBlank() &&
+            oldMaestroKey != nomKey
+        ) {
+            maestroNombresCol.document(oldMaestroKey)
+        } else null
+        val snapOldMaestroNombre = oldMaestroNombreRef?.let { tx.get(it) }
+        val oldMaestroRucRef = if (maestroExiste && oldMaestroRuc.isNotBlank() &&
+            !oldMaestroRuc.equals(rucLimpio, ignoreCase = true)
+        ) {
+            maestroRucCol.document(oldMaestroRuc)
+        } else null
+        val snapOldMaestroRuc = oldMaestroRucRef?.let { tx.get(it) }
+
+        validarCandadosMaestros(
+            snapNombre = snapMaestroNombre,
+            snapRuc = snapMaestroRuc,
+            provId = provId,
+            nomLimpio = nomLimpio,
+            rucLimpio = rucLimpio
+        )
+
+        // 2. TODAS LAS ESCRITURAS DESPUÉS
+        if (!maestroExiste) {
+            // La identidad no existía: nace completa con esta sede.
+            tx.set(
+                maestroRef,
+                ProveedorContrato.fichaMaestraCreacion(
+                    provId = provId,
+                    nomLimpio = nomLimpio,
+                    nomKey = nomKey,
+                    rucLimpio = rucLimpio,
+                    contacto = contacto,
+                    telefono = telefono,
+                    email = email,
+                    direccion = direccion,
+                    sedeId = sedeId,
+                    sedeNombre = sedeNombre
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+            tx.set(
+                maestroNombreRef,
+                ProveedorContrato.reservaNombre(provId, FieldValue.serverTimestamp(), true)
+            )
+            if (rucLimpio.isNotBlank()) {
+                tx.set(
+                    maestroRucRef,
+                    ProveedorContrato.reservaRuc(provId, nomLimpio, FieldValue.serverTimestamp(), true)
+                )
+            }
+        } else {
+            val dataMaestro = ProveedorContrato.fichaMaestraEdicionParcial(
+                provId = provId,
+                nomLimpio = nomLimpio,
+                nomKey = nomKey,
+                rucLimpio = rucLimpio,
+                contacto = contacto,
+                telefono = telefono,
+                email = email,
+                direccion = direccion,
+                fichaOriginal = fotoOriginal
+            ).toMutableMap().apply {
+                put("sedes", mapOf(sedeId to ProveedorContrato.entradaSede(sedeNombre, true)))
+            }
+            // Editar la identidad no la reactiva.
+            dataMaestro.remove("activo")
+            tx.set(maestroRef, dataMaestro, com.google.firebase.firestore.SetOptions.merge())
+
+            // El nombre y el RUC se liberan/reservan en la MISMA transacción.
+            if (oldMaestroKey != nomKey) {
+                if (oldMaestroNombreRef != null && snapOldMaestroNombre?.exists() == true) {
+                    val titularViejo = snapOldMaestroNombre.getString("proveedorId")
+                    if (titularViejo.isNullOrBlank() || titularViejo == provId) {
+                        tx.delete(oldMaestroNombreRef)
+                    }
+                }
+                tx.set(
+                    maestroNombreRef,
+                    ProveedorContrato.reservaNombre(provId, FieldValue.serverTimestamp(), false)
+                )
+            } else {
+                tx.set(
+                    maestroNombreRef,
+                    ProveedorContrato.reservaNombre(provId, FieldValue.serverTimestamp(), false),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+            }
+
+            val rucCambio = rucLimpio.isNotBlank() &&
+                !oldMaestroRuc.equals(rucLimpio, ignoreCase = true)
+            if (rucCambio) {
+                if (oldMaestroRucRef != null && snapOldMaestroRuc?.exists() == true) {
+                    val titularViejo = snapOldMaestroRuc.getString("proveedorId")
+                    if (titularViejo.isNullOrBlank() || titularViejo == provId) {
+                        tx.delete(oldMaestroRucRef)
+                    }
+                }
+                tx.set(
+                    maestroRucRef,
+                    ProveedorContrato.reservaRuc(provId, nomLimpio, FieldValue.serverTimestamp(), false)
+                )
+            } else if (rucLimpio.isNotBlank()) {
+                tx.set(
+                    maestroRucRef,
+                    ProveedorContrato.reservaRuc(provId, nomLimpio, FieldValue.serverTimestamp(), false),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+            }
+        }
+
+        // La ficha de la sede solo guarda operación y dinero.
+        if (snapLocal.exists()) {
+            tx.set(
+                localRef,
+                ProveedorContrato.fichaLocalEdicionParcial(provId, montoMinimo, fotoOriginal),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        } else {
+            tx.set(
+                localRef,
+                ProveedorContrato.fichaLocalCreacion(provId, montoMinimo),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        }
     }
 
     /**
@@ -296,14 +509,24 @@ class ProveedorRepository(
         productosUpdates: List<Pair<DocumentReference, Map<String, Any>>> = emptyList(),
         construirAuditoria: ((operacionId: String, totalProductos: Int, esContinuacion: Boolean) -> Pair<DocumentReference, Map<String, Any>>)? = null,
         destinoRef: DocumentReference? = null,
+        destinoMaestroRef: DocumentReference? = null,
         claveCarritoDe: (String) -> String,
-        claveCarritoPorId: (String) -> String
+        claveCarritoPorId: (String) -> String,
+        sede: SedeMaestra? = null
     ): ResultadoTransaccionBaja {
         // 1. TODAS LAS LECTURAS PRIMERO (Regla Cloud Firestore: All reads must precede all writes)
         val snap = tx.get(docRef)
         if (!snap.exists()) throw IllegalStateException("El proveedor no existe o ya fue retirado.")
+        // Identidad global: se lee antes de escribir para saber si quedan otras sedes.
+        val snapMaestro = sede?.let { tx.get(it.ref) }
+        if (snapMaestro?.exists() != true) {
+            throw IllegalStateException(
+                "La ficha maestra del proveedor no existe en la agenda de la farmacia. " +
+                    "Actualiza la lista antes de archivarlo."
+            )
+        }
 
-        val provNombre = (snap.getString("nombre") ?: "").trim()
+        val provNombre = (snapMaestro.getString("nombre") ?: "").trim()
         val destinoId = destinoRef?.id.orEmpty()
 
         // La firma de la baja es la decisión original completa: modo, destino, huella y total.
@@ -352,6 +575,9 @@ class ProveedorRepository(
 
         // El destino solo se lee y revalida cuando hay productos que mover de verdad.
         val snapDestino = if (destinoRef != null && productosUpdates.isNotEmpty()) tx.get(destinoRef) else null
+        val snapDestinoMaestro = if (destinoMaestroRef != null && productosUpdates.isNotEmpty()) {
+            tx.get(destinoMaestroRef)
+        } else null
 
         // 1.b Comprobaciones del servidor antes de escribir una sola letra
         if (carritoTieneItems(snapCarroNombre) || carritoTieneItems(snapCarroId)) {
@@ -361,8 +587,9 @@ class ProveedorRepository(
             if (destinoRef.id == docRef.id) {
                 throw IllegalStateException("No puedes transferir los productos al mismo proveedor que se archiva.")
             }
-            val destinoActivo = snapDestino?.getBoolean("activo") ?: false
-            val destinoNombre = (snapDestino?.getString("nombre") ?: "").trim()
+            val destinoActivo = (snapDestinoMaestro?.getBoolean("activo") ?: false) &&
+                (snapDestino?.getBoolean("activo") ?: true)
+            val destinoNombre = (snapDestinoMaestro?.getString("nombre") ?: "").trim()
             if (!destinoActivo) {
                 throw IllegalStateException(
                     "El proveedor destino '${destinoNombre.ifBlank { destinoRef.id }}' ya no está activo (alguien lo archivó en otra terminal). Elige otro destino."
@@ -401,6 +628,27 @@ class ProveedorRepository(
         }
         if (snapCarroId != null && snapCarroId.exists()) {
             tx.delete(carritoPorIdRef)
+        }
+
+        // La pausa en esta sede se refleja en la identidad global. Si era la
+        // última sede activa, la identidad completa queda archivada; si otras
+        // sedes siguen usándolo, ellas conservan su ficha y su dinero.
+        if (sede != null && !yaArchivado && snapMaestro?.exists() == true) {
+            val quedanOtrasSedes = AgendaProveedores.algunaOtraSedeActiva(
+                sedes = snapMaestro.get("sedes"),
+                sedeActualId = sede.sedeId
+            )
+            tx.set(
+                sede.ref,
+                ProveedorContrato.fichaMaestraBajaEnSede(
+                    sedeId = sede.sedeId,
+                    sedeNombre = sede.sedeNombre,
+                    quedanOtrasSedes = quedanOtrasSedes,
+                    ahoraMs = ahoraMs,
+                    usuarioEmail = usuarioEmail
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
         }
 
         for ((prodRef, updates) in productosUpdates) {
@@ -529,12 +777,48 @@ class ProveedorRepository(
                 EstadoCatalogo.SinAcceso("No hay una farmacia activa para cargar los proveedores.")
             )
         }
-        return ObservadorCatalogoFirestore.observar(
-            consulta = FarmadonPaths.proveedores(db, clienteId, SessionManager.sucursalIdEfectiva)
+        val sedeId = SessionManager.sucursalIdEfectiva
+        val agendaGlobal = ObservadorCatalogoFirestore.observar(
+            consulta = FarmadonPaths.proveedoresMaestros(db, clienteId)
                 .orderBy("nombre", Query.Direction.ASCENDING),
+            nombreCatalogo = "la agenda de proveedores",
+            mapear = ::mapearMaestro
+        )
+        val fichasDeLaSede = ObservadorCatalogoFirestore.observar(
+            // La ficha hija ya NO tiene `nombre`: su identidad vive solo en la
+            // maestra. Ordenar por nombre aquí vaciaría la escucha. La pantalla
+            // ordena después con la identidad combinada.
+            consulta = FarmadonPaths.proveedores(db, clienteId, sedeId),
             nombreCatalogo = "los proveedores",
             mapear = ::mapearProveedor
         )
+        return combine(agendaGlobal, fichasDeLaSede) { estadoAgenda, estadoSede ->
+            val resultado: EstadoCatalogo<Proveedor> = when {
+                estadoAgenda is EstadoCatalogo.SinAcceso -> estadoAgenda
+                estadoSede is EstadoCatalogo.SinAcceso -> estadoSede
+                estadoAgenda is EstadoCatalogo.Disponible &&
+                    estadoSede is EstadoCatalogo.Disponible ->
+                    EstadoCatalogo.Disponible(
+                        items = AgendaProveedores.combinar(
+                            maestros = estadoAgenda.items,
+                            locales = estadoSede.items
+                        ),
+                        sincronizando = estadoAgenda.sincronizando || estadoSede.sincronizando
+                    )
+                estadoAgenda is EstadoCatalogo.Disponible ->
+                    EstadoCatalogo.Disponible(
+                        items = AgendaProveedores.combinar(estadoAgenda.items, emptyList()),
+                        sincronizando = true
+                    )
+                estadoSede is EstadoCatalogo.Disponible ->
+                    EstadoCatalogo.Disponible(
+                        items = AgendaProveedores.combinar(emptyList(), estadoSede.items),
+                        sincronizando = true
+                    )
+                else -> EstadoCatalogo.Cargando
+            }
+            resultado
+        }
     }
 
     /**
@@ -561,23 +845,22 @@ class ProveedorRepository(
         }
 
     /**
-     * Traduce un documento de proveedor a su modelo, sin inventar datos.
+     * Traduce la ficha operativa de una sede a su modelo.
      *
-     * @param doc Documento de Firestore.
-     * @return Proveedor o null si no tiene nombre (no se muestra una fila vacía).
+     * La identidad NO vive aquí: nombre, RUC, contacto, teléfono, email y
+     * dirección se leen de la ficha maestra. Este documento solo aporta el
+     * mínimo de pedido, el saldo, el historial y el estado local.
+     *
+     * @param doc Documento de `sucursales/{s}/proveedores`.
+     * @return Ficha operativa lista para combinarse con la maestra.
      */
-    private fun mapearProveedor(doc: DocumentSnapshot): Proveedor? {
-        val id = doc.id
-        val nombre = doc.getString("nombre") ?: ""
-        val idFiscal = doc.getString("idFiscal") ?: ""
-        val contacto = doc.getString("contacto") ?: ""
-        val telefono = doc.getString("telefono") ?: ""
-        val email = doc.getString("email") ?: ""
-        val direccion = doc.getString("direccion") ?: ""
+    private fun mapearProveedor(doc: DocumentSnapshot): Proveedor {
         val montoMinimoPedido = doc.getDouble("montoMinimoPedido")
             ?: (doc.get("montoMinimoPedido") as? Number)?.toDouble()
             ?: 0.0
-        val saldoAFavor = doc.getDouble("saldoAFavor") ?: 0.0
+        val saldoAFavor = doc.getDouble("saldoAFavor")
+            ?: (doc.get("saldoAFavor") as? Number)?.toDouble()
+            ?: 0.0
         val historialRaw = doc.get("historialSaldoAFavor") as? List<*>
         val historialSaldo = historialRaw?.mapNotNull { m ->
             (m as? Map<*, *>)?.let { mapearMovimientoHistorial(it) }
@@ -586,15 +869,9 @@ class ProveedorRepository(
         val historialEstado = historialEstadoRaw?.mapNotNull { e ->
             (e as? Map<*, *>)?.let { mapearEntradaHistorialEstado(it) }
         } ?: emptyList()
-        if (nombre.isBlank()) return null
         return Proveedor(
-            id = id,
-            nombre = nombre,
-            idFiscal = idFiscal,
-            contacto = contacto,
-            telefono = telefono,
-            email = email,
-            direccion = direccion,
+            id = doc.id,
+            nombre = "",
             montoMinimoPedido = montoMinimoPedido,
             saldoAFavor = saldoAFavor,
             historialSaldoAFavor = historialSaldo,
@@ -602,6 +879,42 @@ class ProveedorRepository(
             desactivadoElMs = (doc.get("desactivadoElMs") as? Number)?.toLong() ?: 0L,
             desactivadoPorEmail = doc.getString("desactivadoPorEmail") ?: "",
             historialEstado = historialEstado
+        )
+    }
+
+    /**
+     * Traduce una identidad de la agenda global a su modelo.
+     *
+     * El dinero y el mínimo de pedido no viven aquí: nacen en cero y la
+     * combinación con la ficha local los completa. Así una sede nunca ve el
+     * saldo de otra (R1).
+     *
+     * @param doc Documento de `proveedores_maestros`.
+     * @return Identidad global o null si no tiene nombre.
+     */
+    private fun mapearMaestro(doc: DocumentSnapshot): Proveedor? {
+        val nombre = doc.getString("nombre") ?: ""
+        if (nombre.isBlank()) return null
+        val sedesRaw = doc.get("sedes")
+        val activo = doc.getBoolean("activo") ?: true
+        return Proveedor(
+            id = doc.id,
+            nombre = nombre,
+            idFiscal = doc.getString("idFiscal") ?: "",
+            contacto = doc.getString("contacto") ?: "",
+            telefono = doc.getString("telefono") ?: "",
+            email = doc.getString("email") ?: "",
+            direccion = doc.getString("direccion") ?: "",
+            montoMinimoPedido = 0.0,
+            saldoAFavor = 0.0,
+            historialSaldoAFavor = emptyList(),
+            activo = activo,
+            desactivadoElMs = 0L,
+            desactivadoPorEmail = "",
+            historialEstado = emptyList(),
+            sedesCompartidas = AgendaProveedores.contarSedesActivas(sedesRaw),
+            soloEnAgenda = true,
+            archivadoGlobal = !activo
         )
     }
 
@@ -626,15 +939,24 @@ class ProveedorRepository(
             Log.e(TAG, "Error leyendo país de sesión al validar proveedor: ${e.message}", e)
             return Result.failure(Exception("No se pudo leer el país; revisa el formato del documento a mano."))
         }
-        if (!com.app.administradorfarmadon.compartido.logica.ConfigNacional.longitudDocumentoValida(rucLimpio, paisProv)) {
-            return Result.failure(Exception("El documento fiscal del proveedor no cumple el formato de tu país (${com.app.administradorfarmadon.compartido.logica.ConfigNacional.descripcionDocs(paisProv)})."))
+        val validacionDoc = com.app.administradorfarmadon.compras.logica.ProveedorDocumentoValidator.evaluar(
+            documentoBruto = rucLimpio,
+            paisIso = paisProv,
+            permiteDni = true
+        )
+        if (!validacionDoc.esValido) {
+            return Result.failure(
+                Exception(
+                    validacionDoc.mensajeAlGuardar
+                        ?: "El documento fiscal del proveedor no cumple el formato de tu país (${com.app.administradorfarmadon.compartido.logica.ConfigNacional.descripcionDocs(paisProv)})."
+                )
+            )
         }
 
         return try {
             val sucursalId = SessionManager.sucursalIdEfectiva
-            val colRef = FarmadonPaths.proveedores(db, clienteId, sucursalId)
-            val nombresCol = FarmadonPaths.proveedoresNombres(db, clienteId, sucursalId)
-            val rucCol = FarmadonPaths.proveedoresRuc(db, clienteId, sucursalId)
+            val sucursalNombre = SessionManager.sucursalNombre.ifBlank { sucursalId }
+            val localCol = FarmadonPaths.proveedores(db, clienteId, sucursalId)
 
             val nomKey = llaveNombre(nomLimpio)
             // El id es determinista (nace del documento fiscal y, si faltara, del nombre).
@@ -647,63 +969,122 @@ class ProveedorRepository(
                 else UUID.randomUUID().toString()
             }
 
-            // 1) Query directa por idFiscal/RUC (D4: 0 lecturas de toda la colección)
+            // Agenda global: el mismo RUC o nombre no puede pertenecer a dos
+            // proveedores de la farmacia, aunque estén en sedes distintas.
+            // La consulta avisa temprano; la transacción lo vuelve a decidir con
+            // los candados maestros (R26: dos tablets, una gana).
+            val maestrosCol = FarmadonPaths.proveedoresMaestros(db, clienteId)
+            val maestrosNombresCol = FarmadonPaths.proveedoresMaestrosNombres(db, clienteId)
+            val maestrosRucCol = FarmadonPaths.proveedoresMaestrosRuc(db, clienteId)
             if (rucLimpio.isNotBlank()) {
-                val qRuc = colRef.whereEqualTo("idFiscal", rucLimpio).limit(2).get().await()
-                val dupDocRuc = qRuc.documents.firstOrNull { it.id != provId }
-                if (dupDocRuc != null) {
-                    val dupNombre = dupDocRuc.getString("nombre") ?: "registrado"
+                val qRucGlobal = maestrosCol.whereEqualTo("idFiscal", rucLimpio).limit(2).get().await()
+                val dupGlobal = qRucGlobal.documents.firstOrNull { it.id != provId }
+                if (dupGlobal != null) {
+                    val dupNombre = dupGlobal.getString("nombre") ?: "registrado"
                     return Result.failure(
-                        Exception("Ya existe el proveedor '$dupNombre' con el documento fiscal $rucLimpio. No se puede duplicar.")
+                        Exception(
+                            "El documento fiscal $rucLimpio ya está registrado como '$dupNombre' " +
+                                "en la agenda de la farmacia. Ábrelo y úsalo en esta sede; no se puede duplicar."
+                        )
                     )
                 }
             }
-
-            // 2) Query directa por nombreKey (D4: 0 lecturas de toda la colección)
-            val qNombre = colRef.whereEqualTo("nombreKey", nomKey).limit(2).get().await()
-            val dupDocNombre = qNombre.documents.firstOrNull { it.id != provId }
-            if (dupDocNombre != null) {
-                val existente = dupDocNombre.getString("nombre") ?: nomLimpio
+            val qNombreGlobal = maestrosCol.whereEqualTo("nombreKey", nomKey).limit(2).get().await()
+            val dupNombreGlobal = qNombreGlobal.documents.firstOrNull { it.id != provId }
+            if (dupNombreGlobal != null) {
+                val existente = dupNombreGlobal.getString("nombre") ?: nomLimpio
                 return Result.failure(
-                    Exception("Ya existe el proveedor '$existente'. Usa otro nombre o edita la ficha.")
+                    Exception(
+                        "Ya existe el proveedor '$existente' en la agenda de la farmacia. " +
+                            "Ábrelo y edítalo ahí."
+                    )
                 )
             }
-
-            val docRef = colRef.document(provId)
-            val nombreDocRef = nombresCol.document(nomKey)
-            val rucDocRef = rucCol.document(rucLimpio)
-
-            val data: Map<String, Any> = if (proveedor.id.isBlank()) {
-                ProveedorContrato.fichaCreacion(
-                    provId, nomLimpio, nomKey, rucLimpio,
-                    proveedor.contacto.trim(), proveedor.telefono.trim(),
-                    proveedor.email.trim(), proveedor.direccion.trim(),
-                    proveedor.montoMinimoPedido
-                )
-            } else {
-                // Edición parcial (R26): solo viajan los campos que la persona realmente
-                // cambió respecto a la foto con la que abrió el formulario. Con merge, los
-                // campos intactos conservan el valor vigente que un compañero haya guardado
-                // mientras esta ficha estaba abierta (cero aplastamientos entre terminales).
-                ProveedorContrato.fichaEdicionParcial(
-                    provId, nomLimpio, nomKey, rucLimpio,
-                    proveedor.contacto.trim(), proveedor.telefono.trim(),
-                    proveedor.email.trim(), proveedor.direccion.trim(),
-                    proveedor.montoMinimoPedido,
-                    fichaOriginal
-                )
+            val telLimpio = proveedor.telefono.trim()
+            val telNorm = normalizarTelefonoProveedor(telLimpio)
+            if (telNorm.length >= 6) {
+                val candidatosTel = listOf(telLimpio, telNorm).distinct().filter { it.isNotBlank() }
+                for (valorTel in candidatosTel) {
+                    val qTelGlobal = maestrosCol.whereEqualTo("telefono", valorTel).limit(2).get().await()
+                    val dupTel = qTelGlobal.documents.firstOrNull { it.id != provId }
+                    if (dupTel != null) {
+                        val nombreDup = dupTel.getString("nombre") ?: "existente"
+                        return Result.failure(
+                            Exception(
+                                "El teléfono $telLimpio ya está vinculado al proveedor '$nombreDup' en la agenda de la farmacia."
+                            )
+                        )
+                    }
+                }
+            }
+            val emailLimpio = proveedor.email.trim()
+            val emailNorm = normalizarEmailProveedor(emailLimpio)
+            if (emailNorm.isNotEmpty()) {
+                val candidatosEmail = listOf(emailLimpio, emailNorm).distinct().filter { it.isNotBlank() }
+                for (valorEmail in candidatosEmail) {
+                    val qEmailGlobal = maestrosCol.whereEqualTo("email", valorEmail).limit(2).get().await()
+                    val dupEmail = qEmailGlobal.documents.firstOrNull { it.id != provId }
+                    if (dupEmail != null) {
+                        val nombreDup = dupEmail.getString("nombre") ?: "existente"
+                        return Result.failure(
+                            Exception(
+                                "El correo $emailLimpio ya está vinculado al proveedor '$nombreDup' en la agenda de la farmacia."
+                            )
+                        )
+                    }
+                }
             }
 
-            if (proveedor.id.isBlank()) {
-                // Creación con transacción: reserva atómica de nombre Y de documento fiscal (D4/G3)
-                // Dos creaciones simultáneas con mismo RUC o nombre: 1 gana, la otra rebota con la verdad.
+            val maestroRef = maestrosCol.document(provId)
+            val maestroNombreRef = maestrosNombresCol.document(nomKey)
+            val maestroRucRef = maestrosRucCol.document(rucLimpio)
+            val localRef = localCol.document(provId)
+            val esCreacion = proveedor.id.isBlank()
+
+            if (esCreacion) {
                 db.runTransaction { tx ->
-                    aplicarCreacionProveedorEnTx(tx, docRef, nombreDocRef, rucDocRef, provId, nomLimpio, data)
+                    aplicarCreacionProveedorEnTx(
+                        tx = tx,
+                        maestroRef = maestroRef,
+                        maestroNombreRef = maestroNombreRef,
+                        maestroRucRef = maestroRucRef,
+                        localRef = localRef,
+                        provId = provId,
+                        nomLimpio = nomLimpio,
+                        nomKey = nomKey,
+                        rucLimpio = rucLimpio,
+                        contacto = proveedor.contacto.trim(),
+                        telefono = proveedor.telefono.trim(),
+                        email = proveedor.email.trim(),
+                        direccion = proveedor.direccion.trim(),
+                        montoMinimo = proveedor.montoMinimoPedido,
+                        sedeId = sucursalId,
+                        sedeNombre = sucursalNombre
+                    )
                 }.await()
             } else {
-                // Edición con transacción: nombre y documento se liberan/reservan en la MISMA tx (D4/G3)
                 db.runTransaction { tx ->
-                    aplicarEdicionProveedorEnTx(tx, docRef, nombresCol, nombreDocRef, rucCol, rucDocRef, provId, nomLimpio, nomKey, data)
+                    aplicarEdicionProveedorEnTx(
+                        tx = tx,
+                        maestroRef = maestroRef,
+                        maestroNombresCol = maestrosNombresCol,
+                        maestroNombreRef = maestroNombreRef,
+                        maestroRucCol = maestrosRucCol,
+                        maestroRucRef = maestroRucRef,
+                        localRef = localRef,
+                        provId = provId,
+                        nomLimpio = nomLimpio,
+                        nomKey = nomKey,
+                        rucLimpio = rucLimpio,
+                        contacto = proveedor.contacto.trim(),
+                        telefono = proveedor.telefono.trim(),
+                        email = proveedor.email.trim(),
+                        direccion = proveedor.direccion.trim(),
+                        montoMinimo = proveedor.montoMinimoPedido,
+                        fotoOriginal = fichaOriginal,
+                        sedeId = sucursalId,
+                        sedeNombre = sucursalNombre
+                    )
                 }.await()
             }
             Result.success(provId)
@@ -866,10 +1247,14 @@ class ProveedorRepository(
             return Result.failure(IllegalArgumentException("Identificador de proveedor inválido."))
         }
         return try {
-            val docRef = FarmadonPaths.proveedores(db, clienteId, sucursalId).document(provId)
-            val provSnap = docRef.get().await()
-            if (!provSnap.exists()) return Result.failure(IllegalStateException("El proveedor no existe."))
-            val provNombre = (provSnap.getString("nombre") ?: "").trim()
+            // La identidad vive solo en la agenda global. La ficha local puede
+            // no existir todavía; la baja se valida igual contra esta sede.
+            val maestro = FarmadonPaths.proveedoresMaestros(db, clienteId)
+                .document(provId).get().await()
+            if (!maestro.exists()) {
+                return Result.failure(IllegalStateException("El proveedor no existe en la agenda de la farmacia."))
+            }
+            val provNombre = (maestro.getString("nombre") ?: "").trim()
 
             // 1. Pedidos en curso (estado in listOf("BORRADOR", "ENVIADO", "ENTREGA_PARCIAL")).
             // Solo existen en abiertos: el historial no se consulta.
@@ -956,6 +1341,28 @@ class ProveedorRepository(
             // Re-validación rápida antes de baja
             val pre = validarPuedeDarDeBaja(clienteId, sucursalId, provId)
             if (pre.isFailure) return Result.failure(pre.exceptionOrNull() ?: IllegalStateException("No puede darse de baja."))
+
+            val sedeNombre = SessionManager.sucursalNombre.ifBlank { sucursalId }
+            val sedeMaestra = SedeMaestra(
+                ref = FarmadonPaths.proveedoresMaestros(db, clienteId).document(provId),
+                nombresCol = FarmadonPaths.proveedoresMaestrosNombres(db, clienteId),
+                rucCol = FarmadonPaths.proveedoresMaestrosRuc(db, clienteId),
+                sedeId = sucursalId,
+                sedeNombre = sedeNombre
+            )
+
+            // Identidad usada aquí por primera vez: todavía no tiene ficha local.
+            // Se pausa en esta sede sin tocar productos, pedidos ni dinero.
+            val existeFichaLocal = FarmadonPaths.proveedores(db, clienteId, sucursalId)
+                .document(provId).get().await().exists()
+            if (!existeFichaLocal) {
+                return pausarProveedorDeAgenda(
+                    clienteId = clienteId,
+                    sucursalId = sucursalId,
+                    proveedorId = provId,
+                    usuarioEmail = usuarioEmail
+                ).map { ResultadoBajaProveedor(productosMovidos = 0, yaEstabaCompleto = false) }
+            }
 
             val idsLimpios = productosIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
             val esDesvincular = desvincularProductos && destino == null
@@ -1054,6 +1461,9 @@ class ProveedorRepository(
             val destinoRef = destino?.let {
                 FarmadonPaths.proveedores(db, clienteId, sucursalId).document(it.id)
             }
+            val destinoMaestroRef = destino?.let {
+                FarmadonPaths.proveedoresMaestros(db, clienteId).document(it.id)
+            }
 
             if (!debeModificarProductos || idsLimpios.size <= 450) {
                 val listaUpdatesProds = if (debeModificarProductos) {
@@ -1077,8 +1487,10 @@ class ProveedorRepository(
                             }
                         } else null,
                         destinoRef = destinoRef,
+                        destinoMaestroRef = destinoMaestroRef,
                         claveCarritoDe = { nombre -> repoPedidos.claveCarritoDoc(nombre) },
-                        claveCarritoPorId = { id -> repoPedidos.claveCarritoDocPorId(id) }
+                        claveCarritoPorId = { id -> repoPedidos.claveCarritoDocPorId(id) },
+                        sede = sedeMaestra
                     )
                 }.await()
 
@@ -1117,8 +1529,10 @@ class ProveedorRepository(
                             auditoriaLote(0, chunks.size, primerChunk, idOriginal, totalOriginal, esContinuacion)
                         },
                         destinoRef = destinoRef,
+                        destinoMaestroRef = destinoMaestroRef,
                         claveCarritoDe = { nombre -> repoPedidos.claveCarritoDoc(nombre) },
-                        claveCarritoPorId = { id -> repoPedidos.claveCarritoDocPorId(id) }
+                        claveCarritoPorId = { id -> repoPedidos.claveCarritoDocPorId(id) },
+                        sede = sedeMaestra
                     )
                 }.await()
 
@@ -1190,6 +1604,347 @@ class ProveedorRepository(
      *
      * @param usuarioEmail Correo de quien reactiva (queda en el historial).
      */
+    /**
+     * Pausa en esta sede una identidad de la agenda que aún no tenía ficha local.
+     *
+     * No hay productos, pedidos ni saldo local que tocar: la ficha nace ya
+     * pausada con la identidad global y el historial de la baja. El dinero de
+     * otras sedes no se lee ni se modifica (R1).
+     */
+    private suspend fun pausarProveedorDeAgenda(
+        clienteId: String,
+        sucursalId: String,
+        proveedorId: String,
+        usuarioEmail: String
+    ): Result<Unit> {
+        return try {
+            val maestroRef = FarmadonPaths.proveedoresMaestros(db, clienteId).document(proveedorId)
+            val localRef = FarmadonPaths.proveedores(db, clienteId, sucursalId).document(proveedorId)
+            val sedeNombre = SessionManager.sucursalNombre.ifBlank { sucursalId }
+            val ahoraMs = HoraServidor.ahoraMs()
+
+            db.runTransaction { tx ->
+                val snapMaestro = tx.get(maestroRef)
+                if (!snapMaestro.exists()) {
+                    throw IllegalStateException("El proveedor ya no existe en la agenda de la farmacia.")
+                }
+
+                // La ficha hija nace solo con operación y dinero. Cero identidad copiada.
+                val fichaLocal = ProveedorContrato.fichaLocalCreacion(proveedorId, 0.0)
+                    .toMutableMap()
+                    .apply {
+                        put("activo", false)
+                        put("desactivadoElMs", ahoraMs)
+                        put("desactivadoPorEmail", usuarioEmail.trim())
+                        put(
+                            ProveedorContrato.CAMPO_HISTORIAL_ESTADO,
+                            listOf(
+                                ProveedorContrato.entradaHistorialEstado(
+                                    accion = ProveedorContrato.ACCION_ARCHIVADO,
+                                    usuarioEmail = usuarioEmail,
+                                    ahoraMs = ahoraMs
+                                )
+                            )
+                        )
+                    }
+                tx.set(localRef, fichaLocal, com.google.firebase.firestore.SetOptions.merge())
+
+                val quedanOtrasSedes = AgendaProveedores.algunaOtraSedeActiva(
+                    sedes = snapMaestro.get("sedes"),
+                    sedeActualId = sucursalId
+                )
+                tx.set(
+                    maestroRef,
+                    ProveedorContrato.fichaMaestraBajaEnSede(
+                        sedeId = sucursalId,
+                        sedeNombre = sedeNombre,
+                        quedanOtrasSedes = quedanOtrasSedes,
+                        ahoraMs = ahoraMs,
+                        usuarioEmail = usuarioEmail
+                    ),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error pausando al proveedor $proveedorId en la sede: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Une las fichas de todas las sedes en la agenda maestra de la farmacia.
+     *
+     * Es una migración idempotente y honesta:
+     * - Nunca borra ni reescribe la ficha local de una sede (compras, saldo y
+     *   facturas quedan intactos).
+     * - Agrupa por ID, que es el mismo que ya usan las compras.
+     * - No fusiona sola dos fichas con el mismo RUC y distinto ID: lo reporta
+     *   como conflicto para que una persona decida.
+     * - Se ejecuta una vez por proceso y farmacia; un reintento manual puede
+     *   forzarla de nuevo sin duplicar nada.
+     *
+     * @param forzar true para repetirla aunque ya se haya intentado en esta sesión.
+     * @return Informe con lo creado, lo actualizado y los conflictos reales.
+     */
+    suspend fun sincronizarAgendaMaestra(
+        forzar: Boolean = false
+    ): Result<InformeAgendaProveedores> {
+        val clienteId = getClienteId()
+        if (clienteId.isBlank()) {
+            return Result.failure(IllegalStateException("No hay una farmacia activa para ordenar la agenda."))
+        }
+        if (!forzar && agendaSincronizada.putIfAbsent(clienteId, true) != null) {
+            return Result.success(InformeAgendaProveedores())
+        }
+        return try {
+            val sedesLeidas = FarmadonPaths.sucursales(db, clienteId).get().await()
+                .documents
+                .map { doc ->
+                    val nombre = doc.getString("nombre")
+                        ?: doc.getString("nombreSede")
+                        ?: doc.id
+                    doc.id to nombre
+                }
+                .toMutableList()
+                .apply {
+                    if (none { it.first == "principal" }) add("principal" to "Sede Principal")
+                }
+
+            // 1. Leer la agenda maestra actual y todas las fichas hijas.
+            val maestrosPorId = FarmadonPaths.proveedoresMaestros(db, clienteId).get().await()
+                .documents.associateBy { it.id }
+            val fichasPorId = LinkedHashMap<String, MutableList<Pair<String, DocumentSnapshot>>>()
+            for ((sedeId, _) in sedesLeidas) {
+                val snap = FarmadonPaths.proveedores(db, clienteId, sedeId).get().await()
+                for (doc in snap.documents) {
+                    fichasPorId.getOrPut(doc.id) { mutableListOf() } += sedeId to doc
+                }
+            }
+
+            // RUC único: se revisan las identidades maestras y las viejas que
+            // todavía queden en una ficha hija. Dos IDs con el mismo RUC no se
+            // fusionan solos: se reportan.
+            val idsPorRuc = mutableMapOf<String, MutableSet<String>>()
+            fun registrarRuc(id: String, ruc: String?) {
+                val limpio = ruc?.trim().orEmpty()
+                if (limpio.isNotBlank()) idsPorRuc.getOrPut(limpio) { mutableSetOf() } += id
+            }
+            maestrosPorId.forEach { (id, doc) -> registrarRuc(id, doc.getString("idFiscal")) }
+            fichasPorId.forEach { (id, fichas) ->
+                fichas.forEach { (_, doc) -> registrarRuc(id, doc.getString("idFiscal")) }
+            }
+
+            var creados = 0
+            var actualizados = 0
+            var sinCambios = 0
+            var fichasLimpiadas = 0
+            var revisados = 0
+            val conflictos = mutableListOf<ConflictoAgendaProveedor>()
+
+            for ((id, fichas) in fichasPorId) {
+                revisados++
+                val maestroActual = maestrosPorId[id]
+                val canonica = fichas
+                    .filter { (_, doc) -> doc.getString("nombre").orEmpty().isNotBlank() }
+                    .maxByOrNull { (_, doc) -> fechaActualizacionMs(doc) }
+                    ?.second
+
+                val nombre = maestroActual?.getString("nombre")?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: canonica?.getString("nombre")?.trim().orEmpty()
+                val ruc = maestroActual?.getString("idFiscal")?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: canonica?.getString("idFiscal")?.trim().orEmpty()
+                if (nombre.isBlank()) {
+                    conflictos += ConflictoAgendaProveedor(
+                        proveedorId = id,
+                        nombre = id,
+                        motivo = "La ficha no tiene identidad en la agenda ni en su sede. " +
+                            "No se puede mostrar hasta corregirla."
+                    )
+                    continue
+                }
+                if (ruc.isNotBlank() && (idsPorRuc[ruc]?.size ?: 0) > 1) {
+                    conflictos += ConflictoAgendaProveedor(
+                        proveedorId = id,
+                        nombre = nombre,
+                        motivo = "El documento fiscal $ruc aparece en más de una ficha. " +
+                            "Una persona debe decidir cuál es la buena antes de unirlas."
+                    )
+                    continue
+                }
+
+                val nombreKey = maestroActual?.getString("nombreKey")?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: ProveedorContrato.llaveNombre(nombre)
+                val sedesDeLaFicha = fichas.associate { (sedeId, doc) ->
+                    val sedeNombre = sedesLeidas.firstOrNull { it.first == sedeId }?.second ?: sedeId
+                    sedeId to ProveedorContrato.entradaSede(
+                        sedeNombre = sedeNombre,
+                        activo = doc.getBoolean("activo") ?: true
+                    )
+                }
+                val activaEnAlgunaSede = fichas.any { (_, doc) -> doc.getBoolean("activo") ?: true }
+
+                val estado = try {
+                    db.runTransaction { tx ->
+                        val maestroRef = FarmadonPaths.proveedoresMaestros(db, clienteId).document(id)
+                        val maestroNombreRef = FarmadonPaths.proveedoresMaestrosNombres(db, clienteId)
+                            .document(nombreKey)
+                        val maestroRucRef = if (ruc.isNotBlank()) {
+                            FarmadonPaths.proveedoresMaestrosRuc(db, clienteId).document(ruc)
+                        } else null
+                        val snapMaestro = tx.get(maestroRef)
+                        val snapNombre = tx.get(maestroNombreRef)
+                        val snapRuc = maestroRucRef?.let { tx.get(it) }
+
+                        if (snapNombre.exists() && snapNombre.getString("proveedorId") != id) {
+                            throw ConflictoAgendaInterno(
+                                "El nombre '$nombre' ya pertenece a otra ficha de la agenda."
+                            )
+                        }
+                        if (snapRuc?.exists() == true && snapRuc.getString("proveedorId") != id) {
+                            throw ConflictoAgendaInterno(
+                                "El documento fiscal $ruc ya pertenece a otra ficha de la agenda."
+                            )
+                        }
+
+                        val estadoMaestro = if (!snapMaestro.exists()) {
+                            val data = ProveedorContrato.fichaMaestraCreacion(
+                                provId = id,
+                                nomLimpio = nombre,
+                                nomKey = nombreKey,
+                                rucLimpio = ruc,
+                                contacto = canonica?.getString("contacto").orEmpty(),
+                                telefono = canonica?.getString("telefono").orEmpty(),
+                                email = canonica?.getString("email").orEmpty(),
+                                direccion = canonica?.getString("direccion").orEmpty(),
+                                sedeId = sedesDeLaFicha.keys.firstOrNull().orEmpty(),
+                                sedeNombre = sedesDeLaFicha.values.firstOrNull()?.get("nombre")?.toString().orEmpty()
+                            ).toMutableMap().apply {
+                                put("sedes", sedesDeLaFicha)
+                                put("activo", activaEnAlgunaSede)
+                            }
+                            tx.set(maestroRef, data)
+                            tx.set(
+                                maestroNombreRef,
+                                ProveedorContrato.reservaNombre(id, FieldValue.serverTimestamp(), true),
+                                com.google.firebase.firestore.SetOptions.merge()
+                            )
+                            if (maestroRucRef != null) {
+                                tx.set(
+                                    maestroRucRef,
+                                    ProveedorContrato.reservaRuc(id, nombre, FieldValue.serverTimestamp(), true),
+                                    com.google.firebase.firestore.SetOptions.merge()
+                                )
+                            }
+                            1
+                        } else {
+                            val existentes: Map<*, *> = snapMaestro.get("sedes") as? Map<*, *>
+                                ?: emptyMap<Any?, Any?>()
+                            val nuevas = sedesDeLaFicha.filterKeys { !existentes.containsKey(it) }
+                            if (nuevas.isNotEmpty()) {
+                                tx.set(
+                                    maestroRef,
+                                    mapOf(
+                                        "sedes" to nuevas,
+                                        "actualizadoEl" to FieldValue.serverTimestamp()
+                                    ),
+                                    com.google.firebase.firestore.SetOptions.merge()
+                                )
+                                2
+                            } else {
+                                3
+                            }
+                        }
+
+                        // Limpia cada ficha hija: deja SOLO operación y el enlace
+                        // maestroId. La identidad vieja se elimina de la base.
+                        for ((sedeId, _) in fichas) {
+                            val hijaRef = FarmadonPaths.proveedores(db, clienteId, sedeId).document(id)
+                            tx.set(
+                                hijaRef,
+                                mapOf(
+                                    "maestroId" to id,
+                                    "actualizadoEl" to FieldValue.serverTimestamp(),
+                                    "id" to FieldValue.delete(),
+                                    "nombre" to FieldValue.delete(),
+                                    "nombreKey" to FieldValue.delete(),
+                                    "idFiscal" to FieldValue.delete(),
+                                    "contacto" to FieldValue.delete(),
+                                    "telefono" to FieldValue.delete(),
+                                    "email" to FieldValue.delete(),
+                                    "direccion" to FieldValue.delete()
+                                ),
+                                com.google.firebase.firestore.SetOptions.merge()
+                            )
+                        }
+                        estadoMaestro
+                    }.await()
+                } catch (e: ConflictoAgendaInterno) {
+                    conflictos += ConflictoAgendaProveedor(id, nombre, e.message.orEmpty())
+                    continue
+                }
+                when (estado) {
+                    1 -> creados++
+                    2 -> actualizados++
+                    else -> sinCambios++
+                }
+                fichasLimpiadas += fichas.size
+            }
+
+            // 2. Eliminar los candados viejos por sede. La unicidad ahora vive
+            // solo en la agenda global de la farmacia.
+            var candadosViejosEliminados = 0
+            for ((sedeId, _) in sedesLeidas) {
+                for (nombreColeccion in listOf("proveedores_nombres", "proveedores_ruc")) {
+                    val col = FarmadonPaths.sucursal(db, clienteId, sedeId)
+                        .collection(nombreColeccion)
+                    val docs = col.get().await().documents
+                    if (docs.isEmpty()) continue
+                    val batch = db.batch()
+                    docs.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                    candadosViejosEliminados += docs.size
+                }
+            }
+
+            Result.success(
+                InformeAgendaProveedores(
+                    sedesLeidas = sedesLeidas.size,
+                    revisados = revisados,
+                    creados = creados,
+                    actualizados = actualizados,
+                    sinCambios = sinCambios,
+                    fichasLimpiadas = fichasLimpiadas,
+                    candadosViejosEliminados = candadosViejosEliminados,
+                    conflictos = conflictos
+                )
+            )
+        } catch (e: Exception) {
+            // Un fallo real (red, permiso) no queda marcado como hecho: se puede reintentar.
+            agendaSincronizada.remove(clienteId)
+            Log.e(TAG, "Error sincronizando la agenda maestra: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Momento real de la última edición de una ficha local.
+     *
+     * Se usa para elegir la identidad canónica cuando la misma ficha aparece en
+     * varias sedes. Si no hay fecha, la ficha no gana el desempate.
+     */
+    private fun fechaActualizacionMs(doc: DocumentSnapshot): Long {
+        val valor = doc.get("actualizadoEl")
+        return when (valor) {
+            is com.google.firebase.Timestamp -> valor.toDate().time
+            is Number -> valor.toLong()
+            else -> 0L
+        }
+    }
+
     suspend fun reactivarProveedor(
         clienteId: String,
         sucursalId: String,
@@ -1199,87 +1954,41 @@ class ProveedorRepository(
         val provId = proveedorId.trim()
         if (provId.isBlank()) return Result.failure(IllegalArgumentException("Identificador de proveedor inválido."))
         return try {
-            val docRef = FarmadonPaths.proveedores(db, clienteId, sucursalId).document(provId)
+            val localRef = FarmadonPaths.proveedores(db, clienteId, sucursalId).document(provId)
+            val maestroRef = FarmadonPaths.proveedoresMaestros(db, clienteId).document(provId)
+            val sedeNombre = SessionManager.sucursalNombre.ifBlank { sucursalId }
             val ahoraMs = HoraServidor.ahoraMs()
+
             db.runTransaction { tx ->
-                val snap = tx.get(docRef)
-                if (!snap.exists()) throw IllegalStateException("El proveedor no existe o ya fue retirado.")
-                val activo = snap.getBoolean("activo") ?: false
-                if (activo) return@runTransaction
-                tx.update(docRef, ProveedorContrato.fichaReactivar(ahoraMs, usuarioEmail))
+                val snapLocal = tx.get(localRef)
+                val snapMaestro = tx.get(maestroRef)
+                if (!snapMaestro.exists()) {
+                    throw IllegalStateException("El proveedor no existe en la agenda de la farmacia.")
+                }
+
+                // La ficha hija solo cambia su estado local. No se copia identidad.
+                if (snapLocal.exists()) {
+                    val activo = snapLocal.getBoolean("activo") ?: false
+                    if (!activo) {
+                        tx.update(localRef, ProveedorContrato.fichaReactivar(ahoraMs, usuarioEmail))
+                    }
+                } else {
+                    tx.set(
+                        localRef,
+                        ProveedorContrato.fichaLocalCreacion(provId, 0.0),
+                        com.google.firebase.firestore.SetOptions.merge()
+                    )
+                }
+
+                tx.set(
+                    maestroRef,
+                    ProveedorContrato.fichaMaestraReactivarEnSede(sucursalId, sedeNombre),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
             }.await()
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error reactivando al proveedor $provId: ${e.message}", e)
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * Acción visible de ordenamiento (Decisión 3):
-     * Vincula en lote aquellos productos que no tienen proveedorId pero cuyo texto
-     * coincide con una droguería registrada y activa utilizando la verdad única (proveedorDeProducto).
-     */
-    suspend fun vincularProductosLegadosPorCoincidenciaExacta(
-        clienteId: String,
-        sucursalId: String,
-        productos: List<PharmProduct>,
-        proveedoresActivos: List<Proveedor>,
-        usuarioEmail: String = "",
-        usuarioNombre: String = "Administración"
-    ): Result<Int> {
-        return try {
-            // 1.5 Una sola verdad para agrupar legados (testeable sin Firestore).
-            val mapaPorProveedor: Map<Proveedor, List<String>> =
-                agruparLegadosPorProveedor(
-                    productos, proveedoresActivos
-                )
-
-            var totalMigrados = 0
-            val fallos = mutableListOf<String>()
-            var primeraCausa: Throwable? = null
-            for ((prov, ids) in mapaPorProveedor) {
-                val res = asignarProveedorAProductos(
-                    clienteId = clienteId,
-                    sucursalId = sucursalId,
-                    productosIds = ids,
-                    destino = prov,
-                    motivo = "MIGRACION_LEGADO_COINCIDENCIA_EXACTA",
-                    usuarioEmail = usuarioEmail,
-                    usuarioNombre = usuarioNombre
-                )
-                if (res.isSuccess) {
-                    totalMigrados += res.getOrNull() ?: 0
-                } else {
-                    // Falla visible con avance real (R3/F6): jamás éxito mudo
-                    // cuando un proveedor quedó sin migrar.
-                    val causa = res.exceptionOrNull()
-                    if (primeraCausa == null) primeraCausa = causa
-                    val detalle = if (causa is FalloLoteParcialException) {
-                        "${prov.nombre} (${causa.procesados} de ${causa.total})"
-                    } else {
-                        prov.nombre
-                    }
-                    fallos += detalle
-                    Log.e(TAG, "Migración legada falló para ${prov.nombre}: ${causa?.message}", causa)
-                }
-            }
-            if (fallos.isNotEmpty()) {
-                val totalPedidos = mapaPorProveedor.values.sumOf { it.size }
-                return Result.failure(
-                    FalloLoteParcialException(
-                        procesados = totalMigrados,
-                        total = totalPedidos,
-                        causaOriginal = primeraCausa,
-                        mensaje = "Se vincularon $totalMigrados de $totalPedidos productos; " +
-                            "fallaron: ${fallos.joinToString()}. " +
-                            "Reintenta: lo ya vinculado no se duplica."
-                    )
-                )
-            }
-            Result.success(totalMigrados)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error vinculando productos legados: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -1316,6 +2025,39 @@ class ProveedorRepository(
     }
 
     /**
+     * Afiliación masiva manual: varios productos al mismo proveedor en una
+     * sola operación de la puerta única (Pieza 2). Sin esto, asignar los
+     * productos "Sin proveedor" desde Reposición era uno por uno.
+     */
+    suspend fun vincularProductosMasivo(
+        productosIds: List<String>,
+        proveedorId: String,
+        proveedorNombre: String
+    ): Result<Unit> {
+        val f = SessionManager.clienteIdGarantizado
+        val s = SessionManager.sucursalIdEfectiva
+        if (f.isBlank() || s.isBlank()) return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        val ids = productosIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return Result.failure(IllegalArgumentException("Selecciona al menos un producto."))
+        if (proveedorId.isBlank()) return Result.failure(IllegalArgumentException("Selecciona un proveedor real."))
+
+        val provDestino = Proveedor(id = proveedorId, nombre = proveedorNombre)
+        val actorEmail = FirebaseAuth.getInstance().currentUser?.email.orEmpty()
+        val actorNombre = SessionManager.nombreUsuario.ifBlank { "Administración" }
+
+        val res = asignarProveedorAProductos(
+            clienteId = f,
+            sucursalId = s,
+            productosIds = ids,
+            destino = provDestino,
+            motivo = "VINCULACION_MASIVA",
+            usuarioEmail = actorEmail,
+            usuarioNombre = actorNombre
+        )
+        return if (res.isSuccess) Result.success(Unit) else Result.failure(res.exceptionOrNull() ?: Exception("Error al vincular productos"))
+    }
+
+    /**
      * Desvinculación de un producto: limpia el proveedor asignado para que vuelva a "Sin proveedor".
      * Pasa por la puerta única de escritura del vínculo (Pieza 2).
      */
@@ -1340,6 +2082,32 @@ class ProveedorRepository(
         return if (res.isSuccess) Result.success(Unit) else Result.failure(res.exceptionOrNull() ?: Exception("Error al desvincular producto"))
     }
 }
+
+/**
+ * Referencias de la agenda global que acompañan una baja o reactivación.
+ *
+ * No lleva la identidad porque esas operaciones la leen del documento real
+ * dentro de la transacción: así nunca se escribe una foto vieja.
+ *
+ * @param ref Documento de la identidad maestra.
+ * @param nombresCol Reserva única de nombres de la farmacia.
+ * @param rucCol Reserva única de RUC de la farmacia.
+ * @param sedeId Sede que pausa o reactiva.
+ * @param sedeNombre Nombre visible de esa sede.
+ */
+internal data class SedeMaestra(
+    val ref: DocumentReference,
+    val nombresCol: CollectionReference,
+    val rucCol: CollectionReference,
+    val sedeId: String,
+    val sedeNombre: String
+)
+
+/**
+ * Conflicto interno al unir fichas de varias sedes: no se escribe nada y se
+ * reporta para que una persona decida. Nunca se fusiona dinero ni historia sola.
+ */
+private class ConflictoAgendaInterno(mensaje: String) : IllegalStateException(mensaje)
 
 /**
  * Resultado honesto de una baja de proveedor.
@@ -1433,31 +2201,4 @@ internal fun mapearEntradaHistorialEstado(m: Map<*, *>): EntradaHistorialEstadoP
     )
 }
 
-/**
- * Resuelve, dentro de una transacción, la ficha de un proveedor cuando el
- * llamador solo conoce su nombre (camino legado sin ID).
- *
- * La verdad del nombre vive en la reserva `proveedores_nombres` (llave
- * canónica única) y desde ahí se llega a la ficha real. Devuelve null cuando
- * el nombre no está reservado: no hay proveedor registrado con ese nombre.
- *
- * @param tx Transacción en curso (todas las lecturas antes de cualquier escritura).
- * @param nombresCol Reserva única de nombres de la sede.
- * @param proveedoresCol Fichas de proveedor de la sede.
- * @param nombre Nombre tal como lo escribió o guardó la pantalla.
- * @return Ficha del proveedor dueño del nombre, o null si no existe.
- */
-internal fun resolverProveedorPorNombreEnTx(
-    tx: Transaction,
-    nombresCol: CollectionReference,
-    proveedoresCol: CollectionReference,
-    nombre: String
-): DocumentSnapshot? {
-    val clave = ProveedorContrato.llaveNombre(nombre)
-    if (clave.isBlank()) return null
-    val reserva = tx.get(nombresCol.document(clave))
-    val provId = reserva.getString("proveedorId")?.trim().orEmpty()
-    if (provId.isBlank()) return null
-    return tx.get(proveedoresCol.document(provId))
-}
 

@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 
 /**
  * Nota del campo de categoría, compartida por Crear y Editar Producto.

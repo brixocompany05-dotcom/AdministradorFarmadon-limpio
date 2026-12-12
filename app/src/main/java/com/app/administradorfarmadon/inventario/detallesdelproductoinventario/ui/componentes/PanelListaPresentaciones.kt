@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,13 +40,12 @@ import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.modelo.PrecioCompartido
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.TituloGrupoTarjeta
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.obtenerIconoEmpaque
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.PreciosYFraccionamientoValidator
 import java.util.Locale
 import java.util.UUID
@@ -67,8 +68,7 @@ import java.util.UUID
  * @param product Ficha del producto.
  * @param validacion Resultado de la validación comercial.
  * @param isPrivileged Indica si el usuario puede añadir o editar presentaciones.
- * @param empaquesDisponibles Catálogo de envases compatibles.
- * @param unidadesDisponibles Catálogo de unidades compatibles.
+ * @param puedeAgregarPresentacion false mientras una presentación nueva esté a medio crear.
  * @param onAgregarPresentacion Callback para añadir una nueva presentación.
  * @param modifier Modificador de Compose para el contenedor.
  */
@@ -85,58 +85,73 @@ internal fun PanelListaPresentaciones(
     product: MoldeProductos,
     validacion: PreciosYFraccionamientoValidator.ResultadoValidacion,
     isPrivileged: Boolean,
-    empaquesDisponibles: List<String>,
-    unidadesDisponibles: List<String>,
-    onAgregarPresentacion: (PresentacionProducto) -> Unit,
+    puedeAgregarPresentacion: Boolean,
+    onAgregarPresentacion: () -> Unit,
+    puedeCrearPresentacionEnProducto: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier,
-        color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border)
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+    val esSellado = !product.permiteFraccionar
+    val textoBotonAgregar = "Nueva"
 
-            // ── CABECERA DEL GRUPO ──
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .wrapContentHeight(),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
+        shadowElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .wrapContentHeight()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TituloGrupoTarjeta("Formatos de venta")
-                InsigniaCapsula(
-                    texto = presentaciones.size.toString(),
-                    color = EstiloApple.acento
+                Text(
+                    text = "Cómo se vende",
+                    style = EstiloApple.tituloSeccion.copy(
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = EstiloApple.textoTitulo
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                if (costoUnitarioBase > 0.0) {
-                    Text(
-                        text = "Costo ref. ${MonedaHelper.formatearSimple(costoUnitarioBase)}",
-                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                        color = FDColors.TextTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                val conteoTxt = if (presentaciones.size == 1) "1 presentación" else "${presentaciones.size} presentaciones"
+                Text(
+                    text = conteoTxt,
+                    style = EstiloApple.auxiliar.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = EstiloApple.textoSecundario
+                )
             }
 
-            LineaFina()
-
-            // ── LISTA DE FORMATOS ──
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 presentaciones.forEachIndexed { index, pres ->
                     val erroresFila = validacion.erroresPorId[pres.presentacionId] ?: emptyList()
-
+                    val esBaseFila = if (product.presentacionPrincipalId.isNotBlank()) {
+                        pres.presentacionId == product.presentacionPrincipalId
+                    } else {
+                        index == 0
+                    }
                     FilaFormatoVenta(
                         pres = pres,
                         index = index,
+                        esBaseFila = esBaseFila,
                         esActivo = index == selectedIndex,
                         cantMaster = cantMaster,
                         empaqueBase = empaqueBase,
@@ -147,67 +162,43 @@ internal fun PanelListaPresentaciones(
                         errores = erroresFila,
                         onClick = { onSelectIndex(index) }
                     )
-
                     if (index < presentaciones.lastIndex) {
-                        LineaFina()
+                        androidx.compose.material3.HorizontalDivider(
+                            color = EstiloApple.bordeTarjeta,
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
                     }
                 }
             }
 
-            // ── ACCIÓN PARA AÑADIR ──
-            if (isPrivileged) {
-                LineaFina()
-                val esSellado = !product.permiteFraccionar
-                if (esSellado) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = EstiloApple.grisIcono,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Producto sellado de fábrica",
-                                style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold),
-                                color = FDColors.TextPrimary
-                            )
-                            Text(
-                                text = "Solo se dispensa en su empaque original: no admite fraccionamiento.",
-                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                                color = FDColors.TextSecondary
-                            )
-                        }
-                    }
-                } else {
-                    Box(modifier = Modifier.padding(14.dp)) {
-                        BotonPastilla(
-                            texto = "Añadir presentación",
-                            onClick = {
-                                val sugerenciaEmpaque = empaquesDisponibles.firstOrNull { it != empaqueBase } ?: "Fracción"
-                                val sugerenciaUnidad = unidadesDisponibles.firstOrNull() ?: unitMaster
-                                onAgregarPresentacion(
-                                    PresentacionProducto(
-                                        presentacionId = UUID.randomUUID().toString(),
-                                        nombre = "",
-                                        empaque = sugerenciaEmpaque,
-                                        cantidad = 1.0,
-                                        unidadMedida = sugerenciaUnidad,
-                                        precioventa = 0.0
-                                    )
-                                )
-                            },
-                            icono = Icons.Default.Add,
-                            destacado = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+            if (isPrivileged && puedeCrearPresentacionEnProducto && puedeAgregarPresentacion) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(EstiloApple.acento.copy(alpha = 0.11f))
+                        .clickable { onAgregarPresentacion() }
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        tint = EstiloApple.acento,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Agregar presentación",
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = EstiloApple.acento
+                    )
                 }
             }
         }
@@ -217,28 +208,15 @@ internal fun PanelListaPresentaciones(
 /**
  * Fila de un formato de venta dentro de la lista agrupada.
  *
- * Muestra, de izquierda a derecha: el visto bueno de iOS (activo o no), el
- * nombre comercial, el tipo de formato, su contenido y el precio con su
- * margen. Si la fila tiene un error de validación, se dice con palabras y en
- * rojo, no solo con un color.
- *
- * @param pres Presentación a representar.
- * @param index Posición de la fila.
- * @param esActivo true si está abierta en el editor derecho.
- * @param cantMaster Cantidad del envase maestro.
- * @param empaqueBase Nombre del envase base.
- * @param unitMaster Unidad base del producto.
- * @param costoUnitarioBase Costo unitario de compra.
- * @param limiteContenido Límite del contenido.
- * @param productNombre Nombre del producto para resolver etiquetas por defecto.
- * @param errores Errores de validación sobre esta fila.
- * @param onClick Acción ejecutada al pulsar la fila.
- * @param modifier Modificador de Compose para personalización.
+ * Muestra, de izquierda a derecha: el nombre comercial, el tipo de formato,
+ * su contenido y el precio con su margen. Si la fila tiene un error de
+ * validación, se dice con palabras y en rojo, no solo con un color.
  */
 @Composable
 private fun FilaFormatoVenta(
     pres: PresentacionProducto,
     index: Int,
+    esBaseFila: Boolean,
     esActivo: Boolean,
     cantMaster: Double,
     empaqueBase: String,
@@ -254,14 +232,24 @@ private fun FilaFormatoVenta(
         costoBaseUnitario = costoUnitarioBase,
         limiteContenidoMaestro = limiteContenido,
         cantidad = pres.cantidad,
-        precioVenta = pres.precioventa
+        precioVenta = pres.precioventa,
+        unidadCantidad = pres.unidadMedida,
+        unidadMaestra = unitMaster
     )
     val precio = pres.precioventa
     val costo = rentabilidad.costoProporcional
     val ganancia = rentabilidad.ganancia
     val margen = rentabilidad.margenPorcentual
-    val esEnvaseCompleto = index == 0 || (pres.cantidad >= cantMaster && cantMaster > 1.0)
+    val incompleta = pres.cantidad <= 0.0 ||
+        pres.empaque.isBlank() ||
+        pres.unidadMedida.isBlank()
+    val sinEmpezar = pres.nombre.isBlank() &&
+        pres.empaque.isBlank() &&
+        pres.cantidad <= 0.0 &&
+        pres.unidadMedida.isBlank() &&
+        pres.precioventa <= 0.0
     val errorBloqueante = errores.firstOrNull { it.esBloqueante }
+    val errorMostrado = errorBloqueante ?: errores.firstOrNull()
 
     val nombreLimpio = if (pres.nombre.isNotBlank() && !pres.nombre.equals(productNombre, ignoreCase = true)) {
         pres.nombre
@@ -269,135 +257,112 @@ private fun FilaFormatoVenta(
         if (pres.cantidad > 1 && pres.empaque.isNotBlank()) {
             "${pres.empaque} x ${formatearCantidadPresentacion(pres.cantidad)}"
         } else {
-            pres.empaque.ifBlank { if (index == 0) "$empaqueBase Principal" else "Presentación #${index + 1}" }
+            pres.empaque.ifBlank { if (index == 0) "$empaqueBase principal" else "Presentación #${index + 1}" }
         }
     }
 
-    val tipoFormato = when {
-        esEnvaseCompleto -> "ENVASE ORIGINAL"
-        pres.cantidad == 1.0 -> "UNIDAD"
-        else -> "FRACCIÓN ×${formatearCantidadPresentacion(pres.cantidad)}"
+    val esBase = esBaseFila
+    val colorMargen = when {
+        ganancia < 0 -> EstiloApple.rojo
+        ganancia >= 0 && margen <= 0.01 -> EstiloApple.textoSecundario
+        else -> EstiloApple.verde
     }
+    val fraccionBarra = if (!pres.esSoloConteo && precio > 0 && costo > 0.0001) {
+        (margen / 100.0).toFloat().coerceIn(0.08f, 1f)
+    } else 0f
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (esActivo) EstiloApple.acento.copy(alpha = 0.06f) else Color.Transparent)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (esActivo) EstiloApple.fondoPista.copy(alpha = 0.7f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Visto bueno de iOS: marca la fila abierta.
             Box(
                 modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
+                    .size(7.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(
-                        if (esActivo) EstiloApple.acento else EstiloApple.fondoPista,
-                        CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (esActivo) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(13.dp)
+                        when {
+                            errorBloqueante != null -> EstiloApple.rojo
+                            esActivo -> EstiloApple.acento
+                            else -> EstiloApple.bordeTarjeta
+                        }
                     )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            val iconoEmp = obtenerIconoEmpaque(pres.empaque.ifBlank { empaqueBase })
-            Text(
-                text = "$iconoEmp  $nombreLimpio",
-                style = EstiloApple.cuerpo.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (esActivo) EstiloApple.acento else FDColors.TextPrimary
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
             )
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Text(
-                text = if (precio > 0) {
-                    MonedaHelper.formatearSimple(MonedaHelper.redondearMoneda(precio))
-                } else "Sin precio",
-                style = EstiloApple.cuerpo.copy(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (precio > 0) FDColors.TextPrimary else FDColors.TextTertiary
-                ),
-                maxLines = 1
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 32.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            InsigniaCapsula(
-                texto = tipoFormato,
-                color = if (esEnvaseCompleto) EstiloApple.acento else FDColors.TextSecondary
-            )
-            Text(
-                text = "${formatearCantidadPresentacion(pres.cantidad)} ${pres.unidadMedida.ifBlank { unitMaster }} · ${pres.empaque.ifBlank { empaqueBase }}",
-                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                color = FDColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (precio > 0 && costo > 0.0001) {
-                Text(
-                    text = "${String.format(Locale.US, "%.1f", margen)}% mrg",
-                    style = EstiloApple.auxiliar.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (ganancia < 0) EstiloApple.rojo else EstiloApple.verde
-                    ),
-                    maxLines = 1
-                )
-            }
-        }
-
-        if (errores.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 32.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Nombre + etiquetas sutiles + subtítulo corto
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
-                    contentDescription = null,
-                    tint = if (errorBloqueante != null) EstiloApple.rojo else EstiloApple.ambar,
-                    modifier = Modifier.size(14.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = nombreLimpio,
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EstiloApple.textoTitulo
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (esBase && !incompleta) {
+                        Text(
+                            text = "Principal",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = EstiloApple.textoSecundario
+                        )
+                    }
+                }
+
+                val subtituloTexto = when {
+                    incompleta -> "Completa envase, cantidad y unidad"
+                    costo > 0.0001 && precio > 0.0 -> {
+                        val prefijo = if (margen > 0.01) "+" else ""
+                        "${formatearCantidadPresentacion(pres.cantidad)} ${pres.unidadMedida.ifBlank { unitMaster }} · $prefijo${String.format(Locale.US, "%.1f", margen)}%"
+                    }
+                    else -> "${formatearCantidadPresentacion(pres.cantidad)} ${pres.unidadMedida.ifBlank { unitMaster }}"
+                }
                 Text(
-                    text = errores.first().mensaje,
+                    text = subtituloTexto,
                     style = EstiloApple.auxiliar.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (errorBloqueante != null) EstiloApple.rojo else EstiloApple.ambar
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum"
                     ),
-                    maxLines = 2,
+                    color = EstiloApple.textoSecundario,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            // Derecha: precio limpio sin caja gris
+            Text(
+                text = when {
+                    precio > 0 -> MonedaHelper.formatearSimple(MonedaHelper.redondearMoneda(precio))
+                    else -> "Sin precio"
+                },
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (precio > 0) FontWeight.SemiBold else FontWeight.Normal,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = if (precio > 0) EstiloApple.textoTitulo else EstiloApple.textoMuted,
+                maxLines = 1
+            )
         }
     }
 }

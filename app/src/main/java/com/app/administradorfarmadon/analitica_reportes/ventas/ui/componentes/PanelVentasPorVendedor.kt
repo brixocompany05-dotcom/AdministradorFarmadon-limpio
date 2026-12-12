@@ -59,12 +59,12 @@ fun PanelVentasPorVendedor(
             ) {
                 TituloPanelAnalytics(
                     modifier = Modifier.weight(1f),
-                    texto = "Cajeros y vendedores",
+                    texto = "Ventas por cajero",
                     icono = Icons.Default.Person,
                     colorIcono = EstiloApple.acento
                 )
                 Text(
-                    text = "${ventasPorVendedor.size} activos",
+                    text = if (ventasPorVendedor.size == 1) "1 activo" else "${ventasPorVendedor.size} activos",
                     style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
                     color = FDColors.TextSecondary
                 )
@@ -74,7 +74,7 @@ fun PanelVentasPorVendedor(
             if (vendedoresOrdenados.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "Sin datos de vendedores",
+                        text = "Sin datos de cajeros",
                         style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                         color = FDColors.TextTertiary
                     )

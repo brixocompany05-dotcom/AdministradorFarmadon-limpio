@@ -1,11 +1,18 @@
 package com.app.administradorfarmadon.ventas.ventasdia.logica
 
+import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.ventas.compartido.logica.esTurnoVencido
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import com.app.administradorfarmadon.ventas.ventasdia.listado.logica.FiltradorVentasDia
+
+data class EventoGloboImpresion(
+    val id: Long = System.nanoTime(),
+    val exito: Boolean,
+    val mensaje: String
+)
 
 /**
  * Estado UI de Ventas del Día (R8 Verdad Vigente).
@@ -28,9 +35,29 @@ data class VentasDiaUiState(
     val mostrarDialogoAnular: Boolean = false,
     val procesandoAnulacion: Boolean = false,
     val ventaAAnular: Venta? = null,
+    /** Modo de la hoja: 0 = anular (devuelve stock y caja), 1 = corregir (reemite sin tocarlos). */
+    val modoAnulacion: Int = 0,
     val motivoAnulacionPendiente: String = "",
     // Reimpresión Bluetooth anti doble-clic: id de la venta saliendo por papel.
-    val imprimiendoVentaId: String? = null
+    val imprimiendoVentaId: String? = null,
+    val eventoGloboImpresion: EventoGloboImpresion? = null,
+    // Cambio 1 a 1 por el mismo producto
+    val disponibilidadCambioMismoProducto: Map<String, Int> = emptyMap(),
+    val cargandoDisponibilidadCambio: Boolean = false,
+    val procesandoCambioMismoProducto: Boolean = false,
+    val errorCambioMismoProducto: String? = null,
+    val loteSalidaCambioMismoProducto: String? = null,
+    // Cambio por producto diferente
+    val catalogoCambioDiferente: List<MoldeProductos> = emptyList(),
+    val cargandoCatalogoCambioDiferente: Boolean = false,
+    val permitirCambioMenorValorCambioDiferente: Boolean = true,
+    val procesandoCambioDiferente: Boolean = false,
+    val errorCambioDiferente: String? = null,
+    val diferenciaExitoCambioDiferente: com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository.ResultadoCambioProductoDiferente? = null,
+    // Devolución por dinero (Reembolso)
+    val procesandoReembolso: Boolean = false,
+    val errorReembolso: String? = null,
+    val devolucionExitoReembolso: com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta? = null
 ) {
     /**
      * Determina si una venta pertenece a un turno de caja ya cerrado o distinto al activo.

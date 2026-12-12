@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.inventario.compartido.modelo
 
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -46,6 +46,67 @@ class CoherenciaFichaTest {
         assertFalse(CatalogoEmpaques.combinaEnvaseYUnidad("Caja", "mcg"))
         assertTrue(CatalogoEmpaques.combinaEnvaseYUnidad("Caja", "Tab"))
         assertTrue(CatalogoEmpaques.combinaEnvaseYUnidad("Tubo", "g"))
+    }
+
+    @Test
+    fun todoParClinicoEsFisicamentePosible() {
+        val huecos = CatalogoFarmaceutico.paresDeContenido()
+            .filterNot { CatalogoEmpaques.combinaEnvaseYUnidad(it.empaque, it.unidad) }
+        assertTrue(
+            "Pares clínicos rechazados por el catálogo físico: $huecos",
+            huecos.isEmpty()
+        )
+    }
+
+    @Test
+    fun elCatalogoFisicoAceptaPresentacionesReales() {
+        assertTrue(CatalogoEmpaques.combinaEnvaseYUnidad("Frasco", "g"))
+        assertTrue(CatalogoEmpaques.combinaEnvaseYUnidad("Frasco", "kg"))
+        assertTrue(CatalogoEmpaques.combinaEnvaseYUnidad("Sobre", "mg"))
+        assertTrue(CatalogoEmpaques.combinaEnvaseYUnidad("Tubo", "Tab"))
+        assertTrue(CatalogoEmpaques.combinaEnvaseYUnidad("Lata", "ml"))
+        assertTrue(CatalogoEmpaques.combinaEnvaseYUnidad("Ampolla", "ml"))
+    }
+
+    @Test
+    fun laDosisNoSeOfreceComoContenidoEnEnvasesDeConteo() {
+        assertFalse(CatalogoEmpaques.combinaEnvaseYUnidad("Caja", "mg"))
+        assertFalse(CatalogoEmpaques.combinaEnvaseYUnidad("Blíster", "mg"))
+        assertFalse(CatalogoEmpaques.combinaEnvaseYUnidad("Ampolla", "mg"))
+        assertFalse(CatalogoEmpaques.combinaEnvaseYUnidad("Caja", "UI"))
+        assertFalse(CatalogoEmpaques.combinaEnvaseYUnidad("Frasco", "UI"))
+    }
+
+    @Test
+    fun laParejaClinicaExactaManda() {
+        assertNotNull(CatalogoFarmaceutico.errorFormaEmpaqueYUnidad("TABLETA", "Frasco", "Und"))
+        assertNull(CatalogoFarmaceutico.errorFormaEmpaqueYUnidad("TABLETA", "Frasco", "Tab"))
+        assertNull(CatalogoFarmaceutico.errorFormaEmpaqueYUnidad("POLVO", "Frasco", "g"))
+        assertNotNull(CatalogoFarmaceutico.errorFormaEmpaqueYUnidad("POLVO", "Frasco", "Sob"))
+    }
+
+    @Test
+    fun laParejaHeredadaSeConservaAlEditarPeroNoAlCrear() {
+        val estricta = com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
+            .erroresDeCoherencia(
+                esMedicamento = true,
+                formaFarmaceutica = "TABLETA",
+                unidadMedida = "Und",
+                concentracionFarmaceutica = "500 mg",
+                empaque = "Frasco",
+                permitirParejaHeredada = false
+            )
+        val heredada = com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
+            .erroresDeCoherencia(
+                esMedicamento = true,
+                formaFarmaceutica = "TABLETA",
+                unidadMedida = "Und",
+                concentracionFarmaceutica = "500 mg",
+                empaque = "Frasco",
+                permitirParejaHeredada = true
+            )
+        assertTrue("La creación debe rechazar la pareja nueva", estricta.isNotEmpty())
+        assertTrue("La edición debe conservar la pareja ya guardada", heredada.isEmpty())
     }
 
     @Test

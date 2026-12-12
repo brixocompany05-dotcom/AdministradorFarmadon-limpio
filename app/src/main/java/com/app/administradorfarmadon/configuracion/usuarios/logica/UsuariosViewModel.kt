@@ -210,8 +210,12 @@ class UsuariosViewModel @JvmOverloads constructor(
                         }
                         val s = _uiState.value
                         if (s.esModoCreacion && s.formPermisosModulos.isEmpty() && resueltas.herramientas.isNotEmpty()) {
-                            val todosTrue = resueltas.herramientas.associate { it.modulo to true }
-                            _uiState.update { it.copy(formPermisosModulos = todosTrue) }
+                            val preset = PresetPermisosRol.permisosPara(s.formRolNombre, resueltas.herramientas)
+                            _uiState.update { it.copy(formPermisosModulos = preset) }
+                        }
+                        if (s.esModoCreacion && s.formPermisosEspeciales.isEmpty()) {
+                            val especiales = PresetPermisosRol.permisosEspecialesPara(s.formRolNombre)
+                            _uiState.update { it.copy(formPermisosEspeciales = especiales) }
                         }
                     }
                 }
@@ -334,6 +338,8 @@ class UsuariosViewModel @JvmOverloads constructor(
                 formErrores = emptyMap(),
                 mensajeExito = null,
                 mensajeError = null,
+                solicitandoClaveSoporte = false,
+                solicitudClaveEnviadaEmail = null,
                 pestanaActiva = 0
             )
             cargarFormularioDesdeUsuario(updated, usuario)
@@ -344,12 +350,19 @@ class UsuariosViewModel @JvmOverloads constructor(
         val s = _uiState.value
         val primerRol = s.roles.firstOrNull { it.nombre.equals("Cajero", ignoreCase = true) } ?: s.roles.firstOrNull()
         val primeraSede = s.sucursales.firstOrNull { it.esPrincipal } ?: s.sucursales.firstOrNull()
-        // R1: sin plan multi el itinerante no existe ni como default.
-        val sedeInicialId = if (s.planPermiteMultiSede) (primeraSede?.id ?: "todas") else (primeraSede?.id ?: "")
-        val sedeInicialNombre = if (s.planPermiteMultiSede) (primeraSede?.nombre ?: "Todas las Sedes") else (primeraSede?.nombre ?: "")
+        val multisedeOperativa = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+            .hayOtrasSedesOperativas(s.planPermiteMultiSede, s.sucursales.count { it.activa })
+        // R1: sin plan multi ni >1 sede activa, el itinerante no existe ni como default.
+        val sedeInicialId = if (multisedeOperativa) (primeraSede?.id ?: "todas") else (primeraSede?.id ?: "")
+        val sedeInicialNombre = if (multisedeOperativa) (primeraSede?.nombre ?: "Todas las Sedes") else (primeraSede?.nombre ?: "")
 
-        // Inicializar permisos con todo lo del plan habilitado (herencia base)
-        val permisosIniciales = _uiState.value.herramientasPlan.associate { it.modulo to true }
+        // Inicializar permisos con la matriz profesional del rol elegido.
+        // Si el plan aún está cargando, el observador aplicará el preset cuando
+        // lleguen las herramientas (nunca se deja al cajero con todo encendido).
+        val permisosIniciales = PresetPermisosRol.permisosPara(
+            rolNombre = primerRol?.nombre ?: "Cajero",
+            herramientas = s.herramientasPlan
+        )
         _uiState.update {
             it.copy(
                 esModoCreacion = true,
@@ -367,7 +380,12 @@ class UsuariosViewModel @JvmOverloads constructor(
                 formErrores = emptyMap(),
                 mensajeExito = null,
                 mensajeError = null,
+                solicitandoClaveSoporte = false,
+                solicitudClaveEnviadaEmail = null,
                 formPermisosModulos = permisosIniciales,
+                formPermisosEspeciales = PresetPermisosRol.permisosEspecialesPara(
+                    rolNombre = primerRol?.nombre ?: "Cajero"
+                ),
                 pestanaActiva = 0
             )
         }
@@ -380,16 +398,38 @@ class UsuariosViewModel @JvmOverloads constructor(
     }
 
     fun onRolSelected(rolId: String, rolNombre: String) {
-        _uiState.update { it.copy(formRolId = rolId, formRolNombre = rolNombre) }
+        _uiState.update { current ->
+            // El rol trae su matriz profesional tanto al crear como al cambiar
+            // de rol en una ficha existente. El dueño puede ajustar después
+            // con los switches o volver a aplicar los recomendados.
+            val permisos = if (current.herramientasPlan.isNotEmpty()) {
+                PresetPermisosRol.permisosPara(rolNombre, current.herramientasPlan)
+            } else {
+                current.formPermisosModulos
+            }
+            val especiales = PresetPermisosRol.permisosEspecialesPara(rolNombre)
+            current.copy(
+                formRolId = rolId,
+                formRolNombre = rolNombre,
+                formPermisosModulos = permisos,
+                formPermisosEspeciales = especiales
+            )
+        }
     }
 
     fun onSucursalSelected(sucursalId: String, sucursalNombre: String) {
-        // Defensa en profundidad: el panel ya oculta "todas" sin plan multi,
-        // pero ningún camino programático puede crear un itinerante sin plan.
-        if (sucursalId == "todas" && !_uiState.value.planPermiteMultiSede) {
-            _uiState.update {
-                it.copy(mensajeError = "Tu plan actual solo permite operar en una sede.")
+        val actual = _uiState.value
+        val multisedeOperativa = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+            .hayOtrasSedesOperativas(actual.planPermiteMultiSede, actual.sucursales.count { it.activa })
+        // Defensa en profundidad: el panel ya oculta "todas" si no hay varias sedes activas en plan multi,
+        // pero ningún camino programático puede crear un itinerante cuando solo opera 1 sede.
+        if (sucursalId == "todas" && !multisedeOperativa) {
+            val motivo = if (!actual.planPermiteMultiSede) {
+                "Tu plan actual solo permite operar en una sede."
+            } else {
+                "Solo tienes una sede activa. Crea otra sede para asignar personal itinerante."
             }
+            _uiState.update { it.copy(mensajeError = motivo) }
             return
         }
         _uiState.update { it.copy(formSucursalId = sucursalId, formSucursalNombre = sucursalNombre) }
@@ -397,6 +437,18 @@ class UsuariosViewModel @JvmOverloads constructor(
 
     fun onAccesoChanged(acceso: Boolean) {
         _uiState.update { it.copy(formAcceso = acceso) }
+    }
+
+    /** Aplica en un toque el correo sugerido a partir del nombre del colaborador. */
+    fun aplicarSugerenciaCorreo(correoSugerido: String) {
+        if (correoSugerido.isBlank()) return
+        onFieldChanged("email", correoSugerido)
+    }
+
+    /** Genera en un toque una contraseña inicial legible para evitar fatiga al crear cuentas. */
+    fun generarClaveFacilInicial() {
+        val clave = UsuarioValidador.generarClaveFacil(_uiState.value.formNombre)
+        onFieldChanged("password", clave)
     }
 
     fun onPermisoModuloChanged(modulo: String, habilitado: Boolean) {
@@ -421,6 +473,50 @@ class UsuariosViewModel @JvmOverloads constructor(
         _uiState.update { current ->
             val todos = current.herramientasPlan.associate { it.modulo to habilitarTodos }
             current.copy(formPermisosModulos = todos)
+        }
+    }
+
+    /**
+     * Vuelve a cargar la matriz recomendada del rol elegido.
+     *
+     * Sirve tanto al crear como al editar una ficha existente: si el dueño
+     * cambió el rol o movió switches a mano, este botón devuelve el punto de
+     * partida profesional sin guardar todavía. Después puede ajustar de nuevo.
+     */
+    fun aplicarRecomendadosDelRol() {
+        _uiState.update { current ->
+            if (current.formRolNombre.isBlank()) return@update current
+            val modulos = if (current.herramientasPlan.isNotEmpty()) {
+                PresetPermisosRol.permisosPara(current.formRolNombre, current.herramientasPlan)
+            } else {
+                current.formPermisosModulos
+            }
+            val especiales = PresetPermisosRol.permisosEspecialesPara(current.formRolNombre)
+            current.copy(
+                formPermisosModulos = modulos,
+                formPermisosEspeciales = especiales
+            )
+        }
+    }
+
+    /**
+     * Enciende o apaga un permiso especial de la persona.
+     *
+     * @param clave Clave canónica de [com.app.administradorfarmadon.compartido.logica.PermisosEspeciales].
+     * @param habilitado Nuevo estado del interruptor.
+     */
+    fun onPermisoEspecialChanged(clave: String, habilitado: Boolean) {
+        _uiState.update { current ->
+            val base = if (current.formPermisosEspeciales.isEmpty()) {
+                PresetPermisosRol.permisosEspecialesPara(
+                    rolNombre = current.formRolNombre,
+                    esDueno = false
+                ).toMutableMap()
+            } else {
+                current.formPermisosEspeciales.toMutableMap()
+            }
+            base[clave] = habilitado
+            current.copy(formPermisosEspeciales = base)
         }
     }
 
@@ -485,7 +581,9 @@ class UsuariosViewModel @JvmOverloads constructor(
         if (!s.esModoCreacion) {
             val yo = s.usuarioSeleccionado
             if (yo != null && yo.id == s.usuarioActualUid &&
-                (s.formRolId != yo.rolId || s.formSucursalId != yo.sucursalId || s.formPermisosModulos != yo.permisosModulos)
+                (s.formRolId != yo.rolId || s.formSucursalId != yo.sucursalId ||
+                    s.formPermisosModulos != yo.permisosModulos ||
+                    (yo.permisosEspeciales.isNotEmpty() && s.formPermisosEspeciales != yo.permisosEspeciales))
             ) {
                 _uiState.update {
                     it.copy(mensajeError = "No puedes cambiar tu propio rol, sede ni herramientas. Pide a otro administrador o al dueño.")
@@ -514,7 +612,8 @@ class UsuariosViewModel @JvmOverloads constructor(
                     sucursalId = s.formSucursalId,
                     sucursalNombre = s.formSucursalNombre,
                     acceso = s.formAcceso,
-                    permisosModulos = permisosFiltrados
+                    permisosModulos = permisosFiltrados,
+                    permisosEspeciales = s.formPermisosEspeciales
                 )
 
                 _uiState.update {
@@ -791,7 +890,7 @@ class UsuariosViewModel @JvmOverloads constructor(
      */
     fun solicitarEnviarRestablecimiento() {
         val s = _uiState.value
-        if (s.guardando) return
+        if (s.guardando || s.solicitandoClaveSoporte) return
         val email = s.formEmail.trim().lowercase()
         if (email.isBlank() || !UsuarioValidador.esEmailValido(email)) {
             _uiState.update { it.copy(mensajeError = "Ingresa un correo electrónico válido para enviar el restablecimiento.") }
@@ -799,26 +898,27 @@ class UsuariosViewModel @JvmOverloads constructor(
         }
 
         viewModelScope.launch {
-            _uiState.update { it.copy(guardando = true, mensajeError = null) }
+            _uiState.update { it.copy(solicitandoClaveSoporte = true, mensajeError = null) }
             try {
                 val bloqueoRed = bloqueoSinConexion()
                 if (bloqueoRed != null) {
-                    _uiState.update { it.copy(guardando = false, mensajeError = bloqueoRed) }
+                    _uiState.update { it.copy(solicitandoClaveSoporte = false, mensajeError = bloqueoRed) }
                     return@launch
                 }
-                repository.enviarRestablecimientoPassword(email)
+                repository.solicitarClaveASoporte(s.formNombre, email, s.formRolNombre)
                 _uiState.update {
                     it.copy(
-                        guardando = false,
-                        mensajeExito = "Se ha enviado un correo a $email para restablecer la contraseña."
+                        solicitandoClaveSoporte = false,
+                        solicitudClaveEnviadaEmail = email,
+                        mensajeExito = "Solicitud abierta en Soporte BRIXO para $email. Revisa Soporte al Cliente para ver la clave."
                     )
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Error enviando restablecimiento de contraseña: ${e.message}", e)
+                Log.e(TAG, "Error abriendo soporte de clave: ${e.message}", e)
                 _uiState.update {
                     it.copy(
-                        guardando = false,
-                        mensajeError = UsuarioValidador.traducirError(e, "No se pudo enviar el correo de restablecimiento.")
+                        solicitandoClaveSoporte = false,
+                        mensajeError = UsuarioValidador.traducirError(e, "No se pudo abrir la solicitud en Soporte BRIXO.")
                     )
                 }
             }

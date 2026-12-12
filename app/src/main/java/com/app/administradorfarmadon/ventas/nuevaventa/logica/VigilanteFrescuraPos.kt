@@ -4,6 +4,8 @@ import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos.InventarioFirestoreRepository
+import com.app.administradorfarmadon.ventas.nuevaventa.buscador.logica.BuscadorEquivalentesPos
+import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.DetectorDuplicidadTerapeuticaPos
 import com.app.administradorfarmadon.ventas.nuevaventa.sincronizacion.logica.SincronizadorInventarioPos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -78,7 +80,10 @@ internal class VigilanteFrescuraPos(
         }
 
         val state = leer()
-        val idsResultados = state.resultadosBusqueda.map { it.indice }.filter { it.isNotBlank() }
+        // Escucha acotada a lo visible + carrito: mas de 20 resultados seria
+        // releer hasta 300 documentos por tecla. El resto queda con el dato
+        // puntual de la busqueda (se refresca al volver a escribir / Enter).
+        val idsResultados = state.resultadosBusqueda.take(20).map { it.indice }.filter { it.isNotBlank() }
         val idsCarrito = state.carrito.map { it.productoId }.filter { it.isNotBlank() }
         val nuevosIds = (idsResultados + idsCarrito).distinct().filterNot { it.startsWith("mock_") }.toSet()
 
@@ -165,9 +170,36 @@ internal class VigilanteFrescuraPos(
                         if (cambioMapa) estadoNuevo = estadoNuevo.copy(mapaDisponibilidad = mapaBloq)
                     }
                     if (syncRes.huboCambios || avisoNuevo != null || estadoNuevo != syncRes.estado) {
+                        val (formulasFrescas, ingredientesFrescos) =
+                            DetectorDuplicidadTerapeuticaPos.fusionarMetadataClinica(
+                                formulasActuales = estadoNuevo.formulasClinicasPorProducto,
+                                ingredientesActuales = estadoNuevo.ingredientesPorProducto,
+                                productos = productosFrescos
+                            )
                         actualizar { current ->
                             estadoNuevo.copy(
+                                formulasClinicasPorProducto = formulasFrescas,
+                                ingredientesPorProducto = ingredientesFrescos,
                                 error = avisoNuevo ?: current.error
+                            )
+                        }
+                    } else if (productosFrescos.any {
+                            val estadoActual = leer()
+                            (it.indice !in estadoActual.formulasClinicasPorProducto ||
+                                it.indice !in estadoActual.ingredientesPorProducto) &&
+                                BuscadorEquivalentesPos.puedeBuscarEquivalentes(it)
+                        }
+                    ) {
+                        actualizar { current ->
+                            val (formulasExtra, ingredientesExtra) =
+                                DetectorDuplicidadTerapeuticaPos.fusionarMetadataClinica(
+                                    formulasActuales = current.formulasClinicasPorProducto,
+                                    ingredientesActuales = current.ingredientesPorProducto,
+                                    productos = productosFrescos
+                                )
+                            current.copy(
+                                formulasClinicasPorProducto = formulasExtra,
+                                ingredientesPorProducto = ingredientesExtra
                             )
                         }
                     }

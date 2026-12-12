@@ -222,6 +222,7 @@ object HistorialLoteMapper {
             t == "BLOQUEO_CUARENTENA_LOTE" -> TipoImpactoLote.CUARENTENA_BLOQUEO
             t == "DESBLOQUEO_LOTE" -> TipoImpactoLote.CUARENTENA_LIBERACION
             t == "CORRECCION_VENCIMIENTO" -> TipoImpactoLote.INFORMATIVO
+            t == "REEMBOLSO_PROVEEDOR" -> TipoImpactoLote.INFORMATIVO
             t.contains("ANULACION") || t.contains("REVERSION") -> TipoImpactoLote.ANULACION
             t.startsWith("SALIDA_") || t == "VENTA" || t == "VENTA_POS" ||
                 t == "MERMA_DESCARTE" || t == "BAJA_LOTE" || t.contains("EGRESO") -> TipoImpactoLote.SALIDA
@@ -249,6 +250,7 @@ object HistorialLoteMapper {
             t == "INGRESO_INICIAL" || t == "INVENTARIO_INICIAL" -> "Carga inicial de stock"
             t == "REABASTECIMIENTO" -> "Reabastecimiento de existencias"
             t == "ENTRADA_CANJE_PROVEEDOR" -> "Reemplazo / Canje por proveedor"
+            t == "ENTRADA_AJUSTE_CANJE" -> "Reposición de proveedor (canje)"
             t == "ANULACION_ENTRADA" || t == "CORRECCION_INGRESO_DIRECTO" -> "Anulación de ingreso de lote"
 
             // Cuarentena y Control Sanitario
@@ -264,6 +266,7 @@ object HistorialLoteMapper {
             t == "ENTRADA_AJUSTE_SOBRANTE" -> "Ajuste por sobrante de inventario"
             t == "SALIDA_DEVOLUCION_PROVEEDOR" -> "Devolución física a proveedor"
             t == "SALIDA_CANJE_PROVEEDOR" -> "Salida para canje con laboratorio"
+            t == "REEMBOLSO_PROVEEDOR" -> "Reembolso recibido de proveedor"
 
             t.startsWith("SALIDA_AJUSTE_") -> "Salida por ajuste de inventario"
             t.startsWith("ENTRADA_AJUSTE_") -> "Ingreso por ajuste de inventario"
@@ -329,7 +332,14 @@ object HistorialLoteMapper {
                 else "Ajuste físico de existencias verificado en sede"
             }
 
-            // Devoluciones
+            // Reembolsos y devoluciones
+            t == "REEMBOLSO_PROVEEDOR" -> {
+                refTexto.ifBlank {
+                    if (refDoc.isNotBlank()) "Comprobante de reembolso: $refDoc"
+                    else "Reembolso económico registrado con proveedor"
+                }
+            }
+
             t.contains("DEVOLUCION") || t.contains("CANJE") -> {
                 if (refDoc.isNotBlank() && refTexto.isNotBlank()) "Guía/Nota: $refDoc · $refTexto"
                 else if (refDoc.isNotBlank()) "Guía de traslado #$refDoc"

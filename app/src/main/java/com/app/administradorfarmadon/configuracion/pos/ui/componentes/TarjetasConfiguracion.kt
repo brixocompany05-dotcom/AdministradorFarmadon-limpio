@@ -1,11 +1,14 @@
 package com.app.administradorfarmadon.configuracion.pos.ui.componentes
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,10 +18,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -55,25 +61,24 @@ fun TarjetaContenedorSeccion(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(EstiloApple.fondoTarjeta, RoundedCornerShape(EstiloApple.radioTarjeta))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(EstiloApple.acento),
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(EstiloApple.acento.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icono,
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                    tint = EstiloApple.acento,
+                    modifier = Modifier.size(19.dp)
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -81,7 +86,7 @@ fun TarjetaContenedorSeccion(
                 Text(
                     text = titulo,
                     style = EstiloApple.cuerpo.copy(
-                        fontSize = 16.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     color = FDColors.TextPrimary,
@@ -103,16 +108,7 @@ fun TarjetaContenedorSeccion(
 }
 
 /**
- * Fila de opción con interruptor de iOS.
- *
- * Permite tocar en cualquier lugar de la fila para conmutar la opción, como
- * en Ajustes de iOS.
- *
- * @param titulo Nombre de la opción.
- * @param descripcion Explicación de qué hace.
- * @param checked true si la opción está activa.
- * @param onCheckedChange Aviso con el nuevo valor.
- * @param contenidoAdicional Contenido opcional bajo la fila.
+ * Fila de opción con interruptor estilo Apple limpio y compacto.
  */
 @Composable
 fun TarjetaSwitchInteractiva(
@@ -125,9 +121,10 @@ fun TarjetaSwitchInteractiva(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(EstiloApple.fondoPista)
             .clickable { onCheckedChange(!checked) }
-            .padding(14.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -137,25 +134,169 @@ fun TarjetaSwitchInteractiva(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 12.dp)
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = titulo,
                     style = EstiloApple.cuerpo.copy(
-                        fontSize = 15.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     color = FDColors.TextPrimary
                 )
                 Text(
                     text = descripcion,
-                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp),
                     color = FDColors.TextSecondary
                 )
             }
             InterruptorApple(activo = checked) { onCheckedChange(!checked) }
         }
         contenidoAdicional?.invoke()
+    }
+}
+
+/**
+ * Grupo visual de píldoras táctiles para elegir una opción con un toque (R31).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun <T> PildorasOpcionPos(
+    pregunta: String,
+    opciones: List<Pair<T, String>>,
+    seleccionada: T,
+    onSeleccionar: (T) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = pregunta,
+            style = EstiloApple.cuerpo.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+            color = FDColors.TextPrimary
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            opciones.forEach { (valor, etiqueta) ->
+                val activa = valor == seleccionada
+                Surface(
+                    onClick = { onSeleccionar(valor) },
+                    shape = RoundedCornerShape(99.dp),
+                    color = if (activa) EstiloApple.acento else EstiloApple.fondoPista,
+                    border = BorderStroke(
+                        0.6.dp,
+                        if (activa) EstiloApple.acento else FDColors.Border
+                    )
+                ) {
+                    Text(
+                        text = etiqueta,
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = if (activa) Color.White else FDColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Cápsula − / + táctil para ajustar cantidades pequeñas sin teclado (R31).
+ */
+@Composable
+fun CapsulaStepperPos(
+    etiqueta: String,
+    subtitulo: String,
+    valorTexto: String,
+    puedeRestar: Boolean,
+    puedeSumar: Boolean,
+    onRestar: () -> Unit,
+    onSumar: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(EstiloApple.fondoPista)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = etiqueta,
+                style = EstiloApple.cuerpo.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+                color = FDColors.TextPrimary
+            )
+            Text(
+                text = subtitulo,
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp),
+                color = FDColors.TextSecondary
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(99.dp))
+                .background(EstiloApple.fondoTarjeta)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+        ) {
+            Surface(
+                onClick = onRestar,
+                enabled = puedeRestar,
+                shape = CircleShape,
+                color = if (puedeRestar) EstiloApple.fondoPista else Color.Transparent,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Remove,
+                        contentDescription = "Reducir",
+                        tint = if (puedeRestar) FDColors.TextPrimary else EstiloApple.textoMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = valorTexto,
+                style = EstiloApple.cuerpo.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Bold),
+                color = FDColors.TextPrimary,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+
+            Surface(
+                onClick = onSumar,
+                enabled = puedeSumar,
+                shape = CircleShape,
+                color = if (puedeSumar) EstiloApple.acento.copy(alpha = 0.14f) else Color.Transparent,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Aumentar",
+                        tint = if (puedeSumar) EstiloApple.acento else EstiloApple.textoMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

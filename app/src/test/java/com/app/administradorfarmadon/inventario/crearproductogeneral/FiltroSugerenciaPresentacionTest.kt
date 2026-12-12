@@ -46,9 +46,8 @@ class FiltroSugerenciaPresentacionTest {
 
     @Test
     fun `combinacion que el formulario no puede sostener no se ofrece`() {
-        // "Frasco" pertenece a la familia de líquidos (ml, L, Got): con "Und"
-        // la pareja no sostiene una presentación y el formulario la rechaza.
-        // Por eso la ayuda no debe ofrecerla.
+        // Un Frasco de tabletas se cuenta en Tab/Cáp; "Und" no describe su
+        // contenido. Por eso la ayuda no debe ofrecer "Frasco + Und".
         val res = FiltroSugerenciaPresentacion.filtrar(
             listOf(PresentacionSugeridaIa("Frasco", "10", "Und"))
         )

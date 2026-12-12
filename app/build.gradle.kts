@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.google.gms.google.services)
+    alias(libs.plugins.google.firebase.crashlytics)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.detekt)
     alias(libs.plugins.ktlint)
@@ -15,6 +16,7 @@ val file = rootProject.file("local.properties")
 if (file.exists()) props.load(file.inputStream())
 
 val deepseekApiKey: String = (props.getProperty("DEEPSEEK_API_KEY") ?: "").trim()
+val precioBackendUrl: String = (props.getProperty("PRECIO_BACKEND_URL") ?: "").trim()
 
 android {
     namespace = "com.app.administradorfarmadon"
@@ -30,6 +32,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "DEEPSEEK_API_KEY", "\"$deepseekApiKey\"")
+        buildConfigField("String", "PRECIO_BACKEND_URL", "\"$precioBackendUrl\"")
     }
 
     buildTypes {
@@ -37,7 +40,8 @@ android {
             isCrunchPngs = false
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -118,6 +122,10 @@ dependencies {
     implementation(libs.firebase.storage)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.functions)
+    implementation(libs.firebase.crashlytics)
+    implementation(libs.firebase.ai)
+    implementation(libs.firebase.appcheck.playintegrity)
+    debugImplementation(libs.firebase.appcheck.debug)
 
     // Scanner y Cámara
     implementation(libs.barcode.scanning)
@@ -141,12 +149,17 @@ dependencies {
     // Mini-mapa real
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 
+    // Voz neuronal offline en español para Viora (Piper VITS vía Sherpa-ONNX)
+    implementation(files("libs/sherpa-onnx-1.13.8.aar"))
+
     // Testing
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("androidx.arch.core:core-testing:2.2.0")
+    // org.json real en JVM: el stub de android.jar devuelve null en put().
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     debugImplementation("androidx.compose.ui:ui-tooling")

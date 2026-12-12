@@ -14,7 +14,8 @@ object ImpresionEtiquetas {
         val titulo: String,
         val codigo: String,
         val precioVenta: Double,
-        val lineaExtra: String = ""
+        val lineaExtra: String = "",
+        val presentacionId: String = ""
     )
 
     sealed interface Resultado {
@@ -69,6 +70,26 @@ object ImpresionEtiquetas {
         if (enviadas in 1 until total) "Enviadas: $enviadas de $total. $mensaje" else mensaje
 
     /**
+     * Cuenta por presentación las etiquetas que la impresora aceptó.
+     *
+     * Se usa el mismo conteo en la pantalla y en el guardado. Con un fallo
+     * parcial solo suma las primeras [enviadas]; nunca infla el historial con
+     * papel que no salió.
+     *
+     * @param pedidos Etiquetas del trabajo, en orden de envío.
+     * @param enviadas Cuántas aceptó la impresora antes de terminar o fallar.
+     * @return Presentación → etiquetas enviadas.
+     */
+    fun conteosEnviados(pedidos: List<Pedido>, enviadas: Int): Map<String, Int> {
+        val limite = enviadas.coerceIn(0, pedidos.size)
+        return pedidos.take(limite)
+            .map { it.presentacionId }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+    }
+
+    /**
      * Convierte pendientes (etiquetas por cambio de precio) en pedidos con su
      * código exclusivo por presentación. Ignora presentaciones eliminadas:
      * jamás imprime nombre y precio muertos.
@@ -84,7 +105,8 @@ object ImpresionEtiquetas {
                 titulo = "${producto.nombre} (${item.nombre.ifBlank { pres.nombre }})",
                 codigo = CodigoEtiquetaRegla.codigoFinal(producto, pres),
                 precioVenta = if (item.precio > 0) item.precio else pres.precioventa,
-                lineaExtra = producto.concentracion
+                lineaExtra = producto.concentracion,
+                presentacionId = pres.presentacionId
             )
         }
 

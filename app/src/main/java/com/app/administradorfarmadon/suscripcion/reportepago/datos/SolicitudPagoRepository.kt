@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.suscripcion.reportepago.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
@@ -66,7 +67,7 @@ class SolicitudPagoRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.w(TAG, "Error escuchando solicitudes_pago: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -330,7 +331,7 @@ class SolicitudPagoRepository(
         val listener = docRef.addSnapshotListener { snap, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando canales de pago: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -411,7 +412,7 @@ class SolicitudPagoRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando resumen del plan: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 

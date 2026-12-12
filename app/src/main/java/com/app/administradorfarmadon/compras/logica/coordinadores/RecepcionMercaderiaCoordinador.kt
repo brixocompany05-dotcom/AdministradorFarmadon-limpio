@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import com.app.administradorfarmadon.inventario.compartido.datos.CategoriaRepository
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadParecidaException
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CrearProductoRepository
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ProductoInventario
+import com.app.administradorfarmadon.inventario.compartido.datos.ProductoInventario
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

@@ -1,7 +1,5 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
@@ -26,9 +25,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
@@ -36,13 +38,14 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.TipoEstadoFarmadon
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.colorDeEstado
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
+import com.app.administradorfarmadon.inventario.compartido.logica.VendibilidadLote
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.ProductDetailMapper
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 
@@ -71,196 +74,141 @@ internal data class ConteosSaludLotes(
 )
 
 /**
- * Barra de acciones superior con Espacio de Respeto (R22).
+ * Barra superior de la pestaña: buscador y «Ingresar stock» en una sola fila.
  *
- * El título del bloque vive en su propia fila y las tres tareas físicas
- * —Ajustar, Salir, Ingresar— en una fila de cápsulas que se acomoda sola
- * cuando el ancho no alcanza: ningún texto queda apretado ni cortado.
+ * El buscador solo aparece cuando la lista es larga (o ya hay una búsqueda
+ * escrita): con pocos lotes no ocupa espacio ni compite con la acción
+ * principal. Ajustar y sacar viven en cada lote, donde la persona ya tiene
+ * el contexto de lo que está moviendo.
  *
- * @param totalLotes Lotes activos que se muestran en el contador.
- * @param puedeAjustar true si el rol puede cuadrar el conteo.
- * @param onAjustarStock Aviso para abrir el ajuste por conteo.
+ * @param busqueda Texto de búsqueda vigente.
+ * @param onBusquedaChange Aviso al escribir en el buscador.
+ * @param mostrarBuscador true si la lista justifica el campo de búsqueda.
  * @param onRegistrarEntrada Aviso para abrir la entrada física.
- * @param onRegistrarSalida Aviso para abrir la salida por merma o pérdida.
  */
 @Composable
 internal fun BarraAccionesLotes(
-    totalLotes: Int,
-    puedeAjustar: Boolean,
-    onAjustarStock: () -> Unit,
-    onRegistrarEntrada: () -> Unit,
-    onRegistrarSalida: () -> Unit
+    busqueda: String,
+    onBusquedaChange: (String) -> Unit,
+    mostrarBuscador: Boolean,
+    onRegistrarEntrada: () -> Unit
 ) {
-    val colores = TokensFarmadon.colores
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "Existencias por lote",
-                style = EstiloApple.tituloGrupo,
-                color = colores.textoPrincipal
+        if (mostrarBuscador) {
+            BuscadorApple(
+                texto = busqueda,
+                onTextoCambiado = onBusquedaChange,
+                marcador = "Buscar por lote o vencimiento…",
+                modifier = Modifier.weight(1f)
             )
-            InsigniaCapsula(
-                texto = "$totalLotes ${if (totalLotes == 1) "lote activo" else "lotes activos"}",
-                color = colores.textoSecundario
-            )
+        } else {
+            Box(Modifier.weight(1f))
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = EstiloApple.acento,
+            modifier = Modifier.clickable { onRegistrarEntrada() }
         ) {
-            if (puedeAjustar) {
-                BotonPastilla(
-                    texto = "Ajustar stock",
-                    onClick = onAjustarStock,
-                    icono = Icons.AutoMirrored.Outlined.FactCheck
-                )
-            }
-            BotonPastilla(
-                texto = "Registrar salida",
-                onClick = onRegistrarSalida,
-                icono = Icons.Default.Remove
-            )
-            Button(
-                onClick = onRegistrarEntrada,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = EstiloApple.acento,
-                    contentColor = Color.White
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier.height(34.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Text(
-                        text = "Ingresar stock",
-                        style = EstiloApple.cuerpoPequeno.copy(fontWeight = FontWeight.Bold, color = Color.White)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Ingresar stock",
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = Color.White
+                )
             }
         }
     }
 }
 
 /**
- * Barra compacta y moderna para búsqueda en vivo y filtros de salud de lotes (R23, R18).
+ * Fila de filtros por estado de salud de los lotes (R23, R18).
  *
- * Facilita encontrar e inspeccionar cualquier lote en segundos sin importar cuántos lotes
- * tenga el producto, eliminando el riesgo de confusiones o selecciones erróneas en farmacia.
+ * Todos los chips comparten el mismo estilo neutro: solo el elegido recibe el
+ * acento. El color no compite con las insignias de estado de la tabla y la
+ * persona lee una sola jerarquía visual.
  */
 @Composable
-internal fun BarraBusquedaYFiltrosLotes(
-    busqueda: String,
-    onBusquedaChange: (String) -> Unit,
+internal fun BarraFiltrosLotes(
     filtroSeleccionado: FiltroEstadoLote,
     onFiltroChange: (FiltroEstadoLote) -> Unit,
     conteos: ConteosSaludLotes,
     modifier: Modifier = Modifier
 ) {
-    val colores = TokensFarmadon.colores
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Campo de búsqueda en vivo con barra de iOS (pista gris redondeada)
-        BuscadorApple(
-            texto = busqueda,
-            onTextoCambiado = onBusquedaChange,
-            marcador = "Buscar por lote o vencimiento…",
-            modifier = Modifier.fillMaxWidth()
-        )
+        FiltroEstadoLote.entries.forEach { filtro ->
+            val conteo = when (filtro) {
+                FiltroEstadoLote.TODOS -> conteos.todos
+                FiltroEstadoLote.VIGENTES -> conteos.vigentes
+                FiltroEstadoLote.POR_VENCER -> conteos.porVencer
+                FiltroEstadoLote.VENCIDOS -> conteos.vencidos
+                FiltroEstadoLote.CUARENTENA -> conteos.cuarentena
+                FiltroEstadoLote.AGOTADOS -> conteos.agotados
+            }
 
-        // Fila de chips de filtro por estado de salud
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FiltroEstadoLote.entries.forEach { filtro ->
-                val conteo = when (filtro) {
-                    FiltroEstadoLote.TODOS -> conteos.todos
-                    FiltroEstadoLote.VIGENTES -> conteos.vigentes
-                    FiltroEstadoLote.POR_VENCER -> conteos.porVencer
-                    FiltroEstadoLote.VENCIDOS -> conteos.vencidos
-                    FiltroEstadoLote.CUARENTENA -> conteos.cuarentena
-                    FiltroEstadoLote.AGOTADOS -> conteos.agotados
-                }
+            // Ocultar chips de estados con 0 elementos salvo TODOS. Si un filtro
+            // está elegido, se conserva para que la persona pueda volver a TODOS.
+            val mostrarChip = when (filtro) {
+                FiltroEstadoLote.TODOS -> true
+                else -> conteo > 0 || filtroSeleccionado == filtro
+            }
 
-                // Ocultar chips de estados con 0 elementos salvo TODOS y VIGENTES
-                val mostrarChip = when (filtro) {
-                    FiltroEstadoLote.TODOS, FiltroEstadoLote.VIGENTES -> true
-                    else -> conteo > 0 || filtroSeleccionado == filtro
-                }
+            if (mostrarChip) {
+                val esActivo = filtroSeleccionado == filtro
+                val colorTexto = if (esActivo) Color.White else EstiloApple.textoTitulo
+                val colorFondo = if (esActivo) EstiloApple.acento else EstiloApple.fondoPista
 
-                if (mostrarChip) {
-                    val esActivo = filtroSeleccionado == filtro
-
-                    // Píldora de iOS: totalmente redondeada; activa con el color
-                    // del estado (fondo suave + texto del color), inactiva en
-                    // blanco con borde de pelo.
-                    val (colorBorde, colorFondo, colorTexto) = when {
-                        esActivo -> when (filtro) {
-                            FiltroEstadoLote.VIGENTES -> Triple(colores.estadoExito, colores.estadoExito.copy(alpha = 0.15f), colores.estadoExito)
-                            FiltroEstadoLote.POR_VENCER -> Triple(colores.estadoAlerta, colores.estadoAlerta.copy(alpha = 0.15f), colores.estadoAlerta)
-                            FiltroEstadoLote.VENCIDOS -> Triple(colores.estadoPeligro, colores.estadoPeligro.copy(alpha = 0.15f), colores.estadoPeligro)
-                            FiltroEstadoLote.CUARENTENA -> Triple(colores.estadoAlerta, colores.estadoAlerta.copy(alpha = 0.15f), colores.estadoAlerta)
-                            FiltroEstadoLote.AGOTADOS -> Triple(FDColors.TextSecondary, FDColors.TextSecondary.copy(alpha = 0.12f), FDColors.TextPrimary)
-                            else -> Triple(EstiloApple.acento, EstiloApple.acento.copy(alpha = 0.12f), EstiloApple.acento)
-                        }
-                        filtro == FiltroEstadoLote.POR_VENCER && conteo > 0 -> Triple(colores.estadoAlerta.copy(alpha = 0.4f), Color.Transparent, colores.estadoAlerta)
-                        filtro == FiltroEstadoLote.VENCIDOS && conteo > 0 -> Triple(colores.estadoPeligro.copy(alpha = 0.4f), Color.Transparent, colores.estadoPeligro)
-                        filtro == FiltroEstadoLote.CUARENTENA && conteo > 0 -> Triple(colores.estadoAlerta.copy(alpha = 0.4f), Color.Transparent, colores.estadoAlerta)
-                        else -> Triple(FDColors.Border, if (colores.esTemaClaro) colores.cardBase else FDColors.SurfaceElevated, colores.textoSecundario)
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable {
-                                onFiltroChange(if (esActivo && filtro != FiltroEstadoLote.TODOS) FiltroEstadoLote.TODOS else filtro)
-                            },
-                        shape = RoundedCornerShape(50),
-                        color = colorFondo,
-                        border = if (esActivo) null else BorderStroke(0.5.dp, colorBorde)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = filtro.titulo,
-                                style = EstiloApple.cuerpoPequeno.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = if (esActivo) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = colorTexto
-                                )
-                            )
-                            Text(
-                                text = "$conteo",
-                                style = EstiloApple.cuerpoPequeno.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (esActivo) colorTexto else FDColors.TextTertiary
-                                )
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colorFondo)
+                        .clickable {
+                            onFiltroChange(
+                                if (esActivo && filtro != FiltroEstadoLote.TODOS) {
+                                    FiltroEstadoLote.TODOS
+                                } else {
+                                    filtro
+                                }
                             )
                         }
-                    }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = filtro.titulo,
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = if (esActivo) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = colorTexto,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -317,7 +265,7 @@ internal fun VacioFiltradoLotes(
             BotonPastilla(
                 texto = "Limpiar búsqueda y filtros",
                 onClick = onLimpiar,
-                principal = true,
+                principal = false,
                 modifier = Modifier.bounceClick()
             )
         }
@@ -335,58 +283,49 @@ internal fun CabeceraTablaLotes(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "LOTE Y DISPENSACIÓN",
-            modifier = Modifier.weight(1.3f),
-            style = EstiloApple.tituloColumna,
-            textAlign = TextAlign.Start
-        )
-        Text(
-            text = "CANTIDAD DISPONIBLE",
-            modifier = Modifier.weight(1.1f),
-            style = EstiloApple.tituloColumna,
-            textAlign = TextAlign.Center
-        )
-        Text(
-            text = "FECHA VENCIMIENTO",
-            modifier = Modifier.weight(1.1f),
-            style = EstiloApple.tituloColumna,
-            textAlign = TextAlign.Center
-        )
-        Text(
-            text = "TRAZABILIDAD Y FACTURA",
+            text = "LOTE",
             modifier = Modifier.weight(1.4f),
             style = EstiloApple.tituloColumna,
             textAlign = TextAlign.Start
         )
         Text(
-            text = "ESTADO",
-            modifier = Modifier.weight(1.1f),
+            text = "DISPONIBLE",
+            modifier = Modifier.weight(1.2f),
             style = EstiloApple.tituloColumna,
             textAlign = TextAlign.Center
         )
         Text(
-            text = "GESTIÓN",
-            modifier = Modifier.width(72.dp),
+            text = "VENCE",
+            modifier = Modifier.weight(1.2f),
             style = EstiloApple.tituloColumna,
             textAlign = TextAlign.Center
         )
+        Text(
+            text = "ESTADO",
+            modifier = Modifier.weight(1.0f),
+            style = EstiloApple.tituloColumna,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.width(28.dp))
     }
 }
 
 /**
  * Fila de un lote individual en la tabla de existencias estilo Apple.
  *
- * Muestra la información de cada celda con tipografía nítida y espacio de respeto:
- * - Columna LOTE: Identificador del lote con indicador visual y estado FEFO de dispensación.
- * - Columna CANTIDAD: Unidades disponibles formateadas y unidades dispensadas.
- * - Columna VENCIMIENTO: Fecha de caducidad con aviso humanizado (meses/días restantes).
- * - Columna TRAZABILIDAD: Proveedor de compra, número de factura y fecha de recepción.
- * - Columna ESTADO: Badge semántico con la condición sanitaria del lote.
- * - Columna GESTIÓN: Botón 'Opciones' para abrir la gestión y auditoría en diálogo Apple.
+ * La fila dice lo que una persona necesita para decidir en mostrador y nada más:
+ * - Columna LOTE: identificador del lote con su papel en la dispensación (FEFO).
+ * - Columna DISPONIBLE: existencia real expresada en presentaciones físicas.
+ * - Columna VENCE: fecha de caducidad con el aviso humanizado de tiempo restante.
+ * - Columna ESTADO: insignia sanitaria del lote.
+ *
+ * La trazabilidad (proveedor, factura, recepción) y las acciones viven en el
+ * inspector que se abre al tocar la fila; por eso la fila no repite esa
+ * información ni ofrece un botón "Opciones" que haga lo mismo dos veces.
  */
 @Composable
 internal fun FilaLoteItem(
@@ -394,27 +333,24 @@ internal fun FilaLoteItem(
     isAct: Boolean,
     isSeleccionado: Boolean,
     esPri: Boolean,
+    esVendible: Boolean,
+    motivoNoVendible: String?,
     tipoBadge: TipoEstadoFarmadon,
     textoEstado: String,
     p: MoldeProductos,
     onSeleccionarLote: () -> Unit,
-    onGestionarLote: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val fondoFilaTarget = when {
+    // El lote que sale primero se distingue con la bolita verde y su subtítulo.
+    // No se pinta toda la fila de verde: el color fuerte se reserva para la
+    // selección activa del inspector.
+    // La selección se pinta al instante: una fila no necesita una animación
+    // propia cuando la lista puede crecer y se recorre con el dedo (R34).
+    val fondoFila = when {
         isSeleccionado -> EstiloApple.acento.copy(alpha = 0.08f)
-        isAct -> FDColors.SuccessSubtle.copy(alpha = 0.35f)
         else -> Color.Transparent
     }
-    val fondoFila by animateColorAsState(
-        targetValue = fondoFilaTarget,
-        animationSpec = tween(durationMillis = 250),
-        label = "fondoFilaLote"
-    )
     val bordeFila = if (isSeleccionado) BorderStroke(1.dp, EstiloApple.acento.copy(alpha = 0.35f)) else null
-
-    val (singular, plural) = resolverPerfilUnidad(p)
-    val unidadTexto = if (lote.cantidad == 1.0) singular else plural
 
     Column(modifier = modifier) {
         Row(
@@ -424,183 +360,205 @@ internal fun FilaLoteItem(
                 .then(if (bordeFila != null) Modifier.border(bordeFila, RoundedCornerShape(8.dp)) else Modifier)
                 .background(fondoFila)
                 .clickable { onSeleccionarLote() }
-                .padding(horizontal = 12.dp, vertical = 13.dp),
+                .padding(horizontal = 14.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Columna 1: LOTE Y DISPENSACIÓN
-            Box(
-                modifier = Modifier.weight(1.3f),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isAct) EstiloApple.verde else FDColors.TextDisabled)
-                    )
-                    Column {
-                        Text(
-                            text = lote.numero.ifBlank { "Sin número" }.uppercase(),
-                            style = EstiloApple.tituloSeccion.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = FDColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isAct) (if (esPri) "Principal asignado" else "1° En dispensación (FEFO)") else "En reserva",
-                            style = EstiloApple.cuerpoPequeno.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isAct) EstiloApple.verde else FDColors.TextSecondary
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            // Columna 2: CANTIDAD DISPONIBLE
-            Box(
-                modifier = Modifier.weight(1.1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "${formatearCantidadLote(lote.cantidad)} $unidadTexto",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (lote.ventasRegistradas > 0.001) {
-                        Text(
-                            text = "${formatearCantidadLote(lote.ventasRegistradas)} disp.",
-                            style = EstiloApple.auxiliar.copy(fontSize = 10.5.sp),
-                            color = FDColors.TextSecondary
-                        )
-                    }
-                }
-            }
-
-            // Columna 3: FECHA VENCIMIENTO
-            Box(
-                modifier = Modifier.weight(1.1f),
-                contentAlignment = Alignment.Center
-            ) {
-                val dias = ProductDetailMapper.diasHastaVencer(lote.vencimiento)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = lote.vencimiento.ifBlank { "Sin fecha" },
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val d = dias
-                    if (d != null) {
-                        val textoDias = when {
-                            d < 0 -> "Vencido"
-                            d == 0 -> "Vence hoy"
-                            d <= 30 -> "Vence en $d d"
-                            else -> "Vence en ${d / 30} m"
-                        }
-                        Text(
-                            text = textoDias,
-                            style = EstiloApple.auxiliar.copy(fontSize = 10.5.sp),
-                            color = when {
-                                d < 0 -> EstiloApple.rojo
-                                d <= 30 -> EstiloApple.ambar
-                                else -> EstiloApple.verde
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Columna 4: TRAZABILIDAD Y FACTURA
+            // Columna 1: LOTE
             Box(
                 modifier = Modifier.weight(1.4f),
                 contentAlignment = Alignment.CenterStart
             ) {
-                val prov = lote.proveedorNombre.trim().ifBlank { "Sin proveedor" }
-                val fac = lote.nroFactura.trim().ifBlank { "S/F" }
-                Column {
-                    Text(
-                        text = "Prov: $prov",
-                        style = EstiloApple.cuerpoPequeno.copy(
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val fechaLote = lote.fecha.trim().ifBlank { lote.createdAt.trim() }.take(10)
-                    Text(
-                        text = if (fechaLote.isNotBlank()) "Fac: $fac · $fechaLote" else "Fac: $fac",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
-                        color = FDColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Columna 5: ESTADO
-            Box(
-                modifier = Modifier.weight(1.1f),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isAct) {
-                    InsigniaCapsula(
-                        texto = "Activo (FEFO)",
-                        color = EstiloApple.verde
-                    )
-                } else {
-                    InsigniaCapsula(
-                        texto = textoEstado,
-                        color = colorDeEstado(tipoBadge)
-                    )
-                }
-            }
-
-            // Columna 6: GESTIÓN
-            Box(
-                modifier = Modifier.width(72.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = EstiloApple.fondoPista,
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier
-                        .bounceClick()
-                        .clickable { onGestionarLote() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Opciones",
-                        style = EstiloApple.cuerpoPequeno.copy(
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = EstiloApple.acento
-                        ),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(if (isAct) EstiloApple.verde else Color.Transparent)
+                            .border(
+                                width = 1.dp,
+                                color = if (isAct) EstiloApple.verde else FDColors.TextDisabled.copy(alpha = 0.55f),
+                                shape = CircleShape
+                            )
                     )
+                    // El nombre y su papel en la caja se leen como una sola
+                    // celda de dos líneas: menos nodos que medir por fila,
+                    // misma verdad para la persona (R31/R34).
+                    val esSobranteSinCosto = esVendible &&
+                        lote.origen.equals("SOBRANTE", ignoreCase = true) &&
+                        com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote.costoUnitario(lote) <= 0.0
+                    val subtitulo = when {
+                        isAct -> "Sale primero"
+                        !esVendible && motivoNoVendible == VendibilidadLote.MOTIVO_RETIRADO -> "Retirado"
+                        !esVendible && (motivoNoVendible == VendibilidadLote.MOTIVO_MUESTRA ||
+                            motivoNoVendible == VendibilidadLote.MOTIVO_SIN_COSTO) -> motivoNoVendible
+                        !esVendible -> "No se vende"
+                        esSobranteSinCosto -> "Sobrante · costo por definir"
+                        else -> ""
+                    }
+                    val colorSubtitulo = when {
+                        isAct -> EstiloApple.verde
+                        !esVendible && motivoNoVendible == VendibilidadLote.MOTIVO_RETIRADO -> EstiloApple.rojo
+                        !esVendible -> EstiloApple.ambar
+                        else -> FDColors.TextSecondary
+                    }
+                    if (subtitulo.isBlank()) {
+                        Text(
+                            text = lote.numero.ifBlank { "Sin número" }.uppercase(),
+                            style = EstiloApple.cuerpoPequeno.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = FDColors.TextPrimary
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(
+                                    SpanStyle(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FDColors.TextPrimary
+                                    )
+                                ) {
+                                    append(lote.numero.ifBlank { "Sin número" }.uppercase())
+                                }
+                                appendLine()
+                                withStyle(
+                                    SpanStyle(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colorSubtitulo
+                                    )
+                                ) {
+                                    append(subtitulo)
+                                }
+                            },
+                            style = EstiloApple.cuerpoPequeno.copy(lineHeight = 20.sp),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
+
+            // Columna 2: DISPONIBLE
+            Box(
+                modifier = Modifier.weight(1.2f),
+                contentAlignment = Alignment.Center
+            ) {
+                val disponible = FormatoCantidadInventario.formatear(lote.cantidad, p)
+                val tieneCuarentena = lote.cantidadBloqueada > 0.001
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FDColors.TextPrimary
+                            )
+                        ) {
+                            append(disponible)
+                        }
+                        // La cuarentena no se esconde dentro del inspector: la
+                        // fila dice cuántas unidades están retenidas (R33).
+                        if (tieneCuarentena) {
+                            appendLine()
+                            withStyle(
+                                SpanStyle(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = EstiloApple.ambar
+                                )
+                            ) {
+                                append("+")
+                                append(FormatoCantidadInventario.formatear(lote.cantidadBloqueada, p))
+                                append(" en cuarentena")
+                            }
+                        }
+                    },
+                    style = EstiloApple.cuerpo.copy(lineHeight = 18.sp),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Columna 3: VENCE
+            Box(
+                modifier = Modifier.weight(1.2f),
+                contentAlignment = Alignment.Center
+            ) {
+                val dias = ProductDetailMapper.diasHastaVencer(lote.vencimiento)
+                val textoDias = when {
+                    dias == null -> null
+                    dias < 0 -> "Vencido"
+                    dias == 0 -> "Vence hoy"
+                    dias in 1..30 -> "Quedan $dias días"
+                    else -> null
+                }
+                val colorDias = when {
+                    dias == null -> FDColors.TextSecondary
+                    dias < 0 -> EstiloApple.rojo
+                    dias == 0 -> EstiloApple.rojo
+                    dias in 1..30 -> EstiloApple.ambar
+                    else -> FDColors.TextSecondary
+                }
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FDColors.TextPrimary
+                            )
+                        ) {
+                            append(lote.vencimiento.ifBlank { "Sin fecha" })
+                        }
+                        if (textoDias != null) {
+                            appendLine()
+                            withStyle(
+                                SpanStyle(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = colorDias
+                                )
+                            ) {
+                                append(textoDias)
+                            }
+                        }
+                    },
+                    style = EstiloApple.cuerpoPequeno.copy(lineHeight = 19.sp),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Columna 4: ESTADO como palabra con punto: sin pastilla de color.
+            Box(
+                modifier = Modifier.weight(1.0f),
+                contentAlignment = Alignment.Center
+            ) {
+                com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.EnterpriseStatusPill(
+                    text = textoEstado,
+                    color = colorDeEstado(tipoBadge)
+                )
+            }
+
+            // Acceso al inspector del lote: toda la fila es tocable.
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = FDColors.TextDisabled,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .size(20.dp)
+            )
         }
         HorizontalDivider(color = EstiloApple.separador, thickness = 0.5.dp)
     }

@@ -66,6 +66,10 @@ fun PanelMediosDePago(
 ) {
     val sim = monedaSimbolo
 
+    val ordenados = remember(ventasPorMetodo) {
+        ventasPorMetodo.entries.filter { it.value > 0.0 }.sortedByDescending { it.value }
+    }
+
     TarjetaPanelAnalytics(modifier = modifier) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -79,14 +83,14 @@ fun PanelMediosDePago(
                     colorIcono = EstiloApple.acento
                 )
                 Text(
-                    text = "${ventasPorMetodo.size} canales",
+                    text = if (ordenados.size == 1) "1 canal" else "${ordenados.size} canales",
                     style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
                     color = FDColors.TextSecondary
                 )
             }
             LineaFina()
 
-            if (ventasPorMetodo.isEmpty()) {
+            if (ordenados.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         text = "Sin datos de métodos de pago",
@@ -95,9 +99,6 @@ fun PanelMediosDePago(
                     )
                 }
             } else {
-                val ordenados = remember(ventasPorMetodo) {
-                    ventasPorMetodo.entries.sortedByDescending { it.value }
-                }
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),

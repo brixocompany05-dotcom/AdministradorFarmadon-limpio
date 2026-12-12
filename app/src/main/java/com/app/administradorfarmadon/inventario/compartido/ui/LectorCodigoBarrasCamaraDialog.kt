@@ -77,7 +77,7 @@ internal fun mensajePermisoCamaraParaQue(): String =
  * @return Pasos en lenguaje de persona.
  */
 internal fun mensajePermisoCamaraComoActivar(): String =
-    "Actívala en Ajustes del teléfono > Aplicaciones > Farmadon > Permisos > Cámara."
+    "Actívala en Ajustes del teléfono > Aplicaciones > Viora > Permisos > Cámara."
 
 /**
  * Decide si corresponde mostrar la explicación del permiso denegado.

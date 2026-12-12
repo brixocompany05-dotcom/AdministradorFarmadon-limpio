@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.compras.ui.componentes.reposicion
 
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +55,7 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.MINIMO_ITEMS_PARA_MOSTRAR_BUSCADOR
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.NotaEnLineaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFino
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
@@ -133,14 +135,14 @@ fun DialogoElegirProveedorPedido(
         onDismissRequest = { if (!guardando) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.70f else 0.45f))
-                .imePadding()
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
+        ContenedorVentanaConTecladoViora {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.70f else 0.45f))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
             Surface(
                 modifier = Modifier
                     .widthIn(max = 620.dp)
@@ -230,16 +232,18 @@ fun DialogoElegirProveedorPedido(
                         )
                     }
 
-                    BuscadorApple(
-                        texto = busqueda,
-                        onTextoCambiado = { busqueda = it },
-                        marcador = "Buscar por nombre, RUC o contacto…",
-                        onEnviar = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (activos.size >= MINIMO_ITEMS_PARA_MOSTRAR_BUSCADOR || busqueda.isNotBlank()) {
+                        BuscadorApple(
+                            texto = busqueda,
+                            onTextoCambiado = { busqueda = it },
+                            marcador = "Buscar por nombre, RUC o contacto…",
+                            onEnviar = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
                     // ── Lista plana de proveedores: sin tarjeta dentro de tarjeta ──
                     if (filtrados.isEmpty()) {
@@ -380,6 +384,7 @@ fun DialogoElegirProveedorPedido(
                         )
                     }
                 }
+            }
             }
         }
     }

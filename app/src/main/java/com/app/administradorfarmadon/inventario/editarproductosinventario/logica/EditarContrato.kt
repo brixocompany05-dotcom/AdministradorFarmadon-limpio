@@ -4,7 +4,7 @@ import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProdu
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.PresentacionContrato
 import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.google.firebase.firestore.FieldValue
 
 /**
@@ -164,8 +164,13 @@ object EditarContrato {
             texto(intentada.empaque) == texto(vigente.empaque) &&
             cantidadEquivalente(intentada.cantidadContenido, vigente.cantidadContenido) &&
             texto(intentada.unidadMedida) == texto(vigente.unidadMedida) &&
-            CodigoBarraHelper.limpiar(intentada.codigoBarras) ==
-            CodigoBarraHelper.limpiar(vigente.codigoBarras) &&
+            CodigoBarraHelper.limpiar(intentada.codigoBarras).let { codigoIntentado ->
+                // Si la persona no escribió código, el servidor pudo generarlo
+                // (o conservar el anterior). Ese código no forma parte de lo que
+                // la persona decidió y no debe romper el reintento del mismo intento.
+                codigoIntentado.isBlank() ||
+                    codigoIntentado == CodigoBarraHelper.limpiar(vigente.codigoBarras)
+            } &&
             intentada.requiereReceta == vigente.requiereReceta &&
             intentada.esRefrigerado == vigente.esRefrigerado &&
             intentada.permiteFraccionar == vigente.permiteFraccionar &&
@@ -426,6 +431,10 @@ object EditarContrato {
             @Suppress("UNCHECKED_CAST")
             val mutable = (raw as Map<String, Any>).toMutableMap()
             if (mutable["presentacionId"] == principalId) {
+                // La presentación base es la raíz del árbol: no cuelga de
+                // ninguna otra y siempre se vende.
+                mutable["presentacionPadreId"] = ""
+                mutable["esSoloConteo"] = false
                 if (sincronizarFisica) {
                     mutable["nombre"] = nombrePresentacion
                     mutable["empaque"] = empaque

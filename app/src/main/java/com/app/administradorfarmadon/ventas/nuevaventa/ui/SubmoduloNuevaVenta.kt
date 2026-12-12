@@ -1,9 +1,21 @@
 package com.app.administradorfarmadon.ventas.nuevaventa.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -13,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -20,27 +33,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.app.administradorfarmadon.compartido.util.TiempoHumanoUtils
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.TipoEstadoFarmadon
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.modelo.calcularStockMaximoPresentacion
-import com.app.administradorfarmadon.inventario.compartido.ui.LectorCodigoBarrasCamaraDialog
+import com.app.administradorfarmadon.ventas.cierrecaja.apertura.ui.AperturaTurnoConAviso
 import com.app.administradorfarmadon.ventas.compartido.logica.descripcionTurnoVencido
 import com.app.administradorfarmadon.ventas.compartido.logica.esTurnoVencido
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
-import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import com.app.administradorfarmadon.ventas.compartido.ui.POSEmptyState
 import com.app.administradorfarmadon.ventas.compartido.ui.POSEstadoBar
 import com.app.administradorfarmadon.ventas.compartido.ui.PanelCajaCerrada
+import com.app.administradorfarmadon.ventas.nuevaventa.buscador.ui.PanelEquivalentesPos
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui.DialogoCambiarPresentacion
-import com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui.DialogoConfirmarVaciarCarrito
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui.DialogoModificarCantidad
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.ui.PanelCarritoPos
+import com.app.administradorfarmadon.ventas.nuevaventa.receta.ui.PantallaVerificacionRecetaApple
 import com.app.administradorfarmadon.ventas.nuevaventa.cobro.ui.DialogoDescuento
 import com.app.administradorfarmadon.ventas.nuevaventa.cobro.ui.PanelLiquidacionPos
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.DisponibilidadItemCarrito
@@ -50,8 +67,12 @@ import com.app.administradorfarmadon.ventas.nuevaventa.logica.SugerenciaPresenta
 import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.ui.DialogoConflictoReanudacion
 import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.ui.DialogoConfirmarEliminarSuspendidaApple
 import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.ui.DialogoVentasSuspendidasApple
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
+import com.app.administradorfarmadon.ventas.nuevaventa.logica.AvisoEscaneoPos
+import com.app.administradorfarmadon.ventas.nuevaventa.ui.componentes.AvisoFlotanteEscaneoPos
 import com.app.administradorfarmadon.ventas.nuevaventa.ui.componentes.ChecklistAperturaBarra
 import com.app.administradorfarmadon.ventas.nuevaventa.ui.componentes.ChecklistAperturaOverlay
+import com.app.administradorfarmadon.ventas.nuevaventa.ui.componentes.FranjaPulsoDia
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -63,8 +84,7 @@ import java.util.Locale
 fun SubmoduloNuevaVenta(
     simboloMoneda: String = "S/",
     viewModel: NuevaVentaViewModel = viewModel(),
-    onNavigate: ((String) -> Unit)? = null,
-    onVerVenta: (Venta) -> Unit = {}
+    onNavigate: ((String) -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val esTurnoVencido = uiState.estadoCaja.esTurnoVencido
@@ -74,13 +94,12 @@ fun SubmoduloNuevaVenta(
     val focusRequesterBuscador = remember { FocusRequester() }
     val focusManagerPantalla = LocalFocusManager.current
 
-    var mostrarCamaraEscaneo by remember { mutableStateOf(false) }
     var itemParaEditarCantidad by remember { mutableStateOf<ItemVenta?>(null) }
     var origenEdicionCantidad by remember { mutableStateOf(OrigenAlertaProducto.CARRITO) }
     var itemParaCambiarPresentacion by remember { mutableStateOf<Pair<ItemVenta, List<SugerenciaPresentacion>>?>(null) }
     var mostrarResultadosBusqueda by remember { mutableStateOf(false) }
     var checklistExpandido by remember { mutableStateOf(false) }
-    var mostrarDialogoConfirmarVaciar by remember { mutableStateOf(false) }
+    var mostrarVerificacionReceta by remember { mutableStateOf(false) }
 
     // Tocar el panel de pago también oculta los resultados (igual que el carrito).
     // El buscador y su lista manejan sus propios toques: no se cierran solos al elegir.
@@ -88,6 +107,7 @@ fun SubmoduloNuevaVenta(
         if (!mostrarResultadosBusqueda) return@pointerInput
         awaitEachGesture {
             awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
+            if (currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
             mostrarResultadosBusqueda = false
             focusManagerPantalla.clearFocus()
         }
@@ -96,6 +116,27 @@ fun SubmoduloNuevaVenta(
     // Foto de la impresora de esta caja al entrar al POS (R3: se ve antes de cobrar).
     LaunchedEffect(Unit) {
         try { viewModel.refrescarEstadoImpresora(context) } catch (_: Exception) {}
+    }
+
+    // La impresora puede desconectarse a media jornada: al recuperar foco de la
+    // app se relee su estado local (barato), igual que al entrar (R3).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                try { viewModel.refrescarEstadoImpresora(context) } catch (_: Exception) {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Preferencia personal: al entrar al POS el buscador queda enfocado y listo
+    // para escribir o escanear (la persona decide si la enciende).
+    LaunchedEffect(Unit) {
+        if (UxPrefs.focoAlBuscadorPos) {
+            try { focusRequesterBuscador.requestFocus() } catch (_: Exception) {}
+        }
     }
 
     // Checklist de Apertura de Caja / Turno
@@ -119,22 +160,26 @@ fun SubmoduloNuevaVenta(
         uiState.mostrarOverlayCobro,
         uiState.mostrarSheetSuspendidas,
         uiState.ventaPendienteReanudacion,
-        mostrarCamaraEscaneo,
         itemParaEditarCantidad,
         itemParaCambiarPresentacion,
         checklistExpandido,
-        mostrarDialogoConfirmarVaciar
+        mostrarVerificacionReceta
     ) {
         val hayModalAbierto = uiState.mostrarOverlayCobro ||
             uiState.mostrarSheetSuspendidas ||
             uiState.ventaPendienteReanudacion != null ||
-            mostrarCamaraEscaneo ||
             itemParaEditarCantidad != null ||
             itemParaCambiarPresentacion != null ||
             checklistExpandido ||
-            mostrarDialogoConfirmarVaciar
+            mostrarVerificacionReceta
 
         if (hayModalAbierto) {
+            mostrarResultadosBusqueda = false
+        }
+    }
+
+    LaunchedEffect(uiState.busquedaTexto) {
+        if (uiState.busquedaTexto.isBlank()) {
             mostrarResultadosBusqueda = false
         }
     }
@@ -147,12 +192,31 @@ fun SubmoduloNuevaVenta(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Aviso flotante del escaneo: entra, se retira solo y un escaneo nuevo lo
+    // reemplaza sin corte. No tapa la acción de cobrar ni detiene al cajero.
+    var avisoEscaneoVisible by remember { mutableStateOf<AvisoEscaneoPos?>(null) }
+    LaunchedEffect(uiState.avisoEscaneo?.timestamp) {
+        val aviso = uiState.avisoEscaneo
+        if (aviso != null) {
+            avisoEscaneoVisible = aviso
+            delay(2800)
+            viewModel.limpiarAvisoEscaneo()
+            avisoEscaneoVisible = null
+        }
+    }
+
+    val bloqueoTurnoCaja = esTurnoVencido || esCajaCerrada || (!uiState.cajaConsultada || !uiState.cajaLecturaVigente)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(EstiloApple.fondoAgrupado)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Checklist Bar Superior
             if (!bloqueoMostrador && uiState.checklistCargado && checklistPendientes.isNotEmpty()) {
@@ -162,44 +226,25 @@ fun SubmoduloNuevaVenta(
                 )
             }
 
-            if ((!uiState.cajaConsultada || !uiState.cajaLecturaVigente) && !esTurnoVencido) {
-                PanelCajaCerrada(
-                    titulo = "CONSULTANDO TURNO",
-                    descripcion = "Verificando el estado de tu turno de caja. Espera un momento.",
-                    textoBoton = "REINTENTAR",
-                    onAbrirCaja = { viewModel.reconectar() },
-                    modifier = Modifier.weight(1f)
+            // Pulso del día: franja discreta, apagable como preferencia personal
+            if (UxPrefs.pulsoDiaPos && uiState.pulsoDiaListo) {
+                FranjaPulsoDia(
+                    tickets = uiState.pulsoDiaTickets,
+                    neto = uiState.pulsoDiaNeto,
+                    simboloMoneda = simboloMoneda,
+                    onClick = { onNavigate?.invoke("VENTAS DEL DÍA") }
                 )
-            } else if (esCajaCerrada && !esTurnoVencido) {
-                PanelCajaCerrada(
-                    titulo = "TURNO CERRADO",
-                    descripcion = "No tienes un turno de caja abierto. Ábrelo para operar en el punto de venta.",
-                    textoBoton = "ABRIR TURNO",
-                    onAbrirCaja = { onNavigate?.invoke("CIERRE DE CAJA") },
-                    modifier = Modifier.weight(1f)
-                )
-            } else if (esTurnoVencido) {
-                val descTurno = uiState.estadoCaja.descripcionTurnoVencido()
-                val desc = if (descTurno.isNotBlank()) {
-                    "Tienes un turno pendiente de cierre $descTurno. Debes resolver el cierre antes de operar en el punto de venta."
-                } else {
-                    "Tienes un turno de caja pendiente de cierre. Debes resolver el cierre antes de operar en el punto de venta."
-                }
-                PanelCajaCerrada(
-                    titulo = "TURNO VENCIDO",
-                    descripcion = desc,
-                    textoBoton = "IR AL CIERRE",
-                    icono = Icons.Default.LockClock,
-                    onAbrirCaja = { onNavigate?.invoke("CIERRE DE CAJA") },
-                    modifier = Modifier.weight(1f)
-                )
+            }
+
+            if (bloqueoTurnoCaja) {
+                Box(modifier = Modifier.fillMaxSize().weight(1f))
             } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 // ───────────────────────────── PANEL IZQUIERDO: BUSCADOR Y CARRITO (60%) ─────────────────────────────
                 PanelCarritoPos(
                     uiState = uiState,
@@ -212,8 +257,6 @@ fun SubmoduloNuevaVenta(
                     onMostrarResultadosBusquedaChange = { mostrarResultadosBusqueda = it },
                     onBusquedaChange = { viewModel.onBusquedaChange(it) },
                     onEjecutarBusquedaInmediata = { viewModel.ejecutarBusquedaInmediata() },
-                    onAbrirOverlayCobro = { viewModel.abrirOverlayCobro() },
-                    onAbrirCamara = { mostrarCamaraEscaneo = true },
                     onLimpiarBusqueda = { viewModel.limpiarBusqueda() },
                     onSumarItemCarrito = { item ->
                         viewModel.cambiarCantidadItem(item.productoId, item.presentacionId, 1, OrigenAlertaProducto.CARRITO)
@@ -231,14 +274,16 @@ fun SubmoduloNuevaVenta(
                     onCambiarPresentacionDirecto = { prodId, presIdActual, nuevaPresId ->
                         viewModel.cambiarPresentacionItem(prodId, presIdActual, nuevaPresId)
                     },
+                    onCambiarLoteCarrito = { prodId, presIdActual, loteNumero ->
+                        viewModel.cambiarLoteItem(prodId, presIdActual, loteNumero)
+                    },
                     onEliminarItemCarrito = { item ->
                         viewModel.eliminarItemCarrito(item.productoId, item.presentacionId)
                     },
-                    onToggleRecetaCarrito = { item, ver ->
-                        viewModel.setRecetaItemVerificada(item.productoId, item.presentacionId, ver)
-                    },
                     onDeshacerEliminarItem = { viewModel.deshacerEliminarItem() },
                     onDescartarDeshacerItem = { viewModel.descartarDeshacerItem() },
+                    onDeshacerVaciarCarrito = { viewModel.deshacerVaciarCarrito() },
+                    onDescartarDeshacerVaciar = { viewModel.descartarDeshacerVaciar() },
                     onLimpiarAlertaProducto = { viewModel.limpiarAlertaProducto() },
                     onSumarItemBuscador = { prod, pres ->
                         val enCarrito = uiState.carrito.any { it.productoId == prod.indice && it.presentacionId == pres.presentacionId }
@@ -271,17 +316,18 @@ fun SubmoduloNuevaVenta(
                     onBloqueoBuscadorClick = { motivo, prod, pres ->
                         viewModel.notificarAlertaProducto(prod.indice, pres.presentacionId, motivo, OrigenAlertaProducto.BUSCADOR)
                     },
+                    onVerEquivalentesBuscador = { prod -> viewModel.abrirEquivalentesDesdeBuscador(prod) },
+                    onVerEquivalentesCarrito = { item -> viewModel.abrirEquivalentesDesdeCarrito(item) },
+                    onAnotarFaltanteBuscador = { prod -> viewModel.registrarFaltanteProductoAgotado(prod) },
+                    onAnotarFaltanteNoEncontrado = { texto -> viewModel.registrarFaltanteNoEncontrado(texto) },
                     onSuspenderVenta = { viewModel.suspenderVentaDirecta() },
                     onAbrirSheetSuspendidas = { viewModel.abrirSheetSuspendidas() },
                     onSolicitarVaciarCarrito = {
                         mostrarResultadosBusqueda = false
-                        val totalUnidades = uiState.carrito.sumOf { it.cantidad }
-                        val cantItems = uiState.carrito.size
-                        // Si es 1 solo producto y la cantidad es 1: NO preguntar, vaciar directo de inmediato
-                        if (cantItems <= 1 && totalUnidades <= 1) {
+                        // Vaciar directo, sin diálogo: la píldora «Deshacer» (5s)
+                        // restaura la foto si fue un toque errado. Ritmo de mostrador.
+                        if (uiState.carrito.isNotEmpty()) {
                             viewModel.vaciarCarrito()
-                        } else if (uiState.carrito.isNotEmpty()) {
-                            mostrarDialogoConfirmarVaciar = true
                         }
                     },
                     onNavigateCierreCaja = { onNavigate?.invoke("CIERRE DE CAJA") },
@@ -308,18 +354,82 @@ fun SubmoduloNuevaVenta(
                         },
                         onAbrirDialogoDescuento = { viewModel.abrirDialogoDescuento() },
                         onAjustarDescuentoAlTope = { viewModel.ajustarDescuentoAlTope() },
+                        onToggleCanjearPuntos = { viewModel.toggleCanjearPuntos() },
                         onActualizarLineasPago = { viewModel.actualizarLineasPago(it) },
-                        onConfirmarVenta = { viewModel.confirmarVenta(context) },
+                        // Cobrar es la única puerta de verificación de receta: con
+                        // recetas pendientes sube la pantalla completa; al confirmar
+                        // se aplican los datos y el cobro sigue su curso normal.
+                        onConfirmarVenta = {
+                            if (uiState.requiereReceta && !uiState.recetaTodoVerificado) {
+                                mostrarVerificacionReceta = true
+                            } else {
+                                viewModel.confirmarVenta(context)
+                            }
+                        },
                         onDescartarVentaExitosa = { viewModel.confirmarAvisoImpresion() },
-                        onVerVenta = { venta -> onVerVenta(venta) },
+                        onRegistrarAbonoCuenta = { montoCentimos, metodoTipoId, metodoNombre ->
+                            viewModel.registrarAbonoCuenta(montoCentimos, metodoTipoId, metodoNombre)
+                        },
+                        onGuardarConfigCuenta = { permite, limiteCentimos, plazo ->
+                            viewModel.guardarConfigCuentaCliente(permite, limiteCentimos, plazo)
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
+                }
+            }
+            }
+        }
+
+        // ───────────────────────────── MODAL FLOTANTE APPLE IPADOS (BLOQUEO DE TURNO / CAJA) ─────────────────────────────
+        if (bloqueoTurnoCaja) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (FDColors.isDark) Color.Black.copy(alpha = 0.45f) else Color.Transparent)
+                    .clickable(enabled = false) {}, // Absorbe clics para blindar el mostrador de fondo
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    (!uiState.cajaConsultada || !uiState.cajaLecturaVigente) && !esTurnoVencido -> {
+                        PanelCajaCerrada(
+                            titulo = "Sincronizando turno",
+                            descripcion = "Verificando el estado de tu turno de caja en el servidor. Espera un momento.",
+                            textoBoton = "Reintentar conexión",
+                            badgeTexto = "Sincronización",
+                            onAbrirCaja = { viewModel.reconectar() }
+                        )
+                    }
+                    esCajaCerrada && !esTurnoVencido -> {
+                        AperturaTurnoConAviso(
+                            simboloMoneda = simboloMoneda,
+                            procesando = uiState.abriendoCaja,
+                            error = uiState.errorAperturaCaja,
+                            onConfirmar = { fondo -> viewModel.abrirCaja(fondo) }
+                        )
+                    }
+                    esTurnoVencido -> {
+                        val descTurno = uiState.estadoCaja.descripcionTurnoVencido()
+                        val desc = if (descTurno.isNotBlank()) {
+                            "Existe un turno pendiente de cierre $descTurno. Para proteger el cuadre contable y el inventario, es necesario finalizar el turno anterior antes de iniciar nuevas ventas."
+                        } else {
+                            "Existe un turno de caja pendiente de cierre. Para proteger el cuadre contable y el inventario, es necesario finalizar el turno anterior antes de iniciar nuevas ventas."
+                        }
+                        PanelCajaCerrada(
+                            titulo = "Turno previo por conciliar",
+                            descripcion = desc,
+                            textoBoton = "Resolver cierre de turno",
+                            estadoCaja = uiState.estadoCaja,
+                            badgeTexto = "Control de Caja",
+                            simboloMoneda = simboloMoneda,
+                            onAbrirCaja = { onNavigate?.invoke("CIERRE DE CAJA") }
+                        )
+                    }
                 }
             }
         }
 
         // Franja de Estado única del mostrador: reservada exclusivamente para fallos críticos del sistema
-        if (!bloqueoMostrador) {
+        if (!bloqueoMostrador && !bloqueoTurnoCaja) {
             when {
                 // Lectura de caja/métodos no vigente: banner no descartable (Punto 3).
                 (!uiState.cajaLecturaVigente || !uiState.metodosPagoLecturaVigente) && !uiState.ventaEnDuda -> {
@@ -455,17 +565,6 @@ fun SubmoduloNuevaVenta(
         }
     }
 
-        // ───────────────────────────── ESCÁNER DE CÁMARA REAL ─────────────────────────────
-        if (mostrarCamaraEscaneo) {
-            LectorCodigoBarrasCamaraDialog(
-                onCodigoDetectado = { codigo ->
-                    viewModel.onBusquedaChange(codigo)
-                    mostrarCamaraEscaneo = false
-                },
-                onDismiss = { mostrarCamaraEscaneo = false }
-            )
-        }
-
         // Diálogo para Modificar Cantidad Directa
         itemParaEditarCantidad?.let { itemOriginal ->
             val itemVivo = uiState.carrito.firstOrNull {
@@ -573,17 +672,93 @@ fun SubmoduloNuevaVenta(
             )
         }
 
-        // Confirmación para vaciar carrito
-        if (mostrarDialogoConfirmarVaciar) {
-            val totalUnidades = uiState.carrito.sumOf { it.cantidad }
-            DialogoConfirmarVaciarCarrito(
-                cantidadItems = totalUnidades,
-                onDismiss = { mostrarDialogoConfirmarVaciar = false },
-                onConfirmar = {
-                    mostrarDialogoConfirmarVaciar = false
-                    viewModel.vaciarCarrito()
+        // Verificación de receta al cobrar: pantalla completa, única puerta.
+        if (mostrarVerificacionReceta) {
+            PantallaVerificacionRecetaApple(
+                itemsReceta = uiState.carrito.filter { it.requiereReceta },
+                cliente = uiState.cliente,
+                procesando = uiState.procesandoCobro,
+                onVolver = { mostrarVerificacionReceta = false },
+                onConfirmar = { datosReceta ->
+                    viewModel.verificarRecetaVenta(datosReceta)
+                    mostrarVerificacionReceta = false
+                    viewModel.confirmarVenta(context)
                 }
             )
         }
+
+        uiState.panelEquivalentes?.let { estadoEq ->
+            PanelEquivalentesPos(
+                estado = estadoEq,
+                simboloMoneda = simboloMoneda,
+                onCerrar = { viewModel.cerrarEquivalentes() },
+                onReintentar = { viewModel.reintentarEquivalentes() },
+                onSeleccionarEquivalente = { prodEq, presEq ->
+                    val itemOriginal = estadoEq.itemCarritoAReemplazar
+                    if (itemOriginal != null) {
+                        viewModel.reemplazarConEquivalente(itemOriginal, prodEq, presEq)
+                    } else {
+                        viewModel.agregarEquivalenteAlCarrito(prodEq, presEq)
+                    }
+                }
+            )
+        }
+
+        // Aviso flotante del escaneo: píldora limpia sobre el mostrador.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 16.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            AnimatedVisibility(
+                visible = avisoEscaneoVisible != null,
+                enter = fadeIn(animationSpec = tween(140)) +
+                    slideInVertically(animationSpec = tween(140)) { -it / 3 },
+                exit = fadeOut(animationSpec = tween(140)) +
+                    slideOutVertically(animationSpec = tween(140)) { -it / 3 }
+            ) {
+                avisoEscaneoVisible?.let { aviso ->
+                    AvisoFlotanteEscaneoPos(aviso = aviso)
+                }
+            }
+            AnimatedVisibility(
+                visible = avisoEscaneoVisible == null && uiState.mensajeExito != null,
+                enter = fadeIn(animationSpec = tween(140)) +
+                    slideInVertically(animationSpec = tween(140)) { -it / 3 },
+                exit = fadeOut(animationSpec = tween(140)) +
+                    slideOutVertically(animationSpec = tween(140)) { -it / 3 }
+            ) {
+                uiState.mensajeExito?.let { msg ->
+                    Surface(
+                        color = EstiloApple.fondoTarjeta,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                        shadowElevation = 6.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(EstiloApple.verde, CircleShape)
+                            )
+                            Text(
+                                text = msg,
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = EstiloApple.textoTitulo,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
-}

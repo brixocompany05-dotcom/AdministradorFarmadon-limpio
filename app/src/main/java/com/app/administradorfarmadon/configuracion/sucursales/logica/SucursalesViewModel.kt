@@ -47,7 +47,7 @@ class SucursalesViewModel @JvmOverloads constructor(
     }
 
     private fun esDuenoActual(): Boolean {
-        return PuertaDueno.esDueno(rolNombre = SessionManager.rol)
+        return com.app.administradorfarmadon.compartido.logica.PermisosSesion.gestionarSedes
     }
 
     /**
@@ -439,6 +439,10 @@ class SucursalesViewModel @JvmOverloads constructor(
             }
             return
         }
+
+        // Reactivar una sede en mantenimiento no libera ni consume cupo extra:
+        // la sede nunca dejó de existir ni de ocupar su lugar en el plan.
+        // Solo eliminar una sede libera cupo (R25).
 
         val clienteId = s.clienteId
         if (clienteId.isBlank()) {

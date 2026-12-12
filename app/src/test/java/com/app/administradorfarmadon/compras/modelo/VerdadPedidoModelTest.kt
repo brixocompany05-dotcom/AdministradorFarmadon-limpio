@@ -271,13 +271,14 @@ class VerdadPedidoModelTest {
         val pedidos = listOf(
             PedidoCompra(id = "1", estado = "RECIBIDO"),
             PedidoCompra(id = "2", estado = "RECIBIDO"),
-            PedidoCompra(id = "3", estado = "ENTREGA_PARCIAL"),
+            PedidoCompra(id = "3", estado = "COMPLETADA_AJUSTE"),
             PedidoCompra(id = "4", estado = "DESCONOCIDO")
         )
         val conteos = com.app.administradorfarmadon.compras.logica.conteosEstadoHistorial(pedidos)
         assertEquals(4, conteos["TODOS"])
         assertEquals(2, conteos["RECIBIDOS"])
-        assertEquals(1, conteos["PARCIALES"])
+        assertEquals(1, conteos["CON_AJUSTE"])
+        assertEquals(1, conteos["DESCONOCIDOS"])
         // Los badges cuadran con lo que se lista al elegir cada filtro
         assertEquals(pedidos.count { it.estado == "RECIBIDO" }, conteos["RECIBIDOS"])
     }

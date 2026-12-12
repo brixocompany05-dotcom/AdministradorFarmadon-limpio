@@ -14,13 +14,17 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.dato
 import com.app.administradorfarmadon.ventas.compartido.datos.CajaRepository
 import com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository
 import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
+import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.PagoVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.VentaSuspendida
 import com.app.administradorfarmadon.ventas.nuevaventa.borrador.logica.GestorBorradorPos
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * ViewModel principal del Punto de Venta (POS): repartidor delgado.
@@ -136,24 +140,35 @@ class NuevaVentaViewModel @JvmOverloads constructor(
             frescura = frescura,
             alTurnoCambiado = ::descartarEstadoTemporal,
             alPersistir = ::persistirBorradorActual,
-            alCancelarBusqueda = { busqueda.cancelar() }
+            alLimpiarBorrador = {
+                GestorBorradorPos.limpiarBorrador(
+                    farmaciaId = SessionManager.clienteIdGarantizado,
+                    sucursalId = SessionManager.sucursalIdEfectiva,
+                    cajeroId = SessionManager.idCajera
+                )
+            },
+            alCancelarBusqueda = { busqueda.cancelar() },
+            alPosConfigActualizada = { cliente.recargarCuenta() }
         )
     }
 
     init {
         observadores.iniciar()
+        // Borrador restaurado con cliente: su cuenta se recarga al entrar
+        // (y otra vez cuando lleguen las reglas de la sede).
+        cliente.recargarCuenta()
     }
 
     /**
      * Purga completa del estado temporal de la venta (R14 / Regla Global de Consistencia).
+     *
+     * Regla de POS: al cerrar el turno quien llama descarta también el
+     * borrador local, para no arrastrar productos de la jornada anterior.
      */
     fun descartarEstadoTemporal() {
         busqueda.cancelar()
         frescura.cancelar()
         frescura.limpiarCache()
-
-        // La copia de seguridad del borrador se conserva para recuperarla en el
-        // próximo turno (Punto 2): NO se borra aquí.
 
         _uiState.update {
             it.copy(
@@ -161,6 +176,7 @@ class NuevaVentaViewModel @JvmOverloads constructor(
                 mapaDisponibilidad = emptyMap(),
                 cliente = ClienteDeVenta(),
                 descuento = 0.0,
+                canjearPuntosActivos = false,
                 busquedaTexto = "",
                 buscando = false,
                 resultadosBusqueda = emptyList(),
@@ -195,8 +211,19 @@ class NuevaVentaViewModel @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Guardado automático por toque: encola la escritura del borrador sin
+     * trabar la pantalla. La confirmación en disco solo se espera en pausa
+     * y reanudación (ver [persistirBorradorActualVerificado]).
+     */
     private fun persistirBorradorActual() {
-        persistirBorradorActualVerificado()
+        GestorBorradorPos.persistirBorradorActual(
+            farmaciaId = SessionManager.clienteIdGarantizado,
+            sucursalId = SessionManager.sucursalIdEfectiva,
+            cajeroId = SessionManager.idCajera,
+            state = _uiState.value,
+            sincrono = false
+        )
     }
 
     /**
@@ -239,11 +266,71 @@ class NuevaVentaViewModel @JvmOverloads constructor(
         busqueda.limpiarBusqueda()
     }
 
+    fun abrirEquivalentesDesdeBuscador(producto: MoldeProductos) {
+        busqueda.abrirEquivalentesParaProducto(producto, itemCarrito = null)
+    }
+
+    fun abrirEquivalentesDesdeCarrito(item: ItemVenta) {
+        busqueda.abrirEquivalentesDesdeCarrito(item)
+    }
+
+    fun reintentarEquivalentes() {
+        busqueda.reintentarEquivalentes()
+    }
+
+    fun cerrarEquivalentes() {
+        busqueda.cerrarEquivalentes()
+    }
+
+    fun registrarFaltanteProductoAgotado(producto: MoldeProductos) {
+        busqueda.registrarFaltanteProductoAgotado(producto)
+    }
+
+    fun registrarFaltanteNoEncontrado(textoBuscado: String) {
+        busqueda.registrarFaltanteNoEncontrado(textoBuscado)
+    }
+
+    fun agregarEquivalenteAlCarrito(producto: MoldeProductos, presentacion: PresentacionProducto) {
+        val agregado = carrito.agregarAlCarrito(producto, presentacion, 1, OrigenAlertaProducto.BUSCADOR)
+        if (agregado) {
+            // Éxito confirmado en el carrito (con su beep): se cierra el panel y se
+            // limpia el buscador para dejar visible el carrito listo para seguir o cobrar.
+            busqueda.cerrarEquivalentes()
+            busqueda.limpiarBusqueda()
+        } else {
+            // Sin éxito no se cierra nada: la causa queda visible en el propio
+            // panel para elegir otro equivalente o salir con conocimiento.
+            val st = leer()
+            val panel = st.panelEquivalentes
+            if (panel != null && panel.error == null) {
+                val motivo = st.alertaItemProducto?.mensaje ?: st.error
+                    ?: "No se pudo agregar «${producto.nombre}» al carrito en este momento."
+                actualizar { it.copy(panelEquivalentes = it.panelEquivalentes?.copy(error = motivo)) }
+            }
+        }
+    }
+
+    fun reemplazarConEquivalente(
+        itemOriginal: ItemVenta,
+        productoEquivalente: MoldeProductos,
+        presentacionEquivalente: PresentacionProducto
+    ) {
+        carrito.reemplazarConEquivalente(itemOriginal, productoEquivalente, presentacionEquivalente)
+    }
+
     /**
      * Escaneo global de código de barras físico sin requerir foco en el buscador.
      */
     fun escanearCodigoBarras(codigo: String) {
         busqueda.escanearCodigoBarras(codigo)
+    }
+
+    /**
+     * Retira el aviso flotante del escaneo. El propio aviso se autocierra;
+     * esto existe para que la pantalla pueda cerrarlo antes si hace falta.
+     */
+    fun limpiarAvisoEscaneo() {
+        _uiState.update { it.copy(avisoEscaneo = null) }
     }
 
     // ───────────────────────────── CARRITO DE VENTAS ─────────────────────────────
@@ -287,12 +374,28 @@ class NuevaVentaViewModel @JvmOverloads constructor(
         carrito.descartarDeshacerItem()
     }
 
+    fun deshacerVaciarCarrito() {
+        carrito.deshacerVaciarCarrito()
+    }
+
+    fun descartarDeshacerVaciar() {
+        carrito.descartarDeshacerVaciar()
+    }
+
     fun cambiarPresentacionItem(
         productoId: String,
         presentacionIdActual: String,
         nuevaPresentacionId: String
     ) {
         carrito.cambiarPresentacionItem(productoId, presentacionIdActual, nuevaPresentacionId)
+    }
+
+    fun cambiarLoteItem(
+        productoId: String,
+        presentacionIdActual: String,
+        loteNumero: String
+    ) {
+        carrito.cambiarLoteItem(productoId, presentacionIdActual, loteNumero)
     }
 
     fun vaciarCarrito() {
@@ -321,8 +424,8 @@ class NuevaVentaViewModel @JvmOverloads constructor(
         carrito.aplicarDescuento(monto)
     }
 
-    fun setRecetaItemVerificada(productoId: String, presentacionId: String, verificada: Boolean) {
-        carrito.setRecetaItemVerificada(productoId, presentacionId, verificada)
+    fun verificarRecetaVenta(datosReceta: com.app.administradorfarmadon.ventas.compartido.modelo.DatosRecetaMedica?) {
+        carrito.verificarRecetaVenta(datosReceta)
     }
 
     // ───────────────────────────── CLIENTE Y CONSULTAS ─────────────────────────────
@@ -369,6 +472,20 @@ class NuevaVentaViewModel @JvmOverloads constructor(
         cliente.limpiarCliente()
     }
 
+    /** Abono a la cuenta corriente del cliente actual (entra a la caja del turno). */
+    suspend fun registrarAbonoCuenta(
+        montoCentimos: Long,
+        metodoTipoId: String,
+        metodoNombre: String
+    ): Result<Unit> = cliente.registrarAbonoCuenta(montoCentimos, metodoTipoId, metodoNombre)
+
+    /** Configuración de crédito del cliente actual (solo dueño; la valida el repo). */
+    suspend fun guardarConfigCuentaCliente(
+        permiteFiado: Boolean,
+        limiteCentimos: Long,
+        plazoDias: Int
+    ): Result<Unit> = cliente.guardarConfigCuentaCliente(permiteFiado, limiteCentimos, plazoDias)
+
     // ───────────────────────────── FLUJO DE COBRO E IDEMPOTENCIA ─────────────────────────────
 
     fun abrirOverlayCobro() {
@@ -385,6 +502,10 @@ class NuevaVentaViewModel @JvmOverloads constructor(
 
     fun confirmarVenta(context: Context? = null) {
         cobro.confirmarVenta(context)
+    }
+
+    fun toggleCanjearPuntos() {
+        cobro.toggleCanjearPuntos()
     }
 
     fun consultarVentaEnDuda() {
@@ -496,6 +617,44 @@ class NuevaVentaViewModel @JvmOverloads constructor(
 
     fun limpiarMensajes() {
         _uiState.update { it.copy(error = null, errorLecturaPos = null, errorFrescura = null, errorCaja = null, errorMetodosPago = null, errorSuspendidas = null, errorClientes = null, errorEmisor = null, mensajeExito = null, alertaItemProducto = null) }
+    }
+
+    /**
+     * Abre el modal centrado Apple de apertura de turno in-situ (R24, R29).
+     */
+    fun abrirDialogoApertura() {
+        _uiState.update { it.copy(mostrarDialogoApertura = true, errorAperturaCaja = null) }
+    }
+
+    /**
+     * Cierra el diálogo de apertura sin alterar el estado del mostrador.
+     */
+    fun cerrarDialogoApertura() {
+        _uiState.update { it.copy(mostrarDialogoApertura = false, errorAperturaCaja = null) }
+    }
+
+    /**
+     * Ejecuta la apertura de caja a través de la puerta canónica (R5.1, R25).
+     * Al registrarse en Firestore, la escucha viva del turno actualiza
+     * el estado automáticamente y desbloquea el mostrador in-situ.
+     */
+    fun abrirCaja(fondoInicial: Double) {
+        if (leer().abriendoCaja) return
+        _uiState.update { it.copy(abriendoCaja = true, errorAperturaCaja = null) }
+        viewModelScope.launch {
+            val resultado = withContext(Dispatchers.IO) {
+                cajaRepository.abrirCaja(
+                    fondoInicial = fondoInicial,
+                    cajeroId = SessionManager.idCajera,
+                    cajeroNombre = SessionManager.nombreUsuario
+                )
+            }
+            resultado.onSuccess {
+                _uiState.update { it.copy(abriendoCaja = false, mostrarDialogoApertura = false, errorAperturaCaja = null) }
+            }.onFailure { e ->
+                _uiState.update { it.copy(abriendoCaja = false, errorAperturaCaja = e.message ?: "No se pudo abrir la caja") }
+            }
+        }
     }
 
     fun cargarDatosPruebaUx() {

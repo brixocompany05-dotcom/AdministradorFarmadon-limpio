@@ -121,7 +121,7 @@ class AplicarNotaCreditoFacturaTest {
         facturaId: String = "FACT-001",
         numeroDocumento: String = "NC-F001-12",
         monto: Double = 50.0,
-        motivo: String = "Descuento comercial por pronto pago o merma"
+        motivo: String = "Descuento comercial acordado"
     ) = ComandoOperacionCompras.RegistrarNotaCreditoFactura(
         operacionId = operacionId,
         farmaciaId = farmaciaId,

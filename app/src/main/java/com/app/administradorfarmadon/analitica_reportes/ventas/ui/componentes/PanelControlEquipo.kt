@@ -30,7 +30,8 @@ fun PanelControlEquipo(
     ventas: List<Venta>,
     devoluciones: List<DevolucionVenta>,
     periodo: String,
-    monedaSimbolo: String = "S/"
+    monedaSimbolo: String = "S/",
+    modifier: Modifier = Modifier
 ) {
     val ventasVigentes = remember(ventas) { ventas.filter { it.estado != Venta.ESTADO_ANULADA } }
     // Filas de venta: moneda congelada de cada comprobante; agregados y
@@ -57,7 +58,7 @@ fun PanelControlEquipo(
 
     if (conDescuento.isEmpty() && conReceta.isEmpty() && devsOrdenadas.isEmpty()) return
 
-    TarjetaPanelAnalytics(modifier = Modifier.fillMaxWidth()) {
+    TarjetaPanelAnalytics(modifier = modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Control del equipo · quién hizo qué",

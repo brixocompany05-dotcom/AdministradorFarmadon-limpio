@@ -53,7 +53,11 @@ fun LazyItemScope.FilaUbicacionActual(
                 contentAlignment = Alignment.Center
             ) {
                 if (isLocating) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colores.textoPrincipal)
+                    com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
+                        size = 16.dp,
+                        strokeWidth = 2.dp,
+                        color = colores.textoPrincipal
+                    )
                 } else {
                     Icon(
                         Icons.Default.MyLocation,

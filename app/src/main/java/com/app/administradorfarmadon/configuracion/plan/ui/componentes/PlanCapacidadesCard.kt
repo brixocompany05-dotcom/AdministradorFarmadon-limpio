@@ -1,203 +1,147 @@
-﻿package com.app.administradorfarmadon.configuracion.plan.ui.componentes
+package com.app.administradorfarmadon.configuracion.plan.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.plan.datos.PlanFacturacionInfo
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.IconoAjusteApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.CheckCircle
+import compose.icons.feathericons.MapPin
 
 /**
- * Capacidades y cobertura del plan, con el aspecto de iOS.
- *
- * Tarjeta blanca con borde de pelo: la tarifa pactada y el cupo de locales en
- * dos cajas grises, y las herramientas incluidas en cápsulas.
- *
- * @param planInfo Información real del plan.
- * @param modifier Modificador del contenedor.
+ * Cobertura de sedes y nube limpia de beneficios incluidos en el plan,
+ * sin bordes duplicados dentro del panel principal.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlanCapacidadesCard(
     planInfo: PlanFacturacionInfo,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        LineaFina()
+
+        // Alcance de locales en fila limpia
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(EstiloApple.fondoPista)
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(EstiloApple.purpura.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
             ) {
-                IconoAjusteApple(
-                    icono = Icons.Default.Diamond,
-                    color = EstiloApple.purpura
+                Icon(
+                    imageVector = FeatherIcons.MapPin,
+                    contentDescription = null,
+                    tint = EstiloApple.purpura,
+                    modifier = Modifier.size(17.dp)
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (planInfo.maxSucursales <= 1) "Alcance del plan" else "Locales habilitados",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = FDColors.TextSecondary
+                )
+                Text(
+                    text = if (planInfo.maxSucursales <= 1) {
+                        "1 sede incluida en esta suscripción"
+                    } else {
+                        "${planInfo.sucursalesActivas} de ${planInfo.maxSucursales} sedes activas"
+                    },
+                    style = EstiloApple.cuerpo.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    color = FDColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (planInfo.maxSucursales > 1 && planInfo.sucursalesActivas >= planInfo.maxSucursales && planInfo.sucursalesActivas > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = EstiloApple.ambar.copy(alpha = 0.14f)
+                ) {
                     Text(
-                        text = "Capacidades y cobertura",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Tarifa pactada y cupo de locales habilitados",
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                        color = FDColors.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        text = "Cupo completo",
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = EstiloApple.ambar,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
+        }
 
-            LineaFina()
+        if (planInfo.features.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Herramientas incluidas",
+                    style = EstiloApple.tituloGrupo
+                )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 84.dp)
-                        .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Tarifa comercial",
-                        style = EstiloApple.tituloGrupo.copy(fontSize = 10.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (planInfo.precioProximaRenovacion != null &&
-                        planInfo.precioProximaRenovacion > 0.0 &&
-                        planInfo.precioProximaRenovacion != planInfo.precioMensual
-                    ) {
-                        Text(
-                            text = "Próx. ${planInfo.monedaSimbolo} ${"%.2f".format(planInfo.precioProximaRenovacion)}",
-                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary,
-                            maxLines = 1
-                        )
-                    }
-                    Text(
-                        text = "${planInfo.monedaSimbolo} ${"%.2f".format(planInfo.precioMensual)} / ${planInfo.periodo}",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        softWrap = false
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 84.dp)
-                        .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Cupo de locales",
-                        style = EstiloApple.tituloGrupo.copy(fontSize = 10.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (planInfo.sucursalesActivas >= planInfo.maxSucursales && planInfo.sucursalesActivas > 0) {
-                        Text(
-                            text = "Cupo cubierto",
-                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary,
-                            maxLines = 1
-                        )
-                    }
-                    Text(
-                        text = "${planInfo.sucursalesActivas} de ${planInfo.maxSucursales} ${if (planInfo.maxSucursales == 1) "sede" else "sedes"}",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        softWrap = false
-                    )
-                }
-            }
-
-            if (planInfo.features.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Herramientas incluidas",
-                        style = EstiloApple.tituloGrupo
-                    )
-
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        planInfo.features.forEach { feature ->
+                    planInfo.features.forEach { feature ->
+                        val etiqueta = feature.trim().lowercase().replaceFirstChar {
+                            if (it.isLowerCase()) it.titlecase() else it.toString()
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = EstiloApple.fondoPista,
+                            border = BorderStroke(0.5.dp, FDColors.Border)
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .background(EstiloApple.fondoPista, RoundedCornerShape(50))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = FeatherIcons.CheckCircle,
                                     contentDescription = null,
                                     tint = EstiloApple.verde,
-                                    modifier = Modifier.size(12.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = feature.uppercase(),
-                                    style = EstiloApple.auxiliar.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                    text = etiqueta,
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium
                                     ),
                                     color = FDColors.TextPrimary,
                                     maxLines = 1,

@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.logica
 
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 
 /**
  * Vocabulario base de categorías: una sola forma estable por familia.

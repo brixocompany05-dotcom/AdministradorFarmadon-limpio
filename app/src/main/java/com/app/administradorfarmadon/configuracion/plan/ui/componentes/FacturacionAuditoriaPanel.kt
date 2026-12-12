@@ -19,12 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +36,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Check
+import compose.icons.feathericons.ChevronDown
+import compose.icons.feathericons.Clock
+import compose.icons.feathericons.FileText
+import compose.icons.feathericons.Headphones
 import com.app.administradorfarmadon.configuracion.plan.datos.HistorialPagoItem
 import com.app.administradorfarmadon.configuracion.plan.datos.PlanFacturacionInfo
 import com.app.administradorfarmadon.configuracion.plan.datos.PlanFacturacionMapper
@@ -101,7 +101,7 @@ fun FacturacionAuditoriaPanel(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -112,7 +112,7 @@ fun FacturacionAuditoriaPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconoAjusteApple(
-                    icono = Icons.AutoMirrored.Filled.ReceiptLong,
+                    icono = FeatherIcons.FileText,
                     color = EstiloApple.turquesa
                 )
                 Spacer(modifier = Modifier.width(12.dp))
@@ -130,8 +130,8 @@ fun FacturacionAuditoriaPanel(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-                        .padding(12.dp)
+                        .background(EstiloApple.verde.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                        .padding(14.dp)
                 ) {
                     Text(
                         text = "Total pagado",
@@ -140,8 +140,8 @@ fun FacturacionAuditoriaPanel(
                     Text(
                         text = "${planInfo.monedaSimbolo} ${"%.2f".format(planInfo.precioPagado)}",
                         style = EstiloApple.cuerpo.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
                         ),
                         color = FDColors.TextPrimary,
                         maxLines = 1,
@@ -151,8 +151,11 @@ fun FacturacionAuditoriaPanel(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-                        .padding(12.dp)
+                        .background(
+                            if (planInfo.saldoPendiente > 0) EstiloApple.rojo.copy(alpha = 0.08f) else EstiloApple.fondoPista,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .padding(14.dp)
                 ) {
                     Text(
                         text = "Saldo pendiente",
@@ -161,8 +164,8 @@ fun FacturacionAuditoriaPanel(
                     Text(
                         text = "${planInfo.monedaSimbolo} ${"%.2f".format(planInfo.saldoPendiente)}",
                         style = EstiloApple.cuerpo.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
                         ),
                         color = if (planInfo.saldoPendiente > 0) EstiloApple.rojo else FDColors.TextPrimary,
                         maxLines = 1,
@@ -191,23 +194,31 @@ fun FacturacionAuditoriaPanel(
 
         Box(
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
         ) {
             if (historialFiltrado.isEmpty()) {
                 Column(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.History,
-                        contentDescription = null,
-                        tint = EstiloApple.grisIcono,
-                        modifier = Modifier.size(40.dp)
-                    )
-                    Spacer(Modifier.height(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(EstiloApple.fondoPista),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = FeatherIcons.Clock,
+                            contentDescription = null,
+                            tint = EstiloApple.grisIcono,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Text(
                         text = "No hay movimientos registrados para ${meses[mesSeleccionado]} $anoSeleccionado",
                         style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
@@ -216,6 +227,9 @@ fun FacturacionAuditoriaPanel(
                 }
             } else {
                 LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 14.dp)
                 ) {
@@ -244,12 +258,12 @@ fun FacturacionAuditoriaPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
+                    .background(EstiloApple.fondoPista, RoundedCornerShape(14.dp))
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconoAjusteApple(
-                    icono = Icons.Default.SupportAgent,
+                    icono = FeatherIcons.Headphones,
                     color = EstiloApple.acento
                 )
                 Spacer(modifier = Modifier.width(12.dp))
@@ -328,10 +342,10 @@ private fun SelectorPeriodo(
                     color = FDColors.TextPrimary
                 )
                 Icon(
-                    imageVector = Icons.Default.KeyboardArrowDown,
+                    imageVector = FeatherIcons.ChevronDown,
                     contentDescription = null,
                     tint = EstiloApple.grisIcono,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
             MenuOpciones(
@@ -377,10 +391,10 @@ private fun ItemFacturaAuditoria(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Default.Check,
+                imageVector = FeatherIcons.Check,
                 contentDescription = null,
                 tint = EstiloApple.verde,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
         }
         Spacer(modifier = Modifier.width(12.dp))

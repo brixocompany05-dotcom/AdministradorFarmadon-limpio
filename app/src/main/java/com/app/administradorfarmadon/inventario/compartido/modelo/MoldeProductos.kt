@@ -5,6 +5,7 @@ package com.app.administradorfarmadon.inventario.compartido.modelo
 import com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote
 import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimiento
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.VendibilidadLote
 
 
 /**
@@ -17,7 +18,8 @@ import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimien
 data class MoldeProductos(
     var productoBase: ProductoBase = ProductoBase(),
     var precioStock: PrecioStock = PrecioStock(),
-    var loteInfo: LoteInfo = LoteInfo()
+    var loteInfo: LoteInfo = LoteInfo(),
+    var reposicionInfo: ReposicionInfo = ReposicionInfo()
 ) {
     var indice: String
         get() = productoBase.indice
@@ -70,6 +72,15 @@ data class MoldeProductos(
     var presentacionPrincipalId: String
         get() = precioStock.presentacionPrincipalId
         set(value) { precioStock.presentacionPrincipalId = value }
+
+    /**
+     * Identidad de la presentación intermedia elegida para el conteo físico en
+     * estante (`Raíz → Envase interno → Unidad base`). Vacío = sin envase
+     * intermedio explícito.
+     */
+    var presentacionConteoId: String
+        get() = precioStock.presentacionConteoId
+        set(value) { precioStock.presentacionConteoId = value }
 
     val precioVenta: Double
         get() = presentaciones.firstOrNull { it.presentacionId == presentacionPrincipalId }?.precioventa
@@ -258,6 +269,34 @@ data class MoldeProductos(
         get() = loteInfo.diasAlertaVencimiento
         set(value) { loteInfo.diasAlertaVencimiento = value }
 
+    var configuracionAutomatica: Boolean
+        get() = loteInfo.configuracionAutomatica
+        set(value) { loteInfo.configuracionAutomatica = value }
+
+    var configuracionAutoAplicadaMs: Long
+        get() = loteInfo.configuracionAutoAplicadaMs
+        set(value) { loteInfo.configuracionAutoAplicadaMs = value }
+
+    var proximaRevisionAutomaticaMs: Long
+        get() = loteInfo.proximaRevisionAutomaticaMs
+        set(value) { loteInfo.proximaRevisionAutomaticaMs = value }
+
+    var demandaDiariaFisica: Double
+        get() = reposicionInfo.demandaDiariaFisica
+        set(value) { reposicionInfo.demandaDiariaFisica = value }
+
+    var tiempoReposicionDias: Int
+        get() = reposicionInfo.tiempoReposicionDias
+        set(value) { reposicionInfo.tiempoReposicionDias = value }
+
+    var cicloCompraDias: Int
+        get() = reposicionInfo.cicloCompraDias
+        set(value) { reposicionInfo.cicloCompraDias = value }
+
+    var reposicionActualizadaMs: Long
+        get() = reposicionInfo.actualizadoMs
+        set(value) { reposicionInfo.actualizadoMs = value }
+
     var codigosSecundarios: List<String>
         get() = precioStock.codigosSecundarios
         set(value) { precioStock.codigosSecundarios = value }
@@ -285,6 +324,10 @@ data class MoldeProductos(
     var etiquetasImpresasPreviamente: Boolean
         get() = loteInfo.etiquetasImpresasPreviamente
         set(value) { loteInfo.etiquetasImpresasPreviamente = value }
+
+    var etiquetasImpresasPorPresentacion: Map<String, Int>
+        get() = loteInfo.etiquetasImpresasPorPresentacion
+        set(value) { loteInfo.etiquetasImpresasPorPresentacion = value }
 
     var permiteFraccionar: Boolean
         get() = precioStock.permiteFraccionar
@@ -439,8 +482,28 @@ data class PresentacionProducto(
      * Jamás se borran mientras el producto viva: escanear la etiqueta vieja debe seguir
      * cobrando ESTA presentación al precio actual, nunca dar "no existe" ni otra presentación.
      */
-    var codigosAnteriores: List<String> = emptyList()
-)
+    var codigosAnteriores: List<String> = emptyList(),
+    /**
+     * Identidad del envase que contiene físicamente esta presentación.
+     *
+     * Vacío = envase raíz (el que manda el stock). Un blíster dentro de una
+     * caja apunta al id de la caja; una tableta suelta se deriva como hija del
+     * envase más pequeño declarado. La jerarquía se guarda para que el conteo
+     * y la validación no tengan que adivinar qué contiene a qué.
+     */
+    var presentacionPadreId: String = "",
+    /**
+     * Verdadero cuando la presentación existe solo para contar el estante
+     * (ej. un blíster dentro de una caja sellada) y no se vende suelta.
+     * Las presentaciones de conteo no tienen precio propio ni código de
+     * barras y nunca aparecen en la caja.
+     */
+    var esSoloConteo: Boolean = false
+) {
+    /** Verdadero si esta presentación puede venderse tal como está configurada. */
+    val esVendible: Boolean
+        get() = !esSoloConteo && precioventa > 0.0
+}
 
 /**
  * Resultado de resolución de código para mostrador de caja o inventario.
@@ -460,12 +523,40 @@ data class ResolvedProductPresentation(
  */
 fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): ResolvedProductPresentation {
     val codLimpio = codigoEscaneado.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase()
-    val precioBaseUnitario = (presentaciones.firstOrNull { it.cantidad == 1.0 } ?: presentaciones.firstOrNull())?.let {
+    val presentacionesVendibles = presentaciones.filter { !it.esSoloConteo }
+    val precioBaseUnitario = (presentacionesVendibles.firstOrNull { it.cantidad == 1.0 }
+        ?: presentacionesVendibles.firstOrNull())?.let {
         if (it.cantidad > 0) it.precioventa / it.cantidad else it.precioventa
     } ?: 0.0
+    val presPrincipal = presentacionesVendibles.maxByOrNull { it.cantidad }
+        ?: presentacionesVendibles.firstOrNull()
 
-    // 1. Coincidencia directa en códigos personalizados de presentaciones activas
-    val coincidenciaDirecta = presentaciones.firstOrNull {
+    fun resolverFallbackDeConteo(cantidadConteo: Double): ResolvedProductPresentation {
+        val equivalenteVendible = presentacionesVendibles.firstOrNull {
+            kotlin.math.abs(it.cantidad - cantidadConteo) <= 0.0001
+        }
+        val destino = equivalenteVendible ?: presPrincipal
+        return if (destino != null) {
+            ResolvedProductPresentation(
+                presentacionId = destino.presentacionId,
+                nombrePresentacion = destino.nombre,
+                cantidadUnidades = destino.cantidad.coerceAtLeast(1.0).toInt(),
+                precioVenta = destino.precioventa,
+                esDescontinuada = equivalenteVendible == null
+            )
+        } else {
+            ResolvedProductPresentation(
+                presentacionId = "sin_presentacion_vendible",
+                nombrePresentacion = nombre.ifBlank { "Producto" },
+                cantidadUnidades = 1,
+                precioVenta = 0.0,
+                esDescontinuada = true
+            )
+        }
+    }
+
+    // 1. Coincidencia directa en códigos personalizados de presentaciones vendibles
+    val coincidenciaDirecta = presentacionesVendibles.firstOrNull {
         it.codigoBarras.isNotBlank() && it.codigoBarras.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase() == codLimpio
     }
     if (coincidenciaDirecta != null) {
@@ -477,10 +568,8 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         )
     }
 
-    // 1.5 ETIQUETA VIEJA FÍSICA: el código fue EDITADO pero el papel ya está en el
-    // estante. El alias garantiza que escanear la etiqueta vieja cobra ESA misma
-    // presentación con su precio ACTUAL (nunca el de otra, nunca "no existe").
-    val porAlias = presentaciones.firstOrNull { pres ->
+    // 1.5 ETIQUETA VIEJA FÍSICA: solo sobre presentaciones vendibles.
+    val porAlias = presentacionesVendibles.firstOrNull { pres ->
         pres.codigosAnteriores.any { it.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase() == codLimpio }
     }
     if (porAlias != null) {
@@ -492,13 +581,25 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         )
     }
 
-    // 2. Extraer sufijo de fracción (-B{cant} o -U{cant})
+    // Si la etiqueta física pertenecía a una presentación marcada «Solo conteo»,
+    // jamás devolver ese ID al carrito: resolver a su equivalente vendible o a la principal.
+    val coincidenciaConteo = presentaciones.firstOrNull { pres ->
+        pres.esSoloConteo && (
+            (pres.codigoBarras.isNotBlank() && pres.codigoBarras.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase() == codLimpio) ||
+                pres.codigosAnteriores.any { it.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase() == codLimpio }
+            )
+    }
+    if (coincidenciaConteo != null) {
+        return resolverFallbackDeConteo(coincidenciaConteo.cantidad)
+    }
+
+    // 2. Extraer sufijo de fracción (-B{cant} o -U{cant}) solo sobre vendibles
     val matchFraccion = Regex("-(B|U)(\\d+)$", RegexOption.IGNORE_CASE).find(codLimpio)
     if (matchFraccion != null) {
         val cantidad = matchFraccion.groupValues[2].toIntOrNull() ?: 1
 
-        // 2.1 Buscar si existe una presentación activa con esa misma cantidad
-        val presPorCantidad = presentaciones.firstOrNull { it.cantidad == cantidad.toDouble() }
+        // 2.1 Buscar si existe una presentación vendible con esa misma cantidad
+        val presPorCantidad = presentacionesVendibles.firstOrNull { it.cantidad == cantidad.toDouble() }
         if (presPorCantidad != null) {
             return ResolvedProductPresentation(
                 presentacionId = presPorCantidad.presentacionId,
@@ -508,7 +609,16 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
             )
         }
 
-        // 2.2 Fallback Infalible: La presentación fue eliminada, pero la etiqueta física tiene la cantidad
+        // Si el sufijo corresponde a una presentación marcada solo conteo y no
+        // existe vendible equivalente, nunca exponer ID ni precio fantasma si es sellado.
+        val conteoPorCantidad = presentaciones.firstOrNull {
+            it.esSoloConteo && kotlin.math.abs(it.cantidad - cantidad.toDouble()) <= 0.0001
+        }
+        if (conteoPorCantidad != null && !permiteFraccionar && presPrincipal != null) {
+            return resolverFallbackDeConteo(cantidad.toDouble())
+        }
+
+        // 2.2 Fallback: La presentación fue eliminada, pero la etiqueta física tiene la cantidad
         val precioCalculado = com.app.administradorfarmadon.base_datos.MonedaHelper.redondearMoneda(precioBaseUnitario * cantidad)
         val nombreGenerico = if (cantidad == 1) "Unidad suelta" else "Fracción x $cantidad unidades"
         return ResolvedProductPresentation(
@@ -520,14 +630,22 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
         )
     }
 
-    // 3. Código base del producto (Caja o presentación principal)
-    val presPrincipal = presentaciones.maxByOrNull { it.cantidad } ?: presentaciones.firstOrNull()
-    return ResolvedProductPresentation(
-        presentacionId = presPrincipal?.presentacionId ?: "base",
-        nombrePresentacion = presPrincipal?.nombre ?: "Unidad",
-        cantidadUnidades = (presPrincipal?.cantidad?.coerceAtLeast(1.0) ?: 1.0).toInt(),
-        precioVenta = presPrincipal?.precioventa ?: precioBaseUnitario
-    )
+    // 3. Código base del producto (Caja o presentación vendible principal)
+    return if (presPrincipal != null) {
+        ResolvedProductPresentation(
+            presentacionId = presPrincipal.presentacionId,
+            nombrePresentacion = presPrincipal.nombre,
+            cantidadUnidades = presPrincipal.cantidad.coerceAtLeast(1.0).toInt(),
+            precioVenta = presPrincipal.precioventa
+        )
+    } else {
+        ResolvedProductPresentation(
+            presentacionId = "base",
+            nombrePresentacion = "Unidad",
+            cantidadUnidades = 1,
+            precioVenta = precioBaseUnitario
+        )
+    }
 }
 
 // -- REGLA ÚNICA DE UNIDADES ------------------------------------------------
@@ -545,13 +663,30 @@ fun MoldeProductos.resolverPresentacionPorCodigo(codigoEscaneado: String): Resol
 
 /**
  * Stock disponible en UNIDADES FÍSICAS (cajas, frascos).
- * Es la suma de lote.cantidad de todos los lotes vigentes y no bloqueados.
+ * Es la suma de lote.cantidad de todos los lotes vigentes, no bloqueados y no retirados.
  */
 val MoldeProductos.stockDisponibleFisico: Double
     get() = lotes.values.filter {
         val estado = FechaVencimientoHelper.clasificarLote(it.vencimiento)
-        estado != EstadoVencimientoLote.VENCIDO
+        !it.retiroLoteActivo && estado != EstadoVencimientoLote.VENCIDO
     }.sumOf { it.cantidad.coerceAtLeast(0.0) }
+
+/**
+ * Stock que la empresa puede vender de verdad.
+ *
+ * Excluye muestras, donaciones, lotes retirados y lotes vencidos. No exige costo propio:
+ * un lote comercial hereda el costo de referencia del producto y sigue siendo
+ * mercadería física. Para la caja, la regla estricta sigue siendo
+ * [VendibilidadLote.esVendible].
+ */
+val MoldeProductos.stockVendible: Double
+    get() = lotes.values
+        .filter {
+            !it.noValorizado &&
+                !it.retiroLoteActivo &&
+                FechaVencimientoHelper.clasificarLote(it.vencimiento) != EstadoVencimientoLote.VENCIDO
+        }
+        .sumOf { it.cantidad.coerceAtLeast(0.0) }
 
 val MoldeProductos.stockPorRetirarFisico: Double
     get() = lotes.values.sumOf { lote ->
@@ -562,9 +697,14 @@ val MoldeProductos.stockPorRetirarFisico: Double
 
 val MoldeProductos.stockBloqueadoFisico: Double
     get() = lotes.values.sumOf { lote ->
-        val cant = lote.cantidadBloqueada.coerceAtLeast(0.0)
         val estado = FechaVencimientoHelper.clasificarLote(lote.vencimiento)
-        if (estado != EstadoVencimientoLote.VENCIDO) cant else 0.0
+        if (estado == EstadoVencimientoLote.VENCIDO) {
+            0.0
+        } else if (lote.retiroLoteActivo) {
+            (lote.cantidad + lote.cantidadBloqueada).coerceAtLeast(0.0)
+        } else {
+            lote.cantidadBloqueada.coerceAtLeast(0.0)
+        }
     }
 
 /** Alias de compatibilidad  -  apunta a stockDisponibleFisico. */
@@ -616,22 +756,16 @@ fun MoldeProductos.calcularStockMaximoPresentacion(presentacionId: String): Int 
             precioventa = precioVenta,
             codigoBarras = codigo
         )
-    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones, contenidoUnidad)
-    val unidadProducto = contenidoUnidad.ifBlank { empaque }
-    val cantUnidadProd = com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.normalizarA(
-        pres.cantidad.toDouble(),
-        pres.unidadMedida,
-        unidadProducto
-    )
-    val fisicoPorUnidad = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.stockFisicoParaVender(cantUnidadProd, factor)
+    val fisicoPorUnidad = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+        .resolverFisicoPorUnidad(this, pres)
     if (fisicoPorUnidad <= 0.0) return Int.MAX_VALUE
 
     val stockFisicoDisponible = lotes.values
         .filter {
-            val dias = com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper.diasHastaVencer(it.vencimiento)
-            (dias == null || dias > 0) && it.cantidad > 0.0
+            com.app.administradorfarmadon.inventario.compartido.logica.VendibilidadLote
+                .esVendible(it, precioCompra)
         }
-        .sumOf { it.cantidad }
+        .sumOf { it.cantidad.coerceAtLeast(0.0) }
 
     return (stockFisicoDisponible / fisicoPorUnidad).toInt().coerceAtLeast(0)
 }
@@ -645,15 +779,8 @@ fun MoldeProductos.calcularStockMaximoPresentacion(presentacionId: String): Int 
 fun MoldeProductos.fisicoPorUnidadDePresentacion(presentacionId: String): Double {
     val pres = presentaciones.firstOrNull { it.presentacionId == presentacionId }
         ?: return 1.0
-    val factor = com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper.factorContenido(contenido, presentaciones, contenidoUnidad)
-    val unidadProducto = contenidoUnidad.ifBlank { empaque }
-    val cantUnidadProd = com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades.normalizarA(
-        pres.cantidad.toDouble(),
-        pres.unidadMedida,
-        unidadProducto
-    )
     return com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
-        .stockFisicoParaVender(cantUnidadProd, factor).coerceAtLeast(0.0)
+        .resolverFisicoPorUnidad(this, pres).coerceAtLeast(0.0)
 }
 
 /**
@@ -663,6 +790,9 @@ fun MoldeProductos.fisicoPorUnidadDePresentacion(presentacionId: String): Double
  * vive en el catálogo, delega a [fisicoPorUnidadDePresentacion].
  */
 fun MoldeProductos.fisicoPorUnidadDeResuelto(presentacionId: String, cantidadContenido: Double): Double {
+    if (presentacionId.equals("MASTER", ignoreCase = true)) {
+        return 1.0
+    }
     if (presentaciones.any { it.presentacionId == presentacionId }) {
         return fisicoPorUnidadDePresentacion(presentacionId)
     }

@@ -1,7 +1,8 @@
-﻿package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes.gestion
+package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes.gestion
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,9 +23,25 @@ import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
+import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
-import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes.formatearCantidadLote
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+
+/**
+ * Motivos auditables de una anulación de ingreso no comercial.
+ *
+ * Se eligen con un toque: la persona no tiene que escribir ni pelear con el
+ * teclado, y el motivo queda claro para la auditoría.
+ */
+private val MOTIVOS_ANULACION = listOf(
+    "Carga duplicada",
+    "Error de digitación",
+    "Mercadería no recibida",
+    "Lote creado por error"
+)
 
 /**
  * Bloque de Gestión: Anulación de Ingreso (Reversión Administrativa).
@@ -40,9 +57,11 @@ import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui
  * 4. Únicamente si el lote cumple todas las condiciones sanitarias y fiscales se habilita
  *    la acción destructiva con confirmación y motivo auditado.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TarjetaGestionAnulacion(
     lote: LoteProducto,
+    producto: MoldeProductos,
     empaqueStr: String,
     confirmando: Boolean,
     motivo: String,
@@ -60,9 +79,9 @@ internal fun TarjetaGestionAnulacion(
     val totalUnidades = lote.cantidad + lote.cantidadBloqueada
 
     Surface(
-        color = FDColors.SurfaceElevated,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, FDColors.Border),
+        color = EstiloApple.fondoSubbloque,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.5.dp, EstiloApple.bordeSubbloque),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -88,14 +107,14 @@ internal fun TarjetaGestionAnulacion(
                     }
                     val tintCabecera = when {
                         yaVendio || esFacturaFormal -> FDColors.TextTertiary
-                        tieneCuarentena -> FDColors.TextSecondary
-                        else -> FDColors.Error
+                        tieneCuarentena -> EstiloApple.ambar
+                        else -> EstiloApple.rojo
                     }
                     Box(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
-                            .background(FDColors.Surface),
+                            .background(EstiloApple.fondoPista),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -108,7 +127,7 @@ internal fun TarjetaGestionAnulacion(
                     Column {
                         Text(
                             text = "Anulación de ingreso",
-                            style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
                             color = FDColors.TextPrimary
                         )
                         val subtitulo = when {
@@ -119,7 +138,7 @@ internal fun TarjetaGestionAnulacion(
                         }
                         Text(
                             text = subtitulo,
-                            style = FDType.Caption.copy(fontSize = 10.sp),
+                            style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
                             color = FDColors.TextSecondary
                         )
                     }
@@ -129,192 +148,167 @@ internal fun TarjetaGestionAnulacion(
             // ── Estados honestos de negocio (Verdad visible R3, R18) ──
             when {
                 // Caso 1: Lote con ventas registradas
-                yaVendio -> {
-                    Surface(
-                        color = FDColors.Surface,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(0.5.dp, FDColors.Border),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Lote bloqueado por auditoría de ventas",
-                                style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
-                            )
-                            Text(
-                                text = "Tiene ventas registradas (${formatearCantidadLote(lote.ventasRegistradas)} $empaqueStr). No es anulable.",
-                                style = FDType.Caption.copy(fontSize = 10.5.sp, lineHeight = 15.sp, color = FDColors.TextSecondary)
-                            )
-                        }
-                    }
-                }
+                yaVendio -> AvisoAnulacion(
+                    titulo = "Lote bloqueado por auditoría de ventas",
+                    detalle = "Tiene ventas registradas (${FormatoCantidadInventario.formatear(lote.ventasRegistradas, producto)}). No es anulable."
+                )
 
                 // Caso 2: Lote originado por factura comercial formal
-                esFacturaFormal -> {
-                    Surface(
-                        color = FDColors.Surface,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(0.5.dp, FDColors.Border),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Factura comercial formal (${lote.nroFactura})",
-                                style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
-                            )
-                            Text(
-                                text = "Lote vinculado a factura formal (${lote.nroFactura}). Anular desde Compras.",
-                                style = FDType.Caption.copy(fontSize = 10.5.sp, lineHeight = 15.sp, color = FDColors.TextSecondary)
-                            )
-                        }
-                    }
-                }
+                esFacturaFormal -> AvisoAnulacion(
+                    titulo = "Factura comercial formal (${lote.nroFactura})",
+                    detalle = "Lote vinculado a factura formal. Anula la factura o emite una nota de crédito en Compras."
+                )
 
                 // Caso 3: Lote con unidades en cuarentena
-                tieneCuarentena -> {
-                    Surface(
-                        color = FDColors.Surface,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(0.5.dp, FDColors.Border),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Unidades bloqueadas en cuarentena",
-                                style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FDColors.TextPrimary)
-                            )
-                            Text(
-                                text = "Tiene ${formatearCantidadLote(lote.cantidadBloqueada)} $empaqueStr en cuarentena. Liberar antes de anular.",
-                                style = FDType.Caption.copy(fontSize = 10.5.sp, lineHeight = 15.sp, color = FDColors.TextSecondary)
-                            )
-                        }
-                    }
-                }
+                tieneCuarentena -> AvisoAnulacion(
+                    titulo = "Unidades bloqueadas en cuarentena",
+                    detalle = "Tiene ${FormatoCantidadInventario.formatear(lote.cantidadBloqueada, producto)} en cuarentena. Liberar antes de anular."
+                )
 
                 // Caso 4: Anulable (sin confirmación activa)
-                !confirmando -> {
-
-                    OutlinedButton(
-                        onClick = onIniciarConfirmacion,
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = FDColors.Surface,
-                            contentColor = FDColors.Error
-                        ),
-                        border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.5f)),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(36.dp)
-                            .bounceClick()
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(15.dp), tint = FDColors.Error)
-                            Text("Anular ingreso de este lote", style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold))
-                        }
-                    }
-                }
+                !confirmando -> BotonPastilla(
+                    texto = "Anular ingreso de este lote",
+                    onClick = onIniciarConfirmacion,
+                    icono = Icons.Outlined.Delete,
+                    colorTexto = EstiloApple.rojo,
+                    colorFondo = EstiloApple.rojo.copy(alpha = 0.08f),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 // Caso 5: Modo confirmación activa
                 else -> {
+                    val puedeConfirmar = !procesando && motivo.trim().length >= 5
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
-                            color = FDColors.Surface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, FDColors.Error.copy(alpha = 0.5f)),
+                            color = EstiloApple.rojo.copy(alpha = 0.06f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.5.dp, EstiloApple.rojo.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
-                                    text = "Acción irreversible: Retirar lote del sistema",
-                                    style = FDType.Caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FDColors.Error)
+                                    text = "Esta anulación retira el lote del sistema",
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = EstiloApple.rojo
                                 )
                                 Text(
-                                    text = "Se eliminará el lote ${lote.numero.uppercase()} y se darán de baja sus ${formatearCantidadLote(totalUnidades)} $empaqueStr en auditoría.",
-                                    style = FDType.Caption.copy(fontSize = 10.5.sp, lineHeight = 15.sp, color = FDColors.TextSecondary)
+                                    text = "Se eliminará el lote ${lote.numero.uppercase()} y se darán de baja sus " +
+                                        "${FormatoCantidadInventario.formatear(totalUnidades, producto)} en auditoría. No se puede deshacer.",
+                                    style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
+                                    color = FDColors.TextSecondary
                                 )
                             }
                         }
 
-                        OutlinedTextField(
-                            value = motivo,
-                            onValueChange = onMotivoChange,
-                            label = { Text("Motivo de anulación obligatorio (mínimo 5 letras)") },
-                            placeholder = { Text("Ej: Factura duplicada cargada por error") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = FDColors.Error,
-                                unfocusedBorderColor = FDColors.Border
-                            )
+                        Text(
+                            text = "MOTIVO DE LA ANULACIÓN",
+                            style = EstiloApple.tituloColumna.copy(fontSize = 11.sp, color = EstiloApple.textoMuted)
                         )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MOTIVOS_ANULACION.forEach { opcion ->
+                                val activo = motivo == opcion
+                                Surface(
+                                    color = if (activo) EstiloApple.rojo.copy(alpha = 0.12f)
+                                    else EstiloApple.fondoPista,
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(
+                                        width = if (activo) 1.2.dp else 0.5.dp,
+                                        color = if (activo) EstiloApple.rojo.copy(alpha = 0.45f)
+                                        else EstiloApple.separador
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(enabled = !procesando) { onMotivoChange(opcion) }
+                                ) {
+                                    Text(
+                                        text = opcion,
+                                        style = EstiloApple.auxiliar.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = if (activo) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        color = if (activo) EstiloApple.rojo else FDColors.TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
 
                         if (error != null) {
-                            Text(error, style = FDType.Caption.copy(fontSize = 10.5.sp, color = FDColors.Error))
+                            Text(
+                                text = error,
+                                style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
+                                color = EstiloApple.rojo
+                            )
                         }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
+                            BotonPastilla(
+                                texto = "Cancelar",
                                 onClick = onCancelar,
-                                enabled = !procesando,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, FDColors.Border),
-                                modifier = Modifier.weight(1f).height(36.dp).bounceClick()
-                            ) {
-                                Text("Cancelar", style = FDType.Label.copy(fontSize = 11.sp, color = FDColors.TextSecondary))
-                            }
-
-                            Button(
+                                habilitado = !procesando,
+                                modifier = Modifier.weight(1f)
+                            )
+                            BotonPastilla(
+                                texto = "Confirmar anulación",
                                 onClick = onConfirmar,
-                                enabled = !procesando,
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FDColors.Error,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier.weight(1.3f).height(36.dp).bounceClick()
-                            ) {
-                                if (procesando) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White
-                                    )
-                                } else {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Text("Confirmar anulación", style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold))
-                                    }
-                                }
-                            }
+                                colorFondo = EstiloApple.rojo,
+                                colorTexto = Color.White,
+                                cargando = procesando,
+                                habilitado = puedeConfirmar,
+                                modifier = Modifier.weight(1.3f)
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Aviso neutral de por qué un lote no se puede anular.
+ *
+ * @param titulo Causa principal en palabras simples.
+ * @param detalle Explicación y siguiente paso.
+ */
+@Composable
+private fun AvisoAnulacion(titulo: String, detalle: String) {
+    Surface(
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(0.5.dp, EstiloApple.bordeSubbloque),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = titulo,
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                color = FDColors.TextPrimary
+            )
+            Text(
+                text = detalle,
+                style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
+                color = FDColors.TextSecondary
+            )
         }
     }
 }

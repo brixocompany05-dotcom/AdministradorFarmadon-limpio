@@ -34,9 +34,18 @@ object StockLotesContrato {
      * @return Mapa mutable listo para update (se le puede agregar más llaves).
      */
     fun paqueteStock(lotes: Map<*, *>): MutableMap<String, Any> {
-        val (stock, stockTotal, vencimiento) = FechaVencimientoHelper.resumenStockYFefo(lotes)
+        // CERO LOTES FANTASMA EN LA BASE: un lote que llega a cero sale del
+        // mapa en esta misma escritura. Su trazabilidad vive intacta en el
+        // Kardex; ningún camino deja cascarones vacíos guardados.
+        val lotesVivos = lotes.filterValues { valor ->
+            val lote = valor as? Map<*, *> ?: return@filterValues true
+            val cantidad = (lote["cantidad"] as? Number)?.toDouble() ?: 0.0
+            val bloqueada = (lote["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
+            (cantidad + bloqueada) > 0.001
+        }
+        val (stock, stockTotal, vencimiento) = FechaVencimientoHelper.resumenStockYFefo(lotesVivos)
         val updates = mutableMapOf<String, Any>(
-            "lotes" to lotes,
+            "lotes" to lotesVivos,
             "stock" to stock,
             "stockTotal" to stockTotal,
             "vencimientoMasCercano" to vencimiento,

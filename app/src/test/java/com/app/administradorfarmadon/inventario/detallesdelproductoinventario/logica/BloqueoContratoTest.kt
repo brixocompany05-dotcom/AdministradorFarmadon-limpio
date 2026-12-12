@@ -19,8 +19,6 @@ class BloqueoContratoTest {
         loteNumero = "L1",
         cantOperar = 2.0,
         motivo = "Sospecha",
-        restoDisp = 8.0,
-        restoBloq = 2.0,
         usuarioEmail = "a@f.pe",
         usuarioNombre = "Ana",
         ahoraMs = 1L
@@ -34,7 +32,8 @@ class BloqueoContratoTest {
         assertEquals("BLOQUEO_CUARENTENA_LOTE", p.kardex["tipo"])
         assertEquals(-2.0, p.kardex["cantidad"])
         assertEquals("Cuarentena: Sospecha", p.kardex["notas"])
-        assertTrue((p.kardex["motivo"] as String).contains("8.0 disp / 2.0 bloq"))
+        // El motivo va limpio: el saldo real no se repite como decimal crudo.
+        assertEquals("Sospecha", p.kardex["motivo"])
     }
 
     @Test

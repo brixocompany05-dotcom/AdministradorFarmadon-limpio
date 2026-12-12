@@ -21,9 +21,6 @@ enum class CampoConfiguracion {
     /** Días de aviso previo al vencimiento. */
     VENCIMIENTO,
 
-    /** Si sale primero lo próximo a vencer (FEFO). */
-    FEFO,
-
     /** Código de barras o código interno del producto. */
     CODIGO,
 

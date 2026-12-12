@@ -37,9 +37,9 @@ fun ReportarPagoOverlayCarga(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            CircularProgressIndicator(
+            com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
                 color = Color.White,
-                modifier = Modifier.size(40.dp),
+                size = 36.dp,
                 strokeWidth = 3.dp
             )
             Text(

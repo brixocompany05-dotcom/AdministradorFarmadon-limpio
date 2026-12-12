@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 
 /**
@@ -56,6 +57,7 @@ fun DialogoHojaApple(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        ContenedorVentanaConTecladoViora {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -78,6 +80,7 @@ fun DialogoHojaApple(
                     contenido()
                 }
             }
+        }
         }
     }
 }

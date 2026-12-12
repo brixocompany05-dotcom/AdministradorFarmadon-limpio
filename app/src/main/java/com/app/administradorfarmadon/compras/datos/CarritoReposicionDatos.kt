@@ -1,11 +1,11 @@
 package com.app.administradorfarmadon.compras.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compras.logica.claveUsuarioCarrito
 import com.app.administradorfarmadon.compras.modelo.*
-import com.app.administradorfarmadon.inventario.compartido.datos.resolverProveedorPorNombreEnTx
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -13,7 +13,6 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -63,21 +62,26 @@ internal class CarritoReposicionDatos(
                 if (error != null) {
                     Log.e(TAG, "Error escuchando carrito reposición: ${error.message}", error)
                     onErrorEscucha?.invoke(error.message ?: error.toString())
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
 
                 val mapa = mutableMapOf<String, MutableMap<String, Int>>()
                 val mapaContribuidores = mutableMapOf<String, MutableMap<String, Map<String, AporteCarrito>>>()
+                val mapaPresentaciones = mutableMapOf<String, MutableMap<String, SeleccionPresentacionCarrito>>()
                 val docTimestamps = mutableMapOf<String, Long>()
                 val docTimestampsContrib = mutableMapOf<String, Long>()
-                val docsPorFallbackNombre = mutableMapOf<String, String>()
+                val docTimestampsPres = mutableMapOf<String, Long>()
                 snapshot?.documents?.forEach { doc ->
                     val provId = doc.getString("proveedorId")?.takeIf { it.isNotBlank() }
                     val provNombre = doc.getString("proveedorNombre")?.takeIf { it.isNotBlank() } ?: doc.id
-                    val claveProv: String = com.app.administradorfarmadon.compras.modelo.resolverClaveBorrador(
-                        provId, provNombre, doc.id, docsPorFallbackNombre
-                    )
+                    // Borrador nuevo: siempre identificado por proveedorId.
+                    // El grupo "Sin proveedor" conserva su clave especial.
+                    val claveProv = when {
+                        provId != null -> provId
+                        com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor(provNombre) -> provNombre
+                        else -> return@forEach
+                    }
                     val docActualizadoMs = (doc.get("actualizadoMs") as? Number)?.toLong() ?: 0L
                     @Suppress("UNCHECKED_CAST")
                     val itemsRaw = doc.get("items") as? Map<*, *> ?: return@forEach
@@ -120,8 +124,16 @@ internal class CarritoReposicionDatos(
                             docTimestampsContrib[claveProv] = docActualizadoMs
                         }
                     }
+                    val presProv = seleccionesDeDocumento(doc)
+                    if (presProv.isNotEmpty()) {
+                        val prevMs = docTimestampsPres[claveProv] ?: -1L
+                        if (docActualizadoMs >= prevMs) {
+                            mapaPresentaciones[claveProv] = presProv.toMutableMap()
+                            docTimestampsPres[claveProv] = docActualizadoMs
+                        }
+                    }
                 }
-                trySend(CarritoReposicionSnapshot(mapa, mapaContribuidores))
+                trySend(CarritoReposicionSnapshot(mapa, mapaContribuidores, mapaPresentaciones))
             }
 
         awaitClose { listener.remove() }
@@ -138,35 +150,29 @@ internal class CarritoReposicionDatos(
 
     /**
      * Clave segura de documento por ID de proveedor: R1/C5 identidad única por ID.
-     * Si no tiene id, 'prov_nom_' + slug. Ya no colisionan por nombre si tienen distinto id.
+     * Un borrador de proveedor real SIEMPRE necesita su ID; no se inventa una
+     * clave por nombre.
      */
-    fun claveCarritoDocPorId(proveedorId: String?, proveedorNombre: String = ""): String {
+    fun claveCarritoDocPorId(proveedorId: String?): String {
         val limpio = proveedorId?.trim()?.replace("/", "-").orEmpty()
-        if (limpio.isNotBlank()) {
-            return if (limpio.startsWith("prov_")) limpio else "prov_$limpio"
-        }
-        val slug = proveedorNombre.trim().lowercase().replace(" ", "_").replace("/", "-")
-        return "prov_nom_$slug"
+        require(limpio.isNotBlank()) { "El borrador necesita el ID del proveedor." }
+        return if (limpio.startsWith("prov_")) limpio else "prov_$limpio"
     }
 
-    /** Resuelve el documento del carrito: por ID de proveedor, o por nombre si no hay ID. */
+    /** Resuelve el documento del carrito por ID de proveedor. */
     internal fun docCarrito(
         col: CollectionReference,
         proveedorId: String?,
         proveedorNombre: String
-    ): DocumentReference = if (!proveedorId.isNullOrBlank()) {
-        col.document(claveCarritoDocPorId(proveedorId))
-    } else {
-        col.document(claveCarritoDoc(proveedorNombre))
+    ): DocumentReference {
+        if (!proveedorId.isNullOrBlank()) {
+            return col.document(claveCarritoDocPorId(proveedorId))
+        }
+        require(com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor(proveedorNombre)) {
+            "El borrador necesita un proveedor real de la agenda de la farmacia."
+        }
+        return col.document(claveCarritoDoc(proveedorNombre))
     }
-
-    /** Borrador legado por nombre (null si no hay nombre). */
-    internal fun docCarritoLegado(
-        col: CollectionReference,
-        proveedorNombre: String
-    ): DocumentReference? = if (proveedorNombre.isNotBlank()) {
-        col.document(claveCarritoDoc(proveedorNombre))
-    } else null
 
     /** Cantidad del ítem del carrito: formato mapa nuevo o número suelto legado. */
     internal fun cantidadDeItemCarrito(valor: Any?): Int {
@@ -174,6 +180,51 @@ internal class CarritoReposicionDatos(
         return (item?.get("cantidad") as? Number)?.toInt()
             ?: (valor as? Number)?.toInt()
             ?: 0
+    }
+
+    /**
+     * Lee la presentación elegida guardada en un ítem del carrito.
+     * Devuelve null si el carrito es legado y nunca se eligió presentación.
+     */
+    internal fun seleccionDeItemCarrito(valor: Any?): SeleccionPresentacionCarrito? {
+        val item = valor as? Map<*, *> ?: return null
+        val nombre = (item["nombre"] as? String)?.trim().orEmpty()
+        val id = (item["presentacionId"] as? String)?.trim().orEmpty()
+        if (nombre.isBlank() && id.isBlank()) return null
+        val factor = (item["factorContenido"] as? Number)?.toDouble() ?: 0.0
+        val unidad = (item["unidadContenido"] as? String)?.trim().orEmpty()
+        val contenidosRaw = item["contenidoPresentaciones"] as? Map<*, *>
+        val contenidos = contenidosRaw
+            ?.mapNotNull { (clave, v) ->
+                val n = (clave as? String)?.trim().orEmpty()
+                val c = (v as? Number)?.toDouble() ?: 0.0
+                if (n.isNotBlank() && c > 0.0) n to c else null
+            }
+            ?.toMap()
+            ?: emptyMap()
+        return SeleccionPresentacionCarrito(
+            presentacionId = id,
+            nombre = nombre,
+            factorContenido = factor,
+            unidadContenido = unidad,
+            contenidoPresentaciones = contenidos
+        )
+    }
+
+    /**
+     * Selecciones de presentación guardadas en un documento de carrito.
+     * Se usa tanto en la escucha viva como en el envío transaccional del pedido.
+     */
+    internal fun seleccionesDeDocumento(
+        snap: DocumentSnapshot?
+    ): Map<String, SeleccionPresentacionCarrito> {
+        if (snap == null || !snap.exists()) return emptyMap()
+        val raw = snap.get("presentaciones") as? Map<*, *> ?: return emptyMap()
+        return raw.mapNotNull { (clave, valor) ->
+            val productoId = (clave as? String)?.trim().orEmpty()
+            val seleccion = seleccionDeItemCarrito(valor) ?: return@mapNotNull null
+            if (productoId.isBlank()) null else productoId to seleccion
+        }.toMap()
     }
 
     /** Cantidades positivas de un documento de carrito (vacío si no existe). */
@@ -195,9 +246,6 @@ internal class CarritoReposicionDatos(
      * 1 sola transacción por lote de toques (todo-o-nada).
      * Idempotencia por intentId: si se reintenta por corte de red y el servidor ya
      * lo había aplicado, retorna éxito directo sin duplicar ni sumar deltas dos veces.
-     * Migra el borrador legado (por nombre) a la clave prov_<id> cuando
-     * [absorberBorradorLegado] es true: el caller solo lo envía cuando el nombre
-     * identifica una única ficha (homónimos: el legado no se toca, R1).
      *
      * cambios: productoId -> delta a sumar (positivo o negativo).
      */
@@ -209,8 +257,7 @@ internal class CarritoReposicionDatos(
         usuarioId: String = "",
         usuarioNombre: String = "",
         intentId: String = "",
-        proveedorId: String? = null,
-        absorberBorradorLegado: Boolean = false
+        proveedorId: String? = null
     ): Result<Unit> {
         val ids = if (farmaciaIdParam != null && sucursalIdParam != null) Pair(farmaciaIdParam, sucursalIdParam) else farmaciaYSucursalActiva()
             ?: return Result.failure(IllegalStateException("No hay una farmacia y sucursal activas para guardar el carrito."))
@@ -219,7 +266,6 @@ internal class CarritoReposicionDatos(
 
         val colRef = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId)
         val docRef = docCarrito(colRef, proveedorId, proveedorNombre)
-        val docRefLegacy = docCarritoLegado(colRef, proveedorNombre)
 
         val usuarioKey = claveUsuarioCarrito(usuarioNombre, usuarioId)
         val idLimpio = usuarioId.trim().takeUnless { it.isBlank() || it.equals("Sistema", ignoreCase = true) }
@@ -229,9 +275,6 @@ internal class CarritoReposicionDatos(
             firestore.runTransaction { tx ->
                 // 1. ALL READS FIRST (regla Firestore: todas las lecturas antes de escrituras)
                 val snap = tx.get(docRef)
-                val snapLegacy = if (docRefLegacy != null && docRefLegacy.path != docRef.path) {
-                    tx.get(docRefLegacy)
-                } else null
 
                 // Idempotencia y control de crecimiento (D1): tope 50 en la misma tx.
                 val ultimosIntents = if (snap.exists()) {
@@ -241,37 +284,10 @@ internal class CarritoReposicionDatos(
                     return@runTransaction
                 }
 
-                // Unificar items del documento por id con el legado por nombre.
-                // R1: el legado solo se absorbe cuando el nombre identifica una
-                // única ficha (absorberBorradorLegado). Con homónimos no se toca.
                 @Suppress("UNCHECKED_CAST")
                 val itemsRaw = ((snap.get("items") as? Map<String, Any>) ?: emptyMap()).toMutableMap()
-                if (absorberBorradorLegado && snapLegacy != null && snapLegacy.exists()) {
-                    @Suppress("UNCHECKED_CAST")
-                    val itemsLegacy = snapLegacy.get("items") as? Map<String, Any>
-                    if (itemsLegacy != null) {
-                        for ((k, v) in itemsLegacy) {
-                            val itemLegado = v as? Map<*, *>
-                            val cantLegado = cantidadDeItemCarrito(v)
-                            val excesoLegado = (itemLegado?.get("excesoNegativo") as? Number)?.toInt() ?: 0
-                            if (cantLegado <= 0 && excesoLegado == 0) continue
-                            val actual = itemsRaw[k]
-                            if (actual == null) {
-                                itemsRaw[k] = v
-                            } else {
-                                val cantActual = ((actual as? Map<*, *>)?.get("cantidad") as? Number)?.toInt() ?: 0
-                                val excesoActual = ((actual as? Map<*, *>)?.get("excesoNegativo") as? Number)?.toInt() ?: 0
-                                @Suppress("UNCHECKED_CAST")
-                                val itemFusionado = (actual as? Map<String, Any>)?.toMutableMap() ?: mutableMapOf()
-                                itemFusionado["cantidad"] = cantActual + cantLegado
-                                if (excesoLegado != 0) {
-                                    itemFusionado["excesoNegativo"] = excesoActual + excesoLegado
-                                }
-                                itemsRaw[k] = itemFusionado
-                            }
-                        }
-                    }
-                }
+                @Suppress("UNCHECKED_CAST")
+                val presentacionesRaw = ((snap.get("presentaciones") as? Map<String, Any>) ?: emptyMap()).toMutableMap()
 
                 // Aplicar TODOS los deltas del lote en una sola pasada en memoria
                 for ((productoId, delta) in cambios) {
@@ -296,10 +312,12 @@ internal class CarritoReposicionDatos(
                         contribuidoresActuales[idLimpio]?.cantidad ?: 0
                     } else 0
                     val aporteActual = (contribuidoresActuales[usuarioKey]?.cantidad ?: 0) + aporteLegacy
-                    // R2: preservar el exceso negativo. Si el delta baja más de lo que hay,
-                    // el corte se guarda y se aplica en el siguiente delta positivo.
-                    // Sin esto, 3-5+3 se pierde en dos lotes separados (clamp a cero).
-                    val excesoNegativoPrevio = (itemActual?.get("excesoNegativo") as? Number)?.toInt() ?: 0
+                    // R2: preservar el exceso negativo SOLO mientras la cantidad esté en 0.
+                    // Si un lote posterior ya dejó cantidad > 0, no se arrastra un exceso negativo
+                    // viejo que restaría silenciosamente cuando la persona vuelva a tocar −1.
+                    val excesoNegativoPrevio = if (cantidadVigente == 0) {
+                        (itemActual?.get("excesoNegativo") as? Number)?.toInt() ?: 0
+                    } else 0
                     val deltaAjustado = delta + excesoNegativoPrevio
                     val sumaCruda = cantidadVigente + deltaAjustado
                     val nuevaCantidad = sumaCruda.coerceAtLeast(0)
@@ -320,6 +338,7 @@ internal class CarritoReposicionDatos(
 
                     if (nuevaCantidad <= 0 && excesoNegativoNuevo == 0) {
                         itemsRaw.remove(productoId)
+                        presentacionesRaw.remove(productoId)
                     } else {
                         val itemMap = mutableMapOf<String, Any>(
                             "cantidad" to nuevaCantidad,
@@ -338,6 +357,7 @@ internal class CarritoReposicionDatos(
                 // 2. ALL WRITES AFTER (un solo reloj: la hora corregida del servidor, F2)
                 val docData = mutableMapOf<String, Any>(
                     "items" to itemsRaw,
+                    "presentaciones" to presentacionesRaw,
                     "proveedorNombre" to proveedorNombre.trim(),
                     "actualizadoMs" to ahoraMs
                 )
@@ -355,17 +375,85 @@ internal class CarritoReposicionDatos(
                     }
                 }
 
-                tx.set(docRef, docData, SetOptions.merge())
-
-                // R1: solo se borra el legado si se absorbió (nombre único de la ficha).
-                if (absorberBorradorLegado && snapLegacy != null && snapLegacy.exists() && docRefLegacy != null) {
-                    tx.delete(docRefLegacy)
+                // El campo `items` se escribe COMPLETO: con merge, Firestore fusiona
+                // los mapas anidados y un producto llevado a 0 volvería a aparecer
+                // con su cantidad vieja. `update` reemplaza el mapa tal como quedó.
+                if (snap.exists()) {
+                    tx.update(docRef, docData)
+                } else {
+                    tx.set(docRef, docData)
                 }
             }.await()
             Result.success(Unit)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.e(TAG, "Error sincronizando carrito lote ($proveedorNombre, cambios=${cambios.size}): ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Guarda la presentación elegida para una línea del carrito compartido.
+     *
+     * Es una escritura atómica e independiente de la cantidad: la persona puede
+     * cambiar de empaque sin tocar el número de unidades. Si el carrito aún no
+     * existe, nace con la selección y sin cantidades.
+     */
+    suspend fun guardarSeleccionPresentacion(
+        proveedorNombre: String,
+        productoId: String,
+        seleccion: SeleccionPresentacionCarrito,
+        farmaciaIdParam: String? = null,
+        sucursalIdParam: String? = null,
+        proveedorId: String? = null
+    ): Result<Unit> {
+        if (productoId.isBlank()) return Result.success(Unit)
+        val ids = if (farmaciaIdParam != null && sucursalIdParam != null) {
+            Pair(farmaciaIdParam, sucursalIdParam)
+        } else {
+            farmaciaYSucursalActiva()
+                ?: return Result.failure(IllegalStateException("No hay una farmacia y sucursal activas para guardar la presentación."))
+        }
+        val (farmaciaId, sucursalId) = ids
+        val colRef = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId)
+        val docRef = docCarrito(colRef, proveedorId, proveedorNombre)
+        val seleccionMap = mapOf(
+            "presentacionId" to seleccion.presentacionId,
+            "nombre" to seleccion.nombre,
+            "factorContenido" to seleccion.factorContenido,
+            "unidadContenido" to seleccion.unidadContenido,
+            "contenidoPresentaciones" to seleccion.contenidoPresentaciones
+        )
+        return try {
+            firestore.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val ahoraMs = HoraServidor.ahoraMs()
+                @Suppress("UNCHECKED_CAST")
+                val actuales = ((snap.get("presentaciones") as? Map<String, Any>) ?: emptyMap()).toMutableMap()
+                actuales[productoId] = seleccionMap
+                if (snap.exists()) {
+                    tx.update(
+                        docRef,
+                        mapOf(
+                            "presentaciones" to actuales,
+                            "actualizadoMs" to ahoraMs
+                        )
+                    )
+                } else {
+                    val data = mutableMapOf<String, Any>(
+                        "items" to emptyMap<String, Any>(),
+                        "presentaciones" to actuales,
+                        "proveedorNombre" to proveedorNombre.trim(),
+                        "actualizadoMs" to ahoraMs
+                    )
+                    if (!proveedorId.isNullOrBlank()) data["proveedorId"] = proveedorId.trim()
+                    tx.set(docRef, data)
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e(TAG, "Error guardando presentación ($proveedorNombre, $productoId): ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -391,12 +479,8 @@ internal class CarritoReposicionDatos(
         if (proveedorNombre.isBlank() && proveedorId.isNullOrBlank()) return Result.success(emptyMap())
         return try {
             val col = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId)
-            val docId = if (!proveedorId.isNullOrBlank()) claveCarritoDocPorId(proveedorId) else claveCarritoDoc(proveedorNombre)
-            var snap = col.document(docId).get().await()
-            if (!snap.exists() && proveedorNombre.isNotBlank() && docId != claveCarritoDoc(proveedorNombre)) {
-                val snapLegacy = col.document(claveCarritoDoc(proveedorNombre)).get().await()
-                if (snapLegacy.exists()) snap = snapLegacy
-            }
+            val docRef = docCarrito(col, proveedorId, proveedorNombre)
+            val snap = docRef.get().await()
             if (!snap.exists()) return Result.success(emptyMap())
             @Suppress("UNCHECKED_CAST")
             val itemsRaw = (snap.get("items") as? Map<*, *>) ?: return Result.success(emptyMap())
@@ -423,8 +507,7 @@ internal class CarritoReposicionDatos(
         productoId: String,
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null,
-        proveedorId: String? = null,
-        absorberBorradorLegado: Boolean = false
+        proveedorId: String? = null
     ): Result<Unit> {
         val ids = if (farmaciaIdParam != null && sucursalIdParam != null) {
             Pair(farmaciaIdParam, sucursalIdParam)
@@ -436,11 +519,9 @@ internal class CarritoReposicionDatos(
         if ((proveedorNombre.isBlank() && proveedorId.isNullOrBlank()) || productoId.isBlank()) return Result.success(Unit)
         val col = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId)
         val docRef = docCarrito(col, proveedorId, proveedorNombre)
-        val docRefLegacy = docCarritoLegado(col, proveedorNombre)
         return try {
             firestore.runTransaction { tx ->
                 val snap = tx.get(docRef)
-                val snapLegacy = if (docRefLegacy != null && docRefLegacy.path != docRef.path) tx.get(docRefLegacy) else null
 
                 @Suppress("UNCHECKED_CAST")
                 val itemsRaw = ((snap.get("items") as? Map<String, Any>) ?: emptyMap()).toMutableMap()
@@ -449,17 +530,6 @@ internal class CarritoReposicionDatos(
                     itemsRaw.remove(productoId)
                     modificado = true
                 }
-                // R1: el legado por nombre solo se toca cuando pertenece sin duda a
-                // esta ficha (absorberBorradorLegado). Con homónimos no se modifica.
-                if (absorberBorradorLegado && snapLegacy != null && snapLegacy.exists() && docRefLegacy != null) {
-                    @Suppress("UNCHECKED_CAST")
-                    val itemsLeg = (snapLegacy.get("items") as? Map<String, Any>) ?: emptyMap()
-                    if (itemsLeg.containsKey(productoId)) {
-                        val newLeg = itemsLeg.toMutableMap()
-                        newLeg.remove(productoId)
-                        tx.set(docRefLegacy, mapOf("items" to newLeg), SetOptions.merge())
-                    }
-                }
                 if (modificado || snap.exists()) {
                     val updates = mutableMapOf<String, Any>(
                         "items" to itemsRaw,
@@ -467,7 +537,11 @@ internal class CarritoReposicionDatos(
                         "actualizadoMs" to HoraServidor.ahoraMs()
                     )
                     if (!proveedorId.isNullOrBlank()) updates["proveedorId"] = proveedorId.trim()
-                    tx.set(docRef, updates, SetOptions.merge())
+                    if (snap.exists()) {
+                        tx.update(docRef, updates)
+                    } else {
+                        tx.set(docRef, updates)
+                    }
                 }
             }.await()
             Result.success(Unit)
@@ -500,15 +574,17 @@ internal class CarritoReposicionDatos(
             val carritos = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId).get().await()
             if (carritos.isEmpty) return Result.success(emptyList())
 
-            val nombresReales = mutableListOf<String>()
-            val proveedoresCol = FarmadonPaths.proveedores(firestore, farmaciaId, sucursalId)
+            val idsReales = mutableSetOf<String>()
+            // La identidad vive solo en la agenda global; de ahí salen los IDs
+            // reales para no borrar el carrito de un proveedor válido.
+            val proveedoresCol = FarmadonPaths.proveedoresMaestros(firestore, farmaciaId)
             var query: Query = proveedoresCol.orderBy(FieldPath.documentId()).limit(200)
             while (true) {
                 val snap = query.get().await()
                 if (snap.isEmpty) break
                 val docs = snap.documents
-                docs.mapNotNullTo(nombresReales) { doc ->
-                    doc.getString("nombre")?.trim()?.takeIf { it.isNotBlank() }
+                docs.mapNotNullTo(idsReales) { doc ->
+                    doc.id.trim().takeIf { it.isNotBlank() }
                 }
                 if (docs.size < 200) break
                 val ultimoDoc = docs.last()
@@ -517,10 +593,15 @@ internal class CarritoReposicionDatos(
                     .limit(200)
             }
             val huerfanos = carritos.documents.filter { doc ->
-                val campo = doc.getString("proveedorNombre")?.trim().orEmpty()
-                val clave = campo.ifBlank { doc.id.replace("-", "/") }
-                val esReal = nombresReales.any { it.equals(clave, ignoreCase = true) }
-                !esReal && !esGrupoSinProveedor(clave) && !esGrupoSinProveedor(doc.id)
+                val provId = doc.getString("proveedorId")?.trim().orEmpty()
+                if (provId.isNotBlank()) {
+                    // Borrador nuevo: el proveedor debe existir en la agenda.
+                    provId !in idsReales
+                } else {
+                    // Sin ID solo se conserva el grupo especial "Sin proveedor".
+                    val nombre = doc.getString("proveedorNombre")?.trim().orEmpty()
+                    !esGrupoSinProveedor(nombre) && !esGrupoSinProveedor(doc.id)
+                }
             }
             if (huerfanos.isEmpty()) return Result.success(emptyList())
             val batch = firestore.batch()
@@ -547,8 +628,6 @@ internal class CarritoReposicionDatos(
      * carrito real con la foto que vio la persona antes de borrar. Si otra
      * tablet agregó o quitó algo en el lapso, aborta con [CarritoCambioException]
      * sin borrar nada: el trabajo del compañero jamás se pisa en silencio.
-     * El legado por nombre solo se toca cuando el nombre identifica una única
-     * ficha ([absorberBorradorLegado]).
      *
      * @param snapshotEsperado Cantidades que la pantalla mostró, o null para
      *   conservar el vaciado directo de procesos internos.
@@ -558,7 +637,6 @@ internal class CarritoReposicionDatos(
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null,
         proveedorId: String? = null,
-        absorberBorradorLegado: Boolean = false,
         snapshotEsperado: Map<String, Int>? = null
     ): Result<Unit> {
         val ids = if (farmaciaIdParam != null && sucursalIdParam != null) {
@@ -571,19 +649,13 @@ internal class CarritoReposicionDatos(
         return try {
             val col = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId)
             val docRef = docCarrito(col, proveedorId, proveedorNombre)
-            val docRefLegacy = docCarritoLegado(col, proveedorNombre)
-                ?.takeIf { absorberBorradorLegado && it.path != docRef.path }
 
             firestore.runTransaction { tx ->
                 // Todas las lecturas primero (regla de Firestore).
                 val snap = tx.get(docRef)
-                val snapLegacy = docRefLegacy?.let { tx.get(it) }
 
                 if (snapshotEsperado != null) {
-                    val actual = cantidadesDeItems(snap).toMutableMap()
-                    cantidadesDeItems(snapLegacy).forEach { (id, cantidad) ->
-                        actual[id] = (actual[id] ?: 0) + cantidad
-                    }
+                    val actual = cantidadesDeItems(snap)
                     val esperado = snapshotEsperado.filterValues { it > 0 }
                     if (actual != esperado) {
                         throw CarritoCambioException(
@@ -593,9 +665,6 @@ internal class CarritoReposicionDatos(
                 }
 
                 if (snap.exists()) tx.delete(docRef)
-                if (snapLegacy?.exists() == true) {
-                    tx.delete(docRefLegacy)
-                }
             }.await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -693,7 +762,6 @@ internal class CarritoReposicionDatos(
         destinoNombre: String,
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null,
-        absorberDestinoLegado: Boolean = false,
         usuarioId: String = "",
         usuarioNombre: String = "",
         esperado: Map<String, Int>? = null
@@ -704,19 +772,14 @@ internal class CarritoReposicionDatos(
             farmaciaYSucursalActiva()
                 ?: return Result.failure(IllegalStateException("No hay una farmacia y sucursal activas para mover el pedido."))
         }
-        if (origenNombre.isBlank() || (destinoId.isBlank() && destinoNombre.isBlank())) {
-            return Result.failure(IllegalArgumentException("El pedido necesita un proveedor de destino."))
+        if (origenNombre.isBlank() || destinoId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Selecciona el proveedor de la agenda de la farmacia."))
         }
         val (farmaciaId, sucursalId) = ids
         val col = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId)
         val proveedoresCol = FarmadonPaths.proveedores(firestore, farmaciaId, sucursalId)
-        val nombresCol = FarmadonPaths.proveedoresNombres(firestore, farmaciaId, sucursalId)
         val origenRef = docCarrito(col, null, origenNombre)
-        val origenLegacyRef = docCarritoLegado(col, origenNombre)
-            ?.takeIf { it.path != origenRef.path }
-        val destinoRef = docCarrito(col, destinoId.takeIf { it.isNotBlank() }, destinoNombre)
-        val destinoLegacyRef = docCarritoLegado(col, destinoNombre)
-            ?.takeIf { absorberDestinoLegado && it.path != destinoRef.path }
+        val destinoRef = docCarrito(col, destinoId, destinoNombre)
         val usuarioKey = claveUsuarioCarrito(usuarioNombre, usuarioId)
         val ahoraMs = HoraServidor.ahoraMs()
 
@@ -724,29 +787,33 @@ internal class CarritoReposicionDatos(
             firestore.runTransaction { tx ->
                 // Todas las lecturas primero.
                 val origenSnap = tx.get(origenRef)
-                val origenLegacySnap = origenLegacyRef?.let { tx.get(it) }
                 val destinoSnap = tx.get(destinoRef)
-                val destinoLegacySnap = destinoLegacyRef?.let { tx.get(it) }
                 // R13: el proveedor destino de un borrador movido no puede estar
-                // archivado. Si la pantalla solo manda su nombre legado, se resuelve
-                // por la reserva única de nombres: el candado no depende del ID.
-                val proveedorSnap = if (destinoId.isNotBlank()) {
-                    tx.get(proveedoresCol.document(destinoId))
-                } else {
-                    resolverProveedorPorNombreEnTx(tx, nombresCol, proveedoresCol, destinoNombre)
-                }
-                if (proveedorSnap?.exists() == true && proveedorSnap.getBoolean("activo") == false) {
+                // archivado. La identidad y el estado global se leen de la agenda;
+                // la ficha local aporta la pausa de esta sede.
+                val proveedorSnap = tx.get(proveedoresCol.document(destinoId))
+                val maestroSnap = tx.get(
+                    FarmadonPaths.proveedoresMaestros(firestore, farmaciaId).document(destinoId)
+                )
+                if (!maestroSnap.exists()) {
                     throw CarritoCambioException(
-                        "El proveedor está archivado y no admite pedidos nuevos. Reactívalo para poder pedirle."
+                        "El proveedor ya no existe en la agenda de la farmacia. Actualiza la lista."
+                    )
+                }
+                if (maestroSnap.getBoolean("activo") == false) {
+                    throw CarritoCambioException(
+                        "El proveedor está archivado en toda la farmacia y no admite pedidos nuevos. " +
+                            "Reactívalo para poder pedirle."
+                    )
+                }
+                if (proveedorSnap.getBoolean("activo") == false) {
+                    throw CarritoCambioException(
+                        "El proveedor está pausado en esta sede y no admite pedidos nuevos. Reactívalo para poder pedirle."
                     )
                 }
 
                 val origenRaw = mutableMapOf<String, Any>()
                 itemsRawDe(origenSnap).forEach { (pid, raw) -> origenRaw[pid] = raw }
-                itemsRawDe(origenLegacySnap).forEach { (pid, raw) ->
-                    val fusionado = fusionarItemParaMover(origenRaw[pid], raw, ahoraMs, usuarioKey, false)
-                    if (fusionado != null) origenRaw[pid] = fusionado
-                }
                 origenRaw.entries.removeIf { cantidadDeItemCarrito(it.value) <= 0 }
 
                 val origenCantidades = origenRaw.mapValues { cantidadDeItemCarrito(it.value) }
@@ -758,12 +825,6 @@ internal class CarritoReposicionDatos(
                         itemsRawDe(destinoSnap).forEach { (pid, raw) ->
                             val cantidad = cantidadDeItemCarrito(raw)
                             if (cantidad > 0) destinoCantidades[pid] = cantidad
-                        }
-                        itemsRawDe(destinoLegacySnap).forEach { (pid, raw) ->
-                            val cantidad = cantidadDeItemCarrito(raw)
-                            if (cantidad > 0) {
-                                destinoCantidades[pid] = (destinoCantidades[pid] ?: 0) + cantidad
-                            }
                         }
                         val yaAplicado = esperadoLimpio.all { (pid, cantidad) ->
                             (destinoCantidades[pid] ?: 0) >= cantidad
@@ -785,10 +846,6 @@ internal class CarritoReposicionDatos(
 
                 val destinoRaw = mutableMapOf<String, Any>()
                 itemsRawDe(destinoSnap).forEach { (pid, raw) -> destinoRaw[pid] = raw }
-                itemsRawDe(destinoLegacySnap).forEach { (pid, raw) ->
-                    val fusionado = fusionarItemParaMover(destinoRaw[pid], raw, ahoraMs, usuarioKey, false)
-                    if (fusionado != null) destinoRaw[pid] = fusionado
-                }
                 origenRaw.forEach { (pid, raw) ->
                     val fusionado = fusionarItemParaMover(destinoRaw[pid], raw, ahoraMs, usuarioKey, true)
                     if (fusionado == null) destinoRaw.remove(pid) else destinoRaw[pid] = fusionado
@@ -800,11 +857,15 @@ internal class CarritoReposicionDatos(
                     "actualizadoMs" to ahoraMs
                 )
                 if (destinoId.isNotBlank()) datos["proveedorId"] = destinoId.trim()
-                tx.set(destinoRef, datos, SetOptions.merge())
+                // `items` viaja completo: merge conservaría líneas o aportes viejos
+                // que ya no forman parte del pedido destino.
+                if (destinoSnap.exists()) {
+                    tx.update(destinoRef, datos)
+                } else {
+                    tx.set(destinoRef, datos)
+                }
 
                 if (origenSnap.exists()) tx.delete(origenRef)
-                if (origenLegacySnap?.exists() == true) tx.delete(origenLegacyRef)
-                if (destinoLegacySnap?.exists() == true) tx.delete(destinoLegacyRef)
             }.await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -834,15 +895,11 @@ internal class CarritoReposicionDatos(
             val col = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId)
             val docRef = docCarrito(col, proveedorId, proveedorNombre)
             val snap = docRef.get().await()
-            if (snap.exists()) {
-                val items = snap.get("items") as? Map<*, *>
-                if (items != null && items.isNotEmpty()) ResultadoExisteCarrito.EXISTE else ResultadoExisteCarrito.NO_EXISTE
+            val items = snap.get("items") as? Map<*, *>
+            return if (snap.exists() && items != null && items.isNotEmpty()) {
+                ResultadoExisteCarrito.EXISTE
             } else {
-                if (proveedorNombre.isNotBlank()) {
-                    val snapLeg = col.document(claveCarritoDoc(proveedorNombre)).get().await()
-                    val itemsLeg = snapLeg.get("items") as? Map<*, *>
-                    if (itemsLeg != null && itemsLeg.isNotEmpty()) ResultadoExisteCarrito.EXISTE else ResultadoExisteCarrito.NO_EXISTE
-                } else ResultadoExisteCarrito.NO_EXISTE
+                ResultadoExisteCarrito.NO_EXISTE
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e

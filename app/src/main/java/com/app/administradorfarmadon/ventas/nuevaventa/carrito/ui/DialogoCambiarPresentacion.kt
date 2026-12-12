@@ -9,9 +9,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.compartido.ui.POSSideSheet
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.SugerenciaPresentacion
@@ -37,35 +39,23 @@ fun DialogoCambiarPresentacion(
         subtitulo = "${item.nombreProducto} • Previa: ${item.presentacionNombre} (Sin stock)",
         ancho = 560.dp,
         acciones = {
-            OutlinedButton(
+            BotonPastilla(
+                texto = "Cancelar",
                 onClick = onDismiss,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp),
-                shape = FDShapes.Small,
-                border = BorderStroke(1.dp, FDColors.Border)
-            ) {
-                Text("Cancelar", color = FDColors.TextSecondary)
-            }
+                modifier = Modifier.weight(1f)
+            )
 
-            Button(
+            BotonPastilla(
+                texto = "Cambiar presentación",
                 onClick = {
                     if (seleccionadaId.isNotBlank()) {
                         onSeleccionar(seleccionadaId)
                     }
                 },
-                enabled = seleccionadaId.isNotBlank(),
-                modifier = Modifier
-                    .weight(1.5f)
-                    .height(42.dp),
-                shape = FDShapes.Small,
-                colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
-            ) {
-                Text(
-                    "Cambiar presentación",
-                    style = FDType.Label.copy(fontWeight = FontWeight.Black)
-                )
-            }
+                principal = true,
+                habilitado = seleccionadaId.isNotBlank(),
+                modifier = Modifier.weight(1.5f)
+            )
         },
         contenido = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -83,11 +73,11 @@ fun DialogoCambiarPresentacion(
                         val estaSeleccionada = sug.presentacionId == seleccionadaId
                         Surface(
                             onClick = { seleccionadaId = sug.presentacionId },
-                            shape = FDShapes.Small,
-                            color = if (estaSeleccionada) FDColors.SurfaceElevated else FDColors.Surface,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (estaSeleccionada) EstiloApple.acento.copy(alpha = 0.08f) else EstiloApple.fondoCampo,
                             border = BorderStroke(
-                                if (estaSeleccionada) 1.5.dp else 1.dp,
-                                if (estaSeleccionada) FDColors.Primary else FDColors.Border
+                                if (estaSeleccionada) 1.5.dp else 0.5.dp,
+                                if (estaSeleccionada) EstiloApple.acento else FDColors.Border
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {

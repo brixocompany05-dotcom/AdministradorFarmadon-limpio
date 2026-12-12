@@ -10,7 +10,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.configuracion.sucursales.logica.SucursalValidador
 import com.app.administradorfarmadon.configuracion.sucursales.logica.SucursalesUiState
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
@@ -56,13 +58,28 @@ fun SucursalPanelFooter(
         }
 
         if (state.esModoCreacion) {
-            val puedePaso1 = state.formNombre.isNotBlank() && state.formTelefono.isNotBlank() && state.formResponsable.isNotBlank()
-            val puedePaso2 = state.formLatitud != null && state.formLongitud != null && state.formDireccion.isNotBlank()
-            val puedeFinalizar = state.formPagosSeleccionados.isNotEmpty() && puedePaso1 && puedePaso2
-            val puedeContinuar = when (state.pasoActual) {
-                1 -> puedePaso1 && !state.guardando
-                2 -> puedePaso2 && !state.guardando
-                else -> puedeFinalizar && !state.guardando
+            val erroresPaso = if (state.pasoActual < 3) {
+                SucursalValidador.validarPaso(state, state.pasoActual)
+            } else {
+                SucursalValidador.validarFormulario(state)
+            }
+            val puedeContinuar = erroresPaso.isEmpty() && !state.guardando
+            val sinEntradaPaso1 = state.pasoActual == 1 &&
+                state.formNombre.isBlank() &&
+                state.formResponsable.isBlank() &&
+                state.formTelefono.isBlank()
+            val avisoPendiente = when {
+                state.guardando || puedeContinuar -> null
+                sinEntradaPaso1 -> "Completa nombre (mín. 3 letras), responsable y teléfono (mín. 7 dígitos)"
+                else -> erroresPaso.values.firstOrNull()
+            }
+
+            if (avisoPendiente != null) {
+                Text(
+                    text = avisoPendiente,
+                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                    color = if (sinEntradaPaso1) FDColors.TextTertiary else FDColors.TextSecondary
+                )
             }
 
             Row(
@@ -74,35 +91,49 @@ fun SucursalPanelFooter(
                     BotonPastilla(
                         texto = "Volver",
                         onClick = onPasoAnterior,
+                        habilitado = !state.guardando,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                if (puedeContinuar) {
-                    BotonPastilla(
-                        texto = when (state.pasoActual) {
-                            3 -> "Crear sede"
-                            else -> "Siguiente"
-                        },
-                        onClick = if (state.pasoActual < 3) onSiguientePaso else onGuardar,
-                        principal = true,
-                        cargando = state.guardando,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        } else {
-            val puedeGuardar = !state.guardando && state.hayCambiosSinGuardar
-
-            if (puedeGuardar) {
                 BotonPastilla(
-                    texto = "Guardar expediente",
-                    onClick = onGuardar,
+                    texto = when (state.pasoActual) {
+                        3 -> "Crear sede"
+                        else -> "Siguiente"
+                    },
+                    onClick = if (state.pasoActual < 3) onSiguientePaso else onGuardar,
                     principal = true,
+                    habilitado = puedeContinuar,
                     cargando = state.guardando,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.weight(1f)
                 )
             }
+        } else {
+            val erroresEdicion = SucursalValidador.validarFormulario(state)
+            val puedeGuardar = !state.guardando && state.hayCambiosSinGuardar && erroresEdicion.isEmpty()
+            val primerErrorEdicion = if (state.hayCambiosSinGuardar) erroresEdicion.values.firstOrNull() else null
+
+            when {
+                primerErrorEdicion != null -> Text(
+                    text = primerErrorEdicion,
+                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                    color = EstiloApple.rojo
+                )
+                !state.hayCambiosSinGuardar && !state.guardando -> Text(
+                    text = "Sin cambios pendientes por guardar",
+                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                    color = FDColors.TextTertiary
+                )
+            }
+
+            BotonPastilla(
+                texto = "Guardar expediente",
+                onClick = onGuardar,
+                principal = true,
+                habilitado = puedeGuardar,
+                cargando = state.guardando,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

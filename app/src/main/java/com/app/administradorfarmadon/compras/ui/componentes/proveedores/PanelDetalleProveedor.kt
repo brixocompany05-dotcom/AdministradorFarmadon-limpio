@@ -2,108 +2,91 @@ package com.app.administradorfarmadon.compras.ui.componentes.proveedores
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.AlertTriangle
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras
 import com.app.administradorfarmadon.compras.modelo.PedidoCompra
+import com.app.administradorfarmadon.compras.ui.componentes.historial.recordarFlingHistorialControlado
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.BandaCabeceraDocumentoApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.PanelDocumentoApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.ReglaDocumentoApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoAppleControl
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.TextoAutoAjustadoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
- * Ficha del proveedor seleccionado, rediseñada bajo el estándar **Apple Pro (iPadOS / macOS)**.
- *
- * Estructurada con tarjetas suspendidas Inset Grouped, tipografía refinada San Francisco
- * y controles ergonómicos directos:
- *
- * 1. **Cabecera Pro:** Monograma de marca con gradiente sutil, nombre de alta legibilidad,
- *    RUC con insignia de estado y acciones ejecutivas de alto nivel.
- * 2. **Widget Financiero Unificado (Apple Wallet):** Deuda pendiente destacada en tipografía
- *    grande con semáforo de estado, acompañada de saldo a favor y mínimo de despacho.
- * 3. **Canales de Contacto Táctiles:** Accesos rápidos de un toque (WhatsApp, Llamada directa
- *    y Correo electrónico) sobre tarjeta agrupada.
- * 4. **Catálogo Suministrado:** Inset agrupado de productos vinculados con stock en tiempo real
- *    y costo de adquisición unitario.
- *
- * @param proveedor Proveedor mostrado.
- * @param deudaPendiente Deuda viva del proveedor.
- * @param productosDelProveedor Catálogo vinculado al proveedor.
- * @param simboloMoneda Símbolo de la moneda del negocio.
- * @param errorEscucha Motivo real del fallo de escucha, si lo hay.
- * @param otrosProveedoresActivos Proveedores activos para transferir productos.
- * @param nombresProveedoresPorId Nombres de todos los proveedores por id.
- * @param pedidosAbiertos Pedidos en curso del proveedor.
- * @param facturasPendientesCount Facturas con saldo pendiente.
- * @param eliminandoProveedor true mientras se ejecuta la baja.
- * @param procesandoSaldoAFavor true mientras se mueve el saldo a favor.
- * @param archivarAbierto true cuando la sección de archivar está desplegada.
- * @param onEditarProveedor Acción para abrir la edición del proveedor.
- * @param onAlternarSeccionArchivar Acción para abrir o cerrar el archivado.
- * @param onDarDeBajaProveedor Baja con transferencia opcional de productos.
- * @param onReactivarProveedor Reactivación de un proveedor archivado.
- * @param onAbrirVincularProductos Acción para vincular productos.
- * @param onSolicitarCambiarProducto Acción para cambiar el proveedor de un producto.
- * @param onDeclararSaldoPerdido Declaración formal de pérdida de saldo.
- * @param facturasProveedor Facturas del proveedor.
- * @param onAplicarCreditoFactura Aplicación de crédito a una factura.
- * @param onRegistrarReembolso Registro de reembolso de crédito.
- * @param onAbrirFacturaOrigen Abre la factura de origen de un movimiento de saldo a favor.
- * @param onNuevoPedido Acción opcional para abrir nuevo pedido directo con este proveedor.
- * @param modifier Modificador externo opcional.
+ * Registro unificado (pedido abierto o factura histórica) para la tabla de Historial de un proveedor.
+ */
+private data class RegistroHistorialProveedorUi(
+    val clave: String,
+    val documento: String,
+    val fechaTexto: String,
+    val cantidadTexto: String,
+    val totalTexto: String,
+    val estadoTexto: String,
+    val colorEstado: Color,
+    val facturaIdAbrir: String?,
+    val ordenMs: Long
+)
+
+/**
+ * Vista 1 (Ficha del Proveedor) bajo estética Apple Editorial:
+ * - Enlace superior de retorno puro `"← Proveedores"`.
+ * - Cabecera ejecutiva espaciosa con botones de solo texto (`Editar`, `Archivar`/`Restaurar`, `Nuevo pedido`).
+ * - Tarjeta única de 3 métricas (`POR PAGAR` · `SALDO A FAVOR` · `CATÁLOGO AFILIADO`).
+ * - Pestañas de texto puro con línea inferior (`Catálogo` · `Créditos y Notas` · `Historial` · `Contacto`).
+ * - Desplazamiento unificado en un solo `LazyColumn` con scroll controlado (`12-cerebro-diseno` §R31, §R34).
  */
 @Composable
 fun PanelDetalleProveedor(
@@ -112,6 +95,7 @@ fun PanelDetalleProveedor(
     productosDelProveedor: List<PharmProduct>,
     simboloMoneda: String,
     errorEscucha: String?,
+    mostrarSedesCompartidas: Boolean = false,
     otrosProveedoresActivos: List<Proveedor> = emptyList(),
     nombresProveedoresPorId: Map<String, String> = emptyMap(),
     pedidosAbiertos: List<PedidoCompra> = emptyList(),
@@ -125,1130 +109,1585 @@ fun PanelDetalleProveedor(
     onReactivarProveedor: (Proveedor, (Boolean, String) -> Unit) -> Unit,
     onAbrirVincularProductos: () -> Unit,
     onSolicitarCambiarProducto: (PharmProduct) -> Unit,
-    onDeclararSaldoPerdido: (String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, (Result<Unit>) -> Unit) -> Unit,
+    onDesvincularProductoDirecto: ((PharmProduct, (Result<Unit>) -> Unit) -> Unit)? = null,
+    onDeclararSaldoPerdido: (String, List<ComandoOperacionCompras.ConsumoCreditoNota>, (Result<Unit>) -> Unit) -> Unit,
     facturasProveedor: List<FacturaCompra> = emptyList(),
-    onAplicarCreditoFactura: (String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
-    onRegistrarReembolso: (String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
+    onAplicarCreditoFactura: (String, List<ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
+    onRegistrarReembolso: (String, List<ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
     onAbrirFacturaOrigen: (String) -> Unit = {},
+    /** Pestaña one-shot que debe abrirse al regresar de una factura de origen. */
+    pestanaSolicitada: String? = null,
+    /** Consume la pestaña solicitada para que no se vuelva a imponer. */
+    onPestanaSolicitadaConsumida: () -> Unit = {},
     onNuevoPedido: ((Proveedor) -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") mostrarVolver: Boolean = true,
+    onCerrarSeleccion: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var reactivandoLocal by remember(proveedor.id) { mutableStateOf(false) }
     var errorContacto by remember(proveedor.id) { mutableStateOf<String?>(null) }
+    var pestanaActiva by rememberSaveable(proveedor.id) { mutableStateOf("CATALOGO") }
+    var busquedaCatalogo by rememberSaveable(proveedor.id) { mutableStateOf("") }
+    var productoConfirmarDesvincular by remember(proveedor.id) { mutableStateOf<PharmProduct?>(null) }
+    var desvinculando by remember(proveedor.id) { mutableStateOf(false) }
+    var errorDesvincular by remember(proveedor.id) { mutableStateOf<String?>(null) }
 
-    PanelDocumentoApple(modifier = modifier.fillMaxSize()) {
-
-        // ── 1. CABECERA PRO FIJA CON VELO DE ACENTO ──
-        BandaCabeceraDocumentoApple {
-            CabeceraProveedorApple(
-                proveedor = proveedor,
-                reactivando = reactivandoLocal,
-                archivarAbierto = archivarAbierto,
-                errorContacto = errorContacto,
-                onEditar = { onEditarProveedor(proveedor) },
-                onAlternarArchivar = onAlternarSeccionArchivar,
-                onReactivar = {
-                    reactivandoLocal = true
-                    onReactivarProveedor(proveedor) { _, _ -> reactivandoLocal = false }
-                },
-                onNuevoPedido = onNuevoPedido?.let { accion -> { accion(proveedor) } }
-            )
+    LaunchedEffect(pestanaSolicitada, proveedor.id) {
+        if (!pestanaSolicitada.isNullOrBlank()) {
+            pestanaActiva = pestanaSolicitada
+            onPestanaSolicitadaConsumida()
         }
+    }
 
-        ReglaDocumentoApple(sangria = 0.dp)
+    val creditosDisponibles = remember(proveedor) { proveedor.calcularCreditosDisponibles() }
+    val movimientosCerrados = remember(proveedor, creditosDisponibles) {
+        proveedor.historialSaldoAFavor
+            .filter { mov -> clasificarMovimientoSaldo(mov, creditosDisponibles) != EstadoMovimientoSaldo.VIGENTE }
+            .sortedByDescending { it.fechaMs }
+    }
 
-        // ── 2. MODAL SHEET DE ARCHIVADO APPLE IPADOS ──
-        if (archivarAbierto) {
-            DialogoArchivarProveedorApple(
-                proveedor = proveedor,
-                otrosProveedoresActivos = otrosProveedoresActivos,
-                productosVinculados = productosDelProveedor,
-                pedidosAbiertos = pedidosAbiertos,
-                facturasPendientesCount = facturasPendientesCount,
-                deudaPendiente = deudaPendiente,
-                saldoAFavor = proveedor.saldoAFavor,
-                simboloMoneda = simboloMoneda,
-                estaEliminando = eliminandoProveedor,
-                onDarDeBaja = onDarDeBajaProveedor,
-                onCerrar = { onAlternarSeccionArchivar() }
-            )
+    val registrosHistorial = remember(
+        proveedor.id,
+        proveedor.nombre,
+        pedidosAbiertos,
+        facturasProveedor,
+        simboloMoneda
+    ) {
+        construirRegistrosHistorialProveedor(
+            proveedor = proveedor,
+            pedidosAbiertos = pedidosAbiertos,
+            facturasProveedor = facturasProveedor,
+            simboloMoneda = simboloMoneda
+        )
+    }
+
+    val productosFiltradosCatalogo = remember(productosDelProveedor, busquedaCatalogo) {
+        val q = busquedaCatalogo.trim().lowercase(Locale.ROOT)
+        if (q.isBlank()) productosDelProveedor
+        else productosDelProveedor.filter { p ->
+            p.name.lowercase(Locale.ROOT).contains(q) ||
+                p.code.lowercase(Locale.ROOT).contains(q) ||
+                p.empaque.lowercase(Locale.ROOT).contains(q)
         }
+    }
 
-        // ── 3. SELECTOR DE VISTA APPLE SEGMENTED CONTROL ──
-        var pestanaActiva by remember(proveedor.id) { mutableStateOf("FICHA") } // "FICHA" | "CATALOGO"
+    val conteoHistorialTab = registrosHistorial.size + movimientosCerrados.size
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(EstiloApple.fondoAgrupado)
-                .padding(horizontal = 24.dp, vertical = 10.dp)
+    if (archivarAbierto) {
+        DialogoArchivarProveedorApple(
+            proveedor = proveedor,
+            otrosProveedoresActivos = otrosProveedoresActivos,
+            productosVinculados = productosDelProveedor,
+            pedidosAbiertos = pedidosAbiertos,
+            facturasPendientesCount = facturasPendientesCount,
+            deudaPendiente = deudaPendiente,
+            saldoAFavor = proveedor.saldoAFavor,
+            simboloMoneda = simboloMoneda,
+            estaEliminando = eliminandoProveedor,
+            onDarDeBaja = onDarDeBajaProveedor,
+            onCerrar = onAlternarSeccionArchivar
+        )
+    }
+
+    productoConfirmarDesvincular?.let { prod ->
+        Dialog(
+            onDismissRequest = {
+                if (!desvinculando) {
+                    productoConfirmarDesvincular = null
+                    errorDesvincular = null
+                }
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            SegmentoAppleControl(
-                segmentos = listOf(
-                    SegmentoApple(
-                        clave = "FICHA",
-                        etiqueta = "Ficha y Contacto"
-                    ),
-                    SegmentoApple(
-                        clave = "CATALOGO",
-                        etiqueta = "Catálogo Suministrado",
-                        conteo = productosDelProveedor.size
-                    )
-                ),
-                seleccionado = pestanaActiva,
-                onSeleccion = { pestanaActiva = it },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        ReglaDocumentoApple(sangria = 0.dp)
-
-        if (pestanaActiva == "FICHA") {
-            // ── CUERPO DE FICHA Y CONTACTO (Inset Grouped) ──
-            LazyColumn(
+            Surface(
+                color = EstiloApple.fondoTarjeta,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(0.5.dp, FDColors.Border),
+                shadowElevation = 16.dp,
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 32.dp)
-            ) {
-                // Widget Financiero Integrado (Apple Wallet)
-                item {
-                    SeccionEstadoCuentaApple(
-                        proveedor = proveedor,
-                        deudaPendiente = deudaPendiente,
-                        simboloMoneda = simboloMoneda,
-                        errorEscucha = errorEscucha
-                    )
-                }
-
-                // Central de Contacto Táctil
-                item {
-                    Spacer(modifier = Modifier.height(24.dp))
-                    SeccionContactoApple(
-                        proveedor = proveedor,
-                        onErrorContacto = { errorContacto = it }
-                    )
-                }
-
-                // Gestión de Saldo a Favor (solo si existe saldo o crédito disponible)
-                item {
-                    SeccionSaldoApple(
-                        proveedor = proveedor,
-                        facturasProveedor = facturasProveedor,
-                        simboloMoneda = simboloMoneda,
-                        procesando = procesandoSaldoAFavor,
-                        onAplicarCreditoFactura = onAplicarCreditoFactura,
-                        onRegistrarReembolso = onRegistrarReembolso,
-                        onDeclararSaldoPerdido = onDeclararSaldoPerdido,
-                        onAbrirFacturaOrigen = onAbrirFacturaOrigen
-                    )
-                }
-
-                // Historial de Estados (Auditoría cronológica de bajas y reactivaciones)
-                item {
-                    Spacer(modifier = Modifier.height(28.dp))
-                    BloqueProveedor(titulo = "Historial de estados") {
-                        SeccionHistorialEstadoProveedor(
-                            entradas = proveedor.historialEstado,
-                            nombresProveedoresPorId = nombresProveedoresPorId
-                        )
-                    }
-                }
-            }
-        } else {
-            // ── VISTA DEDICADA DEL CATÁLOGO SUMINISTRADO (APPLE PRO TABLE) ──
-            var busquedaCatalogo by remember(proveedor.id) { mutableStateOf("") }
-            val productosFiltrados = remember(productosDelProveedor, busquedaCatalogo) {
-                val q = busquedaCatalogo.trim().lowercase()
-                if (q.isBlank()) productosDelProveedor
-                else productosDelProveedor.filter { p ->
-                    p.name.lowercase().contains(q) ||
-                        p.code.lowercase().contains(q) ||
-                        p.empaque.lowercase().contains(q)
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 18.dp)
+                    .padding(16.dp)
             ) {
-                // Barra de herramientas: Buscador Apple + Botón Vincular
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    BuscadorApple(
-                        texto = busquedaCatalogo,
-                        onTextoCambiado = { busquedaCatalogo = it },
-                        marcador = "Buscar producto por nombre o código...",
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    if (proveedor.activo) {
-                        BotonPastilla(
-                            texto = "Asignar productos",
-                            icono = Icons.Default.Add,
-                            principal = true,
-                            onClick = onAbrirVincularProductos
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                if (productosDelProveedor.isEmpty()) {
-                    EstadoVacioProductosApple(proveedor = proveedor)
-                } else if (productosFiltrados.isEmpty()) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(EstiloApple.fondoTarjeta)
-                            .border(BorderStroke(0.5.dp, EstiloApple.bordeSubbloque), RoundedCornerShape(16.dp))
-                            .padding(32.dp),
+                            .width(52.dp)
+                            .height(52.dp)
+                            .clip(CircleShape)
+                            .background(EstiloApple.rojo.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Icon(
+                            imageVector = FeatherIcons.AlertTriangle,
+                            contentDescription = null,
+                            tint = EstiloApple.rojo
+                        )
+                    }
+
+                    Text(
+                        text = "Desvincular producto",
+                        style = EstiloApple.tituloSeccion.copy(fontSize = 18.sp),
+                        color = FDColors.TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Text(
+                        text = "«${prod.name}» dejará de aparecer en el catálogo de ${formatearNombreProveedorDirectorio(proveedor.nombre)} y pasará a Sin proveedor habitual.",
+                        style = EstiloApple.cuerpo.copy(fontSize = 14.sp),
+                        color = FDColors.TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    errorDesvincular?.let { err ->
+                        Text(
+                            text = err,
+                            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                            color = EstiloApple.rojo,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BotonPastilla(
+                            texto = if (desvinculando) "Desvinculando…" else "Desvincular",
+                            onClick = {
+                                val desvincularFn = onDesvincularProductoDirecto
+                                if (desvincularFn == null) {
+                                    productoConfirmarDesvincular = null
+                                    onSolicitarCambiarProducto(prod)
+                                } else {
+                                    desvinculando = true
+                                    errorDesvincular = null
+                                    desvincularFn(prod) { res ->
+                                        desvinculando = false
+                                        res.onSuccess {
+                                            productoConfirmarDesvincular = null
+                                        }.onFailure { ex ->
+                                            errorDesvincular = ex.localizedMessage ?: "No se pudo desvincular."
+                                        }
+                                    }
+                                }
+                            },
+                            colorFondo = EstiloApple.rojo,
+                            habilitado = !desvinculando,
+                            cargando = desvinculando,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        BotonPastilla(
+                            texto = "Cancelar",
+                            onClick = {
+                                productoConfirmarDesvincular = null
+                                errorDesvincular = null
+                            },
+                            habilitado = !desvinculando,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(EstiloApple.fondoAgrupado),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 1120.dp)
+                .fillMaxSize(),
+            flingBehavior = recordarFlingHistorialControlado(),
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 22.dp)
+        ) {
+            // ── 1. Enlace de retorno al directorio ──
+            item(key = "ficha_volver") {
+                Text(
+                    text = "← Proveedores",
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = FDColors.TextSecondary,
+                    modifier = Modifier
+                        .toqueApple(enabled = true, onClick = onCerrarSeleccion)
+                        .padding(vertical = 4.dp)
+                )
+                Spacer(Modifier.height(18.dp))
+            }
+
+            // ── 2. Encabezado espacioso del proveedor ──
+            item(key = "ficha_cabecera") {
+                CabeceraFichaProveedorEditorial(
+                    proveedor = proveedor,
+                    simboloMoneda = simboloMoneda,
+                    mostrarSedesCompartidas = mostrarSedesCompartidas,
+                    reactivando = reactivandoLocal,
+                    errorContacto = errorContacto,
+                    onEditar = { onEditarProveedor(proveedor) },
+                    onAlternarArchivar = onAlternarSeccionArchivar,
+                    onReactivar = {
+                        reactivandoLocal = true
+                        onReactivarProveedor(proveedor) { _, _ -> reactivandoLocal = false }
+                    },
+                    onNuevoPedido = onNuevoPedido?.let { accion -> { accion(proveedor) } }
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+
+            // ── 3. Tarjeta única de 3 métricas financieras ──
+            item(key = "ficha_kpis") {
+                TarjetaResumenFichaProveedorApple(
+                    proveedor = proveedor,
+                    deudaPendiente = deudaPendiente,
+                    facturasPendientesCount = facturasPendientesCount,
+                    productosCount = productosDelProveedor.size,
+                    creditosCount = creditosDisponibles.size,
+                    simboloMoneda = simboloMoneda,
+                    errorEscucha = errorEscucha
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+
+            // ── 4. Pestañas internas de texto puro ──
+            item(key = "ficha_tabs") {
+                BarraPestanasFichaProveedorApple(
+                    pestanaActiva = pestanaActiva,
+                    productosCount = productosDelProveedor.size,
+                    creditosCount = creditosDisponibles.size,
+                    historialCount = conteoHistorialTab,
+                    onSeleccionar = { pestanaActiva = it }
+                )
+                Spacer(Modifier.height(20.dp))
+            }
+
+            // ── 5. Contenido dedicado de la pestaña activa ──
+            when (pestanaActiva) {
+                "CATALOGO" -> {
+                    item(key = "cat_barra") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Sin resultados para \"$busquedaCatalogo\"",
-                                style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold),
-                                color = FDColors.TextPrimary
+                            BuscadorLimpioProveedoresApple(
+                                valor = busquedaCatalogo,
+                                placeholder = "Filtrar medicamento o código…",
+                                idCampo = "prov_buscar_catalogo",
+                                etiquetaCampo = "Buscar en catálogo",
+                                onValorChange = { busquedaCatalogo = it },
+                                modifier = Modifier
+                                    .width(320.dp)
+                                    .height(38.dp)
                             )
-                            BotonPastilla(
-                                texto = "Limpiar búsqueda",
-                                onClick = { busquedaCatalogo = "" }
-                            )
+                            if (proveedor.activo) {
+                                Surface(
+                                    onClick = onAbrirVincularProductos,
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = EstiloApple.fondoTarjeta,
+                                    border = BorderStroke(0.5.dp, FDColors.Border)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .padding(horizontal = 16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Vincular producto",
+                                            style = EstiloApple.cuerpoPequeno.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = FDColors.TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+
+                    item(key = "cat_cabecera") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                                .background(EstiloApple.fondoTarjeta)
+                                .bordeSeccionTablaApple(
+                                    color = FDColors.Border,
+                                    esSuperior = true,
+                                    esInferior = false
+                                )
+                        ) {
+                            CabeceraTablaCatalogoProveedorApple()
+                            HorizontalDivider(color = FDColors.Border.copy(alpha = 0.7f), thickness = 0.5.dp)
                         }
                     }
-                } else {
-                    CardProductosApple(
-                        productos = productosFiltrados,
-                        simboloMoneda = simboloMoneda,
-                        onSolicitarCambiarProducto = onSolicitarCambiarProducto,
-                        modifier = Modifier.weight(1f)
-                    )
+
+                    if (productosFiltradosCatalogo.isEmpty()) {
+                        item(key = "cat_vacio") {
+                            EstadoVacioTablaFichaApple(
+                                titulo = if (productosDelProveedor.isEmpty()) {
+                                    "Sin productos vinculados"
+                                } else {
+                                    "No se encontraron medicamentos"
+                                },
+                                detalle = if (productosDelProveedor.isEmpty()) {
+                                    "Vincula un medicamento para gestionar su costo base y reposición."
+                                } else {
+                                    "Intenta con otro nombre o código de medicamento."
+                                }
+                            )
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = productosFiltradosCatalogo,
+                            key = { _, prod -> prod.id }
+                        ) { indice, prod ->
+                            val esUltimo = indice == productosFiltradosCatalogo.lastIndex
+                            val forma = if (esUltimo) {
+                                RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
+                            } else {
+                                RoundedCornerShape(0.dp)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(forma)
+                                    .background(EstiloApple.fondoTarjeta)
+                                    .bordeSeccionTablaApple(
+                                        color = FDColors.Border,
+                                        esSuperior = false,
+                                        esInferior = esUltimo
+                                    )
+                            ) {
+                                FilaCatalogoProveedorTablaApple(
+                                    producto = prod,
+                                    simboloMoneda = simboloMoneda,
+                                    puedeDesvincular = proveedor.activo,
+                                    onEditar = { onSolicitarCambiarProducto(prod) },
+                                    onDesvincular = { productoConfirmarDesvincular = prod }
+                                )
+                                if (!esUltimo) {
+                                    HorizontalDivider(
+                                        color = FDColors.Border.copy(alpha = 0.6f),
+                                        thickness = 0.5.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+
+                "CREDITOS" -> {
+                    item(key = "cred_contenido") {
+                        val tieneAlgoCredito = proveedor.saldoAFavor > 0.01 ||
+                            proveedor.saldoAFavor < -0.01 ||
+                            creditosDisponibles.isNotEmpty()
+                        if (!tieneAlgoCredito) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = EstiloApple.fondoTarjeta,
+                                border = BorderStroke(0.5.dp, FDColors.Border)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 32.dp, vertical = 56.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Sin notas de crédito registradas",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = FDColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Las devoluciones, descuentos posteriores o saldos a favor emitidos por este proveedor aparecerán listados aquí.",
+                                        style = EstiloApple.auxiliar.copy(fontSize = 13.5.sp),
+                                        color = FDColors.TextSecondary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.widthIn(max = 440.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = EstiloApple.fondoTarjeta,
+                                border = BorderStroke(0.5.dp, FDColors.Border)
+                            ) {
+                                Box(modifier = Modifier.padding(20.dp)) {
+                                    PanelEstadoCuentaProveedor(
+                                        proveedor = proveedor,
+                                        facturasProveedor = facturasProveedor,
+                                        simboloMoneda = simboloMoneda,
+                                        procesando = procesandoSaldoAFavor,
+                                        onAplicarCreditoFactura = onAplicarCreditoFactura,
+                                        onRegistrarReembolso = onRegistrarReembolso,
+                                        onDeclararSaldoPerdido = onDeclararSaldoPerdido
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "HISTORIAL" -> {
+                    if (registrosHistorial.isEmpty() && movimientosCerrados.isEmpty()) {
+                        item(key = "hist_vacio_total") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = EstiloApple.fondoTarjeta,
+                                border = BorderStroke(0.5.dp, FDColors.Border)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 32.dp, vertical = 56.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Sin órdenes ni facturas registradas",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = FDColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Aún no se han emitido pedidos o comprobantes con este proveedor.",
+                                        style = EstiloApple.auxiliar.copy(fontSize = 13.5.sp),
+                                        color = FDColors.TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        if (registrosHistorial.isNotEmpty()) {
+                            item(key = "hist_tabla_cab") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                                        .background(EstiloApple.fondoTarjeta)
+                                        .bordeSeccionTablaApple(
+                                            color = FDColors.Border,
+                                            esSuperior = true,
+                                            esInferior = false
+                                        )
+                                ) {
+                                    CabeceraTablaHistorialProveedorApple()
+                                    HorizontalDivider(color = FDColors.Border.copy(alpha = 0.7f), thickness = 0.5.dp)
+                                }
+                            }
+
+                            itemsIndexed(
+                                items = registrosHistorial,
+                                key = { _, reg -> reg.clave }
+                            ) { indice, reg ->
+                                val esUltimo = indice == registrosHistorial.lastIndex
+                                val forma = if (esUltimo) {
+                                    RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
+                                } else {
+                                    RoundedCornerShape(0.dp)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(forma)
+                                        .background(EstiloApple.fondoTarjeta)
+                                        .bordeSeccionTablaApple(
+                                            color = FDColors.Border,
+                                            esSuperior = false,
+                                            esInferior = esUltimo
+                                        )
+                                ) {
+                                    FilaTablaHistorialProveedorApple(
+                                        registro = reg,
+                                        onClick = {
+                                            reg.facturaIdAbrir?.let { id -> onAbrirFacturaOrigen(id) }
+                                        }
+                                    )
+                                    if (!esUltimo) {
+                                        HorizontalDivider(
+                                            color = FDColors.Border.copy(alpha = 0.6f),
+                                            thickness = 0.5.dp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (movimientosCerrados.isNotEmpty()) {
+                            item(key = "hist_movs_titulo") {
+                                Spacer(Modifier.height(24.dp))
+                                Text(
+                                    text = "Movimientos de saldo a favor",
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = FDColors.TextSecondary,
+                                    modifier = Modifier.padding(bottom = 10.dp)
+                                )
+                            }
+
+                            itemsIndexed(
+                                items = movimientosCerrados,
+                                key = { _, mov -> "mov_${mov.id.ifBlank { mov.fechaMs.toString() }}" }
+                            ) { indice, mov ->
+                                val esPrimero = indice == 0
+                                val esUltimo = indice == movimientosCerrados.lastIndex
+                                val forma = RoundedCornerShape(
+                                    topStart = if (esPrimero) 14.dp else 0.dp,
+                                    topEnd = if (esPrimero) 14.dp else 0.dp,
+                                    bottomStart = if (esUltimo) 14.dp else 0.dp,
+                                    bottomEnd = if (esUltimo) 14.dp else 0.dp
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(forma)
+                                        .background(EstiloApple.fondoTarjeta)
+                                        .bordeSeccionTablaApple(
+                                            color = FDColors.Border,
+                                            esSuperior = esPrimero,
+                                            esInferior = esUltimo
+                                        )
+                                ) {
+                                    Box(modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+                                        FilaMovimientoSaldo(
+                                            mov = mov,
+                                            factura = facturasProveedor.firstOrNull {
+                                                it.id == mov.facturaId ||
+                                                    it.numeroFactura.equals(mov.facturaNumero, ignoreCase = true)
+                                            },
+                                            simboloMoneda = simboloMoneda,
+                                            estado = clasificarMovimientoSaldo(mov, creditosDisponibles),
+                                            onAbrirFactura = onAbrirFacturaOrigen
+                                        )
+                                    }
+                                    if (!esUltimo) {
+                                        HorizontalDivider(
+                                            color = FDColors.Border.copy(alpha = 0.6f),
+                                            thickness = 0.5.dp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "CONTACTO" -> {
+                    item(key = "contacto_grid") {
+                        TarjetaContactoGridProveedorApple(
+                            proveedor = proveedor,
+                            simboloMoneda = simboloMoneda,
+                            onErrorContacto = { errorContacto = it }
+                        )
+                    }
+
+                    if (proveedor.historialEstado.isNotEmpty()) {
+                        item(key = "contacto_historial_estado") {
+                            Spacer(Modifier.height(24.dp))
+                            Text(
+                                text = "Cambios del proveedor",
+                                style = EstiloApple.cuerpoPequeno.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = FDColors.TextPrimary,
+                                modifier = Modifier.padding(bottom = 10.dp)
+                            )
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = EstiloApple.fondoTarjeta,
+                                border = BorderStroke(0.5.dp, FDColors.Border)
+                            ) {
+                                Box(modifier = Modifier.padding(20.dp)) {
+                                    SeccionHistorialEstadoProveedor(
+                                        entradas = proveedor.historialEstado,
+                                        nombresProveedoresPorId = nombresProveedoresPorId
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "ficha_espacio_inferior") {
+                Spacer(Modifier.height(28.dp))
             }
         }
     }
 }
 
-/**
- * Rótulo de sección con tipografía Apple en Title Case (sin mayúsculas agresivas).
- *
- * @param titulo Nombre del bloque.
- */
 @Composable
-private fun RotuloSeccionProveedor(titulo: String) {
-    Text(
-        text = titulo,
-        style = EstiloApple.tituloSeccion.copy(
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
-        ),
-        color = FDColors.TextPrimary,
-        modifier = Modifier.padding(start = 2.dp)
-    )
-}
-
-/**
- * Bloque con regla de separación de pelo y aire adecuado para el contenido.
- *
- * @param titulo Nombre del bloque.
- * @param conRegla false en el primer bloque si ya está delimitado por la cabecera.
- * @param contenido Contenido del bloque.
- */
-@Composable
-private fun BloqueProveedor(
-    titulo: String,
-    conRegla: Boolean = true,
-    contenido: @Composable ColumnScope.() -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        if (conRegla) {
-            ReglaDocumentoApple(sangria = 0.dp)
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-        RotuloSeccionProveedor(titulo)
-        Spacer(modifier = Modifier.height(12.dp))
-        contenido()
-    }
-}
-
-/**
- * Cabecera de la ficha: monograma, nombre, RUC y fila de acciones Apple.
- */
-@Composable
-private fun CabeceraProveedorApple(
+private fun CabeceraFichaProveedorEditorial(
     proveedor: Proveedor,
+    simboloMoneda: String,
+    mostrarSedesCompartidas: Boolean = false,
     reactivando: Boolean,
-    archivarAbierto: Boolean,
     errorContacto: String?,
     onEditar: () -> Unit,
     onAlternarArchivar: () -> Unit,
     onReactivar: () -> Unit,
-    onNuevoPedido: (() -> Unit)? = null
+    onNuevoPedido: (() -> Unit)?
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 18.dp)
-    ) {
-        // Fila 1: Identidad con todo el ancho disponible para nombres largos y RUC
-        IdentidadProveedorApple(
-            proveedor = proveedor,
-            errorContacto = errorContacto,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Fila 2: Barra de acciones dedicada (Nuevo pedido, Editar, Archivar) sin competir por ancho
-        AccionesProveedorApple(
-            esActivo = proveedor.activo,
-            reactivando = reactivando,
-            onEditar = onEditar,
-            onAlternarArchivar = onAlternarArchivar,
-            onReactivar = onReactivar,
-            onNuevoPedido = onNuevoPedido
-        )
+    val prefijoMoneda = if (simboloMoneda.isNotBlank()) "$simboloMoneda " else ""
+    val nombreElegante = remember(proveedor.nombre) {
+        formatearNombreProveedorDirectorio(proveedor.nombre)
     }
-}
-
-/**
- * Identidad del proveedor: squircle con gradiente suave, nombre y badge de estado.
- */
-@Composable
-private fun IdentidadProveedorApple(
-    proveedor: Proveedor,
-    errorContacto: String?,
-    modifier: Modifier = Modifier
-) {
-    val iniciales = remember(proveedor.nombre) {
-        val palabras = proveedor.nombre.trim().split("\\s+".toRegex()).filter { it.isNotBlank() }
-        when {
-            palabras.size >= 2 -> "${palabras[0].take(1)}${palabras[1].take(1)}".uppercase()
-            proveedor.nombre.isNotBlank() -> proveedor.nombre.take(2).uppercase()
-            else -> "PR"
+    val despachoTexto = remember(proveedor.montoMinimoPedido, prefijoMoneda) {
+        if (proveedor.montoMinimoPedido > 0.01) {
+            "Mín. $prefijoMoneda${String.format(Locale.US, "%,.2f", proveedor.montoMinimoPedido)}"
+        } else {
+            "Despacho libre"
         }
     }
+    val rucTexto = if (proveedor.idFiscal.isNotBlank()) "RUC ${proveedor.idFiscal}" else "Sin RUC"
+    val colorEstado = if (proveedor.activo) EstiloApple.verde else FDColors.TextTertiary
+    val estadoTexto = if (proveedor.activo) "Activo" else "Archivado"
 
     Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            EstiloApple.acento.copy(alpha = 0.18f),
-                            EstiloApple.acento.copy(alpha = 0.08f)
-                        )
-                    )
-                )
-                .border(
-                    BorderStroke(1.dp, EstiloApple.acento.copy(alpha = 0.22f)),
-                    RoundedCornerShape(18.dp)
-                ),
-            contentAlignment = Alignment.Center
+                .weight(1f)
+                .padding(end = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = iniciales,
-                style = EstiloApple.cuerpo.copy(
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp
-                ),
-                color = EstiloApple.acento
+            TextoAutoAjustadoApple(
+                texto = nombreElegante,
+                tamanoMax = 27.sp,
+                tamanoMin = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = FDColors.TextPrimary
             )
-        }
 
-        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = proveedor.nombre,
-                style = EstiloApple.tituloSeccion.copy(
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold
+                text = buildAnnotatedString {
+                    append("$rucTexto · $despachoTexto")
+                    if (mostrarSedesCompartidas && proveedor.sedesCompartidas > 1) {
+                        append(" · ${proveedor.sedesCompartidas} sedes")
+                    }
+                    append(" · ")
+                    withStyle(SpanStyle(color = colorEstado, fontWeight = FontWeight.Medium)) {
+                        append(estadoTexto)
+                    }
+                },
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 13.5.sp,
+                    fontFeatureSettings = "tnum"
                 ),
-                color = FDColors.TextPrimary,
+                color = FDColors.TextSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = if (proveedor.idFiscal.isNotBlank()) "RUC ${proveedor.idFiscal}" else "Sin RUC",
-                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                    color = FDColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                InsigniaCapsula(
-                    texto = if (proveedor.activo) "Activo" else "Archivado",
-                    color = if (proveedor.activo) EstiloApple.verde else EstiloApple.ambar
-                )
-            }
-
             errorContacto?.let { aviso ->
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = aviso,
                     style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
                     color = EstiloApple.rojo
                 )
             }
-
-            if (!proveedor.activo) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Proveedor en archivo histórico. Sus compras y saldos están resguardados.",
-                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                    color = EstiloApple.ambar
-                )
-            }
-        }
-    }
-}
-
-/**
- * Barra de acciones de cabecera: nuevo pedido, edición y control de archivado.
- */
-@Composable
-private fun AccionesProveedorApple(
-    esActivo: Boolean,
-    reactivando: Boolean,
-    onEditar: () -> Unit,
-    onAlternarArchivar: () -> Unit,
-    onReactivar: () -> Unit,
-    onNuevoPedido: (() -> Unit)? = null
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (onNuevoPedido != null && esActivo) {
-            BotonPastilla(
-                texto = "Nuevo pedido",
-                icono = null,
-                principal = true,
-                onClick = onNuevoPedido
-            )
         }
 
-        if (reactivando) {
-            BotonPastilla(
-                texto = "Reactivando…",
-                icono = null,
-                principal = true,
-                cargando = true,
-                habilitado = false,
-                onClick = onReactivar
-            )
-        } else if (!esActivo) {
-            BotonPastilla(
-                texto = "Reactivar",
-                icono = null,
-                principal = true,
-                onClick = onReactivar
-            )
-        } else {
-            BotonPastilla(
+        // Botones limpios de solo texto (cero iconos)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            BotonTextoFichaApple(
                 texto = "Editar",
-                icono = null,
-                destacado = onNuevoPedido == null,
+                colorFondo = EstiloApple.fondoTarjeta,
+                colorTexto = FDColors.TextPrimary,
+                colorBorde = FDColors.Border,
                 onClick = onEditar
             )
-        }
 
-        if (esActivo) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(EstiloApple.fondoPista)
-                    .clickable { onAlternarArchivar() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "📁",
-                    fontSize = 16.sp
+            if (proveedor.activo) {
+                BotonTextoFichaApple(
+                    texto = "Archivar",
+                    colorFondo = EstiloApple.fondoTarjeta,
+                    colorTexto = FDColors.TextSecondary,
+                    colorBorde = FDColors.Border,
+                    onClick = onAlternarArchivar
+                )
+            } else {
+                BotonTextoFichaApple(
+                    texto = if (reactivando) "Restaurando…" else "Restaurar",
+                    colorFondo = EstiloApple.fondoTarjeta,
+                    colorTexto = EstiloApple.acento,
+                    colorBorde = FDColors.Border,
+                    habilitado = !reactivando,
+                    onClick = onReactivar
+                )
+            }
+
+            if (onNuevoPedido != null && proveedor.activo) {
+                BotonTextoFichaApple(
+                    texto = "Nuevo pedido",
+                    colorFondo = EstiloApple.acento,
+                    colorTexto = Color.White,
+                    colorBorde = null,
+                    onClick = onNuevoPedido
                 )
             }
         }
     }
 }
 
-/**
- * Widget Financiero estilo Apple Wallet: Deuda viva destacada, saldo a favor y mínimo de despacho.
- */
 @Composable
-private fun SeccionEstadoCuentaApple(
-    proveedor: Proveedor,
-    deudaPendiente: Double,
-    simboloMoneda: String,
-    errorEscucha: String?
-) {
-    val saldoCrudo = proveedor.saldoAFavor
-    val saldoAFavor = saldoCrudo.coerceAtLeast(0.0)
-    val tieneDeuda = deudaPendiente > 0.01
-
-    BloqueProveedor(titulo = "Estado financiero", conRegla = false) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(EstiloApple.fondoTarjeta)
-                .border(BorderStroke(0.5.dp, EstiloApple.bordeSubbloque), RoundedCornerShape(18.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Métrica Principal: Deuda Pendiente
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "DEUDA PENDIENTE",
-                        style = EstiloApple.tituloColumna.copy(fontSize = 11.5.sp),
-                        color = FDColors.TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = when {
-                            errorEscucha != null -> "Sin datos"
-                            tieneDeuda -> "$simboloMoneda " + String.format(Locale.US, "%.2f", deudaPendiente)
-                            else -> "Al día"
-                        },
-                        style = EstiloApple.cifra.copy(
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp
-                        ),
-                        color = when {
-                            errorEscucha != null -> EstiloApple.ambar
-                            tieneDeuda -> EstiloApple.rojo
-                            else -> EstiloApple.verde
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = when {
-                            errorEscucha != null -> "No se pudo leer el estado real"
-                            tieneDeuda -> "Facturas pendientes de pago"
-                            else -> "Sin facturas pendientes de pago"
-                        },
-                        style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                        color = FDColors.TextSecondary
-                    )
-                }
-
-                InsigniaCapsula(
-                    texto = if (tieneDeuda) "Con deuda" else "Al día",
-                    color = if (tieneDeuda) EstiloApple.rojo else EstiloApple.verde,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-
-            ReglaDocumentoApple(sangria = 0.dp)
-
-            // Sub-métricas: Saldo a favor y Mínimo de despacho
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Saldo a favor
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "SALDO A FAVOR",
-                        style = EstiloApple.tituloColumna.copy(fontSize = 10.5.sp),
-                        color = FDColors.TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "$simboloMoneda " + String.format(Locale.US, "%.2f", saldoAFavor),
-                            style = EstiloApple.cuerpo.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (saldoAFavor > 0.01) EstiloApple.verde else FDColors.TextPrimary
-                        )
-                        if (saldoAFavor > 0.01) {
-                            InsigniaCapsula(
-                                texto = "Disponible",
-                                color = EstiloApple.verde
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (saldoAFavor > 0.01) "Crédito a tu favor" else "Sin saldo disponible",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                        color = FDColors.TextSecondary
-                    )
-                }
-
-                // Despacho mínimo
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "MÍNIMO DE DESPACHO",
-                        style = EstiloApple.tituloColumna.copy(fontSize = 10.5.sp),
-                        color = FDColors.TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (proveedor.montoMinimoPedido > 0) {
-                            "$simboloMoneda " + String.format(Locale.US, "%.2f", proveedor.montoMinimoPedido)
-                        } else {
-                            "Libre"
-                        },
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = FDColors.TextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (proveedor.montoMinimoPedido > 0) "Pedido mínimo exigido" else "Sin pedido mínimo",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                        color = FDColors.TextSecondary
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Central de contacto táctil Apple: accesos rápidos (WhatsApp, Llamar, Correo) y datos de referencia.
- */
-@Composable
-private fun SeccionContactoApple(
-    proveedor: Proveedor,
-    onErrorContacto: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val tieneTelefono = proveedor.telefono.isNotBlank()
-    val tieneEmail = proveedor.email.isNotBlank()
-    // Una sola forma de decir "no hay dato" en toda la ficha (R3, R25).
-    val sinDatos = "Sin datos"
-
-    BloqueProveedor(titulo = "Canales de contacto") {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(EstiloApple.fondoTarjeta)
-                .border(BorderStroke(0.5.dp, EstiloApple.bordeSubbloque), RoundedCornerShape(18.dp))
-        ) {
-            // Fila de accesos rápidos táctiles con emojis estilo Apple
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(EstiloApple.fondoCabeceraPanel)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // WhatsApp
-                BotonAccionRapidaContacto(
-                    emoji = "💬",
-                    texto = "WhatsApp",
-                    color = EstiloApple.verde,
-                    fondo = EstiloApple.verde.copy(alpha = 0.12f),
-                    habilitado = tieneTelefono,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        try {
-                            val tel = proveedor.telefono.replace(" ", "").replace("+", "").replace("-", "")
-                            val uri = Uri.parse("https://wa.me/$tel")
-                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        } catch (e: Exception) {
-                            onErrorContacto("No se pudo abrir WhatsApp: ${e.message ?: "sin detalle"}")
-                        }
-                    }
-                )
-
-                // Llamar
-                BotonAccionRapidaContacto(
-                    emoji = "📞",
-                    texto = "Llamar",
-                    color = EstiloApple.acento,
-                    fondo = EstiloApple.acento.copy(alpha = 0.10f),
-                    habilitado = tieneTelefono,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        try {
-                            val uri = Uri.parse("tel:${proveedor.telefono.replace(" ", "").replace("-", "")}")
-                            context.startActivity(Intent(Intent.ACTION_DIAL, uri))
-                        } catch (e: Exception) {
-                            onErrorContacto("No se pudo iniciar llamada: ${e.message ?: "sin detalle"}")
-                        }
-                    }
-                )
-
-                // Correo
-                BotonAccionRapidaContacto(
-                    emoji = "✉️",
-                    texto = "Correo",
-                    color = EstiloApple.purpura,
-                    fondo = EstiloApple.purpura.copy(alpha = 0.10f),
-                    habilitado = tieneEmail,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        try {
-                            val uri = Uri.parse("mailto:${proveedor.email.trim()}")
-                            context.startActivity(Intent(Intent.ACTION_SENDTO, uri))
-                        } catch (e: Exception) {
-                            onErrorContacto("No se pudo abrir correo: ${e.message ?: "sin detalle"}")
-                        }
-                    }
-                )
-            }
-
-            if (!tieneTelefono && !tieneEmail) {
-                Text(
-                    text = "Sin teléfono ni correo. Agrégalos con «Editar ficha» para poder contactar al proveedor.",
-                    style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                    color = EstiloApple.textoMuted,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
-                )
-            }
-
-            ReglaDocumentoApple(sangria = 0.dp)
-
-            // Lista detallada de datos con emojis estilo Apple
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
-                FilaDatoContactoApple(
-                    emoji = "👤",
-                    etiqueta = "Contacto",
-                    valor = proveedor.contacto.ifBlank { sinDatos },
-                    vacio = proveedor.contacto.isBlank()
-                )
-                ReglaDocumentoApple(sangria = 32.dp)
-                FilaDatoContactoApple(
-                    emoji = "📞",
-                    etiqueta = "Teléfono",
-                    valor = proveedor.telefono.ifBlank { sinDatos },
-                    vacio = !tieneTelefono
-                )
-                ReglaDocumentoApple(sangria = 32.dp)
-                FilaDatoContactoApple(
-                    emoji = "✉️",
-                    etiqueta = "Correo",
-                    valor = proveedor.email.ifBlank { sinDatos },
-                    vacio = !tieneEmail
-                )
-                ReglaDocumentoApple(sangria = 32.dp)
-                FilaDatoContactoApple(
-                    emoji = "📍",
-                    etiqueta = "Dirección",
-                    valor = proveedor.direccion.ifBlank { sinDatos },
-                    vacio = proveedor.direccion.isBlank()
-                )
-            }
-        }
-    }
-}
-
-/**
- * Botón de acceso rápido de contacto táctil.
- */
-@Composable
-private fun BotonAccionRapidaContacto(
-    emoji: String,
+private fun BotonTextoFichaApple(
     texto: String,
-    color: Color,
-    fondo: Color,
-    habilitado: Boolean,
-    modifier: Modifier = Modifier,
+    colorFondo: Color,
+    colorTexto: Color,
+    colorBorde: Color?,
+    habilitado: Boolean = true,
     onClick: () -> Unit
 ) {
-    val forma = RoundedCornerShape(12.dp)
-    Row(
-        modifier = modifier
-            .clip(forma)
-            .background(if (habilitado) fondo else EstiloApple.fondoPista)
-            .clickable(enabled = habilitado, onClick = onClick)
-            .padding(vertical = 9.dp, horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = emoji,
-            fontSize = 14.sp
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = texto,
-            style = EstiloApple.cuerpoPequeno.copy(
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = if (habilitado) color else FDColors.TextTertiary
-        )
-    }
-}
-
-/**
- * Fila de dato informativo de contacto dentro de la tarjeta agrupada.
- */
-@Composable
-private fun FilaDatoContactoApple(
-    emoji: String,
-    etiqueta: String,
-    valor: String,
-    vacio: Boolean = false,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            text = emoji,
-            fontSize = 16.sp
-        )
-        Text(
-            text = etiqueta,
-            style = EstiloApple.cuerpoPequeno.copy(
-                fontSize = 13.sp,
-                color = FDColors.TextSecondary
-            ),
-            modifier = Modifier.width(110.dp)
-        )
-        Text(
-            text = valor,
-            style = EstiloApple.cuerpo.copy(
-                fontSize = 13.5.sp,
-                fontWeight = if (vacio) FontWeight.Normal else FontWeight.Medium
-            ),
-            // "Sin datos" se lee como ausencia, no como un dato más (R3, R18).
-            color = if (vacio) FDColors.TextTertiary else FDColors.TextPrimary,
-            textAlign = TextAlign.End,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-/**
- * Gestión de saldo a favor: solo se dibuja cuando existe crédito disponible o saldo que gestionar.
- */
-@Composable
-private fun SeccionSaldoApple(
-    proveedor: Proveedor,
-    facturasProveedor: List<FacturaCompra>,
-    simboloMoneda: String,
-    procesando: Boolean,
-    onAplicarCreditoFactura: (String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit,
-    onRegistrarReembolso: (String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit,
-    onDeclararSaldoPerdido: (String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, (Result<Unit>) -> Unit) -> Unit,
-    onAbrirFacturaOrigen: (String) -> Unit
-) {
-    val saldoCrudo = proveedor.saldoAFavor
-    // Solo se muestra cuando el proveedor TE DEBE algo: un saldo en cero no
-    // aporta nada y ensucia la ficha (R18).
-    if (saldoCrudo > 0.01) {
-        Spacer(modifier = Modifier.height(24.dp))
-        BloqueProveedor(titulo = "Saldo a favor") {
-            PanelEstadoCuentaProveedor(
-                proveedor = proveedor,
-                facturasProveedor = facturasProveedor,
-                simboloMoneda = simboloMoneda,
-                procesando = procesando,
-                onAplicarCreditoFactura = onAplicarCreditoFactura,
-                onRegistrarReembolso = onRegistrarReembolso,
-                onDeclararSaldoPerdido = onDeclararSaldoPerdido,
-                onAbrirFacturaOrigen = onAbrirFacturaOrigen
-            )
-        }
-    } else if (saldoCrudo < -0.01) {
-        // Dato inconsistente del servidor: se avisa en una línea, sin un panel
-        // entero que confunda a la persona (R3: no se oculta, se explica).
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "El saldo a favor de este proveedor tiene un dato inconsistente. Avisa a soporte.",
-            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-            color = EstiloApple.rojo,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-
-/**
- * Estado vacío cuando el proveedor no tiene productos vinculados.
- */
-@Composable
-private fun EstadoVacioProductosApple(proveedor: Proveedor) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(EstiloApple.fondoTarjeta)
-            .border(BorderStroke(0.5.dp, EstiloApple.bordeSubbloque), RoundedCornerShape(16.dp))
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    Surface(
+        onClick = onClick,
+        enabled = habilitado,
+        shape = RoundedCornerShape(8.dp),
+        color = colorFondo,
+        border = colorBorde?.let { BorderStroke(0.5.dp, it) }
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(EstiloApple.fondoPista),
+                .height(36.dp)
+                .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Default.Inventory2,
-                contentDescription = null,
-                tint = EstiloApple.grisIcono,
-                modifier = Modifier.size(20.dp)
+            Text(
+                text = texto,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = colorTexto,
+                maxLines = 1
             )
         }
-        Text(
-            text = if (proveedor.activo) {
-                "Aún no hay productos vinculados"
-            } else {
-                "Este proveedor archivado no tiene productos"
-            },
-            style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold),
-            color = FDColors.TextPrimary
-        )
-        Text(
-            text = if (proveedor.activo) {
-                "Vincula los medicamentos o insumos que le compras para incluirlos en sus sugerencias de pedido."
-            } else {
-                "No registra catálogo de productos asociado."
-            },
-            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-            color = FDColors.TextSecondary,
-            textAlign = TextAlign.Center
-        )
     }
 }
 
-/**
- * Tarjeta Inset Grouped contenedora de la lista de productos vinculados en tabla compacta Apple.
- */
 @Composable
-private fun CardProductosApple(
-    productos: List<PharmProduct>,
+private fun TarjetaResumenFichaProveedorApple(
+    proveedor: Proveedor,
+    deudaPendiente: Double,
+    facturasPendientesCount: Int,
+    productosCount: Int,
+    creditosCount: Int,
     simboloMoneda: String,
-    onSolicitarCambiarProducto: (PharmProduct) -> Unit,
-    modifier: Modifier = Modifier
+    errorEscucha: String?
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(EstiloApple.fondoTarjeta)
-            .border(BorderStroke(0.5.dp, EstiloApple.bordeSubbloque), RoundedCornerShape(16.dp))
+    val prefijoMoneda = if (simboloMoneda.isNotBlank()) "$simboloMoneda " else ""
+    val deuda = deudaPendiente.coerceAtLeast(0.0)
+    val saldoFavor = proveedor.saldoAFavor.coerceAtLeast(0.0)
+
+    val valorDeuda = if (errorEscucha != null) {
+        "Sin conexión"
+    } else {
+        "$prefijoMoneda${String.format(Locale.US, "%,.2f", deuda)}"
+    }
+    val subDeuda = when {
+        errorEscucha != null -> "Error de lectura"
+        facturasPendientesCount == 1 -> "1 factura pendiente"
+        facturasPendientesCount > 1 -> "$facturasPendientesCount facturas pendientes"
+        else -> "Sin facturas pendientes"
+    }
+
+    val valorSaldo = "$prefijoMoneda${String.format(Locale.US, "%,.2f", saldoFavor)}"
+    val subSaldo = when {
+        creditosCount == 1 -> "1 nota de crédito vigente"
+        creditosCount > 1 -> "$creditosCount notas de crédito vigentes"
+        saldoFavor > 0.01 -> "Crédito disponible"
+        else -> "Sin crédito pendiente"
+    }
+
+    val subCatalogo = if (productosCount == 1) "1 producto vinculado" else "$productosCount productos vinculados"
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = EstiloApple.fondoTarjeta,
+        border = BorderStroke(0.5.dp, FDColors.Border)
     ) {
-        // Encabezados discretos de columna (PRODUCTO, STOCK, COSTO, ···)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(EstiloApple.fondoCabeceraPanel)
-                .padding(horizontal = 16.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(IntrinsicSize.Min)
         ) {
-            Text(
-                text = "PRODUCTO",
-                style = EstiloApple.tituloColumna.copy(fontSize = 10.5.sp),
-                color = FDColors.TextSecondary,
+            ColumnaMetricaGlobalApple(
+                etiqueta = "POR PAGAR",
+                valor = valorDeuda,
+                subtexto = subDeuda,
+                colorValor = when {
+                    errorEscucha != null -> EstiloApple.ambar
+                    deuda > 0.01 -> EstiloApple.rojo
+                    else -> FDColors.TextPrimary
+                },
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = "STOCK",
-                style = EstiloApple.tituloColumna.copy(fontSize = 10.5.sp),
-                color = FDColors.TextSecondary,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(72.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(0.5.dp)
+                    .background(FDColors.Border)
             )
-            Text(
-                text = "COSTO",
-                style = EstiloApple.tituloColumna.copy(fontSize = 10.5.sp),
-                color = FDColors.TextSecondary,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(92.dp)
+            ColumnaMetricaGlobalApple(
+                etiqueta = "SALDO A FAVOR",
+                valor = valorSaldo,
+                subtexto = subSaldo,
+                colorValor = FDColors.TextPrimary,
+                modifier = Modifier.weight(1f)
             )
             Box(
-                modifier = Modifier.width(36.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "···",
-                    style = EstiloApple.tituloColumna.copy(fontSize = 11.sp),
-                    color = FDColors.TextSecondary
-                )
-            }
-        }
-
-        ReglaDocumentoApple(sangria = 0.dp)
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-        ) {
-            itemsIndexed(productos, key = { _, prod -> prod.id }) { indice, producto ->
-                if (indice > 0) {
-                    ReglaDocumentoApple(sangria = 16.dp)
-                }
-                FilaProductoProveedorApple(
-                    producto = producto,
-                    simboloMoneda = simboloMoneda,
-                    onCambiar = { onSolicitarCambiarProducto(producto) }
-                )
-            }
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(0.5.dp)
+                    .background(FDColors.Border)
+            )
+            ColumnaMetricaGlobalApple(
+                etiqueta = "CATÁLOGO AFILIADO",
+                valor = "$productosCount",
+                subtexto = subCatalogo,
+                colorValor = FDColors.TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
 
-/**
- * Fila compacta de producto (48.dp) dentro del Inset Grouped con pastilla de stock, costo y botón contextual [ ··· ].
- */
 @Composable
-private fun FilaProductoProveedorApple(
+private fun BarraPestanasFichaProveedorApple(
+    pestanaActiva: String,
+    productosCount: Int,
+    creditosCount: Int,
+    historialCount: Int,
+    onSeleccionar: (String) -> Unit
+) {
+    val pestanas = listOf(
+        "CATALOGO" to "Catálogo ($productosCount)",
+        "CREDITOS" to "Créditos y Notas ($creditosCount)",
+        "HISTORIAL" to "Historial ($historialCount)",
+        "CONTACTO" to "Contacto"
+    )
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            pestanas.forEach { (clave, etiqueta) ->
+                val activa = pestanaActiva == clave
+                Column(
+                    modifier = Modifier.toqueApple(enabled = true, onClick = { onSeleccionar(clave) }),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = etiqueta,
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = if (activa) FontWeight.SemiBold else FontWeight.Medium,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = if (activa) FDColors.TextPrimary else FDColors.TextSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 11.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(2.dp)
+                            .width(if (activa) 56.dp else 0.dp)
+                            .background(if (activa) EstiloApple.acento else Color.Transparent)
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
+    }
+}
+
+@Composable
+private fun CabeceraTablaCatalogoProveedorApple() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "MEDICAMENTO",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            modifier = Modifier.weight(3.2f)
+        )
+        Text(
+            text = "PRESENTACIÓN",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            modifier = Modifier.weight(1.9f)
+        )
+        Text(
+            text = "STOCK ACTUAL",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.2f)
+        )
+        Text(
+            text = "COSTO BASE",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.2f)
+        )
+        Text(
+            text = "ACCIÓN",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.7f)
+        )
+    }
+}
+
+@Composable
+private fun FilaCatalogoProveedorTablaApple(
     producto: PharmProduct,
     simboloMoneda: String,
-    onCambiar: () -> Unit
+    puedeDesvincular: Boolean,
+    onEditar: () -> Unit,
+    onDesvincular: () -> Unit
 ) {
-    val especificacion = listOfNotNull(
-        producto.empaque.takeIf { it.isNotBlank() },
-        "${producto.content} ${producto.contentUnit}".takeIf { producto.content.isNotBlank() }
-    ).joinToString(" · ")
-
-    val stockBajo = producto.stock <= producto.minStock && producto.minStock > 0
+    val prefijoMoneda = if (simboloMoneda.isNotBlank()) "$simboloMoneda " else ""
+    val presentacion = producto.empaque.trim().ifBlank { "Unidad" }
+    val costoTexto = if (producto.purchasePrice > 0.0) {
+        "$prefijoMoneda${String.format(Locale.US, "%,.2f", producto.purchasePrice)}"
+    } else {
+        "—"
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 24.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Columna 1: Nombre y presentación
         Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center
+            modifier = Modifier.weight(3.2f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = producto.name,
-                style = EstiloApple.cuerpo.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = FDColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            TextoAutoAjustadoApple(
+                texto = producto.name,
+                tamanoMax = 14.sp,
+                tamanoMin = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = FDColors.TextPrimary
             )
-            if (especificacion.isNotBlank()) {
-                Spacer(modifier = Modifier.height(1.dp))
+            if (producto.code.isNotBlank()) {
                 Text(
-                    text = especificacion,
-                    style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                    color = FDColors.TextSecondary,
+                    text = producto.code,
+                    style = EstiloApple.auxiliar.copy(
+                        fontSize = 12.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = FDColors.TextTertiary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // Columna 2: Pastilla de stock (stock <= minStock en ámbar suave, caso contrario en neutro)
-        Box(
-            modifier = Modifier.width(72.dp),
-            contentAlignment = Alignment.CenterEnd
-        ) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = if (stockBajo) EstiloApple.ambar.copy(alpha = 0.14f) else EstiloApple.fondoPista
-            ) {
-                Text(
-                    text = "${producto.stock} u",
-                    style = EstiloApple.cuerpoPequeno.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = if (stockBajo) EstiloApple.ambar else FDColors.TextPrimary,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
-        }
+        Text(
+            text = presentacion,
+            style = EstiloApple.cuerpo.copy(fontSize = 13.5.sp),
+            color = FDColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1.9f)
+        )
 
-        // Columna 3: Costo unitario
-        Column(
-            modifier = Modifier.width(92.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.Center
+        Text(
+            text = "${producto.stock} und.",
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.5.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            color = FDColors.TextPrimary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.weight(1.2f)
+        )
+
+        Text(
+            text = costoTexto,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
+            color = FDColors.TextPrimary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.weight(1.2f)
+        )
+
+        Row(
+            modifier = Modifier.weight(1.7f),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (producto.purchasePrice > 0) {
-                    "$simboloMoneda ${String.format(Locale.US, "%.2f", producto.purchasePrice)}"
-                } else {
-                    "—"
-                },
+                text = "Cambiar",
                 style = EstiloApple.cuerpoPequeno.copy(
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 ),
-                color = FDColors.TextPrimary,
-                maxLines = 1
-            )
-            Text(
-                text = "c/u",
-                style = EstiloApple.auxiliar.copy(fontSize = 10.sp),
-                color = FDColors.TextSecondary
-            )
-        }
-
-        // Columna 4: Botón contextual sutil [ ··· ]
-        Box(
-            modifier = Modifier.width(36.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
+                color = EstiloApple.acento,
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(EstiloApple.fondoPista)
-                    .clickable(onClick = onCambiar),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MoreHoriz,
-                    contentDescription = "Opciones del producto",
-                    tint = EstiloApple.grafito,
-                    modifier = Modifier.size(16.dp)
+                    .toqueApple(enabled = true, onClick = onEditar)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+            if (puedeDesvincular) {
+                Text(
+                    text = "·",
+                    style = EstiloApple.cuerpoPequeno,
+                    color = FDColors.Border,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+                Text(
+                    text = "Desvincular",
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = FDColors.TextSecondary,
+                    modifier = Modifier
+                        .toqueApple(enabled = true, onClick = onDesvincular)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
             }
         }
     }
+}
+
+@Composable
+private fun EstadoVacioTablaFichaApple(
+    titulo: String,
+    detalle: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
+            .background(EstiloApple.fondoTarjeta)
+            .bordeSeccionTablaApple(
+                color = FDColors.Border,
+                esSuperior = false,
+                esInferior = true
+            )
+            .padding(horizontal = 28.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = titulo,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = FDColors.TextPrimary,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = detalle,
+            style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+            color = FDColors.TextSecondary,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun CabeceraTablaHistorialProveedorApple() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "ORDEN / FACTURA",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            modifier = Modifier.weight(2.0f)
+        )
+        Text(
+            text = "FECHA",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            modifier = Modifier.weight(1.7f)
+        )
+        Text(
+            text = "CANTIDAD",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.2f)
+        )
+        Text(
+            text = "TOTAL",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.3f)
+        )
+        Text(
+            text = "ESTADO",
+            style = EstiloApple.tituloColumna,
+            color = FDColors.TextTertiary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.3f)
+        )
+    }
+}
+
+@Composable
+private fun FilaTablaHistorialProveedorApple(
+    registro: RegistroHistorialProveedorUi,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (registro.facturaIdAbrir != null) Modifier.toqueApple(enabled = true, onClick = onClick) else Modifier)
+            .padding(horizontal = 24.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = registro.documento,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
+            color = if (registro.facturaIdAbrir != null) EstiloApple.acento else FDColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(2.0f)
+        )
+        Text(
+            text = registro.fechaTexto,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.5.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            color = FDColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1.7f)
+        )
+        Text(
+            text = registro.cantidadTexto,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.5.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            color = FDColors.TextSecondary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.weight(1.2f)
+        )
+        Text(
+            text = registro.totalTexto,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
+            color = FDColors.TextPrimary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.weight(1.3f)
+        )
+        Text(
+            text = registro.estadoTexto,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = registro.colorEstado,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.weight(1.3f)
+        )
+    }
+}
+
+@Composable
+private fun TarjetaContactoGridProveedorApple(
+    proveedor: Proveedor,
+    simboloMoneda: String,
+    onErrorContacto: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val prefijoMoneda = if (simboloMoneda.isNotBlank()) "$simboloMoneda " else ""
+    val sinDato = "Sin registrar"
+    val tieneTel = proveedor.telefono.isNotBlank()
+    val tieneEmail = proveedor.email.isNotBlank()
+    val nombreElegante = remember(proveedor.nombre) {
+        formatearNombreProveedorDirectorio(proveedor.nombre)
+    }
+    val condicionTexto = if (proveedor.montoMinimoPedido > 0.01) {
+        "Mín. $prefijoMoneda${String.format(Locale.US, "%,.2f", proveedor.montoMinimoPedido)}"
+    } else {
+        "Despacho libre"
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = EstiloApple.fondoTarjeta,
+        border = BorderStroke(0.5.dp, FDColors.Border)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Fila 1: Razón social | RUC
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+            ) {
+                CeldaDatoContactoApple(
+                    etiqueta = "Razón social",
+                    valor = nombreElegante,
+                    tabular = false,
+                    vacio = proveedor.nombre.isBlank(),
+                    modifier = Modifier.weight(1f)
+                )
+                Box(modifier = Modifier.fillMaxHeight().width(0.5.dp).background(FDColors.Border))
+                CeldaDatoContactoApple(
+                    etiqueta = "RUC",
+                    valor = proveedor.idFiscal.ifBlank { sinDato },
+                    tabular = true,
+                    vacio = proveedor.idFiscal.isBlank(),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
+
+            // Fila 2: Condición de despacho | Asesor comercial
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+            ) {
+                CeldaDatoContactoApple(
+                    etiqueta = "Condición de despacho",
+                    valor = condicionTexto,
+                    tabular = true,
+                    vacio = false,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(modifier = Modifier.fillMaxHeight().width(0.5.dp).background(FDColors.Border))
+                CeldaDatoContactoApple(
+                    etiqueta = "Asesor comercial",
+                    valor = proveedor.contacto.ifBlank { sinDato },
+                    tabular = false,
+                    vacio = proveedor.contacto.isBlank(),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
+
+            // Fila 3: Teléfono (con acciones de texto puro) | Correo electrónico
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 24.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Teléfono",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = FDColors.TextTertiary
+                        )
+                        if (tieneTel) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "Llamar",
+                                    style = EstiloApple.auxiliar.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = EstiloApple.acento,
+                                    modifier = Modifier.toqueApple(enabled = true, onClick = {
+                                        try {
+                                            val uri = Uri.parse("tel:${proveedor.telefono.replace(" ", "").replace("-", "")}")
+                                            context.startActivity(Intent(Intent.ACTION_DIAL, uri))
+                                        } catch (e: Exception) {
+                                            onErrorContacto("No se pudo iniciar llamada: ${e.message ?: "sin detalle"}")
+                                        }
+                                    })
+                                )
+                                Text(
+                                    text = "WhatsApp",
+                                    style = EstiloApple.auxiliar.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = EstiloApple.verde,
+                                    modifier = Modifier.toqueApple(enabled = true, onClick = {
+                                        try {
+                                            val tel = proveedor.telefono.replace(" ", "").replace("+", "").replace("-", "")
+                                            val uri = Uri.parse("https://wa.me/$tel")
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                        } catch (e: Exception) {
+                                            onErrorContacto("No se pudo abrir WhatsApp: ${e.message ?: "sin detalle"}")
+                                        }
+                                    })
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = proveedor.telefono.ifBlank { sinDato },
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 14.sp,
+                            fontWeight = if (tieneTel) FontWeight.Medium else FontWeight.Normal,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = if (tieneTel) FDColors.TextPrimary else FDColors.TextTertiary
+                    )
+                }
+
+                Box(modifier = Modifier.fillMaxHeight().width(0.5.dp).background(FDColors.Border))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 24.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Correo electrónico",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = FDColors.TextTertiary
+                        )
+                        if (tieneEmail) {
+                            Text(
+                                text = "Enviar correo",
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = EstiloApple.acento,
+                                modifier = Modifier.toqueApple(enabled = true, onClick = {
+                                    try {
+                                        val uri = Uri.parse("mailto:${proveedor.email.trim()}")
+                                        context.startActivity(Intent(Intent.ACTION_SENDTO, uri))
+                                    } catch (e: Exception) {
+                                        onErrorContacto("No se pudo abrir correo: ${e.message ?: "sin detalle"}")
+                                    }
+                                })
+                            )
+                        }
+                    }
+                    Text(
+                        text = proveedor.email.ifBlank { sinDato },
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 14.sp,
+                            fontWeight = if (tieneEmail) FontWeight.Medium else FontWeight.Normal
+                        ),
+                        color = if (tieneEmail) FDColors.TextPrimary else FDColors.TextTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
+
+            // Fila 4 (ancho completo): Dirección fiscal
+            CeldaDatoContactoApple(
+                etiqueta = "Dirección fiscal",
+                valor = proveedor.direccion.ifBlank { sinDato },
+                tabular = false,
+                vacio = proveedor.direccion.isBlank(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun CeldaDatoContactoApple(
+    etiqueta: String,
+    valor: String,
+    tabular: Boolean,
+    vacio: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = etiqueta,
+            style = EstiloApple.auxiliar.copy(
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = FDColors.TextTertiary
+        )
+        Text(
+            text = valor,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 14.sp,
+                fontWeight = if (vacio) FontWeight.Normal else FontWeight.Medium,
+                fontFeatureSettings = if (tabular) "tnum" else "normal"
+            ),
+            color = if (vacio) FDColors.TextTertiary else FDColors.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun construirRegistrosHistorialProveedor(
+    proveedor: Proveedor,
+    pedidosAbiertos: List<PedidoCompra>,
+    facturasProveedor: List<FacturaCompra>,
+    simboloMoneda: String
+): List<RegistroHistorialProveedorUi> {
+    val prefijoMoneda = if (simboloMoneda.isNotBlank()) "$simboloMoneda " else ""
+    val fmtFecha = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("es", "PE"))
+
+    val lista = mutableListOf<RegistroHistorialProveedorUi>()
+
+    facturasProveedor.forEach { fact ->
+        val monto = fact.totalPapel.coerceAtLeast(0.0)
+        val (estadoTexto, colorEstado) = when {
+            fact.esAnulada -> "Anulada" to FDColors.TextTertiary
+            fact.esTotalmentePagada -> "Conforme" to EstiloApple.verde
+            else -> "Con deuda" to EstiloApple.rojo
+        }
+        val doc = buildString {
+            append(if (fact.numeroFactura.isNotBlank()) "Fact. ${fact.numeroFactura}" else "Factura")
+            if (fact.pedidoNumeroOrden.isNotBlank()) {
+                append(" · ${fact.pedidoNumeroOrden}")
+            }
+        }
+        val fechaMs = fact.creadoElTimestamp?.toDate()?.time ?: 0L
+        val fechaTexto = fact.fechaEmision.trim().ifBlank {
+            fact.fechaRegistro.trim().ifBlank {
+                if (fechaMs > 0L) fmtFecha.format(Date(fechaMs)) else "—"
+            }
+        }
+        val cantItems = fact.items.sumOf { it.cantidadTotal.toInt() }
+        val cantidadTexto = if (cantItems > 0) "$cantItems und." else fact.condicionPago.ifBlank { "—" }
+
+        lista.add(
+            RegistroHistorialProveedorUi(
+                clave = "fact_${fact.id}",
+                documento = doc,
+                fechaTexto = fechaTexto,
+                cantidadTexto = cantidadTexto,
+                totalTexto = "$prefijoMoneda${String.format(Locale.US, "%,.2f", monto)}",
+                estadoTexto = estadoTexto,
+                colorEstado = colorEstado,
+                facturaIdAbrir = fact.id,
+                ordenMs = fechaMs
+            )
+        )
+    }
+
+    val ordenesYaFacturadas = facturasProveedor.mapNotNull { it.pedidoId.takeIf(String::isNotBlank) }.toSet()
+    pedidosAbiertos
+        .filter { ped ->
+            (ped.proveedorId == proveedor.id || ped.proveedorNombre.equals(proveedor.nombre, ignoreCase = true)) &&
+                ped.id !in ordenesYaFacturadas
+        }
+        .forEach { ped ->
+            val unidades = ped.totalUnidades.takeIf { it > 0 } ?: ped.items.sumOf { it.cantidad }
+            val (estadoTexto, colorEstado) = if (ped.estado.equals("ENTREGA_PARCIAL", ignoreCase = true)) {
+                "Entrega parcial" to EstiloApple.ambar
+            } else {
+                "En camino" to EstiloApple.acento
+            }
+            val fechaTexto = ped.fechaEmision.trim().ifBlank {
+                if (ped.fechaEmisionMs > 0L) fmtFecha.format(Date(ped.fechaEmisionMs)) else "—"
+            }
+            lista.add(
+                RegistroHistorialProveedorUi(
+                    clave = "ped_${ped.id}",
+                    documento = ped.numeroOrden.ifBlank { ped.id },
+                    fechaTexto = fechaTexto,
+                    cantidadTexto = "$unidades und.",
+                    totalTexto = "$prefijoMoneda${String.format(Locale.US, "%,.2f", ped.totalInversion)}",
+                    estadoTexto = estadoTexto,
+                    colorEstado = colorEstado,
+                    facturaIdAbrir = null,
+                    ordenMs = ped.fechaEmisionMs
+                )
+            )
+        }
+
+    return lista.sortedByDescending { it.ordenMs }
 }

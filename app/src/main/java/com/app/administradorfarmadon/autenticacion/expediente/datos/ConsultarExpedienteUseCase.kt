@@ -28,15 +28,21 @@ sealed class ResultadoExpediente {
 }
 
 interface ConsultarExpedienteUseCase {
-    fun observar(ruc: String): Flow<ResultadoExpediente>
+    fun observar(ruc: String, email: String): Flow<ResultadoExpediente>
 }
 
 class ConsultarExpedienteUseCaseImpl : ConsultarExpedienteUseCase {
-    override fun observar(ruc: String): Flow<ResultadoExpediente> = callbackFlow {
+    override fun observar(ruc: String, email: String): Flow<ResultadoExpediente> = callbackFlow {
         val db = FarmadonFirestore.db
         val rucTrim = ruc.normalizarDocumento()
+        val emailTrim = email.trim()
         if (rucTrim.isEmpty()) {
             trySend(ResultadoExpediente.NoEncontrado)
+            close()
+            return@callbackFlow
+        }
+        if (emailTrim.isBlank() || !emailTrim.contains("@")) {
+            trySend(ResultadoExpediente.Error("Ingresa el correo con el que registraste la farmacia."))
             close()
             return@callbackFlow
         }
@@ -52,6 +58,17 @@ class ConsultarExpedienteUseCaseImpl : ConsultarExpedienteUseCase {
                 }
 
                 if (solDoc != null && solDoc.exists()) {
+                    // Segundo factor: el expediente no se abre solo con el RUC/DNI.
+                    // El correo debe coincidir con el de la cuenta que se registró.
+                    val emailDoc = (solDoc.getString("email") ?: solDoc.getString("usuario") ?: "").trim()
+                    if (emailDoc.isNotBlank() && !emailDoc.equals(emailTrim, ignoreCase = true)) {
+                        trySend(
+                            ResultadoExpediente.Error(
+                                "El documento y el correo no coinciden con ningún expediente."
+                            )
+                        )
+                        return@addSnapshotListener
+                    }
                     val campos = (solDoc.get("camposACorregir") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                     val mensaje = solDoc.getString("mensajeBrixo") ?: solDoc.getString("motivoRechazo") ?: solDoc.getString("motivoObservacion")
                     trySend(
@@ -70,6 +87,15 @@ class ConsultarExpedienteUseCaseImpl : ConsultarExpedienteUseCase {
                     farmaciaListener = FarmadonPaths.farmacia(db, rucTrim)
                         .addSnapshotListener { farmaciaDoc, _ ->
                             if (farmaciaDoc != null && farmaciaDoc.exists()) {
+                                val emailFarmacia = (farmaciaDoc.getString("email") ?: farmaciaDoc.getString("usuario") ?: "").trim()
+                                if (emailFarmacia.isNotBlank() && !emailFarmacia.equals(emailTrim, ignoreCase = true)) {
+                                    trySend(
+                                        ResultadoExpediente.Error(
+                                            "El documento y el correo no coinciden con ningún expediente."
+                                        )
+                                    )
+                                    return@addSnapshotListener
+                                }
                                 val estadoFarmacia = farmaciaDoc.getString("estado") ?: "activo"
                                 if (estadoFarmacia == "suspendido") {
                                     trySend(

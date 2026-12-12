@@ -10,7 +10,10 @@ import com.app.administradorfarmadon.inventario.compartido.datos.ProveedorReposi
 import com.app.administradorfarmadon.inventario.compartido.datos.ResultadoBajaProveedor
 import com.app.administradorfarmadon.inventario.compartido.logica.ProveedorContrato
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
-import com.app.administradorfarmadon.inventario.compartido.modelo.esNombreDuplicadoProveedor
+import com.app.administradorfarmadon.inventario.compartido.modelo.proveedorConDocumentoFiscal
+import com.app.administradorfarmadon.inventario.compartido.modelo.proveedorConEmail
+import com.app.administradorfarmadon.inventario.compartido.modelo.proveedorConNombre
+import com.app.administradorfarmadon.inventario.compartido.modelo.proveedorConTelefono
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos.InventarioFirestoreRepository
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import java.util.concurrent.atomic.AtomicInteger
@@ -97,7 +100,7 @@ class GestionProveedoresCoordinador(
 
         val prodsDeEsteProveedor = estado.todosLosProductos.filter { p ->
             if (provEntidad != null) {
-                perteneceAProveedor(p, provEntidad, estado.proveedores)
+                perteneceAProveedor(p, provEntidad)
             } else {
                 resolverProveedorProducto(p, estado.proveedores).equals(nombreLimpio, ignoreCase = true)
             }
@@ -174,10 +177,34 @@ class GestionProveedoresCoordinador(
         if (uiState.value.guardandoProveedor) return
 
         val editando = uiState.value.proveedorEditando
-        // Misma pieza que usa la pantalla para avisar: una sola regla de nombre repetido (R25).
-        val yaExisteNombre = esNombreDuplicadoProveedor(nombreTrim, editando?.id, uiState.value.proveedores)
-        if (yaExisteNombre) {
-            uiState.update { it.copy(errorGuardadoProveedor = "Ya existe un proveedor con el nombre '$nombreTrim'.") }
+        val proveedoresLista = uiState.value.proveedores
+        val rucTrim = idFiscal.trim()
+        val telTrim = telefono.trim()
+        val emailTrim = email.trim()
+
+        // Validación canónica SSOT (R25): ningún dato único puede quedar vinculado a dos proveedores.
+        proveedorConDocumentoFiscal(rucTrim, editando?.id, proveedoresLista)?.let { dup ->
+            uiState.update {
+                it.copy(errorGuardadoProveedor = "El documento fiscal $rucTrim ya está vinculado al proveedor «${dup.nombre}».")
+            }
+            return
+        }
+        proveedorConNombre(nombreTrim, editando?.id, proveedoresLista)?.let { dup ->
+            uiState.update {
+                it.copy(errorGuardadoProveedor = "La razón social «$nombreTrim» ya está registrada como «${dup.nombre}».")
+            }
+            return
+        }
+        proveedorConTelefono(telTrim, editando?.id, proveedoresLista)?.let { dup ->
+            uiState.update {
+                it.copy(errorGuardadoProveedor = "El teléfono $telTrim ya está vinculado al proveedor «${dup.nombre}».")
+            }
+            return
+        }
+        proveedorConEmail(emailTrim, editando?.id, proveedoresLista)?.let { dup ->
+            uiState.update {
+                it.copy(errorGuardadoProveedor = "El correo $emailTrim ya está vinculado al proveedor «${dup.nombre}».")
+            }
             return
         }
 
@@ -238,7 +265,7 @@ class GestionProveedoresCoordinador(
 
             val res = proveedorRepository.registrarOActualizarProveedor(
                 proveedorAGuardar,
-                uiState.value.proveedorEditandoOriginal?.let { ProveedorContrato.fotoFichaEditable(it) }
+                uiState.value.proveedorEditandoOriginal?.let { ProveedorContrato.fotoEditableFormulario(it) }
             )
             if (res.isSuccess) {
                 uiState.update {
@@ -435,52 +462,6 @@ class GestionProveedoresCoordinador(
         }
     }
 
-    fun migrarProductosLegadosCoincidencia(
-        onResult: (Boolean, String) -> Unit
-    ) {
-        scope.launch {
-            try {
-                val clienteId = SessionManager.clienteIdGarantizado
-                val sucursalId = SessionManager.sucursalIdEfectiva
-                val provActivos = uiState.value.proveedores.filter { it.activo }
-                // Catálogo FRESCO: la migración no decide con una foto vieja. Otra tablet
-                // pudo vincular un producto hace un segundo; migrar con datos viejos
-                // dejaría trabajo a medias (R3, R8).
-                val recarga = onTraerCatalogoFresco()
-                val productos = recarga.getOrElse {
-                    val msg = "No pude actualizar el catálogo; no se migró nada. Revisa tu conexión y reintenta."
-                    uiState.update { it.copy(mensajeError = msg) }
-                    onResult(false, msg)
-                    return@launch
-                }
-                val res = proveedorRepository.vincularProductosLegadosPorCoincidenciaExacta(
-                    clienteId = clienteId,
-                    sucursalId = sucursalId,
-                    productos = productos,
-                    proveedoresActivos = provActivos,
-                    usuarioEmail = SessionManager.email,
-                    usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Administración" }
-                )
-                res.onSuccess { total ->
-                    onRecargarInventarioSilencioso()
-                    val msj = if (total > 0) "Se vincularon $total producto(s) legados por coincidencia exacta."
-                              else "No se encontraron productos legados pendientes de vincular."
-                    uiState.update { it.copy(mensajeExito = msj) }
-                    onResult(true, msj)
-                }.onFailure { e ->
-                    val msg = e.message ?: "Error al vincular productos legados."
-                    uiState.update { it.copy(mensajeError = msg) }
-                    onResult(false, msg)
-                }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                val msg = e.message ?: "Error inesperado en migración de productos legados."
-                uiState.update { it.copy(mensajeError = msg) }
-                onResult(false, msg)
-            }
-        }
-    }
-
     fun vincularProductoAProveedor(
         productoId: String,
         proveedor: Proveedor,
@@ -502,6 +483,47 @@ class GestionProveedoresCoordinador(
                 },
                 onFailure = { e ->
                     uiState.update { it.copy(mensajeError = "No se pudo afiliar el producto: ${e.message}") }
+                }
+            )
+            onResultado?.invoke(res)
+        }
+    }
+
+    /**
+     * Afilia varios productos al mismo proveedor en una sola operación
+     * (asignación masiva desde Reposición → "Sin proveedor habitual").
+     *
+     * @param productoIds Productos elegidos en la selección múltiple.
+     * @param proveedor Proveedor destino ya elegido.
+     * @param onResultado Resultado real para que la pantalla cierre el modo
+     * selección solo cuando la escritura confirmó.
+     */
+    fun vincularProductosMasivo(
+        productoIds: List<String>,
+        proveedor: Proveedor,
+        onResultado: ((Result<Unit>) -> Unit)? = null
+    ) {
+        scope.launch {
+            val res = proveedorRepository.vincularProductosMasivo(productoIds, proveedor.id, proveedor.nombre)
+            res.fold(
+                onSuccess = {
+                    productoIds.forEach { productoId ->
+                        carritoGestor.limpiarProductoDeOtrosCarritos(productoId, proveedor.nombre)
+                    }
+                    onRecargarInventarioSilencioso()
+                    val n = productoIds.distinct().size
+                    uiState.update {
+                        it.copy(
+                            mensajeExito = if (n == 1) {
+                                "1 producto afiliado a ${proveedor.nombre}."
+                            } else {
+                                "$n productos afiliados a ${proveedor.nombre}."
+                            }
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    uiState.update { it.copy(mensajeError = "No se pudo afiliar en masa: ${e.message}") }
                 }
             )
             onResultado?.invoke(res)
@@ -542,15 +564,9 @@ class GestionProveedoresCoordinador(
                 return@launch
             }
 
-            val absorberDestinoLegado = nombreIdentificaUnicamenteA(
-                idFicha = proveedor.id,
-                nombre = proveedor.nombre,
-                proveedores = uiState.value.proveedores
-            )
             val resultado = try {
                 carritoGestor.moverPedidoSinProveedorAProveedor(
-                    proveedor = proveedor,
-                    absorberDestinoLegado = absorberDestinoLegado
+                    proveedor = proveedor
                 )
             } catch (e: CancellationException) {
                 throw e

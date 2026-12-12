@@ -53,6 +53,27 @@ data class LoteConsumido(
     val costoUnitarioReal: Double = 0.0
 )
 
+/**
+ * Datos formales de la prescripción médica para medicamentos controlados / DIGEMID.
+ * Nace de la interacción en el mostrador y se asienta en el Libro Oficial de Recetas (R25).
+ */
+data class DatosRecetaMedica(
+    val numeroReceta: String = "",
+    val fechaReceta: String = "",
+    val medicoNombre: String = "",
+    val medicoColegiatura: String = "",
+    val esRetenida: Boolean = false,
+    val pacienteNombre: String = "",
+    val pacienteDocumento: String = "",
+    val observaciones: String = ""
+)
+
+data class CambioMismoProductoItem(
+    val cantidad: Int = 0,
+    val fechaMs: Long = 0L,
+    val motivo: String = ""
+)
+
 data class ItemVenta(
     val productoId: String = "",
     val nombreProducto: String = "",
@@ -66,6 +87,8 @@ data class ItemVenta(
     val requiereReceta: Boolean = false,
     /** La cajera marcó este producto como receta verificada en el mostrador. */
     val recetaVerificada: Boolean = false,
+    /** Datos opcionales y formales de la receta para el Libro Oficial (DIGEMID). */
+    val datosReceta: DatosRecetaMedica? = null,
     /** Trazabilidad de anaquel y lote sugerido por FEFO (FASE 11 H2). */
     val loteSugerido: String = "",
     val loteVencimientoSugerido: String = "",
@@ -81,7 +104,9 @@ data class ItemVenta(
      * agregar al carrito para descontar en la misma unidad que el stock físico.
      * (Los números enteros viejos se leen como Double sin migrar.)
      */
-    val unidadesPorPresentacion: Double = 1.0
+    val unidadesPorPresentacion: Double = 1.0,
+    /** Trazabilidad discreta de cambios 1 a 1 por el mismo producto (no altera total ni estado). */
+    val cambiosMismoProducto: List<CambioMismoProductoItem> = emptyList()
 ) {
     val cantidadDevolvible: Int get() = (cantidad - cantidadDevuelta).coerceAtLeast(0)
 }
@@ -151,6 +176,14 @@ data class Venta(
     // Vínculo de CAMBIO: NC que originó esta venta ("" = venta normal).
     val origenCambioId: String = "",
     val origenCambioNumero: String = "",
+    // Vínculo de CORRECCIÓN: esta venta reemplaza a otra comprobante anulado
+    // por corrección (id + número visible). Vacío = venta normal.
+    val reemplazaAId: String = "",
+    val reemplazaANumero: String = "",
+    // Vínculo inverso: esta venta (anulada por corrección) fue reemplazada por
+    // otra comprobante ya emitido. Vacío = anulada por otro motivo o vigente.
+    val reemplazadaPorId: String = "",
+    val reemplazadaPorNumero: String = "",
     // Rastro de receta verificada en mostrador (quién la pidió y cuándo)
     val recetaVerificada: Boolean = false,
     val recetaVerificadaPor: String = "",
@@ -175,7 +208,11 @@ data class Venta(
     val paisVersion: Long = 0L,
     val impuestoCodigo: String = "",
     val impuestoTasa: Double = -1.0,
-    val impuestoIncluido: Boolean = true
+    val impuestoIncluido: Boolean = true,
+    /** Trazabilidad congelada del programa de puntos en esta venta. */
+    val puntosGanados: Long = 0L,
+    val puntosCanjeados: Long = 0L,
+    val descuentoPuntos: Double = 0.0
 ) {
     companion object {
         const val ESTADO_COMPLETADA = "COMPLETADA"
@@ -246,6 +283,8 @@ data class CajaSesion(
     val ingresos: Double = 0.0,
     val retiros: Double = 0.0,
     val devolucionesEfectivo: Double = 0.0,
+    /** Abonos de fiados cobrados en este turno, por método (cobranza, no ventas). */
+    val abonosPorMetodo: Map<String, Double> = emptyMap(),
     val cantidadVentas: Int = 0,
     val cantidadDevoluciones: Int = 0,
     /** Foto original firmada al momento del cierre (auditoría post-cierre). */
@@ -255,6 +294,11 @@ data class CajaSesion(
 ) {
     val cajaIdentificador: String
         get() = cajaId.ifBlank { if (abiertoPorId.isNotBlank()) "caja_$abiertoPorId" else "caja_principal" }
+
+    /** Total cobrado hoy por abonos de fiados (ya entró a caja). */
+    val totalAbonosCobrados: Double get() = abonosPorMetodo.values.sum()
+    /** Vendido a crédito en este turno: por cobrar, nunca efectivo del turno. */
+    val fiadoOtorgado: Double get() = ventasPorMetodo[CuentaCorrienteContrato.TIPO_PAGO] ?: 0.0
 
     companion object {
         const val ESTADO_ABIERTA = "ABIERTA"
@@ -279,6 +323,7 @@ data class CajaSesion(
                 abiertoPorNombre = estadoCaja.abiertoPorNombre,
                 cajaId = estadoCaja.cajaIdentificador,
                 ventasPorMetodo = estadoCaja.ventasPorMetodo,
+                abonosPorMetodo = estadoCaja.abonosPorMetodo,
                 totalVentas = estadoCaja.totalVentas,
                 ingresos = estadoCaja.ingresos,
                 retiros = estadoCaja.retiros,
@@ -313,6 +358,9 @@ data class EstadoCaja(
     /** Informativo para el desglose del cierre: cuánto salió en reembolsos de efectivo.
      *  NO se resta del esperado (ya está neteado dentro de ventasPorMetodo). */
     val devolucionesEfectivo: Double = 0.0,
+    /** Abonos de fiados cobrados en este turno, por método real de pago.
+     *  NO son ventas nuevas: son cobranza de ventas ya registradas. */
+    val abonosPorMetodo: Map<String, Double> = emptyMap(),
     val cantidadVentas: Int = 0,
     val cantidadDevoluciones: Int = 0
 ) {
@@ -326,6 +374,13 @@ data class EstadoCaja(
     val efectivoEsperado: Double
         get() = fondoInicial + ventasEfectivo + ingresos - retiros
     val totalVentas: Double get() = ventasPorMetodo.values.sum()
+    /** Total cobrado hoy por abonos de fiados (efectivo ya está en [ingresos]). */
+    val totalAbonosCobrados: Double get() = abonosPorMetodo.values.sum()
+    /** Vendido a crédito hoy: es cuenta por cobrar, NUNCA efectivo del turno. */
+    val fiadoOtorgado: Double get() = ventasPorMetodo[CuentaCorrienteContrato.TIPO_PAGO] ?: 0.0
+    /** Esperado digital por método: ventas de hoy + abonos de fiados de hoy. */
+    fun esperadoDigitalPorMetodo(tipoId: String): Double =
+        (ventasPorMetodo[tipoId] ?: 0.0) + (abonosPorMetodo[tipoId] ?: 0.0)
 
     fun fechaAperturaLegible(): String {
         if (aperturaMs <= 0L) return ""
@@ -564,7 +619,11 @@ data class FacturacionDocumento(
     val ultimoError: String = "",
     val responseTimeMs: Long = 0L,
     val reintentos: Int = 0,
-    val historialIntentos: List<Map<String, Any?>> = emptyList()
+    val historialIntentos: List<Map<String, Any?>> = emptyList(),
+    val reemplazaADocId: String = "",
+    val reemplazaANumero: String = "",
+    val reemplazadoPorDocId: String = "",
+    val reemplazadoPorNumero: String = ""
 ) {
     companion object {
         const val ESTADO_PENDIENTE = "PENDIENTE"

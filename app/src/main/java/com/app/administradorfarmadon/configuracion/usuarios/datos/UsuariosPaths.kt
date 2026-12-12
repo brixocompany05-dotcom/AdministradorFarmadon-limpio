@@ -15,6 +15,9 @@ object UsuariosPaths {
     fun usuariosSubcoleccion(db: FirebaseFirestore, farmaciaId: String) =
         FarmadonPaths.usuarios(db, farmaciaId)
 
+    fun accesosBrixo(db: FirebaseFirestore, farmaciaId: String) =
+        FarmadonPaths.accesosBrixo(db, farmaciaId)
+
     fun sucursales(db: FirebaseFirestore, farmaciaId: String) =
         FarmadonPaths.sucursales(db, farmaciaId)
 

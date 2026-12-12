@@ -25,6 +25,7 @@ import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 
@@ -182,9 +183,7 @@ internal fun InspectorLoteActivo(
     isPrivileged: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val (singular, plural) = resolverPerfilUnidad(p)
-    val unidadDisp = if (lote.cantidad == 1.0) singular else plural
-    val unidadVend = if (lote.ventasRegistradas == 1.0) singular else plural
+
 
     val totalLote = lote.cantidad + lote.ventasRegistradas
     val ratioRestante = if (totalLote > 0.0) {
@@ -272,7 +271,7 @@ internal fun InspectorLoteActivo(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Stock disponible", style = FDType.Caption.copy(fontSize = 10.5.sp, color = FDColors.TextSecondary))
                     Text(
-                        text = "${formatearCantidadLote(lote.cantidad)} $unidadDisp",
+                        text = FormatoCantidadInventario.formatear(lote.cantidad, p),
                         style = FDType.Body.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = InterPremium),
                         color = FDColors.TextPrimary
                     )
@@ -299,7 +298,7 @@ internal fun InspectorLoteActivo(
                         style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = FDColors.TextSecondary)
                     )
                     Text(
-                        text = "${formatearCantidadLote(lote.ventasRegistradas)} $unidadVend dispensadas",
+                        text = "${FormatoCantidadInventario.formatear(lote.ventasRegistradas, p)} dispensadas",
                         style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = FDColors.TextTertiary)
                     )
                 }

@@ -97,6 +97,7 @@ class FacturacionPayloadBuilderTest {
 
         val venta = Venta(
             id = "venta123",
+            monedaCodigo = "PEN",
             items = listOf(
                 ItemVenta(
                     productoId = "p1",
@@ -120,24 +121,34 @@ class FacturacionPayloadBuilderTest {
         assertEquals("20601234567-03-B001-00000042", payload["fileName"])
 
         @Suppress("UNCHECKED_CAST")
-        val documentMap = payload["document"] as Map<String, Any?>
         val documentBodyMap = payload["documentBody"] as Map<String, Any?>
-        assertEquals("03", documentMap["documento"])
-        assertEquals("03", documentBodyMap["documento"])
-        assertEquals("B001", documentMap["serie"])
-        assertEquals("42", documentMap["correlativo"])
+        @Suppress("UNCHECKED_CAST")
+        val tipoMap = documentBodyMap["cbc:InvoiceTypeCode"] as Map<String, Any?>
+        assertEquals("03", tipoMap["_text"])
+        @Suppress("UNCHECKED_CAST")
+        val idMap = documentBodyMap["cbc:ID"] as Map<String, Any?>
+        assertEquals("B001-00000042", idMap["_text"])
 
         @Suppress("UNCHECKED_CAST")
-        val clienteMap = documentMap["cliente"] as Map<String, Any?>
-        assertEquals("1", clienteMap["tipoDoc"])
-        assertEquals("12345678", clienteMap["numDoc"])
-        assertEquals("Juan Perez", clienteMap["rznSocial"])
+        val clienteParty = (documentBodyMap["cac:AccountingCustomerParty"] as Map<String, Any?>)["cac:Party"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val clienteId = (clienteParty["cac:PartyIdentification"] as Map<String, Any?>)["cbc:ID"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val clienteAttrs = clienteId["_attributes"] as Map<String, Any?>
+        assertEquals("1", clienteAttrs["schemeID"])
+        assertEquals("12345678", clienteId["_text"])
 
         @Suppress("UNCHECKED_CAST")
-        val totalesMap = documentMap["totales"] as Map<String, Any?>
-        assertEquals(8.47, totalesMap["gravadas"])
-        assertEquals(1.53, totalesMap["igv"])
-        assertEquals(10.00, totalesMap["total"])
+        val taxTotal = documentBodyMap["cac:TaxTotal"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val igvText = (taxTotal["cbc:TaxAmount"] as Map<String, Any?>)["_text"] as Number
+        assertEquals(1.53, igvText.toDouble(), 0.001)
+
+        @Suppress("UNCHECKED_CAST")
+        val monetaryTotal = documentBodyMap["cac:LegalMonetaryTotal"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val payableText = (monetaryTotal["cbc:PayableAmount"] as Map<String, Any?>)["_text"] as Number
+        assertEquals(10.00, payableText.toDouble(), 0.001)
     }
 
     @Test
@@ -158,6 +169,7 @@ class FacturacionPayloadBuilderTest {
 
         val venta = Venta(
             id = "ventaSimple",
+            monedaCodigo = "PEN",
             items = listOf(
                 ItemVenta(
                     productoId = "p1",
@@ -173,11 +185,15 @@ class FacturacionPayloadBuilderTest {
         val payload = FacturacionPayloadBuilder.construirSendBillPayload(emisorValido, doc, venta)
 
         @Suppress("UNCHECKED_CAST")
-        val documentMap = payload["document"] as Map<String, Any?>
+        val documentBodyMap = payload["documentBody"] as Map<String, Any?>
         @Suppress("UNCHECKED_CAST")
-        val clienteMap = documentMap["cliente"] as Map<String, Any?>
-        assertEquals("0", clienteMap["tipoDoc"])
-        assertEquals("00000000", clienteMap["numDoc"])
+        val clienteParty = (documentBodyMap["cac:AccountingCustomerParty"] as Map<String, Any?>)["cac:Party"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val clienteId = (clienteParty["cac:PartyIdentification"] as Map<String, Any?>)["cbc:ID"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val clienteAttrs = clienteId["_attributes"] as Map<String, Any?>
+        assertEquals("0", clienteAttrs["schemeID"])
+        assertEquals("00000000", clienteId["_text"])
     }
 
     @Test
@@ -197,6 +213,7 @@ class FacturacionPayloadBuilderTest {
 
         val ventaOriginal = Venta(
             id = "vOriginal",
+            monedaCodigo = "PEN",
             serie = "B001",
             correlativo = 42L,
             tipoComprobante = "BOLETA"
@@ -219,22 +236,25 @@ class FacturacionPayloadBuilderTest {
         val payload = FacturacionPayloadBuilder.construirSendBillPayload(emisorValido, doc, ventaOriginal, devolucion)
 
         @Suppress("UNCHECKED_CAST")
-        val documentMap = payload["document"] as Map<String, Any?>
-        assertEquals("07", documentMap["documento"])
+        val documentBodyMap = payload["documentBody"] as Map<String, Any?>
+        assertEquals("20601234567-07-BC01-00000001", payload["fileName"])
 
         @Suppress("UNCHECKED_CAST")
-        val docModificado = documentMap["docModificado"] as? Map<String, Any?>
-        assertNotNull(docModificado)
-        assertEquals("03", docModificado?.get("documento"))
-        assertEquals("B001", docModificado?.get("serie"))
-        assertEquals("42", docModificado?.get("correlativo"))
-        assertEquals("DEVOLUCIÓN DE MERCADERÍA", docModificado?.get("motivo"))
+        val billingRef = documentBodyMap["cac:BillingReference"] as? Map<String, Any?>
+        assertNotNull(billingRef)
+        @Suppress("UNCHECKED_CAST")
+        val invoiceRef = billingRef?.get("cac:InvoiceDocumentReference") as? Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("03", (invoiceRef?.get("cbc:DocumentTypeCode") as? Map<String, Any?>)?.get("_text"))
+        @Suppress("UNCHECKED_CAST")
+        assertEquals("B001-00000042", (invoiceRef?.get("cbc:ID") as? Map<String, Any?>)?.get("_text"))
     }
 
     @Test
     fun construirSendBillPayload_guardsAdversariales_rechazanAntesDeQuemarNumero() {
         val ventaBase = Venta(
             id = "v1",
+            monedaCodigo = "PEN",
             items = listOf(ItemVenta(productoId = "p1", nombreProducto = "Paracetamol", cantidad = 1, precioUnitario = 10.0, subtotal = 10.0))
         )
         val docBase = FacturacionDocumento(
@@ -330,6 +350,7 @@ class FacturacionPayloadBuilderTest {
 
         val venta = Venta(
             id = "venta_redondeo",
+            monedaCodigo = "PEN",
             subtotal = 12.35,
             redondeo = 0.05,
             total = 12.40,
@@ -347,14 +368,18 @@ class FacturacionPayloadBuilderTest {
         val payload = FacturacionPayloadBuilder.construirSendBillPayload(emisorValido, doc, venta)
         assertNotNull(payload)
         @Suppress("UNCHECKED_CAST")
-        val documentMap = payload["document"] as Map<String, Any?>
+        val documentBodyMap = payload["documentBody"] as Map<String, Any?>
         @Suppress("UNCHECKED_CAST")
-        val totales = documentMap["totales"] as Map<String, Any>
-        assertEquals(12.40, (totales["total"] as Number).toDouble(), 0.001)
+        val monetaryTotal = documentBodyMap["cac:LegalMonetaryTotal"] as Map<String, Any?>
+        assertEquals(12.40, ((monetaryTotal["cbc:PayableAmount"] as Map<String, Any?>)["_text"] as Number).toDouble(), 0.001)
 
         @Suppress("UNCHECKED_CAST")
-        val detalles = documentMap["detalles"] as List<Map<String, Any>>
-        val totalDetalles = detalles.sumOf { (it["mtoValorVenta"] as Double) + (it["igv"] as Double) }
+        val detalles = documentBodyMap["cac:InvoiceLine"] as List<Map<String, Any?>>
+        val totalDetalles = detalles.sumOf { linea ->
+            val baseLinea = ((linea["cbc:LineExtensionAmount"] as Map<String, Any?>)["_text"] as Number).toDouble()
+            val igvLinea = (((linea["cac:TaxTotal"] as Map<String, Any?>)["cbc:TaxAmount"] as Map<String, Any?>)["_text"] as Number).toDouble()
+            baseLinea + igvLinea
+        }
         assertEquals(12.40, totalDetalles, 0.01)
     }
 
@@ -378,6 +403,7 @@ class FacturacionPayloadBuilderTest {
 
         val ventaOriginal = Venta(
             id = "vRedondeada",
+            monedaCodigo = "PEN",
             serie = "B001",
             correlativo = 42L,
             tipoComprobante = "BOLETA"
@@ -400,15 +426,132 @@ class FacturacionPayloadBuilderTest {
         val payload = FacturacionPayloadBuilder.construirSendBillPayload(emisorValido, doc, ventaOriginal, devolucion)
 
         @Suppress("UNCHECKED_CAST")
-        val documentMap = payload["document"] as Map<String, Any?>
+        val documentBodyMap = payload["documentBody"] as Map<String, Any?>
         @Suppress("UNCHECKED_CAST")
-        val detalles = documentMap["detalles"] as List<Map<String, Any>>
-        val totalDetalles = detalles.sumOf { (it["mtoValorVenta"] as Double) + (it["igv"] as Double) }
+        val detalles = documentBodyMap["cac:CreditNoteLine"] as List<Map<String, Any?>>
+        val totalDetalles = detalles.sumOf { linea ->
+            val baseLinea = ((linea["cbc:LineExtensionAmount"] as Map<String, Any?>)["_text"] as Number).toDouble()
+            val igvLinea = (((linea["cac:TaxTotal"] as Map<String, Any?>)["cbc:TaxAmount"] as Map<String, Any?>)["_text"] as Number).toDouble()
+            baseLinea + igvLinea
+        }
         assertEquals(12.40, totalDetalles, 0.001)
 
         val ultima = detalles.last()
-        val cantidad = ultima["cantidad"] as Int
-        val precioUnitario = (ultima["mtoPrecioUnitario"] as Number).toDouble()
+        val cantidad = ((ultima["cbc:CreditedQuantity"] as Map<String, Any?>)["_text"] as Number).toInt()
+        @Suppress("UNCHECKED_CAST")
+        val pricingList = (ultima["cac:PricingReference"] as Map<String, Any?>)["cac:AlternativeConditionPrice"] as Map<String, Any?>
+        val precioUnitario = ((pricingList["cbc:PriceAmount"] as Map<String, Any?>)["_text"] as Number).toDouble()
         assertEquals(12.40, precioUnitario * cantidad, 0.011)
+    }
+
+    @Test
+    fun construirSendBillPayload_ventaExoneradaCeroPorciento_emiteCodigo20YTributo9997Exo() {
+        val doc = FacturacionDocumento(
+            id = "b_exo_1",
+            tipo = "BOLETA",
+            serie = "B001",
+            correlativo = 99L,
+            clienteTipoDoc = "DNI",
+            clienteNumeroDoc = "12345678",
+            clienteNombre = "Paciente Selva",
+            total = 25.0,
+            fechaMs = 1700000000000L
+        )
+        val ventaExonerada = Venta(
+            id = "b_exo_1",
+            monedaCodigo = "PEN",
+            serie = "B001",
+            correlativo = 99L,
+            tipoComprobante = "BOLETA",
+            impuestoTasa = 0.0,
+            impuestoIncluido = true,
+            items = listOf(
+                ItemVenta(
+                    productoId = "p1",
+                    nombreProducto = "Vitamina C Exonerada",
+                    cantidad = 1,
+                    precioUnitario = 25.0,
+                    subtotal = 25.0
+                )
+            )
+        )
+
+        val payload = FacturacionPayloadBuilder.construirSendBillPayload(emisorValido, doc, ventaExonerada)
+
+        @Suppress("UNCHECKED_CAST")
+        val documentBodyMap = payload["documentBody"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val taxSubtotals = (documentBodyMap["cac:TaxTotal"] as Map<String, Any?>)["cac:TaxSubtotal"] as List<Map<String, Any?>>
+        @Suppress("UNCHECKED_CAST")
+        val taxSchemeDoc = ((taxSubtotals.first()["cac:TaxCategory"] as Map<String, Any?>)["cac:TaxScheme"] as Map<String, Any?>)
+        assertEquals("9997", (taxSchemeDoc["cbc:ID"] as Map<String, Any?>)["_text"])
+        assertEquals("EXO", (taxSchemeDoc["cbc:Name"] as Map<String, Any?>)["_text"])
+
+        @Suppress("UNCHECKED_CAST")
+        val lineas = documentBodyMap["cac:InvoiceLine"] as List<Map<String, Any?>>
+        @Suppress("UNCHECKED_CAST")
+        val lineaTaxSubtotals = ((lineas.first()["cac:TaxTotal"] as Map<String, Any?>)["cac:TaxSubtotal"] as List<Map<String, Any?>>)
+        @Suppress("UNCHECKED_CAST")
+        val categoriaLinea = lineaTaxSubtotals.first()["cac:TaxCategory"] as Map<String, Any?>
+        assertEquals("20", (categoriaLinea["cbc:TaxExemptionReasonCode"] as Map<String, Any?>)["_text"])
+        @Suppress("UNCHECKED_CAST")
+        val esquemaLinea = categoriaLinea["cac:TaxScheme"] as Map<String, Any?>
+        assertEquals("9997", (esquemaLinea["cbc:ID"] as Map<String, Any?>)["_text"])
+        assertEquals("EXO", (esquemaLinea["cbc:Name"] as Map<String, Any?>)["_text"])
+    }
+
+    @Test
+    fun construirSendBillPayload_normalizaTasaDecimal018A18PorcientoYCodigoUuid30Chars() {
+        val doc = FacturacionDocumento(
+            id = "b_cambio_1",
+            tipo = "BOLETA",
+            serie = "B001",
+            correlativo = 7L,
+            clienteTipoDoc = "NINGUNO",
+            clienteNumeroDoc = "",
+            clienteNombre = "Consumidor Final",
+            total = 30.0,
+            fechaMs = 1700000000000L
+        )
+        val ventaConTasaDecimal = Venta(
+            id = "b_cambio_1",
+            monedaCodigo = "PEN",
+            serie = "B001",
+            correlativo = 7L,
+            tipoComprobante = "BOLETA",
+            impuestoTasa = 0.18,
+            impuestoIncluido = true,
+            items = listOf(
+                ItemVenta(
+                    productoId = "5659639b-d26d-4bd7-91b4-c0c4047892f2",
+                    nombreProducto = "Amoxicilina 500mg",
+                    cantidad = 1,
+                    precioUnitario = 30.0,
+                    subtotal = 30.0
+                )
+            )
+        )
+
+        val payload = FacturacionPayloadBuilder.construirSendBillPayload(emisorValido, doc, ventaConTasaDecimal)
+
+        @Suppress("UNCHECKED_CAST")
+        val documentBodyMap = payload["documentBody"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val lineas = documentBodyMap["cac:InvoiceLine"] as List<Map<String, Any?>>
+        val primeraLinea = lineas.first()
+
+        @Suppress("UNCHECKED_CAST")
+        val lineaTaxSubtotals = ((primeraLinea["cac:TaxTotal"] as Map<String, Any?>)["cac:TaxSubtotal"] as List<Map<String, Any?>>)
+        @Suppress("UNCHECKED_CAST")
+        val categoriaLinea = lineaTaxSubtotals.first()["cac:TaxCategory"] as Map<String, Any?>
+        val percent = ((categoriaLinea["cbc:Percent"] as Map<String, Any?>)["_text"] as Number).toDouble()
+        assertEquals(18.0, percent, 0.001)
+
+        @Suppress("UNCHECKED_CAST")
+        val itemMap = primeraLinea["cac:Item"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val sellerId = ((itemMap["cac:SellersItemIdentification"] as Map<String, Any?>)["cbc:ID"] as Map<String, Any?>)["_text"] as String
+        assertTrue("El código SUNAT no debe exceder 30 caracteres (fue ${sellerId.length})", sellerId.length <= 30)
+        assertTrue("El código SUNAT debe ser alfanumérico limpio", sellerId.all { it.isLetterOrDigit() || it == '_' })
     }
 }

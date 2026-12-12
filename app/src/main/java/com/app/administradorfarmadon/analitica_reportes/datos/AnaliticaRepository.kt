@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.analitica_reportes.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
@@ -11,7 +12,9 @@ import com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository
 import com.app.administradorfarmadon.inventario.compartido.datos.FacturaCompraRepository
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.ventas.compartido.datos.CuentaCorrienteRepository
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
+import com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorriente
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
@@ -71,7 +74,7 @@ class AnaliticaRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando ventas hoy ($diaHoy): ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -177,7 +180,7 @@ class AnaliticaRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando devoluciones hoy ($diaHoy): ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -286,7 +289,7 @@ class AnaliticaRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando punteros de caja: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -357,7 +360,7 @@ class AnaliticaRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando caja_movimientos: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -520,6 +523,30 @@ class AnaliticaRepository(
             }.sortedByDescending { it.fechaMs }
         } catch (e: Exception) {
             Log.e(TAG, "Error obteniendo movimientos de caja del período: ${e.message}", e)
+            throw e
+        }
+    }
+
+    /**
+     * Cuentas de fiado con deuda viva en la sede EN VISTA (ver ≠ operar, R1):
+     * usa los ids explícitos de Analítica, jamás la sede de la sesión del POS.
+     * Colección inexistente = vacío real (el fiado nunca se activó aquí).
+     */
+    suspend fun obtenerCuentasConDeuda(
+        farmaciaId: String,
+        sucursalId: String
+    ): List<CuentaCorriente> {
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return emptyList()
+        return try {
+            val coleccion = FarmadonPaths.sucursal(db, farmaciaId, sucursalId)
+                .collection("cuentas_corriente")
+            val docs = agotarConsultaPaginada(
+                coleccion.whereGreaterThan("saldoCentimos", 0L)
+            )
+            docs.map { doc -> CuentaCorrienteRepository.mapearCuenta(doc.id, doc.data) }
+                .filter { it.saldoCentimos > 0L }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error obteniendo cuentas por cobrar: ${e.message}", e)
             throw e
         }
     }
@@ -835,7 +862,7 @@ class AnaliticaRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando compras en tiempo real: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             val docs = snapshot?.documents ?: emptyList()

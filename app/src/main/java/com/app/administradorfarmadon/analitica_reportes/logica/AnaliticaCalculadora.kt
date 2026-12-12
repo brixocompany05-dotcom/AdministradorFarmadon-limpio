@@ -12,8 +12,11 @@ import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.facturacion.envio.datos.FacturacionPayloadBuilder
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.ventas.compartido.logica.CondicionDevolucion
 import com.app.administradorfarmadon.ventas.compartido.logica.esDeJornadaAnterior
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
+import com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorriente
+import com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
@@ -56,7 +59,17 @@ object AnaliticaCalculadora {
         val netas = redondear2(brutas - devTotal)
 
         val costoBruto = redondear2(noAnuladas.sumOf { it.costoTotalReal })
-        val costoDev = redondear2(devolucionesById.values.sumOf { it.costoTotalDevuelto })
+        // Solo el producto APTO vuelve al inventario y, por tanto, su costo
+        // sale del COGS. La merma NO vuelve: su costo sigue siendo costo de
+        // mercadería vendida. Restarlo aquí inflaría la ganancia y haría que
+        // el reporte de mermas pareciera una pérdida adicional inexistente.
+        val costoDev = redondear2(
+            devolucionesById.values.sumOf { dev ->
+                dev.items
+                    .filter { CondicionDevolucion.esAptaParaReventa(it.condicion) }
+                    .sumOf { it.montoCosto }
+            }
+        )
         val costoNeto = redondear2(costoBruto - costoDev)
 
         val util = redondear2(netas - costoNeto)
@@ -129,6 +142,63 @@ object AnaliticaCalculadora {
             cantidadVentasSinCosto = ventasSinCosto.size,
             ventasPorMetodo = metodosNetos,
             ticketsPorMetodo = ticketsMetodoMap
+        )
+    }
+
+    /**
+     * Control de fiado del período + deuda viva actual (puro, determinista).
+     *
+     * - Vendido fiado: sale de [MetricasVentas.fiadoOtorgado] (método CUENTA_CORRIENTE neto).
+     * - Abonos cobrados: movimientos INGRESO de caja del período cuyo nombre es el
+     *   del fiado ("Fiar a cuenta"); se agrupan por su método REAL de pago
+     *   (efectivo/Yape/…), jamás como venta nueva.
+     * - Saldo actual: suma de saldos vivos en céntimos; vencida = vence hoy o antes.
+     */
+    fun calcularFiado(
+        metricas: MetricasVentas,
+        movimientosCajaPeriodo: Collection<MovimientoCaja>,
+        cuentasConDeuda: List<CuentaCorriente>,
+        ahoraMs: Long,
+        saldoActualLegible: Boolean = true,
+        abonosLegibles: Boolean = true
+    ): FiadoAnalytics {
+        val abonos = movimientosCajaPeriodo.filter { mov ->
+            mov.tipo == MovimientoCaja.TIPO_INGRESO &&
+                mov.metodoNombre.equals(CuentaCorrienteContrato.NOMBRE_VISIBLE, ignoreCase = true)
+        }
+        val abonosPorMetodo = abonos
+            .groupBy { mov -> mov.metodoTipo.trim().uppercase(Locale.US).ifBlank { "SIN_ESPECIFICAR" } }
+            .mapValues { (_, grupo) -> redondear2(grupo.sumOf { kotlin.math.abs(it.monto) }) }
+
+        val deudores = cuentasConDeuda
+            .filter { it.saldoCentimos > 0L }
+            .sortedWith(
+                compareByDescending<CuentaCorriente> { it.saldoCentimos }
+            )
+            .map { cta ->
+                val vencida = cta.proximoVencimientoMs in 1..ahoraMs
+                DeudorFiado(
+                    nombre = cta.nombreCliente.ifBlank { "Cliente sin nombre" },
+                    documento = cta.numeroDocumento,
+                    saldo = redondear2(cta.saldoCentimos / 100.0),
+                    venceMs = cta.proximoVencimientoMs,
+                    estaVencida = vencida
+                )
+            }
+
+        return FiadoAnalytics(
+            vendidoFiadoPeriodo = redondear2(metricas.fiadoOtorgado),
+            ticketsFiadoPeriodo = metricas.ticketsPorMetodo[CuentaCorrienteContrato.TIPO_PAGO] ?: 0,
+            abonosCobradosPeriodo = redondear2(abonosPorMetodo.values.sum()),
+            abonosPorMetodoPeriodo = abonosPorMetodo,
+            cantidadAbonosPeriodo = abonos.size,
+            saldoPorCobrarActual = if (saldoActualLegible) redondear2(deudores.sumOf { it.saldo }) else 0.0,
+            clientesConDeuda = if (saldoActualLegible) deudores.size else 0,
+            cantidadVencidas = if (saldoActualLegible) deudores.count { it.estaVencida } else 0,
+            montoVencido = if (saldoActualLegible) redondear2(deudores.filter { it.estaVencida }.sumOf { it.saldo }) else 0.0,
+            deudores = if (saldoActualLegible) deudores else emptyList(),
+            saldoActualLegible = saldoActualLegible,
+            abonosLegibles = abonosLegibles
         )
     }
 

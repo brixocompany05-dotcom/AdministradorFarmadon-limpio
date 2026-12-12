@@ -136,6 +136,23 @@ class ReportarPagoViewModel @JvmOverloads constructor(
         iniciarEscuchas()
     }
 
+    /**
+     * Desmontaje total al cerrar sesión: cancela la escucha de canales y
+     * solicitud, devuelve el estado a su valor inicial y renueva el ticket
+     * de intento. Nada del pago de la cuenta que se fue sobrevive al
+     * siguiente ingreso en la misma tablet.
+     */
+    fun alCerrarSesion() {
+        escuchaJob?.cancel()
+        escuchaJob = null
+        intentoId = java.util.UUID.randomUUID().toString()
+        solicitudPrecargadaId = ""
+        ultimaAprobacionVistaId = ""
+        estadoAnteriorUltima = null
+        emailBorrador = ""
+        _uiState.value = ReportarPagoUiState()
+    }
+
     private fun iniciarEscuchas() {
         escuchaJob?.cancel()
         _uiState.update {
@@ -163,9 +180,23 @@ class ReportarPagoViewModel @JvmOverloads constructor(
                     }
                     .collect { canales ->
                         _uiState.update { actual ->
+                            // Si BRIXO publica una sola cuenta, no tiene sentido
+                            // obligar a elegir: se deja seleccionada y visible.
+                            val bancoUnico = canales.metodosActivos
+                                .singleOrNull()
+                                ?.bancoNombre
+                                .orEmpty()
                             actual.copy(
                                 canalesPago = canales,
-                                errorCanales = null
+                                errorCanales = null,
+                                bancoSeleccionado = if (
+                                    actual.bancoSeleccionado.isBlank() &&
+                                    bancoUnico.isNotBlank()
+                                ) {
+                                    bancoUnico
+                                } else {
+                                    actual.bancoSeleccionado
+                                }
                             )
                         }
                     }

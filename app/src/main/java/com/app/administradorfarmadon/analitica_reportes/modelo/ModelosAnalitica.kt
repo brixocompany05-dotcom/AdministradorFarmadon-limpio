@@ -3,6 +3,7 @@ package com.app.administradorfarmadon.analitica_reportes.modelo
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
+import com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
@@ -35,7 +36,8 @@ enum class FuenteDatos(val label: String, val esCritica: Boolean) {
     CAJA("Caja y Movimientos de Gaveta", esCritica = false),
     INVENTARIO("Inventario y Stock", esCritica = false),
     COMPRAS("Compras a Proveedores", esCritica = false),
-    FACTURACION("Facturación Electrónica (SUNAT)", esCritica = false)
+    FACTURACION("Facturación Electrónica (SUNAT)", esCritica = false),
+    FIADO("Fiado y cuentas por cobrar", esCritica = false)
 }
 
 /**
@@ -107,7 +109,56 @@ data class MetricasVentas(
     val cantidadVentasSinCosto: Int = 0,
     val ventasPorMetodo: Map<String, Double> = emptyMap(),
     val ticketsPorMetodo: Map<String, Int> = emptyMap()
+) {
+    /** Vendido a crédito en el período: es POR COBRAR, nunca dinero cobrado hoy. */
+    val fiadoOtorgado: Double get() = ventasPorMetodo[CuentaCorrienteContrato.TIPO_PAGO] ?: 0.0
+
+    /** Lo vendido y cobrado en el acto en el período (ventas netas sin el fiado). */
+    val vendidoCobradoEnElActo: Double get() = ventasNetas - fiadoOtorgado
+}
+
+/** Un cliente que hoy debe en la sede en vista (saldo vivo, no del período). */
+data class DeudorFiado(
+    val nombre: String = "",
+    val documento: String = "",
+    val saldo: Double = 0.0,
+    val venceMs: Long = 0L,
+    val estaVencida: Boolean = false
 )
+
+/**
+ * Control de fiado para Analítica y Reportes.
+ *
+ * Tres bandejas que jamás se mezclan:
+ * - [vendidoFiadoPeriodo]: ventas a crédito del período (por cobrar).
+ * - [abonosCobradosPeriodo]: cobranza de fiados que entró a caja en el período
+ *   (puede venir de ventas de días anteriores; NO es venta nueva).
+ * - [saldoPorCobrarActual] / [deudores]: la deuda viva HOY en la sede en vista.
+ *
+ * [saldoActualLegible] / [abonosLegibles] distinguen "cero real" de "no se
+ * pudo leer": si una fuente falló, la pantalla lo declara en vez de mostrar 0.
+ */
+data class FiadoAnalytics(
+    val vendidoFiadoPeriodo: Double = 0.0,
+    val ticketsFiadoPeriodo: Int = 0,
+    val abonosCobradosPeriodo: Double = 0.0,
+    val abonosPorMetodoPeriodo: Map<String, Double> = emptyMap(),
+    val cantidadAbonosPeriodo: Int = 0,
+    val saldoPorCobrarActual: Double = 0.0,
+    val clientesConDeuda: Int = 0,
+    val cantidadVencidas: Int = 0,
+    val montoVencido: Double = 0.0,
+    val deudores: List<DeudorFiado> = emptyList(),
+    val saldoActualLegible: Boolean = true,
+    val abonosLegibles: Boolean = true
+) {
+    /** Movimiento neto del período: cuánto creció la deuda por operar (no es el saldo total). */
+    val netoPeriodo: Double get() = vendidoFiadoPeriodo - abonosCobradosPeriodo
+
+    val hayDatosFiado: Boolean
+        get() = vendidoFiadoPeriodo > 0.001 || abonosCobradosPeriodo > 0.001 ||
+            saldoPorCobrarActual > 0.001 || deudores.isNotEmpty()
+}
 
 /**
  * Estado general de UI para la pantalla de Analítica y Reportes (SaaS Enterprise).

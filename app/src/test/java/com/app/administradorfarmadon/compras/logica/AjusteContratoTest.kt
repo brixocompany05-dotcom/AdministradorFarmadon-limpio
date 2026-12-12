@@ -216,12 +216,16 @@ class AjusteContratoTest {
             usuarioEmail = "a@f.pe",
             usuarioNombre = "Ana",
             motivo = "Motivo amplio",
-            ahoraMs = 1L
+            ahoraMs = 1L,
+            stockAnterior = 20.0,
+            stockResultante = 18.0
         )
         assertEquals(AjusteContrato.LLAVES_KARDEX_SALIDA, salida.keys.toList())
         assertEquals(-2.0, salida["cantidad"])
         assertEquals(-2.0, salida["cantidadTotal"])
         assertEquals(-2.0, salida["cantidadComercial"])
+        assertEquals(20.0, salida["stockAnterior"])
+        assertEquals(18.0, salida["stockResultante"])
         assertEquals("MERMA-CENTRAL-0001", salida["referenciaNumero"])
         assertEquals("MERMA-CENTRAL-0001", salida["referenciaId"])
     }

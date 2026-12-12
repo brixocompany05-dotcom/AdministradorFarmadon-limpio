@@ -20,7 +20,20 @@ object PermisoSede {
     /** Topes de sedes leídos del documento de suscripción, en orden de preferencia. */
     fun topesDesde(doc: Map<String, Any?>): List<Long> =
         listOf("maxSucursalesAlContratar", "maxSucursales", "max_sucursales")
-            .mapNotNull { clave -> (doc[clave] as? Number)?.toLong() }
+            .mapNotNull { clave -> numero(doc[clave]) }
+
+    /**
+     * Lee un tope escrito como número o como texto.
+     *
+     * BrixoPanel y las fichas antiguas pueden guardar "3" en texto; un tope
+     * legible no puede degradar el plan a una sola sede (F1, fail-closed solo
+     * cuando el dato no existe o no es numérico).
+     */
+    private fun numero(valor: Any?): Long? = when (valor) {
+        is Number -> valor.toLong()
+        is String -> valor.trim().toLongOrNull()
+        else -> null
+    }
 
     /** El tope real del contrato (1 si no hay dato legible). */
     fun topeContratado(doc: Map<String, Any?>?): Long =

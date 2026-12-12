@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.inventario.compartido.ui.apple
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -31,9 +32,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -43,6 +44,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.aModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.X
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -96,6 +103,8 @@ private val ALTURA_CAMPO = 46.dp
  * @param habilitado false si el campo es de solo lectura.
  * @param estiloTexto Estilo del texto escrito (permite cifras protagonistas).
  * @param alto Alto del campo.
+ * @param fondo Color de fondo del campo; transparente permite edición en el sitio.
+ * @param estiloPrefijo Estilo opcional del prefijo (por ejemplo, el símbolo de moneda).
  * @param contenidoFinal Contenido a la derecha del campo (botón de ojo, etc.).
  * @param transformacionVisual Cómo se muestra el texto (ocultar contraseñas).
  */
@@ -112,10 +121,20 @@ fun CampoInsetApple(
     habilitado: Boolean = true,
     estiloTexto: TextStyle = EstiloApple.cuerpo,
     alto: Dp = ALTURA_CAMPO,
+    fondo: Color = EstiloApple.fondoCampo,
+    estiloPrefijo: TextStyle? = null,
     contenidoFinal: (@Composable () -> Unit)? = null,
-    transformacionVisual: VisualTransformation = VisualTransformation.None
+    transformacionVisual: VisualTransformation = VisualTransformation.None,
+    focusRequester: FocusRequester = remember { FocusRequester() },
+    accionTeclado: ImeAction = ImeAction.Next,
+    alSiguiente: (() -> Unit)? = null,
+    alListo: (() -> Unit)? = null,
+    cerrarAlListo: Boolean = accionTeclado == ImeAction.Done && alSiguiente == null,
+    mostrarLimpiar: Boolean = false
 ) {
     var tieneFoco by remember { mutableStateOf(false) }
+    val controllerViora = LocalVioraKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     val colorAnillo = when {
         !habilitado -> Color.Transparent
@@ -130,7 +149,7 @@ fun CampoInsetApple(
             .height(alto)
             .visibleSobreTeclado(alto),
         shape = RoundedCornerShape(EstiloApple.radioCampo),
-        color = EstiloApple.fondoCampo,
+        color = fondo,
         border = if (habilitado && (error || tieneFoco)) BorderStroke(1.5.dp, colorAnillo) else null
     ) {
         Row(
@@ -156,7 +175,7 @@ fun CampoInsetApple(
             if (!prefijo.isNullOrBlank()) {
                 Text(
                     text = prefijo,
-                    style = estiloTexto.copy(
+                    style = estiloPrefijo ?: estiloTexto.copy(
                         fontSize = 15.sp,
                         color = if (habilitado) FDColors.TextSecondary else FDColors.TextTertiary
                     )
@@ -170,12 +189,14 @@ fun CampoInsetApple(
                     Text(
                         text = placeholder,
                         style = estiloTexto.copy(fontSize = 14.sp, color = FDColors.TextTertiary),
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                BasicTextField(
-                    value = valor,
-                    onValueChange = onValorChange,
+                val estadoTexto = rememberTextoSincronizado(valor, onValorChange)
+                BasicTextFieldAutoAjustable(
+                    value = estadoTexto.value,
+                    onValueChange = { estadoTexto.onValueChange(it) },
                     enabled = habilitado,
                     singleLine = true,
                     visualTransformation = transformacionVisual,
@@ -183,15 +204,55 @@ fun CampoInsetApple(
                         color = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary
                     ),
                     cursorBrush = if (habilitado) SolidColor(EstiloApple.acento) else SolidColor(Color.Transparent),
-                    keyboardOptions = KeyboardOptions(keyboardType = teclado, imeAction = ImeAction.Next),
+                    keyboardOptions = KeyboardOptions(keyboardType = teclado, imeAction = accionTeclado),
+                    keyboardActions = KeyboardActions(
+                        onNext = { alSiguiente?.invoke() },
+                        onDone = {
+                            if (alListo != null) {
+                                alListo()
+                            } else {
+                                controllerViora?.cerrar()
+                                focusManager.clearFocus(force = true)
+                            }
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(focusRequester)
                         .onFocusChanged { tieneFoco = it.isFocused }
+                        .vioraKeyboard(
+                            idCampo = "inset_${placeholder.hashCode()}",
+                            etiqueta = placeholder.ifBlank { "Campo" },
+                            valorActual = estadoTexto.value.text,
+                            modo = teclado.aModoTecladoViora(),
+                            habilitado = habilitado,
+                            placeholder = placeholder,
+                            alSiguiente = alSiguiente,
+                            alListo = alListo,
+                            cerrarAlListo = cerrarAlListo,
+                            alCambiarValor = { estadoTexto.onTextoDirecto(it) }
+                        )
                 )
             }
 
             if (contenidoFinal != null) {
                 contenidoFinal()
+            } else if (mostrarLimpiar && habilitado && valor.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(EstiloApple.fondoPista)
+                        .clickable { onValorChange("") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = FeatherIcons.X,
+                        contentDescription = "Limpiar campo",
+                        tint = FDColors.TextTertiary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
             }
         }
     }
@@ -252,9 +313,10 @@ fun AreaTextoApple(
                     style = EstiloApple.cuerpo.copy(fontSize = 14.sp, color = FDColors.TextTertiary)
                 )
             }
-            BasicTextField(
-                value = valor,
-                onValueChange = onValorChange,
+            val estadoArea = rememberTextoSincronizado(valor, onValorChange)
+            BasicTextFieldAutoAjustable(
+                value = estadoArea.value,
+                onValueChange = { estadoArea.onValueChange(it) },
                 enabled = habilitado,
                 textStyle = EstiloApple.cuerpo.copy(
                     fontSize = 14.sp,
@@ -268,6 +330,16 @@ fun AreaTextoApple(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { tieneFoco = it.isFocused }
+                    .vioraKeyboard(
+                        idCampo = "area_${placeholder.hashCode()}",
+                        etiqueta = placeholder.ifBlank { "Observaciones" },
+                        valorActual = estadoArea.value.text,
+                        modo = ModoTecladoViora.ALFANUMERICO,
+                        habilitado = habilitado,
+                        placeholder = placeholder,
+                        longitudMaxima = 400,
+                        alCambiarValor = { estadoArea.onTextoDirecto(it) }
+                    )
             )
         }
     }
@@ -486,7 +558,7 @@ fun SelectorCantidadApple(
                     contentAlignment = Alignment.Center
                 ) {
                     if (editando) {
-                        BasicTextField(
+                        BasicTextFieldAutoAjustable(
                             value = texto,
                             onValueChange = { crudo ->
                                 texto = crudo
@@ -513,6 +585,22 @@ fun SelectorCantidadApple(
                             modifier = Modifier
                                 .width(132.dp)
                                 .focusRequester(foco)
+                                .vioraKeyboard(
+                                    idCampo = remember { "paso_cantidad_${java.util.UUID.randomUUID()}" },
+                                    etiqueta = "Cantidad",
+                                    valorActual = texto,
+                                    modo = ModoTecladoViora.NUMERICO_DECIMAL,
+                                    longitudMaxima = 9,
+                                    alCambiarValor = { crudo ->
+                                        texto = crudo
+                                            .filter { it.isDigit() || it == '.' || it == ',' }
+                                            .take(9)
+                                    },
+                                    alListo = {
+                                        confirmarEdicion()
+                                        teclado.clearFocus()
+                                    }
+                                )
                                 .onFocusChanged { estadoFoco ->
                                     if (!estadoFoco.isFocused) confirmarEdicion()
                                 }

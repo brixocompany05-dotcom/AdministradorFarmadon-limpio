@@ -9,15 +9,17 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.logica.RelojServidorSincronizador
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.datos.ImpresionPrefs
 import com.app.administradorfarmadon.configuracion.usuarios.datos.AuthSecundariaRegistro
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.datos.TecladoPrefs
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.inventario.ajustesinventario.datos.IntentoAjustePendienteStore
 import com.app.administradorfarmadon.navegacion.sidebar.datos.SidebarPrefs
 import com.app.administradorfarmadon.facturacion.envio.worker.FacturacionEnvioWorker
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.trabajos.ConfiguracionAutomaticaWorker
+import com.app.administradorfarmadon.notificaciones.AlertasInventarioWorker
 import com.app.administradorfarmadon.notificaciones.NotificationChannels
 import com.app.administradorfarmadon.suscripcion.alertas.datos.AcusesLeidasPrefs
 import com.app.administradorfarmadon.ventas.compartido.datos.VentaBorradorLocalStore
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.firebase.database.FirebaseDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,11 +42,24 @@ class AppFarmadon : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        // 1. Configuración de SDKs globales
-        Configuration.getInstance().userAgentValue = packageName
+        // 1. Configuración diferida de mapas en segundo plano (no frena el primer frame)
+        appScope.launch {
+            Configuration.getInstance().userAgentValue = packageName
+        }
 
         // 2. Configuración de persistencia offline de base de datos a nivel de proceso
         FarmadonFirestore.db
+        try {
+            val appCheck = com.google.firebase.appcheck.FirebaseAppCheck.getInstance()
+            val factory = if (BuildConfig.DEBUG) {
+                com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory.getInstance()
+            } else {
+                com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory.getInstance()
+            }
+            appCheck.installAppCheckProviderFactory(factory)
+        } catch (e: Exception) {
+            Log.w("AppFarmadon", "No se pudo inicializar AppCheck: ${e.message}")
+        }
         try {
             FirebaseDatabase.getInstance().setPersistenceEnabled(true)
         } catch (e: Exception) {
@@ -53,13 +68,14 @@ class AppFarmadon : Application() {
 
         // 3. Inicialización de Canales de Notificación del Sistema
         NotificationChannels.createNotificationChannels(this)
+        com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher.init(this)
 
         // 4. Inicialización sincrónica de gestores de preferencias locales
         SessionManager.init(this)
+        configurarObservabilidadCrashlytics()
         AcusesLeidasPrefs.init(this)
         VentaBorradorLocalStore.init(this)
         IntentoAjustePendienteStore.init(this)
-        TecladoPrefs.init(this)
         ImpresionPrefs.init(this)
         UxPrefs.init(this)
         SidebarPrefs.init(this)
@@ -78,7 +94,7 @@ class AppFarmadon : Application() {
                 val conectado = status == NetworkStatus.CONECTADO
                 if (conectado && !prevConectado) {
                     RelojServidorSincronizador.sincronizar(this@AppFarmadon)
-                    
+
                     // Al reconectar, delega la contingencia fiscal al WorkManager especializado
                     val farmaciaId = SessionManager.clienteIdGarantizado
                     if (farmaciaId.isNotBlank()) {
@@ -93,13 +109,58 @@ class AppFarmadon : Application() {
         // (el primer registro del día no carga con su preparación ni su fallo).
         AuthSecundariaRegistro.preparar(this)
 
-        // 8. Sincronización automática de reloj del servidor al iniciar sesión
+        // 8. Revisión automática del catálogo, aunque nadie abra Ajustes.
+        // Solo con sesión viva: tras cerrar sesión el proceso se reinicia
+        // sin cuenta y no debe quedar ningún trabajo programado consumiendo.
+        // Al iniciar sesión, el listener de auth de abajo lo reactiva.
+        if (SessionManager.clienteIdGarantizado.isNotBlank()) {
+            ConfiguracionAutomaticaWorker.programarPeriodica(this)
+            ConfiguracionAutomaticaWorker.encolarArranque(this)
+            AlertasInventarioWorker.programarPeriodica(this)
+            AlertasInventarioWorker.encolarArranque(this)
+        }
+
+        // 9. Sincronización automática de reloj del servidor al iniciar sesión
         FirebaseAuth.getInstance().addAuthStateListener { auth ->
             if (auth.currentUser != null) {
                 appScope.launch {
                     RelojServidorSincronizador.sincronizar(this@AppFarmadon)
                 }
+                ConfiguracionAutomaticaWorker.programarPeriodica(this@AppFarmadon)
+                ConfiguracionAutomaticaWorker.encolarArranque(this@AppFarmadon)
+                AlertasInventarioWorker.programarPeriodica(this@AppFarmadon)
+                AlertasInventarioWorker.encolarArranque(this@AppFarmadon)
+                registrarContextoCrashlytics()
             }
+        }
+    }
+
+    /**
+     * Activa Crashlytics solo en compilaciones Release y adjunta claves no sensibles
+     * para diagnosticar fallos reales por negocio/sede en producción.
+     */
+    private fun configurarObservabilidadCrashlytics() {
+        try {
+            val crashlytics = FirebaseCrashlytics.getInstance()
+            crashlytics.isCrashlyticsCollectionEnabled = !BuildConfig.DEBUG
+            registrarContextoCrashlytics(crashlytics)
+        } catch (e: Exception) {
+            Log.w("AppFarmadon", "Crashlytics no disponible en este entorno: ${e.message}")
+        }
+    }
+
+    private fun registrarContextoCrashlytics(
+        crashlytics: FirebaseCrashlytics = FirebaseCrashlytics.getInstance()
+    ) {
+        try {
+            val farmaciaId = SessionManager.clienteIdGarantizado.trim()
+            val sucursalId = SessionManager.sucursalId.trim()
+            val cajeroId = SessionManager.idCajera.trim()
+            if (farmaciaId.isNotBlank()) crashlytics.setCustomKey("farmacia_id", farmaciaId)
+            if (sucursalId.isNotBlank()) crashlytics.setCustomKey("sucursal_id", sucursalId)
+            if (cajeroId.isNotBlank()) crashlytics.setUserId(cajeroId)
+        } catch (_: Exception) {
+            // No bloquear arranque ni login si Crashlytics aún no inicializó
         }
     }
 }

@@ -46,6 +46,16 @@ class FacturacionEnvioWorker(
             )
             Log.d(TAG, "Worker de contingencia fiscal encolado para farmacia $idLimpio con nombre $workName")
         }
+
+        /**
+         * Cancela el reintento encolado de una farmacia (cierre de sesión):
+         * nada en segundo plano sigue consumiendo con la cuenta ya fuera.
+         */
+        fun cancelarReintentos(context: Context, farmaciaId: String) {
+            val idLimpio = farmaciaId.trim()
+            if (idLimpio.isBlank()) return
+            WorkManager.getInstance(context).cancelUniqueWork("work_facturacion_contingencia_$idLimpio")
+        }
     }
 
     override suspend fun doWork(): Result {

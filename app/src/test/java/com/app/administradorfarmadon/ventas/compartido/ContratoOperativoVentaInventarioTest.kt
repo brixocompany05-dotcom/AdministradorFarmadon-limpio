@@ -138,6 +138,107 @@ class ContratoOperativoVentaInventarioTest {
     }
 
     @Test
+    fun `venta grande se reparte entre varios lotes en orden de vencimiento`() {
+        fun lote(numero: String, vencimiento: String, cantidad: Double, costo: Double) = LoteProducto(
+            loteId = numero,
+            numero = numero,
+            vencimiento = vencimiento,
+            cantidad = cantidad,
+            costoCompraUnitario = costo,
+            costoUltimoIngreso = costo
+        )
+
+        val prodTresLotes = MoldeProductos(
+            nombre = "Amoxicilina 500mg",
+            empaque = "Caja",
+            contenidoUnidad = "Caja",
+            lotes = mapOf(
+                "L1" to lote("L1", "01/2028", 1.0, 4.0),
+                "L2" to lote("L2", "06/2028", 1.0, 4.5),
+                "L3" to lote("L3", "12/2028", 4.0, 5.0)
+            )
+        )
+        val pres = PresentacionProducto(
+            presentacionId = "p3",
+            nombre = "Caja",
+            empaque = "Caja",
+            cantidad = 2.5,
+            unidadMedida = "Caja",
+            precioventa = 10.0
+        )
+
+        val resultado = UnidadVentaHelper.calcularDescuentoFEFO(prodTresLotes, pres)
+
+        assertTrue("El stock alcanza para 2.5 cajas", resultado.isSuccess)
+        val consumidos = resultado.getOrNull().orEmpty()
+        assertEquals("Se agota el primero, se agota el segundo y el tercero cubre el resto", 3, consumidos.size)
+        assertEquals("L1", consumidos[0].loteNumero)
+        assertEquals(1.0, consumidos[0].cantidadADescontar, 0.001)
+        assertEquals("L2", consumidos[1].loteNumero)
+        assertEquals(1.0, consumidos[1].cantidadADescontar, 0.001)
+        assertEquals("L3", consumidos[2].loteNumero)
+        assertEquals(0.5, consumidos[2].cantidadADescontar, 0.001)
+    }
+
+    @Test
+    fun `venta de blister consume el lote FEFO aunque su presentacion mayor sea caja`() {
+        val loteEnero = LoteProducto(
+            loteId = "L-ENERO",
+            numero = "L-ENERO",
+            vencimiento = "12/2028",
+            cantidad = 1.0,
+            costoCompraUnitario = 4.0,
+            costoUltimoIngreso = 4.0,
+            fecha = "01/01/2026"
+        )
+        val loteMarzo = LoteProducto(
+            loteId = "L-MARZO",
+            numero = "L-MARZO",
+            vencimiento = "12/2028",
+            cantidad = 1.0,
+            costoCompraUnitario = 4.0,
+            costoUltimoIngreso = 4.0,
+            fecha = "01/03/2026"
+        )
+        val caja = PresentacionProducto(
+            presentacionId = "caja",
+            nombre = "Caja",
+            empaque = "Caja",
+            cantidad = 100.0,
+            unidadMedida = "Tableta",
+            precioventa = 10.0
+        )
+        val blister = PresentacionProducto(
+            presentacionId = "blister",
+            nombre = "Blíster",
+            empaque = "Blíster",
+            cantidad = 10.0,
+            unidadMedida = "Tableta",
+            precioventa = 2.0
+        )
+        val producto = MoldeProductos(
+            nombre = "Paracetamol 500 mg",
+            empaque = "Caja",
+            contenido = "100",
+            contenidoUnidad = "Tableta",
+            precioCompra = 4.0,
+            presentaciones = mutableListOf(caja, blister),
+            lotes = mapOf(
+                "L-ENERO" to loteEnero,
+                "L-MARZO" to loteMarzo
+            )
+        )
+
+        val resultado = UnidadVentaHelper.calcularDescuentoFEFO(producto, blister)
+
+        assertTrue("La venta de blíster no debe fallar por la presentación", resultado.isSuccess)
+        val consumidos = resultado.getOrNull().orEmpty()
+        assertEquals("Debe consumir un solo lote", 1, consumidos.size)
+        assertEquals("El lote de enero es el FEFO por ingreso", "L-ENERO", consumidos[0].loteNumero)
+        assertEquals("El blíster descuenta la parte proporcional de la caja", 0.1, consumidos[0].cantidadADescontar, 0.001)
+    }
+
+    @Test
     fun `ajuste no comercial requiere motivo de al menos 5 caracteres`() {
         val motivoCorto = "abc"
         val motivoValido = "Muestra médica recibida"

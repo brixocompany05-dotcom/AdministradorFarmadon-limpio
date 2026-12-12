@@ -17,7 +17,7 @@ object ResolvedorSede {
 
     /** Datos que el servidor entrega para decidir el ingreso. */
     data class Entrada(
-        val sedeAsignadaId: String,       // ficha del usuario: sucursalId ("todas"/vacío = itinerante)
+        val sedeAsignadaId: String,       // ficha del usuario: sucursalId ("todas" = itinerante; vacío = sin sede)
         val esDueno: Boolean,             // sello real de dueño (no se degrada por una lectura fallida)
         val planPermiteMultiSede: Boolean,// PermisoSede.permiteMultiSede(...)
         val planLeido: Boolean,           // false = el servidor no respondió: no se decide a ciegas
@@ -86,10 +86,14 @@ object ResolvedorSede {
      * manera (la sesión además trataba "sin código de rol" como itinerante), y
      * una cajera de sede fija sin código de rol quedaba como si pudiera elegir
      * sede. Una sola definición, sin excepciones por pantalla.
+     *
+     * Solo la marca explícita "todas" (o el dueño) habilita moverse entre
+     * sedes. Una ficha con la sede vacía NO es itinerante: es una ficha sin
+     * sede asignada y debe detenerse, nunca abrir cualquier sede (R1/F6).
      */
     fun esItinerante(sedeAsignadaId: String, esDueno: Boolean): Boolean {
         val sede = sedeAsignadaId.trim()
-        return sede == "todas" || sede.isBlank() || esDueno
+        return esDueno || sede == "todas"
     }
 
     fun resolver(entrada: Entrada): Destino {

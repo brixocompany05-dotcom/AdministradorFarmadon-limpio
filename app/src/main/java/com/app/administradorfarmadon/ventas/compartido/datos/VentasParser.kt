@@ -51,10 +51,30 @@ object VentasParser {
                     subtotal = (itemMap["subtotal"] as? Number)?.toDouble() ?: 0.0,
                     requiereReceta = itemMap["requiereReceta"] as? Boolean ?: false,
                     recetaVerificada = itemMap["recetaVerificada"] as? Boolean ?: false,
+                    datosReceta = (itemMap["datosReceta"] as? Map<*, *>)?.let { drMap ->
+                        DatosRecetaMedica(
+                            numeroReceta = drMap["numeroReceta"] as? String ?: "",
+                            fechaReceta = drMap["fechaReceta"] as? String ?: "",
+                            medicoNombre = drMap["medicoNombre"] as? String ?: "",
+                            medicoColegiatura = drMap["medicoColegiatura"] as? String ?: "",
+                            esRetenida = drMap["esRetenida"] as? Boolean ?: false,
+                            pacienteNombre = drMap["pacienteNombre"] as? String ?: "",
+                            pacienteDocumento = drMap["pacienteDocumento"] as? String ?: "",
+                            observaciones = drMap["observaciones"] as? String ?: ""
+                        )
+                    },
                     lotesConsumidos = lotesCons,
                     cantidadDevuelta = (itemMap["cantidadDevuelta"] as? Number)?.toInt() ?: 0,
                     costoTotalReal = (itemMap["costoTotalReal"] as? Number)?.toDouble() ?: 0.0,
-                    unidadesPorPresentacion = (itemMap["unidadesPorPresentacion"] as? Number)?.toDouble() ?: 1.0
+                    unidadesPorPresentacion = (itemMap["unidadesPorPresentacion"] as? Number)?.toDouble() ?: 1.0,
+                    cambiosMismoProducto = (itemMap["cambiosMismoProducto"] as? List<*>)?.mapNotNull { cRaw ->
+                        val cm = cRaw as? Map<*, *> ?: return@mapNotNull null
+                        CambioMismoProductoItem(
+                            cantidad = (cm["cantidad"] as? Number)?.toInt() ?: 0,
+                            fechaMs = (cm["fechaMs"] as? Number)?.toLong() ?: 0L,
+                            motivo = cm["motivo"] as? String ?: ""
+                        )
+                    } ?: emptyList()
                 )
             } ?: emptyList()
 
@@ -110,6 +130,10 @@ object VentasParser {
                 devolucionMetodoReembolso = data["devolucionMetodoReembolso"] as? String ?: "",
                 origenCambioId = data["origenCambioId"] as? String ?: "",
                 origenCambioNumero = data["origenCambioNumero"] as? String ?: "",
+                reemplazaAId = data["reemplazaAId"] as? String ?: "",
+                reemplazaANumero = data["reemplazaANumero"] as? String ?: "",
+                reemplazadaPorId = data["reemplazadaPorId"] as? String ?: "",
+                reemplazadaPorNumero = data["reemplazadaPorNumero"] as? String ?: "",
                 recetaVerificada = data["recetaVerificada"] as? Boolean ?: false,
                 recetaVerificadaPor = data["recetaVerificadaPor"] as? String ?: "",
                 recetaVerificadaEnMs = (data["recetaVerificadaEnMs"] as? Number)?.toLong() ?: 0L,
@@ -120,7 +144,10 @@ object VentasParser {
                 paisVersion = (data["paisVersion"] as? Number)?.toLong() ?: 0L,
                 impuestoCodigo = data["impuestoCodigo"] as? String ?: "",
                 impuestoTasa = (data["impuestoTasa"] as? Number)?.toDouble() ?: -1.0,
-                impuestoIncluido = data["impuestoIncluido"] as? Boolean ?: true
+                impuestoIncluido = data["impuestoIncluido"] as? Boolean ?: true,
+                puntosGanados = (data["puntosGanados"] as? Number)?.toLong() ?: 0L,
+                puntosCanjeados = (data["puntosCanjeados"] as? Number)?.toLong() ?: 0L,
+                descuentoPuntos = (data["descuentoPuntos"] as? Number)?.toDouble() ?: 0.0
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error parseando Venta $id: ${e.message}", e)
@@ -210,6 +237,18 @@ object VentasParser {
                     subtotal = (itemMap["subtotal"] as? Number)?.toDouble() ?: 0.0,
                     requiereReceta = itemMap["requiereReceta"] as? Boolean ?: false,
                     recetaVerificada = itemMap["recetaVerificada"] as? Boolean ?: false,
+                    datosReceta = (itemMap["datosReceta"] as? Map<*, *>)?.let { drMap ->
+                        DatosRecetaMedica(
+                            numeroReceta = drMap["numeroReceta"] as? String ?: "",
+                            fechaReceta = drMap["fechaReceta"] as? String ?: "",
+                            medicoNombre = drMap["medicoNombre"] as? String ?: "",
+                            medicoColegiatura = drMap["medicoColegiatura"] as? String ?: "",
+                            esRetenida = drMap["esRetenida"] as? Boolean ?: false,
+                            pacienteNombre = drMap["pacienteNombre"] as? String ?: "",
+                            pacienteDocumento = drMap["pacienteDocumento"] as? String ?: "",
+                            observaciones = drMap["observaciones"] as? String ?: ""
+                        )
+                    },
                     lotesConsumidos = emptyList(),
                     cantidadDevuelta = 0
                 )

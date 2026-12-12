@@ -47,9 +47,6 @@ class SincronizadorPerfilDueno(
         var nombre = nombreActual
         var rol = rolActual
 
-        val rolId = userDoc.getString("rolId")?.trim().orEmpty()
-        if (rolId.isNotBlank()) return PerfilResuelto(nombre, rol)
-
         val duenoFarmacia = farmaciaDoc.getString("dueno")?.trim().orEmpty()
         val rucFarmacia = farmaciaDoc.getString("ruc")?.trim().orEmpty()
         val telefonoFarmacia = farmaciaDoc.getString("telefono")?.trim().orEmpty()
@@ -83,6 +80,31 @@ class SincronizadorPerfilDueno(
             if (!"Dueño".equals(userDoc.getString("rol"), ignoreCase = true)) cambios["rol"] = "Dueño"
             if (rucFarmacia.isNotBlank() && dniPerfil != rucFarmacia) cambios["dni"] = rucFarmacia
             if (userDoc.getBoolean("esDueno") != true) cambios["esDueno"] = true
+            // El dueño es itinerante: su ficha nunca debe quedar atada a una sede
+            // concreta (una foto vieja así movía la operación a otra sede).
+            if (userDoc.getString("sucursalId") != "todas") cambios["sucursalId"] = "todas"
+            if (userDoc.getString("sucursalNombre") != "Todas las Sedes") {
+                cambios["sucursalNombre"] = "Todas las Sedes"
+            }
+            if (userDoc.getString("farmaciaId") != clienteId) cambios["farmaciaId"] = clienteId
+            // El tenant canónico también se repara aquí: una ficha vieja con
+            // clienteId vacío dejaba el login en "PerfilEnProceso" para siempre.
+            if (userDoc.getString("clienteId") != clienteId) cambios["clienteId"] = clienteId
+            if (userDoc.getBoolean("acceso") != true) cambios["acceso"] = true
+            if (userDoc.getBoolean("dadoDeBaja") == true) cambios["dadoDeBaja"] = false
+            if (emailSesion.isNotBlank() &&
+                !userDoc.getString("email").orEmpty().equals(emailSesion, ignoreCase = true)
+            ) {
+                cambios["email"] = emailSesion
+            }
+            if (userDoc.getString("telefono").isNullOrBlank() && telefonoFarmacia.isNotBlank()) {
+                cambios["telefono"] = telefonoFarmacia
+            }
+            if (!userDoc.getString("rolId").isNullOrBlank()) cambios["rolId"] = ""
+            val estadoGlobal = userDoc.getString("estado")?.trim().orEmpty()
+            if (estadoGlobal == "DADO_DE_BAJA" || estadoGlobal == "SUSPENDIDO") {
+                cambios["estado"] = "ACTIVO"
+            }
             if (cambios.isNotEmpty()) {
                 try {
                     PersistenceResilience.conReintentos(isRecoverable = { esFallaConexion(it) }) {
@@ -123,13 +145,50 @@ class SincronizadorPerfilDueno(
                         "fechaCreacion" to FieldValue.serverTimestamp(),
                         "actualizadoEn" to FieldValue.serverTimestamp()
                     ), SetOptions.merge()).await()
-                } else if (tenantDoc.getString("nombre")?.trim() != duenoFarmacia || tenantDoc.getBoolean("esDueno") != true) {
-                    PersistenceResilience.conReintentos(isRecoverable = { esFallaConexion(it) }) {
-                        usuarioTenantRef.update(mapOf(
-                            "nombre" to duenoFarmacia,
-                            "esDueno" to true,
-                            "actualizadoEn" to FieldValue.serverTimestamp()
-                        )).await()
+                } else {
+                    val cambiosTenant = mutableMapOf<String, Any>(
+                        "actualizadoEn" to FieldValue.serverTimestamp()
+                    )
+                    if (tenantDoc.getString("nombre")?.trim() != duenoFarmacia) {
+                        cambiosTenant["nombre"] = duenoFarmacia
+                    }
+                    if (tenantDoc.getBoolean("esDueno") != true) cambiosTenant["esDueno"] = true
+                    if (tenantDoc.getBoolean("acceso") != true) cambiosTenant["acceso"] = true
+                    if (tenantDoc.getBoolean("dadoDeBaja") == true) cambiosTenant["dadoDeBaja"] = false
+                    if (!"Dueño".equals(tenantDoc.getString("rolNombre"), ignoreCase = true)) {
+                        cambiosTenant["rolNombre"] = "Dueño"
+                    }
+                    if (tenantDoc.getString("sucursalId") != "todas") {
+                        cambiosTenant["sucursalId"] = "todas"
+                    }
+                    if (tenantDoc.getString("sucursalNombre") != "Todas las Sedes") {
+                        cambiosTenant["sucursalNombre"] = "Todas las Sedes"
+                    }
+                    if (tenantDoc.getString("farmaciaId") != clienteId) {
+                        cambiosTenant["farmaciaId"] = clienteId
+                    }
+                    if (tenantDoc.getString("clienteId") != clienteId) {
+                        cambiosTenant["clienteId"] = clienteId
+                    }
+                    if (emailSesion.isNotBlank() &&
+                        !tenantDoc.getString("email").orEmpty().equals(emailSesion, ignoreCase = true)
+                    ) {
+                        cambiosTenant["email"] = emailSesion
+                    }
+                    if (tenantDoc.getString("telefono").isNullOrBlank() && telefonoFarmacia.isNotBlank()) {
+                        cambiosTenant["telefono"] = telefonoFarmacia
+                    }
+                    if (!tenantDoc.getString("rolId").isNullOrBlank()) {
+                        cambiosTenant["rolId"] = ""
+                    }
+                    val estadoTenant = tenantDoc.getString("estado")?.trim().orEmpty()
+                    if (estadoTenant == "DADO_DE_BAJA" || estadoTenant == "SUSPENDIDO") {
+                        cambiosTenant["estado"] = "ACTIVO"
+                    }
+                    if (cambiosTenant.size > 1) {
+                        PersistenceResilience.conReintentos(isRecoverable = { esFallaConexion(it) }) {
+                            usuarioTenantRef.update(cambiosTenant).await()
+                        }
                     }
                 }
             } catch (e: Exception) {

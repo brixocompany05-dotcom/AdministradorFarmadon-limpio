@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.logica
 
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.PresentacionSugeridaIa
 
 /**

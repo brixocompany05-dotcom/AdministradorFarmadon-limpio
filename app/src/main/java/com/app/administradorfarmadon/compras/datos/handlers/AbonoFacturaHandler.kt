@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.compras.datos.handlers
 
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compras.datos.AbonoContrato
@@ -11,6 +12,10 @@ import com.app.administradorfarmadon.compras.pagos.datos.PagoDetalle
 import com.app.administradorfarmadon.compras.pagos.logica.EtiquetaMetodoPago
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO_FIJOS
 import com.app.administradorfarmadon.inventario.compartido.datos.FacturaCompraRepository
+import com.app.administradorfarmadon.ventas.compartido.datos.CajaRepository
+import com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja
+import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
+import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
@@ -117,6 +122,43 @@ internal object AbonoFacturaHandler {
                 // 2. Lecturas canónicas (R9: todas las lecturas antes de las escrituras)
                 val snap = tx.get(docRef)
                 val metodosSnap = tx.get(metodosRef)
+
+                // 2.b Egreso de caja automático: la porción en EFECTIVO sale del cajón
+                // físico del ejecutor. Un pago = un registro: el abono genera su propio
+                // movimiento de caja en esta misma transacción (R25), sin retiro manual.
+                val montoEfectivoCaja = CalculoFinancieroFactura.redondear2(
+                    pagosValidos.filter { EtiquetaMetodoPago.saleDelCajonFisico(it.metodoPago) }.sumOf { it.monto }
+                )
+                val cajeroEjecutor = SessionManager.idCajera.trim()
+                val pointerRef = FarmadonPaths.estadoCaja(db, cmd.farmaciaId, cmd.sucursalId, cajeroEjecutor)
+                var sesionEgreso = ""
+                var retirosTurnoFinal = 0.0
+                var hayTurnoEjecutor = false
+                if (montoEfectivoCaja > 0.0) {
+                    val puntero = CajaRepository.parseEstadoCaja(tx.get(pointerRef).data)
+                    if (puntero.estado == CajaSesion.ESTADO_ABIERTA) {
+                        val validacion = ReglaBloqueoTurnoCaja.validarOperacionMutante(
+                            estadoCaja = puntero,
+                            accion = "registrar la salida de efectivo del pago a proveedor",
+                            cajeroIdEsperado = cajeroEjecutor,
+                            ahoraMs = ahoraMs,
+                            permiteVencido = true
+                        )
+                        if (validacion.isFailure) {
+                            throw validacion.exceptionOrNull()
+                                ?: IllegalStateException("Turno de caja no disponible para la salida de efectivo del pago.")
+                        }
+                        val saldoFinalEfectivo = puntero.efectivoEsperado - montoEfectivoCaja
+                        if (saldoFinalEfectivo < 0.0) {
+                            throw IllegalStateException(
+                                "La caja no tiene efectivo suficiente para este pago (faltan ${String.format(Locale.US, "%.2f", -saldoFinalEfectivo)}). Usa otro método de pago o reduce la porción en efectivo."
+                            )
+                        }
+                        sesionEgreso = puntero.sesionId
+                        retirosTurnoFinal = puntero.retiros + montoEfectivoCaja
+                        hayTurnoEjecutor = true
+                    }
+                }
 
                 // 3. Validación de la factura
                 if (!snap.exists()) throw IllegalStateException("La factura no existe.")
@@ -266,9 +308,45 @@ internal object AbonoFacturaHandler {
                         }
                     }
                 }
+
+                // 3.b Egreso de caja del abono (misma transacción: cero huérfanos, R25).
+                if (montoEfectivoCaja > 0.0) {
+                    if (hayTurnoEjecutor) {
+                        tx.update(pointerRef, "retiros", retirosTurnoFinal)
+                    }
+                    tx.set(
+                        FarmadonPaths.cajaMovimientos(db, cmd.farmaciaId, cmd.sucursalId).document("mov_${cmd.operacionId}"),
+                        mapOf(
+                            "id" to "mov_${cmd.operacionId}",
+                            "farmaciaId" to cmd.farmaciaId,
+                            "sucursalId" to cmd.sucursalId,
+                            "cajaId" to if (cajeroEjecutor.isNotBlank()) "caja_$cajeroEjecutor" else "caja_principal",
+                            "tipo" to MovimientoCaja.TIPO_RETIRO,
+                            "direccion" to "",
+                            "observacion" to "",
+                            "metodoTipo" to "EFECTIVO",
+                            "metodoNombre" to "Efectivo",
+                            "monto" to -montoEfectivoCaja,
+                            "motivo" to "Pago a proveedor",
+                            "referenciaId" to cmd.facturaId,
+                            "referenciaNumero" to fact.numeroFactura,
+                            "cajaSesionId" to sesionEgreso,
+                            "usuarioId" to cajeroEjecutor,
+                            "usuarioNombre" to cmd.usuarioNombre,
+                            "fechaMs" to ahoraMs
+                        )
+                    )
+                }
+
                 tx.set(opRef, journalData)
 
-                ResultadoOperacionFinanciera.Aplicada("Pago registrado con éxito.")
+                val mensajeExito = if (montoEfectivoCaja > 0.0) {
+                    val salidaTxt = String.format(Locale.US, "%.2f", montoEfectivoCaja)
+                    "Pago registrado. Salida de efectivo de caja: ${SessionManager.monedaSimbolo.ifBlank { "S/" }} $salidaTxt."
+                } else {
+                    "Pago registrado con éxito."
+                }
+                ResultadoOperacionFinanciera.Aplicada(mensajeExito)
             }.await()
         } catch (e: Exception) {
             ClasificadorErrorFirestore.clasificar(

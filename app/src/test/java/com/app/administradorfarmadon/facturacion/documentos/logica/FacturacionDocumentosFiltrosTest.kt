@@ -89,6 +89,29 @@ class FacturacionDocumentosFiltrosTest {
     }
 
     @Test
+    fun busquedaTexto_encuentraComprobanteEscritoEnMinusculas() {
+        val state = FacturacionDocumentosUiState(
+            documentos = listaMuestra,
+            busquedaTexto = "b001"
+        )
+
+        val filtrados = state.documentosFiltrados
+        assertEquals(1, filtrados.size)
+        assertEquals("B001-000001", filtrados.first().numeroCompleto)
+    }
+
+    @Test
+    fun busquedaTexto_encuentraDocumentoClienteConLetrasEnMinusculas() {
+        val conDocumentoConLetras = doc1.copy(clienteNumeroDoc = "AB-123")
+        val state = FacturacionDocumentosUiState(
+            documentos = listOf(conDocumentoConLetras),
+            busquedaTexto = "ab-123"
+        )
+
+        assertEquals(1, state.documentosFiltrados.size)
+    }
+
+    @Test
     fun estadoVacioHonesto_sinDocumentosRetornaCeroYListaVacia() {
         val state = FacturacionDocumentosUiState(documentos = emptyList())
         assertEquals(0, state.totalDocumentos)

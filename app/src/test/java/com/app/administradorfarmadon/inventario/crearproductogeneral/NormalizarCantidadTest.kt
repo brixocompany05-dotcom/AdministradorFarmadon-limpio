@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral
 
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

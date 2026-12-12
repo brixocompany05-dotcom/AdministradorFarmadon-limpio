@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.inventario.compartido.datos
 
 import com.app.administradorfarmadon.compartido.logica.ZonaComercial
 import com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
+import com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper
 import com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor
 import com.app.administradorfarmadon.compras.modelo.ItemRecepcionEntrega
 import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
@@ -116,6 +117,7 @@ internal object FaseItemsInventario {
             val resLote = FechaVencimientoHelper.resolverLote(currentLotes, item.loteNumero)
             val keyLoteDestino = resLote?.first ?: cleanLoteKey
             val loteActualData = resLote?.second as? Map<*, *>
+            validarCompraSobreLoteExistente(item.loteNumero, loteActualData)
             val cantidadLoteAnterior = (loteActualData?.get("cantidad") as? Number)?.toDouble() ?: 0.0
             val nuevaCantidadLote = (cantidadLoteAnterior + item.cantidadTotal).coerceAtLeast(0.0)
             val cantBloqueadaExistente = (loteActualData?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
@@ -212,8 +214,9 @@ internal object FaseItemsInventario {
             // el primer ingreso que lo trae lo deja atado para el próximo pedido. Cero trabajo extra.
             // Misma forma que la puerta única (ProveedorRepository): espejos, limpieza de
             // legados e historial. Si ya tiene proveedor, se respeta (no pisa).
+            val esCompraSinProveedor = proveedorIdTx.isBlank() && esPlaceholderProveedor(proveedorNombreTx)
             val provActual = productSnap.getString("proveedor") ?: productSnap.getString("proveedorNombre") ?: productSnap.getString("proveedorBaseNombre") ?: ""
-            val autoVincula = esPlaceholderProveedor(provActual) && proveedorNombreTx.isNotBlank()
+            val autoVincula = !esCompraSinProveedor && esPlaceholderProveedor(provActual) && proveedorNombreTx.isNotBlank()
             if (autoVincula) {
                 val provIdVinculo = proveedorIdTx.ifBlank { productSnap.getString("proveedorId") ?: "" }
                 val entradaVinculo = ProveedorRepository.entradaHistorialVinculo(
@@ -227,6 +230,34 @@ internal object FaseItemsInventario {
                 ProveedorRepository.camposVinculo(provIdVinculo, proveedorNombreTx, entradaVinculo)
                     .forEach { (campo, valor) -> productUpdates[campo] = valor }
             }
+            // Memoria del costo REAL por proveedor + presentación. Sale de la
+            // factura capturada, no de una deducción: la próxima compra de esa
+            // presentación con ese proveedor puede precargar este precio.
+            // En compras sin proveedor no se guarda memoria por proveedor ficticio.
+            if (!esCompraSinProveedor && item.cantidadComprada > 0 && costoTotalItem > 0.0) {
+                val costoPresentacion = CalculoFinancieroFactura.redondear2(
+                    costoTotalItem / item.cantidadComprada
+                )
+                if (costoPresentacion > 0.0) {
+                    val provRef = proveedorIdTx.ifBlank { proveedorNombreTx }
+                    val presRef = item.presentacionId.ifBlank {
+                        CalculoFinancieroFactura.nombrePresentacionVisible(item.presentacion)
+                    }
+                    val claveCosto = "$provRef|$presRef"
+                    @Suppress("UNCHECKED_CAST")
+                    val costosActuales = (
+                        (productSnap.get("costosCompraPresentacion") as? Map<String, Any>)
+                            ?: emptyMap()
+                        ).toMutableMap()
+                    costosActuales[claveCosto] = mapOf(
+                        "costo" to costoPresentacion,
+                        "fechaMs" to ahoraMs,
+                        "fechaLegible" to fechaLegible,
+                        "proveedorNombre" to proveedorNombreTx
+                    )
+                    productUpdates["costosCompraPresentacion"] = costosActuales
+                }
+            }
             tx.update(productRef, productUpdates)
             // Kardex
             val kardexProveedor = proveedorNombreTx
@@ -237,7 +268,13 @@ internal object FaseItemsInventario {
                 "Ingreso por compra (Comprobante $kardexFactura)"
             }
             val detalleNotas = if (item.factorContenido > 1.0) {
-                "Ingreso por compra: ${item.cantidadComprada + item.bonificacionGratis} ${item.presentacion} → ${item.cantidadTotal} und. de estante (1 ${item.presentacion} = ${item.factorContenido.toInt()} de contenido)"
+                val desglose = if (item.bonificacionGratis > 0) {
+                    "Compradas: ${item.cantidadComprada} ${item.presentacion} · Regalo/Bonificación: ${item.bonificacionGratis} ${item.presentacion}"
+                } else {
+                    "Compra: ${item.cantidadComprada} ${item.presentacion}"
+                }
+                "$desglose → ${PresentacionCompraHelper.formatearCantidad(item.cantidadTotal)} und. de estante " +
+                    "(1 ${item.presentacion} = ${PresentacionCompraHelper.formatearCantidad(item.factorContenido)} ${item.unidadContenido.ifBlank { "de contenido" }})"
             } else if (item.bonificacionGratis > 0) {
                 "Compradas: ${item.cantidadComprada} · Regalo/Bonificación: ${item.bonificacionGratis}"
             } else {
@@ -256,6 +293,9 @@ internal object FaseItemsInventario {
                 "cantidadComercial" to item.cantidadComprada.toDouble(),
                 "cantidadComprada" to item.cantidadComprada.toDouble(),
                 "bonificacionGratis" to item.bonificacionGratis.toDouble(),
+                "factorContenido" to item.factorContenido,
+                "unidadContenido" to item.unidadContenido,
+                "contenidoPresentaciones" to item.contenidoPresentaciones,
                 "costoTotal" to costoTotalItem,
                 "costoUnitario" to item.costoUnitarioReal,
                 "loteNumero" to item.loteNumero.trim().uppercase(),
@@ -286,7 +326,10 @@ internal object FaseItemsInventario {
                     cantidadComprada = item.cantidadComprada.toDouble(),
                     bonificacionGratis = item.bonificacionGratis.toDouble(),
                     costoTotal = costoTotalItem,
-                    costoUnitario = item.costoUnitarioReal
+                    costoUnitario = item.costoUnitarioReal,
+                    factorContenido = item.factorContenido,
+                    unidadContenido = item.unidadContenido,
+                    contenidoPresentaciones = item.contenidoPresentaciones
                 )
             )
         }
@@ -295,5 +338,28 @@ internal object FaseItemsInventario {
             itemsFacturaList = itemsFacturaList,
             totalCostoCalculado = totalCostoCalculado
         )
+    }
+
+    /**
+     * Impide que una compra real se fusione con un lote de muestra o donación.
+     *
+     * Un lote sin valorizar no tiene costo de compra. Si la recepción sumara
+     * mercadería comprada a ese lote, la marca `noValorizado` desaparecería,
+     * las muestras quedarían vendibles y el costo de la compra se diluiría
+     * entre unidades que nunca costaron nada. En ese caso se pide un número
+     * de lote distinto para la mercadería comprada.
+     *
+     * @param numeroLote Número escrito en la recepción.
+     * @param loteExistente Lote ya guardado con ese número, o null si es nuevo.
+     * @throws IllegalArgumentException si el lote existente es una muestra o donación.
+     */
+    internal fun validarCompraSobreLoteExistente(numeroLote: String, loteExistente: Map<*, *>?) {
+        if (loteExistente == null) return
+        if (loteExistente["noValorizado"] == true) {
+            throw IllegalArgumentException(
+                "El lote ${numeroLote.trim().uppercase()} es una muestra o donación y no puede recibir mercadería comprada. " +
+                    "Usa un número de lote distinto para la compra; así la muestra conserva su control y la compra su costo real."
+            )
+        }
     }
 }

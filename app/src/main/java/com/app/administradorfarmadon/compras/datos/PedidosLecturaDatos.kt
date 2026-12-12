@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.compras.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
@@ -83,10 +84,23 @@ internal fun mapearPedido(doc: DocumentSnapshot): PedidoCompra? {
         if (numeroOrdenRaw.isBlank() && provNombreRaw.isBlank() && provIdRaw.isBlank() && itemsRawCheck.isEmpty() && recepRawCheck.isEmpty()) return null
         val itemsRaw = doc.get("items") as? List<Map<String, Any>> ?: emptyList()
         val items = itemsRaw.map { m ->
+            val contenidoPresentacionesRaw = m["contenidoPresentaciones"] as? Map<*, *>
+            val contenidoPresentaciones = contenidoPresentacionesRaw
+                ?.mapNotNull { (clave, valor) ->
+                    val nombre = (clave as? String)?.trim().orEmpty()
+                    val contenido = (valor as? Number)?.toDouble() ?: 0.0
+                    if (nombre.isNotBlank() && contenido > 0.0) nombre to contenido else null
+                }
+                ?.toMap()
+                ?: emptyMap()
             ItemPedidoCompra(
                 productoId = m["productoId"] as? String ?: "",
                 productoNombre = m["productoNombre"] as? String ?: "",
                 presentacion = m["presentacion"] as? String ?: "Und",
+                presentacionId = m["presentacionId"] as? String ?: "",
+                factorContenido = (m["factorContenido"] as? Number)?.toDouble() ?: 0.0,
+                unidadContenido = m["unidadContenido"] as? String ?: "",
+                contenidoPresentaciones = contenidoPresentaciones,
                 categoria = m["categoria"] as? String ?: "",
                 codigo = m["codigo"] as? String ?: "",
                 precioCompra = (m["precioCompra"] as? Number)?.toDouble() ?: 0.0,
@@ -101,21 +115,39 @@ internal fun mapearPedido(doc: DocumentSnapshot): PedidoCompra? {
         val recepciones = recepcionesRaw.map { r ->
             val rItemsRaw = r["items"] as? List<Map<String, Any>> ?: emptyList()
             val rItems = rItemsRaw.map { ri ->
+                val contenidoPresentacionesRaw = ri["contenidoPresentaciones"] as? Map<*, *>
+                val contenidoPresentaciones = contenidoPresentacionesRaw
+                    ?.mapNotNull { (clave, valor) ->
+                        val nombre = (clave as? String)?.trim().orEmpty()
+                        val contenido = (valor as? Number)?.toDouble() ?: 0.0
+                        if (nombre.isNotBlank() && contenido > 0.0) nombre to contenido else null
+                    }
+                    ?.toMap()
+                    ?: emptyMap()
+
                 ItemRecepcionEntrega(
                     productoId = ri["productoId"] as? String ?: "",
                     productoNombre = ri["productoNombre"] as? String ?: "",
                     presentacion = ri["presentacion"] as? String ?: "Und",
+                    presentacionId = ri["presentacionId"] as? String ?: "",
+                    presentacionPedida = ri["presentacionPedida"] as? String ?: "",
+                    factorPedido = (ri["factorPedido"] as? Number)?.toDouble() ?: 0.0,
+                    presentacionCambiada = ri["presentacionCambiada"] as? Boolean ?: false,
+                    cantidadPedidoEquivalente = (ri["cantidadPedidoEquivalente"] as? Number)?.toInt() ?: 0,
                     loteNumero = ri["loteNumero"] as? String ?: "",
                     vencimiento = ri["vencimiento"] as? String ?: "",
+                    codigoBarras = ri["codigoBarras"] as? String ?: "",
                     cantidadComprada = (ri["cantidadComprada"] as? Number)?.toInt() ?: 0,
                     bonificacionGratis = (ri["bonificacionGratis"] as? Number)?.toInt() ?: 0,
-                    cantidadTotal = (ri["cantidadTotal"] as? Number)?.toInt() ?: 0,
+                    cantidadTotal = (ri["cantidadTotal"] as? Number)?.toDouble() ?: 0.0,
                     costoUnitarioReal = (ri["costoUnitarioReal"] as? Number)?.toDouble() ?: 0.0,
                     costoTotalReal = (ri["costoTotalReal"] as? Number)?.toDouble() ?: 0.0,
                     // A6: sin leer estos campos, una recepción recargada perdía
                     // si la fila era adicional y el factor de presentación.
                     esAdicional = ri["esAdicional"] as? Boolean ?: false,
-                    factorContenido = (ri["factorContenido"] as? Number)?.toDouble() ?: 1.0
+                    factorContenido = (ri["factorContenido"] as? Number)?.toDouble() ?: 1.0,
+                    unidadContenido = ri["unidadContenido"] as? String ?: "",
+                    contenidoPresentaciones = contenidoPresentaciones
                 )
             }
 
@@ -312,7 +344,7 @@ internal class PedidosLecturaDatos(
         if (ids == null) {
             val err = IllegalStateException("No hay una farmacia y sucursal activas para buscar pedidos.")
             onErrorEscucha?.invoke(err.message ?: err.toString())
-            close(err)
+            cerrarPorErrorEscucha(err)
             return@callbackFlow
         }
         val (farmaciaId, sucursalId) = ids
@@ -403,7 +435,7 @@ internal class PedidosLecturaDatos(
             if (error != null) {
                 Log.e(TAG, "Error buscando en historial por nombre de proveedor: ${error.message}", error)
                 onErrorEscucha?.invoke(error.message ?: error.toString())
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             docsProveedor = snapshot?.documents ?: emptyList()
@@ -414,7 +446,7 @@ internal class PedidosLecturaDatos(
             if (error != null) {
                 Log.e(TAG, "Error buscando en historial por proveedor sin tildes: ${error.message}", error)
                 onErrorEscucha?.invoke(error.message ?: error.toString())
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             docsProveedorTolerante = snapshot?.documents ?: emptyList()
@@ -425,7 +457,7 @@ internal class PedidosLecturaDatos(
             if (error != null) {
                 Log.e(TAG, "Error buscando en historial por número de orden: ${error.message}", error)
                 onErrorEscucha?.invoke(error.message ?: error.toString())
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             docsOrden = snapshot?.documents ?: emptyList()
@@ -436,7 +468,7 @@ internal class PedidosLecturaDatos(
             if (error != null) {
                 Log.e(TAG, "Error buscando en historial por RUC: ${error.message}", error)
                 onErrorEscucha?.invoke(error.message ?: error.toString())
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             docsRuc = snapshot?.documents ?: emptyList()
@@ -447,7 +479,7 @@ internal class PedidosLecturaDatos(
             if (error != null) {
                 Log.e(TAG, "Error escuchando historial para búsqueda por comprobante: ${error.message}", error)
                 onErrorEscucha?.invoke(error.message ?: error.toString())
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             docsRecientes = snapshot?.documents ?: emptyList()
@@ -501,7 +533,7 @@ internal class PedidosLecturaDatos(
             if (error != null) {
                 Log.e(TAG, "Error escuchando $nombreNodo recientes: ${error.message}", error)
                 onErrorEscucha?.invoke(error.message ?: error.toString())
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             docsRecientes = snapshot?.documents ?: emptyList()

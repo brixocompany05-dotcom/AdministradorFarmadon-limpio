@@ -1,137 +1,54 @@
 package com.app.administradorfarmadon.configuracion.pos.ui.componentes
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.CreditCard
 import com.app.administradorfarmadon.configuracion.pos.logica.PosConfigUiState
 import com.app.administradorfarmadon.configuracion.pos.logica.PosConfigViewModel
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoEtiquetaApple
 
 /**
- * Sección para configurar normas de manejo de dinero, arqueo a ciegas, redondeo y topes de caja.
+ * Reglas simples de cobro y manejo de efectivo en mostrador (sin cajas de texto confusas).
  */
 @Composable
 fun SeccionCajaYEfectivo(
     state: PosConfigUiState,
     viewModel: PosConfigViewModel
 ) {
+    val retiroActual = state.retiroMaxStr.toDoubleOrNull() ?: 0.0
+    val opcionesBase = listOf(0.0, 100.0, 300.0, 500.0)
+    val opciones = rememberOpcionesMonto(opcionesBase, retiroActual)
+
     TarjetaContenedorSeccion(
-        icono = Icons.Default.PointOfSale,
-        titulo = "Control de dinero y caja",
-        descripcion = "Normas para el retiro de efectivo, entrega de vuelto y modalidad de cierre de turno."
+        icono = FeatherIcons.CreditCard,
+        titulo = "Cobros y efectivo",
+        descripcion = "Cómo cobra la caja y cuánto efectivo se puede retirar en el turno."
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            CampoEtiquetaApple(
-                valor = state.retiroMaxStr,
-                onValorCambio = { viewModel.onRetiroMaxChange(it) },
-                etiqueta = "Retiro máximo de caja (S/)",
-                placeholder = "0.00",
-                teclado = KeyboardType.Decimal,
-                modifier = Modifier.weight(1f),
-                textoAyuda = "Tope por cada salida manual de dinero"
-            )
-
-            CampoEtiquetaApple(
-                valor = state.vueltoMaxStr,
-                onValorCambio = { viewModel.onVueltoMaxChange(it) },
-                etiqueta = "Vuelto máximo permitido (S/)",
-                placeholder = "0.00",
-                teclado = KeyboardType.Decimal,
-                modifier = Modifier.weight(1f),
-                textoAyuda = "Límite de cambio en efectivo"
-            )
-        }
-
-        Spacer(Modifier.height(4.dp))
-
-        // Opción 1: Arqueo a ciegas
         TarjetaSwitchInteractiva(
-            titulo = "Cierre de caja a ciegas (arqueo transparente)",
-            descripcion = "La persona de caja declara el dinero en físico que contó sin ver la suma que calculó el sistema.",
-            checked = state.entregaCiegaTurno,
-            onCheckedChange = { viewModel.onEntregaCiegaTurnoChange(it) }
+            titulo = "Permitir pagar con varios métodos a la vez",
+            descripcion = "Por ejemplo: una parte en efectivo y el resto con Yape o tarjeta.",
+            checked = state.permitirPagoMixto,
+            onCheckedChange = { viewModel.onPermitirPagoMixtoChange(it) }
         )
 
-        Spacer(Modifier.height(4.dp))
-
-        // Opción 2: Redondeo a S/ 0.10 en efectivo
         TarjetaSwitchInteractiva(
-            titulo = "Redondear el total al cobrar en efectivo (a S/ 0.10)",
-            descripcion = "Cuando la venta se paga en efectivo, el total se ajusta al múltiplo de S/ 0.10 más cercano (ej. 12.37 → 12.40). El ticket muestra el ajuste. Si se paga 100% con Yape o tarjeta, no se redondea.",
+            titulo = "Redondear efectivo a S/ 0.10",
+            descripcion = "Solo se redondea cuando pagan con billetes o monedas.",
             checked = state.redondearEfectivo,
             onCheckedChange = { viewModel.onRedondearEfectivoChange(it) }
         )
 
-        // Topes avanzados: colapsados para no estorbar a la botica simple.
-        var topesAbiertos by remember { mutableStateOf(false) }
-        BotonTexto(
-            texto = if (topesAbiertos) "Ocultar topes avanzados" else "Topes avanzados (opcional)",
-            onClick = { topesAbiertos = !topesAbiertos }
+        PildorasOpcionPos(
+            pregunta = "Tope máximo cada vez que retiran efectivo de caja",
+            opciones = opciones.map { monto ->
+                monto to if (monto <= 0.0) "Sin límite" else "Hasta S/ ${monto.toInt()}"
+            },
+            seleccionada = retiroActual,
+            onSeleccionar = { monto -> viewModel.seleccionarTopeRetiro(monto) }
         )
-        if (topesAbiertos) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                CampoEtiquetaApple(
-                    valor = state.ingresoMaxStr,
-                    onValorCambio = { viewModel.onIngresoMaxChange(it) },
-                    etiqueta = "Ingreso máximo (S/)",
-                    placeholder = "0.00",
-                    teclado = KeyboardType.Decimal,
-                    modifier = Modifier.weight(1f),
-                    textoAyuda = "Tope por ingreso manual"
-                )
-                CampoEtiquetaApple(
-                    valor = state.ajusteMaxStr,
-                    onValorCambio = { viewModel.onAjusteMaxChange(it) },
-                    etiqueta = "Ajuste máximo (S/)",
-                    placeholder = "0.00",
-                    teclado = KeyboardType.Decimal,
-                    modifier = Modifier.weight(1f),
-                    textoAyuda = "Tope por ajuste de cierre"
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                CampoEtiquetaApple(
-                    valor = state.retiroMaxDiarioStr,
-                    onValorCambio = { viewModel.onRetiroMaxDiarioChange(it) },
-                    etiqueta = "Retiros por turno (S/)",
-                    placeholder = "0.00",
-                    teclado = KeyboardType.Decimal,
-                    modifier = Modifier.weight(1f),
-                    textoAyuda = "Acumulado máximo por turno"
-                )
-                CampoEtiquetaApple(
-                    valor = state.fondoMaxStr,
-                    onValorCambio = { viewModel.onFondoMaxChange(it) },
-                    etiqueta = "Fondo inicial máximo (S/)",
-                    placeholder = "0.00",
-                    teclado = KeyboardType.Decimal,
-                    modifier = Modifier.weight(1f),
-                    textoAyuda = "Tope al abrir turno"
-                )
-            }
-        }
     }
+}
+
+private fun rememberOpcionesMonto(base: List<Double>, actual: Double): List<Double> {
+    if (actual <= 0.0 || base.any { kotlin.math.abs(it - actual) < 0.01 }) return base
+    return (base + actual).sorted()
 }

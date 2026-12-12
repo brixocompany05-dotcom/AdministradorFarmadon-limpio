@@ -11,12 +11,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO_FIJOS
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
@@ -40,7 +44,9 @@ data class OpcionMetodoPagoUi(
     val tipoId: String,
     val nombre: String,
     val icono: ImageVector,
-    val instancia: InstanciaPago?
+    val instancia: InstanciaPago?,
+    /** Color de marca del tipo fijo (verde efectivo, violeta Yape…); tiñe su tarjeta. */
+    val colorMarca: Color = Color.Unspecified
 )
 
 /** True si la línea de pago ya usa esta opción concreta (instancia o tipo legado). */
@@ -315,6 +321,52 @@ fun PanelPagoMixto(
                 )
 
                 val optSeleccionada = opcionesDisponibles.firstOrNull { it.id == metodoNuevoId }
+                val controllerVioraMixto = LocalVioraKeyboardController.current
+                val focusManagerMixto = LocalFocusManager.current
+                fun intentarAgregarLinea(): Boolean {
+                    val m = MontoFormateador.normalizarMontoEstricto(montoNuevoInput)
+                    if (m == null) {
+                        errorMonto = "Monto inválido"
+                        return false
+                    }
+                    val metodoActualId = metodoNuevoId.ifBlank { optSeleccionada?.id.orEmpty() }
+                    if (m <= 0.0 || metodoActualId.isBlank()) return false
+                    val optSel = opcionesDisponibles.firstOrNull { it.id == metodoActualId }
+                        ?: return false
+                    val nuevaLinea = PagoVenta(
+                        tipoId = optSel.tipoId,
+                        instanciaId = optSel.instancia?.id ?: "",
+                        nombreMetodo = optSel.nombre,
+                        monto = m,
+                        numeroOperacion = ""
+                    )
+                    val indexExistente = uiState.lineasPago.indexOfFirst { it.usaOpcion(optSel) }
+                    val lineasActualizadas = if (indexExistente >= 0) {
+                        uiState.lineasPago.toMutableList().apply {
+                            this[indexExistente] = nuevaLinea
+                        }
+                    } else {
+                        uiState.lineasPago + nuevaLinea
+                    }
+                    onActualizarLineas(lineasActualizadas)
+                    montoNuevoInput = ""
+
+                    // Primero invita a otro TIPO de pago (efectivo → Yape);
+                    // solo si no queda otro tipo ofrece otra cuenta del mismo tipo.
+                    val siguienteOpt = opcionesDisponibles.firstOrNull { opt ->
+                        opt.id != metodoActualId &&
+                            opt.tipoId != optSel.tipoId &&
+                            lineasActualizadas.none { linea -> linea.usaOpcion(opt) }
+                    } ?: opcionesDisponibles.firstOrNull { opt ->
+                        opt.id != metodoActualId &&
+                            lineasActualizadas.none { linea -> linea.usaOpcion(opt) }
+                    }
+                    if (siguienteOpt != null) {
+                        metodoNuevoId = siguienteOpt.id
+                    }
+                    errorMonto = null
+                    return true
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -329,54 +381,21 @@ fun PanelPagoMixto(
                         },
                         label = "Monto (${optSeleccionada?.nombre ?: "Pago"})",
                         placeholder = String.format(Locale.US, "%.2f", uiState.montoFaltante),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done
+                        ),
+                        alListo = {
+                            if (montoNuevoInput.isBlank() || intentarAgregarLinea()) {
+                                controllerVioraMixto?.cerrar()
+                                focusManagerMixto.clearFocus(force = true)
+                            }
+                        },
+                        mostrarLimpiar = true,
                         modifier = Modifier.weight(1f)
                     )
                     Button(
-                        onClick = {
-                            val m = MontoFormateador.normalizarMontoEstricto(montoNuevoInput)
-                            if (m == null) {
-                                errorMonto = "Monto inválido"
-                                return@Button
-                            }
-                            val metodoActualId = metodoNuevoId.ifBlank { optSeleccionada?.id.orEmpty() }
-                            if (m > 0.0 && metodoActualId.isNotBlank()) {
-                                val optSel = opcionesDisponibles.firstOrNull { it.id == metodoActualId }
-                                    ?: return@Button
-                                val nuevaLinea = PagoVenta(
-                                    tipoId = optSel.tipoId,
-                                    instanciaId = optSel.instancia?.id ?: "",
-                                    nombreMetodo = optSel.nombre,
-                                    monto = m,
-                                    numeroOperacion = ""
-                                )
-                                val indexExistente = uiState.lineasPago.indexOfFirst { it.usaOpcion(optSel) }
-                                val lineasActualizadas = if (indexExistente >= 0) {
-                                    uiState.lineasPago.toMutableList().apply {
-                                        this[indexExistente] = nuevaLinea
-                                    }
-                                } else {
-                                    uiState.lineasPago + nuevaLinea
-                                }
-                                onActualizarLineas(lineasActualizadas)
-                                montoNuevoInput = ""
-
-                                // Primero invita a otro TIPO de pago (efectivo → Yape);
-                                // solo si no queda otro tipo ofrece otra cuenta del mismo tipo.
-                                val siguienteOpt = opcionesDisponibles.firstOrNull { opt ->
-                                    opt.id != metodoActualId &&
-                                        opt.tipoId != optSel.tipoId &&
-                                        lineasActualizadas.none { linea -> linea.usaOpcion(opt) }
-                                } ?: opcionesDisponibles.firstOrNull { opt ->
-                                    opt.id != metodoActualId &&
-                                        lineasActualizadas.none { linea -> linea.usaOpcion(opt) }
-                                }
-                                if (siguienteOpt != null) {
-                                    metodoNuevoId = siguienteOpt.id
-                                }
-                                errorMonto = null
-                            }
-                        },
+                        onClick = { intentarAgregarLinea() },
                         shape = FDShapes.Small,
                         colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary, contentColor = FDColors.PrimaryText),
                         modifier = Modifier.height(42.dp)

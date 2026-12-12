@@ -13,72 +13,46 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.datos.TecladoPrefs
 import java.util.WeakHashMap
 
 /**
- * Guardián Padre (SSOT R25) que gobierna la visibilidad del teclado táctil en pantalla
- * en toda la aplicación (Login, Registro, POS, Inventario, Configuración y todos los diálogos).
+ * Mantiene oculto el teclado del sistema Android en toda la aplicación.
  *
- * Funcionamiento 100% automático:
- * - Observa [TecladoPrefs.bloquearTecladoFlow], que se activa en tiempo real únicamente
- *   cuando hay un teclado físico real (USB o Bluetooth) conectado al dispositivo.
- * - Mientras el teclado físico está conectado (`bloquear == true`), aplica `FLAG_ALT_FOCUSABLE_IM`
- *   y `SOFT_INPUT_STATE_ALWAYS_HIDDEN` tanto a la ventana actual como a todas las ventanas y
- *   diálogos abiertos del proceso. Así el campo de texto conserva su cursor y recibe todas las
- *   teclas físicas con normalidad, pero el teclado táctil jamás salta en pantalla.
- * - En el instante en que el teclado físico se desconecta (`bloquear == false`), libera las
- *   banderas en todas las ventanas activas para que el teclado táctil vuelva a salir al tocar
- *   cualquier campo de texto.
+ * Farmadon usa sus propios teclados en las fichas y en el mostrador. Por eso
+ * esta es una política fija del producto, no un detector de hardware: no
+ * intenta adivinar si hay un teclado físico, una pistola o un mouse. Solo
+ * impide que el teclado nativo de Android tape la pantalla o robe el foco.
+ *
+ * Se aplica a la ventana actual y a las ventanas de diálogos abiertas.
  */
 @Composable
 fun AplicarBloqueoTecladoVentana() {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    LaunchedEffect(configuration.keyboard, configuration.hardKeyboardHidden) {
-        TecladoPrefs.init(context)
-        TecladoPrefs.reevaluarDispositivos()
-    }
-
-    val bloquear by TecladoPrefs.bloquearTecladoFlow.collectAsState()
     val view = LocalView.current
 
-    DisposableEffect(bloquear, view) {
-        sincronizarTodasLasVentanas(view, context, bloquear)
+    DisposableEffect(view) {
+        sincronizarTodasLasVentanas(view, context)
 
         val ventanaLocal = view.obtenerVentana()
         val decor = ventanaLocal?.decorView ?: view.rootView
         val observer = decor.viewTreeObserver
 
         val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
-            if (TecladoPrefs.bloquearTecladoFlow.value) {
-                sincronizarTodasLasVentanas(view, context, true)
-            }
+            sincronizarTodasLasVentanas(view, context)
         }
 
         val focusListener = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ ->
-            if (TecladoPrefs.bloquearTecladoFlow.value) {
-                view.post { sincronizarTodasLasVentanas(view, context, true) }
-            }
+            view.post { sincronizarTodasLasVentanas(view, context) }
         }
 
-        // Cuando se abre cualquier Dialog o AlertDialog, la ventana principal cambia de foco:
-        // en ese mismo instante sincronizamos todas las ventanas abiertas del proceso.
-        val windowFocusListener = ViewTreeObserver.OnWindowFocusChangeListener { _ ->
-            val activo = TecladoPrefs.bloquearTecladoFlow.value
-            sincronizarTodasLasVentanas(view, context, activo)
-            if (activo) {
-                view.post { sincronizarTodasLasVentanas(view, context, true) }
-            }
+        val windowFocusListener = ViewTreeObserver.OnWindowFocusChangeListener {
+            sincronizarTodasLasVentanas(view, context)
+            view.post { sincronizarTodasLasVentanas(view, context) }
         }
 
         observer.addOnGlobalLayoutListener(layoutListener)
@@ -96,30 +70,29 @@ fun AplicarBloqueoTecladoVentana() {
 }
 
 /**
- * Registro débil de vigías de foco para ventanas de diálogo descubiertas dinámicamente,
- * evitando duplicar listeners o retener vistas cerradas en memoria.
+ * Registro débil de vigías de foco para ventanas de diálogo descubiertas
+ * dinámicamente, evitando duplicar listeners o retener vistas cerradas.
  */
 private val vigiasDialogosRegistrados =
     WeakHashMap<View, ViewTreeObserver.OnGlobalFocusChangeListener>()
 
 /**
- * Aplica o libera el bloqueo del teclado táctil en la ventana actual y en todas las ventanas
- * de diálogos/modales abiertas en el proceso (R25: Padre a Hijos sin excepciones).
+ * Aplica el bloqueo del teclado del sistema en la ventana actual y en todas
+ * las ventanas de diálogos/modales abiertas en el proceso.
  */
 private fun sincronizarTodasLasVentanas(
     viewReferencia: View,
-    context: Context,
-    bloquear: Boolean
+    context: Context
 ) {
     val ventanaActivity = context.obtenerActivity()?.window
     val ventanaLocal = viewReferencia.obtenerVentana() ?: ventanaActivity
 
     if (ventanaLocal != null) {
-        aplicarEstadoEnVentana(ventanaLocal, viewReferencia, context, bloquear)
+        aplicarEstadoEnVentana(ventanaLocal, viewReferencia, context)
     }
 
     if (ventanaActivity != null && ventanaActivity !== ventanaLocal) {
-        aplicarEstadoEnVentana(ventanaActivity, ventanaActivity.decorView, context, bloquear)
+        aplicarEstadoEnVentana(ventanaActivity, ventanaActivity.decorView, context)
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -130,9 +103,9 @@ private fun sincronizarTodasLasVentanas(
                 ?: if (raiz === ventanaActivity?.decorView) ventanaActivity else null
 
             if (ventanaRaiz != null) {
-                aplicarEstadoEnVentana(ventanaRaiz, raiz, context, bloquear)
+                aplicarEstadoEnVentana(ventanaRaiz, raiz, context)
             } else {
-                aplicarEstadoEnVistaRaizSinWindow(raiz, context, bloquear)
+                aplicarEstadoEnVistaRaizSinWindow(raiz, context)
             }
             asegurarVigiaFocoEnRaiz(raiz, ventanaRaiz, context)
         }
@@ -145,13 +118,11 @@ private fun asegurarVigiaFocoEnRaiz(raiz: View, ventana: Window?, context: Conte
     if (!obs.isAlive) return
 
     val listener = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ ->
-        if (TecladoPrefs.bloquearTecladoFlow.value) {
-            raiz.post {
-                if (ventana != null) {
-                    ocultarTeclado(ventana, raiz, context)
-                } else {
-                    aplicarEstadoEnVistaRaizSinWindow(raiz, context, true)
-                }
+        raiz.post {
+            if (ventana != null) {
+                ocultarTeclado(ventana, raiz, context)
+            } else {
+                aplicarEstadoEnVistaRaizSinWindow(raiz, context)
             }
         }
     }
@@ -162,8 +133,7 @@ private fun asegurarVigiaFocoEnRaiz(raiz: View, ventana: Window?, context: Conte
 private fun aplicarEstadoEnVentana(
     ventana: Window,
     view: View,
-    context: Context,
-    @Suppress("UNUSED_PARAMETER") bloquear: Boolean
+    context: Context
 ) {
     ventana.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
     ventana.setSoftInputMode(
@@ -175,8 +145,7 @@ private fun aplicarEstadoEnVentana(
 
 private fun aplicarEstadoEnVistaRaizSinWindow(
     raiz: View,
-    context: Context,
-    @Suppress("UNUSED_PARAMETER") bloquear: Boolean
+    context: Context
 ) {
     val params = raiz.layoutParams as? WindowManager.LayoutParams
     val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -221,4 +190,3 @@ private tailrec fun Context.obtenerActivity(): Activity? {
     if (this is ContextWrapper) return baseContext.obtenerActivity()
     return null
 }
-

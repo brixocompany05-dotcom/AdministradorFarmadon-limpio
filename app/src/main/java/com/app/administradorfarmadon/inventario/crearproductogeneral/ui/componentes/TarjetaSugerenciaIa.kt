@@ -27,7 +27,7 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ProductoIaSugerencia
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CondicionVenta
+import com.app.administradorfarmadon.inventario.compartido.logica.CondicionVenta
 
 /**
  * Tarjeta flotante estilo Apple con la interpretación de la ayuda.

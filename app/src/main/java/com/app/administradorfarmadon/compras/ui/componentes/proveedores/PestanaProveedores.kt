@@ -1,39 +1,55 @@
 package com.app.administradorfarmadon.compras.ui.componentes.proveedores
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.WifiOff
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras
 import com.app.administradorfarmadon.compras.modelo.PedidoCompra
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ALTURA_DOCK_VIORA_DP
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
+import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstadoVacioApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 
 /**
- * Pestaña Proveedores (Pestaña 3) — Orquestador maestro de la pantalla (R23, R25).
- *
- * Estructura de alta cohesión y responsabilidad única:
- * - Columna izquierda: [PanelDirectorioProveedores] (búsqueda, filtros y listado).
- * - Columna derecha: [PanelDetalleProveedor] (ficha ejecutiva) o [PanelFormularioProveedorApple] (alta/edición).
- * - Archivar vive dentro de la ficha ([SeccionArchivarProveedor]), sin ventana encima.
- * - Diálogos modales: [DialogoAsignarProductosAProveedor], [DialogoCambiarProveedor].
+ * Pestaña Proveedores bajo estética Apple Editorial / iPadOS 11" (`12-cerebro-diseno` §R31 & §R32):
+ * Alterna con claridad entre:
+ * - **Vista 2 (Directorio):** métricas globales, filtros subrayados, buscador y tabla espaciosa
+ *   en [PanelDirectorioProveedores].
+ * - **Vista 1 (Ficha del proveedor):** cabecera ejecutiva con `"← Proveedores"`, métricas
+ *   individuales y pestañas internas en [PanelDetalleProveedor].
+ * - **Sheet iPadOS (Nuevo / Editar):** anclado en la mitad superior (`maxWidth = 760.dp`, barra de
+ *   acción `Cancelar | Título | Guardar` arriba) sobre [TecladoVioraOverlayProveedor] (`268.dp`).
  */
 @Composable
 fun PestanaProveedores(
@@ -42,6 +58,8 @@ fun PestanaProveedores(
     guardandoProveedor: Boolean = false,
     errorGuardadoProveedor: String? = null,
     paisIso: String = "",
+    sucursalNombre: String = "",
+    mostrarSedesCompartidas: Boolean = false,
     onConsultarDocumento: ((tipo: String, numero: String, onResultado: (nombre: String?, direccion: String?) -> Unit) -> Unit)? = null,
     /** Búsqueda del RUC en el padrón con resultado completo (alta guiada por RUC). */
     onBuscarRuc: ((numero: String, onResultado: (com.app.administradorfarmadon.compartido.datos.ResultadoConsultaDoc) -> Unit) -> Unit)? = null,
@@ -62,24 +80,29 @@ fun PestanaProveedores(
     facturasPendientesCount: Int = 0,
     productosDelProveedor: List<PharmProduct>,
     todosLosProductos: List<PharmProduct> = emptyList(),
+    facturasTodas: List<FacturaCompra> = emptyList(),
     pedidosAbiertos: List<PedidoCompra> = emptyList(),
     eliminandoProveedor: Boolean = false,
     procesandoSaldoAFavor: Boolean = false,
     onSeleccionarProveedor: (String) -> Unit,
     onCrearProveedor: () -> Unit,
     onEditarProveedor: (Proveedor) -> Unit,
+    onNuevoPedido: ((Proveedor) -> Unit)? = null,
     onDarDeBajaProveedor: (Proveedor, Proveedor?, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, _, _ -> },
     onReactivarProveedor: (Proveedor, (Boolean, String) -> Unit) -> Unit = { _, _ -> },
-    onMigrarProductosLegados: ((Boolean, String) -> Unit) -> Unit = {},
-    onAvisoContexto: (String) -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onAvisoContexto: (String) -> Unit = {},
     onVincularProducto: (PharmProduct, Proveedor, Int, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
     onDesvincularProducto: (PharmProduct, ((Result<Unit>) -> Unit)?) -> Unit = { _, _ -> },
-    onDeclararSaldoPerdido: (Double, String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, (Result<Unit>) -> Unit) -> Unit,
-    facturasProveedor: List<com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra> = emptyList(),
-    onAplicarCreditoFactura: (String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
-    onRegistrarReembolso: (String, List<com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
+    onDeclararSaldoPerdido: (Double, String, List<ComandoOperacionCompras.ConsumoCreditoNota>, (Result<Unit>) -> Unit) -> Unit,
+    facturasProveedor: List<FacturaCompra> = emptyList(),
+    onAplicarCreditoFactura: (String, List<ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
+    onRegistrarReembolso: (String, List<ComandoOperacionCompras.ConsumoCreditoNota>, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
     /** Abre la factura de origen de un movimiento de saldo a favor desde la ficha del proveedor. */
     onAbrirFacturaOrigen: (String) -> Unit = {},
+    /** Pestaña one-shot que la ficha debe abrir al regresar de una factura (p. ej. HISTORIAL). */
+    subpestanaSolicitada: String? = null,
+    /** Consume la pestaña solicitada para no forzarla en cada recomposición. */
+    onSubpestanaSolicitadaConsumida: () -> Unit = {},
     listaState: LazyListState = LazyListState(),
     cargando: Boolean = false,
     errorEscucha: String? = null,
@@ -87,45 +110,53 @@ fun PestanaProveedores(
     modifier: Modifier = Modifier
 ) {
     val s = recordarMedidaAdaptativa()
-    // Ancho real de la ventana: de aquí salen el ancho del riel y el hueco entre columnas.
-    val anchoPantalla = LocalConfiguration.current.screenWidthDp.dp
-    val esPantallaPequena = anchoPantalla < 650.dp
 
-    // Gestión del teclado y retorno atrás
     val focusManagerProv = LocalFocusManager.current
     val keyboardControllerProv = LocalSoftwareKeyboardController.current
     val densityProv = LocalDensity.current
-    val isKeyboardVisibleProv = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(densityProv) > 0
+    val isKeyboardVisibleProv = WindowInsets.ime.getBottom(densityProv) > 0
+    val tecladoCompras = LocalVioraKeyboardController.current
+    val tecladoVioraHabilitado by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
 
-    // Sección de archivar dentro del panel derecho: se despliega en la ficha, sin ventana.
+    LaunchedEffect(mostrarFormulario) {
+        if (!mostrarFormulario) {
+            tecladoCompras?.cerrar()
+        }
+    }
+
     var seccionArchivarAbierta by remember(proveedorSeleccionado?.id) { mutableStateOf(false) }
     var mostrarDialogoAsignar by remember { mutableStateOf(false) }
     var productoParaCambiar by remember { mutableStateOf<PharmProduct?>(null) }
     var guardandoCambioProveedor by remember { mutableStateOf(false) }
     var errorCambioProveedor by remember { mutableStateOf<String?>(null) }
 
-    // Otros proveedores activos disponibles para transferencia en caso de baja
     val otrosProveedoresActivos = remember(todosLosProveedores, proveedorSeleccionado?.id) {
         todosLosProveedores.filter { it.activo && it.id != (proveedorSeleccionado?.id ?: "") }
     }
 
-    // Nombres por id de TODOS los proveedores (activos y archivados): el destino de una
-    // transferencia en el historial pudo archivarse después y su nombre debe seguir viéndose.
     val nombresProveedoresPorId = remember(todosLosProveedores) {
         todosLosProveedores.associate { it.id to it.nombre }
     }
 
+    val sesionTeclado = if (tecladoVioraHabilitado) tecladoCompras?.sesionActiva else null
+    val tecladoVioraVisible = sesionTeclado != null
+
     val hayAlgoQueCerrarProv = isKeyboardVisibleProv ||
+        tecladoVioraVisible ||
         mostrarFormulario ||
         seccionArchivarAbierta ||
         mostrarDialogoAsignar ||
         productoParaCambiar != null ||
-        (esPantallaPequena && proveedorSeleccionado != null)
+        proveedorSeleccionado != null
 
     BackHandler(enabled = hayAlgoQueCerrarProv) {
         when {
             isKeyboardVisibleProv -> {
                 keyboardControllerProv?.hide()
+                focusManagerProv.clearFocus(force = true)
+            }
+            tecladoVioraVisible -> {
+                tecladoCompras?.cerrar()
                 focusManagerProv.clearFocus(force = true)
             }
             mostrarFormulario -> {
@@ -140,64 +171,153 @@ fun PestanaProveedores(
             productoParaCambiar != null -> {
                 productoParaCambiar = null
             }
-            esPantallaPequena && proveedorSeleccionado != null -> {
+            proveedorSeleccionado != null -> {
                 onSeleccionarProveedor("")
             }
         }
     }
 
-    // Pantalla de estado vacío / error de carga del directorio completo (cuando no se está en formulario de alta)
-    if (proveedores.isEmpty() && !mostrarFormulario) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(s.xxl),
-            contentAlignment = Alignment.Center
-        ) {
-            if (cargando) {
-                CircularProgressIndicator(
-                    color = EstiloApple.acento,
-                    modifier = Modifier.size(32.dp),
-                    strokeWidth = 3.dp
-                )
-            } else if (errorEscucha != null) {
-                EstadoVacioApple(
-                    icono = Icons.Default.WifiOff,
-                    titulo = "No se pudo cargar el directorio",
-                    detalle = "Motivo real: ${errorEscucha}. Toca Reintentar en la barra de arriba para volver a intentarlo."
-                )
-            } else {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(s.lg),
-                    modifier = Modifier.widthIn(max = 460.dp)
+    Box(modifier = modifier.fillMaxSize()) {
+        when {
+            cargando && proveedores.isEmpty() && todosLosProveedores.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(EstiloApple.fondoAgrupado)
+                        .padding(s.xxl),
+                    contentAlignment = Alignment.Center
                 ) {
-                    EstadoVacioApple(
-                        icono = Icons.Default.Business,
-                        titulo = "Todavía no hay proveedores",
-                        detalle = "Registra tus droguerías y distribuidores para poderles pedir mercadería y controlar sus facturas."
-                    )
-                    BotonPastilla(
-                        texto = "Registrar proveedor",
-                        icono = Icons.Default.Add,
-                        principal = true,
-                        onClick = onCrearProveedor
+                    Text(
+                        text = "Cargando directorio de proveedores…",
+                        style = EstiloApple.auxiliar.copy(fontSize = 13.5.sp),
+                        color = FDColors.TextSecondary
                     )
                 }
             }
-        }
-        return
-    }
 
-    // ── DISTRIBUCIÓN RESPONSIVA: MÓVIL (UNA COLUMNA) VS TABLET/ESCRITORIO (DOS COLUMNAS) ──
-    if (esPantallaPequena) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(horizontal = s.lg, vertical = s.md)
-        ) {
-            when {
-                mostrarFormulario -> {
+            errorEscucha != null && proveedores.isEmpty() && todosLosProveedores.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(EstiloApple.fondoAgrupado)
+                        .padding(s.xxl),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EstadoVacioApple(
+                        icono = FeatherIcons.WifiOff,
+                        titulo = "No se pudo cargar el directorio",
+                        detalle = "Motivo real: $errorEscucha. Toca Reintentar en la barra superior para volver a intentarlo."
+                    )
+                }
+            }
+
+            proveedorSeleccionado != null -> {
+                PanelDetalleProveedor(
+                    proveedor = proveedorSeleccionado,
+                    deudaPendiente = deudaPendiente,
+                    productosDelProveedor = productosDelProveedor,
+                    simboloMoneda = simboloMoneda,
+                    errorEscucha = errorEscucha,
+                    mostrarSedesCompartidas = mostrarSedesCompartidas,
+                    otrosProveedoresActivos = otrosProveedoresActivos,
+                    nombresProveedoresPorId = nombresProveedoresPorId,
+                    pedidosAbiertos = pedidosAbiertos,
+                    facturasPendientesCount = facturasPendientesCount,
+                    eliminandoProveedor = eliminandoProveedor,
+                    procesandoSaldoAFavor = procesandoSaldoAFavor,
+                    archivarAbierto = seccionArchivarAbierta,
+                    onEditarProveedor = onEditarProveedor,
+                    onAlternarSeccionArchivar = {
+                        if (!eliminandoProveedor) seccionArchivarAbierta = !seccionArchivarAbierta
+                    },
+                    onDarDeBajaProveedor = onDarDeBajaProveedor,
+                    onReactivarProveedor = onReactivarProveedor,
+                    onAbrirVincularProductos = { mostrarDialogoAsignar = true },
+                    onSolicitarCambiarProducto = { productoParaCambiar = it },
+                    onDesvincularProductoDirecto = { prod, onRes ->
+                        onDesvincularProducto(prod, onRes)
+                    },
+                    onDeclararSaldoPerdido = { motivo, consumos, cb ->
+                        val montoTotal = if (consumos.isNotEmpty()) {
+                            consumos.sumOf { it.monto }
+                        } else {
+                            proveedorSeleccionado.saldoAFavor.coerceAtLeast(0.0)
+                        }
+                        onDeclararSaldoPerdido(montoTotal, motivo, consumos, cb)
+                    },
+                    facturasProveedor = facturasProveedor,
+                    onAplicarCreditoFactura = onAplicarCreditoFactura,
+                    onRegistrarReembolso = onRegistrarReembolso,
+                    onAbrirFacturaOrigen = onAbrirFacturaOrigen,
+                    pestanaSolicitada = subpestanaSolicitada,
+                    onPestanaSolicitadaConsumida = onSubpestanaSolicitadaConsumida,
+                    onNuevoPedido = onNuevoPedido,
+                    mostrarVolver = true,
+                    onCerrarSeleccion = {
+                        tecladoCompras?.cerrar()
+                        focusManagerProv.clearFocus(force = true)
+                        onSeleccionarProveedor("")
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            else -> {
+                PanelDirectorioProveedores(
+                    proveedores = proveedores,
+                    todosLosProductos = todosLosProductos,
+                    todosLosProveedores = todosLosProveedores,
+                    facturasTodas = facturasTodas,
+                    sucursalNombre = sucursalNombre,
+                    listaState = listaState,
+                    onSeleccionarProveedor = { id ->
+                        tecladoCompras?.cerrar()
+                        focusManagerProv.clearFocus(force = true)
+                        onSeleccionarProveedor(id)
+                    },
+                    onCrearProveedor = {
+                        tecladoCompras?.cerrar()
+                        focusManagerProv.clearFocus(force = true)
+                        onCrearProveedor()
+                    },
+                    simboloMoneda = simboloMoneda,
+                    mostrarSedesCompartidas = mostrarSedesCompartidas,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        // ── Sheet nativo iPadOS de Nuevo / Editar proveedor (anclado en la mitad superior) ──
+        if (mostrarFormulario) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.25f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = !guardandoProveedor,
+                        onClick = {
+                            tecladoCompras?.cerrar()
+                            focusManagerProv.clearFocus(force = true)
+                            onCerrarFormulario()
+                        }
+                    )
+                    .padding(
+                        top = 12.dp,
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = if (tecladoVioraVisible) (tecladoCompras?.reservaAlturaDp ?: ALTURA_DOCK_VIORA_DP) + 12.dp else 16.dp
+                    ),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                ) {
                     PanelFormularioProveedorApple(
                         proveedorEditando = proveedorEditando,
                         proveedoresExistentes = todosLosProveedores,
@@ -207,162 +327,23 @@ fun PestanaProveedores(
                         paisIso = paisIso,
                         onConsultarDocumento = onConsultarDocumento,
                         onBuscarRuc = onBuscarRuc,
-                        onGuardar = onGuardarProveedor,
-                        onDismiss = onCerrarFormulario,
-                        onSeleccionarProveedorExistente = { idProv ->
-                            onSeleccionarProveedor(idProv)
+                        onGuardar = { nom, ruc, cont, tel, em, dir, min ->
+                            tecladoCompras?.cerrar()
+                            focusManagerProv.clearFocus(force = true)
+                            onGuardarProveedor(nom, ruc, cont, tel, em, dir, min)
+                        },
+                        onDismiss = {
+                            tecladoCompras?.cerrar()
+                            focusManagerProv.clearFocus(force = true)
                             onCerrarFormulario()
                         },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                proveedorSeleccionado != null -> {
-                    PanelDetalleProveedor(
-                        proveedor = proveedorSeleccionado,
-                        deudaPendiente = deudaPendiente,
-                        productosDelProveedor = productosDelProveedor,
-                        simboloMoneda = simboloMoneda,
-                        errorEscucha = errorEscucha,
-                        otrosProveedoresActivos = otrosProveedoresActivos,
-                        nombresProveedoresPorId = nombresProveedoresPorId,
-                        pedidosAbiertos = pedidosAbiertos,
-                        facturasPendientesCount = facturasPendientesCount,
-                        eliminandoProveedor = eliminandoProveedor,
-                        procesandoSaldoAFavor = procesandoSaldoAFavor,
-                        archivarAbierto = seccionArchivarAbierta,
-                        onEditarProveedor = onEditarProveedor,
-                        onAlternarSeccionArchivar = {
-                            if (!eliminandoProveedor) seccionArchivarAbierta = !seccionArchivarAbierta
-                        },
-                        onDarDeBajaProveedor = onDarDeBajaProveedor,
-                        onReactivarProveedor = onReactivarProveedor,
-                        onAbrirVincularProductos = { mostrarDialogoAsignar = true },
-                        onSolicitarCambiarProducto = { productoParaCambiar = it },
-                        onDeclararSaldoPerdido = { motivo, consumos, cb ->
-                            val montoTotal = if (consumos.isNotEmpty()) {
-                                consumos.sumOf { it.monto }
-                            } else {
-                                proveedorSeleccionado.saldoAFavor.coerceAtLeast(0.0)
-                            }
-                            onDeclararSaldoPerdido(montoTotal, motivo, consumos, cb)
-                        },
-                        facturasProveedor = facturasProveedor,
-                        onAplicarCreditoFactura = onAplicarCreditoFactura,
-                        onRegistrarReembolso = onRegistrarReembolso,
-                        onAbrirFacturaOrigen = onAbrirFacturaOrigen,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                else -> {
-                    PanelDirectorioProveedores(
-                        proveedores = proveedores,
-                        proveedorSeleccionadoId = proveedorSeleccionado?.id,
-                        anchoRiel = anchoPantalla,
-                        todosLosProductos = todosLosProductos,
-                        todosLosProveedores = todosLosProveedores,
-                        listaState = listaState,
-                        onSeleccionarProveedor = onSeleccionarProveedor,
-                        onCrearProveedor = onCrearProveedor,
-                        onMigrarProductosLegados = onMigrarProductosLegados,
-                        onAvisoContexto = onAvisoContexto,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-        }
-    } else {
-        // ── DOS COLUMNAS (TABLET Y ESCRITORIO) ──
-        Row(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(horizontal = s.xl, vertical = s.lg),
-            horizontalArrangement = Arrangement.spacedBy(s.gapColumnas(anchoPantalla.value))
-        ) {
-            // ── COLUMNA IZQUIERDA: DIRECTORIO COMERCIAL ──
-            PanelDirectorioProveedores(
-                proveedores = proveedores,
-                proveedorSeleccionadoId = proveedorSeleccionado?.id,
-                anchoRiel = anchoDirectorioProveedores(anchoPantalla.value),
-                todosLosProductos = todosLosProductos,
-                todosLosProveedores = todosLosProveedores,
-                listaState = listaState,
-                onSeleccionarProveedor = onSeleccionarProveedor,
-                onCrearProveedor = onCrearProveedor,
-                onMigrarProductosLegados = onMigrarProductosLegados,
-                onAvisoContexto = onAvisoContexto
-            )
-
-            // ── COLUMNA DERECHA: FICHA O FORMULARIO APPLE ──
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            ) {
-                when {
-                    mostrarFormulario -> {
-                        PanelFormularioProveedorApple(
-                            proveedorEditando = proveedorEditando,
-                            proveedoresExistentes = todosLosProveedores,
-                            guardando = guardandoProveedor,
-                            errorGuardado = errorGuardadoProveedor,
-                            simboloMoneda = simboloMoneda,
-                            paisIso = paisIso,
-                            onConsultarDocumento = onConsultarDocumento,
-                            onBuscarRuc = onBuscarRuc,
-                            onGuardar = onGuardarProveedor,
-                            onDismiss = onCerrarFormulario,
-                            onSeleccionarProveedorExistente = { idProv ->
-                                onSeleccionarProveedor(idProv)
-                                onCerrarFormulario()
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    proveedorSeleccionado == null -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            EstadoVacioApple(
-                                icono = Icons.Default.Business,
-                                titulo = "Elige un proveedor",
-                                detalle = "Toca un proveedor del directorio para ver su ficha, su deuda y sus productos."
-                            )
+                        onSeleccionarProveedorExistente = { idProv ->
+                            tecladoCompras?.cerrar()
+                            focusManagerProv.clearFocus(force = true)
+                            onSeleccionarProveedor(idProv)
+                            onCerrarFormulario()
                         }
-                    }
-                    else -> {
-                        PanelDetalleProveedor(
-                            proveedor = proveedorSeleccionado,
-                            deudaPendiente = deudaPendiente,
-                            productosDelProveedor = productosDelProveedor,
-                            simboloMoneda = simboloMoneda,
-                            errorEscucha = errorEscucha,
-                            otrosProveedoresActivos = otrosProveedoresActivos,
-                            nombresProveedoresPorId = nombresProveedoresPorId,
-                            pedidosAbiertos = pedidosAbiertos,
-                            facturasPendientesCount = facturasPendientesCount,
-                            eliminandoProveedor = eliminandoProveedor,
-                            procesandoSaldoAFavor = procesandoSaldoAFavor,
-                            archivarAbierto = seccionArchivarAbierta,
-                            onEditarProveedor = onEditarProveedor,
-                            onAlternarSeccionArchivar = {
-                                if (!eliminandoProveedor) seccionArchivarAbierta = !seccionArchivarAbierta
-                            },
-                            onDarDeBajaProveedor = onDarDeBajaProveedor,
-                            onReactivarProveedor = onReactivarProveedor,
-                            onAbrirVincularProductos = { mostrarDialogoAsignar = true },
-                            onSolicitarCambiarProducto = { productoParaCambiar = it },
-                            onDeclararSaldoPerdido = { motivo, consumos, cb ->
-                                val montoTotal = if (consumos.isNotEmpty()) {
-                                    consumos.sumOf { it.monto }
-                                } else {
-                                    proveedorSeleccionado.saldoAFavor.coerceAtLeast(0.0)
-                                }
-                                onDeclararSaldoPerdido(montoTotal, motivo, consumos, cb)
-                            },
-                            facturasProveedor = facturasProveedor,
-                            onAplicarCreditoFactura = onAplicarCreditoFactura,
-                            onRegistrarReembolso = onRegistrarReembolso,
-                            onAbrirFacturaOrigen = onAbrirFacturaOrigen
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -373,7 +354,9 @@ fun PestanaProveedores(
         DialogoAsignarProductosAProveedor(
             proveedor = proveedorSeleccionado,
             todosLosProductos = todosLosProductos,
-            onVincularProducto = { prodAsignar, provAsignar, cb -> onVincularProducto(prodAsignar, provAsignar, 0, cb) },
+            onVincularProducto = { prodAsignar, provAsignar, cb ->
+                onVincularProducto(prodAsignar, provAsignar, 0, cb)
+            },
             onDismiss = { mostrarDialogoAsignar = false }
         )
     }
@@ -392,7 +375,7 @@ fun PestanaProveedores(
                     res.onSuccess {
                         productoParaCambiar = null
                     }.onFailure { ex ->
-                        errorCambioProveedor = ex.localizedMessage ?: "Error al vincular el producto"
+                        errorCambioProveedor = ex.localizedMessage ?: "Error al cambiar el proveedor"
                     }
                 }
             },
@@ -417,18 +400,3 @@ fun PestanaProveedores(
         )
     }
 }
-
-/**
- * Ancho del directorio de proveedores.
- *
- * Es una regla PROPIA de esta pantalla (y no el riel genérico que comparten
- * otros módulos) porque esta columna tiene que alojar el buscador, tres filtros
- * con sus contadores y el nombre + RUC de cada fila. Con el ancho genérico todo
- * eso se leía apretado; con este respira y el nombre del proveedor se lee de un
- * vistazo, que es lo que se hace en mostrador.
- *
- * @param anchoDisponible Ancho de la ventana en dp.
- * @return Ancho del directorio en dp.
- */
-private fun anchoDirectorioProveedores(anchoDisponible: Float): Dp =
-    (anchoDisponible * 0.35f).coerceIn(340f, 430f).dp

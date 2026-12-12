@@ -58,21 +58,16 @@ fun TarjetaResumenEjecutiva(
 
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(
-            0.5.dp,
-            if (esNegativo) EstiloApple.rojo.copy(alpha = 0.35f) else FDColors.Border
+            1.dp,
+            if (esNegativo) EstiloApple.rojo.copy(alpha = 0.35f) else EstiloApple.bordeTarjeta
         ),
-        modifier = modifier.shadow(
-            elevation = 6.dp,
-            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-            ambientColor = EstiloApple.sombraSuave,
-            spotColor = EstiloApple.sombraSuave
-        )
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -87,7 +82,11 @@ fun TarjetaResumenEjecutiva(
                 )
                 Text(
                     text = titulo.uppercase(),
-                    style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp),
+                    style = EstiloApple.tituloGrupo.copy(
+                        fontSize = 11.sp,
+                        letterSpacing = 0.4.sp
+                    ),
+                    color = EstiloApple.textoMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -96,10 +95,11 @@ fun TarjetaResumenEjecutiva(
             Text(
                 text = monto,
                 style = EstiloApple.cifra.copy(
-                    fontSize = 30.sp,
-                    letterSpacing = (-0.9).sp
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.6).sp,
+                    fontFeatureSettings = "tnum"
                 ),
-                color = if (esNegativo) EstiloApple.rojo else FDColors.TextPrimary,
+                color = if (esNegativo) EstiloApple.rojo else EstiloApple.textoTitulo,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -108,7 +108,7 @@ fun TarjetaResumenEjecutiva(
                 Text(
                     text = subtitulo,
                     style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                    color = if (esNegativo) EstiloApple.rojo else FDColors.TextSecondary,
+                    color = if (esNegativo) EstiloApple.rojo else EstiloApple.textoSecundario,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -117,8 +117,8 @@ fun TarjetaResumenEjecutiva(
             if (tag.isNotBlank()) {
                 Text(
                     text = tag,
-                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                    color = if (esNegativo) EstiloApple.rojo else FDColors.TextTertiary,
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.5.sp),
+                    color = if (esNegativo) EstiloApple.rojo else EstiloApple.textoMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

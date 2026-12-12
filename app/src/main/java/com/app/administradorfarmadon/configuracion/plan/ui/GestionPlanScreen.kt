@@ -8,14 +8,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
 import com.app.administradorfarmadon.configuracion.plan.logica.PlanFacturacionViewModel
 import com.app.administradorfarmadon.configuracion.plan.ui.componentes.*
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
@@ -45,11 +47,13 @@ fun GestionPlanScreen(
 
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
+        val controllerViora = LocalVioraKeyboardController.current
         val density = LocalDensity.current
-        val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
+        val isKeyboardVisible = (controllerViora?.visible == true) || WindowInsets.ime.getBottom(density) > 0
 
         BackHandler(enabled = true) {
             if (isKeyboardVisible) {
+                controllerViora?.cerrar()
                 keyboardController?.hide()
                 focusManager.clearFocus(force = true)
             } else {
@@ -91,59 +95,81 @@ fun GestionPlanScreen(
                 .fillMaxSize()
                 .background(EstiloApple.fondoAgrupado)
                 .windowInsetsPadding(WindowInsets.systemBars)
-                .imePadding()
-                .onGloballyPositioned { coords -> rootY = coords.positionInRoot().y }
+                .despejarTecladoViora(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            val anchoBox = maxWidth.value
-            val gapCol = s.gapColumnas(anchoBox)
-            val anchoRiel = s.anchoRiel(anchoBox)
+            val isWide = maxWidth >= 820.dp
 
             Column(
                 modifier = Modifier
+                    .widthIn(max = 1040.dp)
                     .fillMaxSize()
-                    .padding(horizontal = s.padScreenH, vertical = s.padScreenV),
-                verticalArrangement = Arrangement.spacedBy(s.gapMedium)
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 PlanEncabezado(onVolver = onVolver, s = s)
 
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(gapCol)
-                ) {
-                    PlanRielSecciones(
-                        seccionSeleccionada = seccionSeleccionada,
-                        onSeleccionarSeccion = { seccionSeleccionada = it },
-                        onPosicionSeleccionada = { ySeleccionada = it },
-                        rootY = rootY,
+                if (isWide) {
+                    Row(
                         modifier = Modifier
-                            .width(anchoRiel * 0.82f)
-                            .fillMaxHeight(),
-                        s = s
-                    )
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        PlanRielSecciones(
+                            seccionSeleccionada = seccionSeleccionada,
+                            onSeleccionarSeccion = { seccionSeleccionada = it },
+                            onPosicionSeleccionada = { ySeleccionada = it },
+                            rootY = rootY,
+                            modifier = Modifier.weight(0.32f),
+                            s = s
+                        )
 
-                    Box(modifier = Modifier.width(gapCol).fillMaxHeight()) {
-                        VinculoElectricoBrixo(
-                            yInicio = yAnimada,
-                            yFin = yDetalle,
-                            colorBase = EstiloApple.separador,
-                            colorEnergia = EstiloApple.acento,
+                        PlanContenidoDetalle(
+                            seccionSeleccionada = seccionSeleccionada,
+                            uiState = uiState,
+                            nombreFarmacia = nombreFarmacia,
+                            rucFarmacia = rucFarmacia,
+                            onExplorarPlanes = { viewModel.abrirModalPlanes() },
+                            onSeleccionarPago = { viewModel.seleccionarPagoParaDetalle(it) },
+                            onAtenderGuia = { viewModel.marcarGuiaAtendida() },
+                            onPosicionDetalle = { yDetalle = it },
+                            rootY = rootY,
+                            modifier = Modifier.weight(0.68f),
                             s = s
                         )
                     }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        PlanRielSecciones(
+                            seccionSeleccionada = seccionSeleccionada,
+                            onSeleccionarSeccion = { seccionSeleccionada = it },
+                            onPosicionSeleccionada = { ySeleccionada = it },
+                            rootY = rootY,
+                            modifier = Modifier.fillMaxWidth(),
+                            s = s
+                        )
 
-                    PlanContenidoDetalle(
-                        seccionSeleccionada = seccionSeleccionada,
-                        uiState = uiState,
-                        nombreFarmacia = nombreFarmacia,
-                        rucFarmacia = rucFarmacia,
-                        onExplorarPlanes = { viewModel.abrirModalPlanes() },
-                        onSeleccionarPago = { viewModel.seleccionarPagoParaDetalle(it) },
-                        onAtenderGuia = { viewModel.marcarGuiaAtendida() },
-                        onPosicionDetalle = { yDetalle = it },
-                        rootY = rootY,
-                        modifier = Modifier.weight(1f),
-                        s = s
-                    )
+                        PlanContenidoDetalle(
+                            seccionSeleccionada = seccionSeleccionada,
+                            uiState = uiState,
+                            nombreFarmacia = nombreFarmacia,
+                            rucFarmacia = rucFarmacia,
+                            onExplorarPlanes = { viewModel.abrirModalPlanes() },
+                            onSeleccionarPago = { viewModel.seleccionarPagoParaDetalle(it) },
+                            onAtenderGuia = { viewModel.marcarGuiaAtendida() },
+                            onPosicionDetalle = { yDetalle = it },
+                            rootY = rootY,
+                            modifier = Modifier.fillMaxWidth(),
+                            s = s
+                        )
+                    }
                 }
             }
         }

@@ -15,9 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,6 +24,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -38,6 +36,9 @@ import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compartido.logica.ZonaComercial
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.ChevronLeft
+import compose.icons.feathericons.ChevronRight
 import java.util.Calendar
 
 /**
@@ -112,11 +113,11 @@ fun CalendarioFlotanteApple(
         color = EstiloApple.fondoTarjeta,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(0.5.dp, FDColors.Border),
-        shadowElevation = 18.dp,
-        modifier = modifier.width(300.dp)
+        shadowElevation = 0.dp,
+        modifier = modifier.width(312.dp)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // ── NAVEGADOR DE MES: [ ‹ ]  Octubre 2026  [ › ] ──
@@ -126,7 +127,7 @@ fun CalendarioFlotanteApple(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconoFlechaCalendario(
-                    icono = Icons.Default.ChevronLeft,
+                    icono = FeatherIcons.ChevronLeft,
                     descripcion = "Mes anterior",
                     habilitado = true
                 ) {
@@ -148,7 +149,7 @@ fun CalendarioFlotanteApple(
 
                 val puedeAvanzar = !soloPasadasOHoy || anioVista < anioHoy || (anioVista == anioHoy && mesVista < mesHoy)
                 IconoFlechaCalendario(
-                    icono = Icons.Default.ChevronRight,
+                    icono = FeatherIcons.ChevronRight,
                     descripcion = "Mes siguiente",
                     habilitado = puedeAvanzar
                 ) {
@@ -337,16 +338,26 @@ fun SelectorMesFlotanteApple(
 
     var anioSeleccionado by remember(anioInicial) { mutableIntStateOf(anioInicial.coerceIn(minAnio, maxAnio)) }
 
+    // Flotante Apple centrado bajo el campo: radio 16 + pelo fino y sombra
+    // ambiental suave para despegarse de la hoja sin endurecer bordes. El año
+    // se cambia solo con flechas (una vía única); sin chips duplicados.
     Surface(
         color = EstiloApple.fondoTarjeta,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(0.5.dp, FDColors.Border),
-        shadowElevation = 18.dp,
-        modifier = modifier.width(300.dp)
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .width(340.dp)
+            .shadow(
+                elevation = 16.dp,
+                shape = RoundedCornerShape(16.dp),
+                spotColor = EstiloApple.sombraSuave,
+                ambientColor = EstiloApple.sombraSuave
+            )
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Fila de navegación de año con flechas táctiles (restringidas al rango válido)
             Row(
@@ -355,7 +366,7 @@ fun SelectorMesFlotanteApple(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconoFlechaCalendario(
-                    icono = Icons.Default.ChevronLeft,
+                    icono = FeatherIcons.ChevronLeft,
                     descripcion = "Año anterior",
                     habilitado = anioSeleccionado > minAnio
                 ) {
@@ -364,12 +375,12 @@ fun SelectorMesFlotanteApple(
 
                 Text(
                     text = anioSeleccionado.toString(),
-                    style = EstiloApple.cuerpo.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                    style = EstiloApple.cuerpo.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
                     color = FDColors.TextPrimary
                 )
 
                 IconoFlechaCalendario(
-                    icono = Icons.Default.ChevronRight,
+                    icono = FeatherIcons.ChevronRight,
                     descripcion = "Año siguiente",
                     habilitado = anioSeleccionado < maxAnio
                 ) {
@@ -377,60 +388,13 @@ fun SelectorMesFlotanteApple(
                 }
             }
 
-            // Atajos rápidos de años (modo vencimiento: futuros; modo historial: pasados hasta hoy)
-            val aniosSugeridos = remember(anioHoy, maxAnio, minAnio, permitirMesesFuturos, permitirMesesPasados) {
-                when {
-                    permitirMesesFuturos && !permitirMesesPasados -> {
-                        (anioHoy..(anioHoy + 4).coerceAtMost(maxAnio)).toList()
-                    }
-                    !permitirMesesFuturos && permitirMesesPasados -> {
-                        ((anioHoy - 4).coerceAtLeast(minAnio)..anioHoy).toList()
-                    }
-                    else -> {
-                        val inicio = (anioHoy - 2).coerceAtLeast(minAnio)
-                        val fin = (inicio + 4).coerceAtMost(maxAnio)
-                        (inicio..fin).toList()
-                    }
-                }
-            }
-            if (aniosSugeridos.size > 1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    aniosSugeridos.forEach { anioChip ->
-                        val esActivo = anioChip == anioSeleccionado
-                        Surface(
-                            color = if (esActivo) EstiloApple.acento else EstiloApple.fondoCampo,
-                            shape = RoundedCornerShape(7.dp),
-                            border = if (esActivo) null else BorderStroke(0.5.dp, EstiloApple.separador),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(28.dp)
-                                .clickable { anioSeleccionado = anioChip }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = anioChip.toString(),
-                                    style = EstiloApple.auxiliar.copy(
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (esActivo) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (esActivo) Color.White else FDColors.TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Cuadrícula 3x4 de meses (un toque elige y cierra)
-            val filasMeses = remember { (1..12).chunked(3) }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Cuadrícula 4x3 de pastillas suaves (un toque elige y cierra)
+            val filasMeses = remember { (1..12).chunked(4) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 filasMeses.forEach { fila ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         fila.forEach { mes ->
                             val esMesActual = mes == mesInicial && anioSeleccionado == anioInicial
@@ -439,42 +403,42 @@ fun SelectorMesFlotanteApple(
                             val esFuturo = anioSeleccionado > anioHoy || (anioSeleccionado == anioHoy && mes > mesHoy)
                             val habilitado = (permitirMesesPasados || !esPasado) && (permitirMesesFuturos || !esFuturo)
 
+                            val nombreCorto = listOf(
+                                "Ene", "Feb", "Mar", "Abr",
+                                "May", "Jun", "Jul", "Ago",
+                                "Sep", "Oct", "Nov", "Dic"
+                            ).getOrElse(mes - 1) { "" }
                             Surface(
                                 color = when {
                                     esMesActual -> EstiloApple.acento
-                                    esHoyMes -> EstiloApple.acento.copy(alpha = 0.12f)
-                                    else -> Color.Transparent
+                                    !habilitado -> Color.Transparent
+                                    else -> EstiloApple.fondoPista
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(38.dp)
+                                    .height(48.dp)
                                     .then(
                                         if (habilitado) {
                                             Modifier.clickable { onMesSeleccionado(anioSeleccionado, mes) }
                                         } else Modifier
                                     ),
-                                border = if (habilitado) {
-                                    BorderStroke(
-                                        1.dp,
-                                        when {
-                                            esMesActual -> EstiloApple.acento
-                                            esHoyMes -> EstiloApple.acento.copy(alpha = 0.4f)
-                                            else -> EstiloApple.separador.copy(alpha = 0.5f)
-                                        }
-                                    )
-                                } else null
+                                border = if (habilitado && esHoyMes && !esMesActual) {
+                                    BorderStroke(1.dp, EstiloApple.acento.copy(alpha = 0.35f))
+                                } else {
+                                    null
+                                }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = NOMBRES_MESES_APPLE.getOrElse(mes - 1) { "" },
+                                        text = nombreCorto,
                                         style = EstiloApple.cuerpo.copy(
-                                            fontSize = 13.sp,
+                                            fontSize = 14.sp,
                                             fontWeight = if (esMesActual || esHoyMes) FontWeight.SemiBold else FontWeight.Normal
                                         ),
                                         color = when {
                                             esMesActual -> Color.White
-                                            !habilitado -> FDColors.TextTertiary.copy(alpha = 0.2f)
+                                            !habilitado -> FDColors.TextTertiary.copy(alpha = 0.38f)
                                             esHoyMes -> EstiloApple.acento
                                             else -> FDColors.TextPrimary
                                         },
@@ -484,7 +448,7 @@ fun SelectorMesFlotanteApple(
                                 }
                             }
                         }
-                        repeat(3 - fila.size) {
+                        repeat(4 - fila.size) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
@@ -547,7 +511,7 @@ private fun IconoFlechaCalendario(
 ) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(36.dp)
             .clip(CircleShape)
             .background(if (habilitado) EstiloApple.fondoPista else Color.Transparent)
             .clickable(enabled = habilitado) { onClick() },
@@ -557,7 +521,7 @@ private fun IconoFlechaCalendario(
             imageVector = icono,
             contentDescription = descripcion,
             tint = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary.copy(alpha = 0.25f),
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
 }

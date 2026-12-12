@@ -256,7 +256,8 @@ class EditarContratoTest {
         nombre: String = "Paracetamol",
         categoria: String = "Analgésicos",
         contenido: String = "1.5",
-        unidad: String = "L"
+        unidad: String = "L",
+        codigoBarras: String = "FMD-1"
     ) = ProductoFichaSnapshot(
         nombre = nombre,
         principioActivo = "",
@@ -266,7 +267,7 @@ class EditarContratoTest {
         empaque = "Frasco",
         cantidadContenido = contenido,
         unidadMedida = unidad,
-        codigoBarras = "FMD-1",
+        codigoBarras = codigoBarras,
         requiereReceta = false,
         esRefrigerado = false,
         permiteFraccionar = false
@@ -289,6 +290,28 @@ class EditarContratoTest {
         assertFalse(EditarContrato.edicionYaAplicada(ficha(), ficha(nombre = "Ibuprofeno")))
         assertFalse(EditarContrato.edicionYaAplicada(ficha(), ficha(contenido = "2")))
         assertFalse(EditarContrato.edicionYaAplicada(ficha(), ficha(categoria = "Antibióticos")))
+    }
+
+    @Test
+    fun `un codigo generado no rompe el reintento`() {
+        // La persona no escribió código: el servidor generó uno. El reintento
+        // del mismo intento no debe acusar a "otra persona" por ese código.
+        assertTrue(
+            EditarContrato.edicionYaAplicada(
+                ficha(codigoBarras = ""),
+                ficha(codigoBarras = "FMD-999")
+            )
+        )
+    }
+
+    @Test
+    fun `un codigo escrito si distingue el reintento`() {
+        assertFalse(
+            EditarContrato.edicionYaAplicada(
+                ficha(codigoBarras = "NUEVO-1"),
+                ficha(codigoBarras = "FMD-999")
+            )
+        )
     }
 
     @Test

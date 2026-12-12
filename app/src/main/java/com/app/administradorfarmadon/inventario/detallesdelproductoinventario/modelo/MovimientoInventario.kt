@@ -22,5 +22,28 @@ data class MovimientoInventario(
     val pagoTipo: String = "",
     val pagoDetalle: String = "",
     val referenciaId: String = "",
-    val referenciaNumero: String = ""
+    val referenciaNumero: String = "",
+    // Vínculo directo de una devolución con la venta que la originó.
+    val ventaId: String = "",
+    val ventaNumero: String = "",
+    /**
+     * Condición física REAL de lo devuelto, ya legible (p. ej. "Dañado").
+     *
+     * Vacío cuando el movimiento no es una devolución o cuando la condición
+     * no se registró: la pantalla nunca la inventa.
+     */
+    val condicion: String = "",
+    /** Motivo tal como quedó escrito en el movimiento (auditoría, sin reinterpretar). */
+    val motivo: String = "",
+    /**
+     * true cuando una corrección posterior dejó sin efecto este movimiento
+     * (por ejemplo, una merma anulada porque el producto estaba apto).
+     */
+    val anulada: Boolean = false,
+    /** true si una devolución fue corregida después a producto apto. */
+    val corregida: Boolean = false,
+    /** Destino de una entrega de muestra (PROFESIONAL, USO_INTERNO, DEVOLUCION_PROVEEDOR). */
+    val destino: String = "",
+    /** Valor de referencia de una muestra entregada: solo control, no se cobra. */
+    val valorReferencialTotal: Double = 0.0
 )

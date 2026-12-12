@@ -41,8 +41,8 @@ fun PanelMercaderiaInmovilizada(
     val sim = monedaSimbolo
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
         modifier = modifier
     ) {
         Column(
@@ -58,44 +58,53 @@ fun PanelMercaderiaInmovilizada(
             ) {
                 TituloPanelAnalytics(
                     modifier = Modifier.weight(1f),
-                    texto = "Capital inmovilizado (sin rotación)",
+                    texto = "Sin movimiento",
                     icono = Icons.Default.PauseCircle,
-                    colorIcono = EstiloApple.acento
+                    colorIcono = EstiloApple.textoSecundario
                 )
                 Text(
                     text = "${inventario.detalleInmovilizados.size}",
-                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                    color = FDColors.TextSecondary
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = EstiloApple.textoMuted
                 )
             }
             Text(
-                text = "Dinero dormido en anaquel: $monedaSimbolo %.2f".format(Locale.US, inventario.capitalInmovilizado),
+                text = "Capital detenido: $monedaSimbolo %.2f".format(Locale.US, inventario.capitalInmovilizado),
                 style = EstiloApple.cuerpoPequeno.copy(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = FDColors.TextSecondary
+                    fontFeatureSettings = "tnum",
+                    color = EstiloApple.textoSecundario
                 )
             )
             LineaFina()
             if (inventario.detalleInmovilizados.isEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Excelente rotación: todos los productos tuvieron ventas", style = FDType.Caption, color = FDColors.Success)
+                Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Todo el catálogo tuvo movimiento en el período",
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp),
+                        color = EstiloApple.textoMuted
+                    )
                 }
             } else {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     inventario.detalleInmovilizados.take(MAXIMO_FILAS_ANALITICA).forEach { item ->
                         Surface(
                             color = FDColors.InputBackground.copy(alpha = 0.4f),
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.3f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -104,7 +113,7 @@ fun PanelMercaderiaInmovilizada(
                                 ) {
                                     Text(
                                         item.nombre,
-                                        style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                        style = FDType.BodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
                                         color = FDColors.TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -113,14 +122,14 @@ fun PanelMercaderiaInmovilizada(
                                     if (item.empaque.isNotBlank()) {
                                         Surface(
                                             color = FDColors.Surface,
-                                            shape = RoundedCornerShape(3.dp),
-                                            border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.3f))
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.35f))
                                         ) {
                                             Text(
                                                 item.empaque,
-                                                style = FDType.Caption.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Medium),
+                                                style = FDType.Caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
                                                 color = FDColors.TextSecondary,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
@@ -144,23 +153,27 @@ fun PanelMercaderiaInmovilizada(
                                             etiquetaCosto,
                                             item.costoUnitarioCompra
                                         ),
-                                        style = FDType.Caption.copy(fontSize = 9.sp),
+                                        style = FDType.Caption.copy(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
                                         color = FDColors.TextSecondary,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
                                             "Estancado:",
-                                            style = FDType.Caption.copy(fontSize = 9.sp),
+                                            style = FDType.Caption.copy(fontSize = 11.5.sp),
                                             color = FDColors.TextTertiary
                                         )
                                         Text(
                                             "${sim} %.2f".format(Locale.US, item.valorEstancado),
-                                            style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                                            style = FDType.BodySmall.copy(
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
                                             color = FDColors.Warning
                                         )
                                     }

@@ -161,7 +161,7 @@ val ColoresOscurosFarmadon = ColoresFarmadon(
 /** Paleta Comercial Modo Claro (Blanco Perlado AMOLED · Enterprise Suave) */
 val ColoresClarosFarmadon = ColoresFarmadon(
     // Fondos (Blanco Perlado AMOLED Lindo y Confortable)
-    fondoBase = BlancoPerladoAmoled, // Blanco Perlado AMOLED
+    fondoBase = Color(0xFFF2F2F7), // Gris agrupado iOS: mismo tono tras la barra de estado y los paneles
     fondoSidebar = Color(0xFFFFFFFF),
     fondoModal = Color(0xFFFFFFFF),
     fondoOverlay = Color(0xB3000000), // Negro 70% para enfoque total

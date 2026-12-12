@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.EstadoConexionImpresora
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
@@ -77,6 +78,8 @@ fun EncabezadoMiImpresora(
                 lineHeight = 17.sp
             )
         }
+
+        BotonGuiaDirecta(tutorialId = "impresora_termica")
     }
 }
 
@@ -125,8 +128,8 @@ fun FilaBuscando(onDetener: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(14.dp),
+        com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
+            size = 14.dp,
             strokeWidth = 2.dp,
             color = EstiloApple.acento
         )

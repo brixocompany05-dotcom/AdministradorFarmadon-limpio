@@ -40,6 +40,167 @@ object UnidadVentaHelper {
      * @param unidadProducto Unidad del contenido del producto (ej: "L", "mg", "Tab").
      * @return Factor de contenido en la unidad del producto (1.0 si no hay datos).
      */
+    internal val ENVASES_MAESTROS = setOf(
+        "unidad", "und", "u", "botella", "frasco", "tubo", "caja", "pote",
+        "galon", "sobre", "ampolla", "sachet", "lata", "tarro", "spray",
+        "inhalador", "paquete", "bolsa", "bulto", "blister", "tira"
+    )
+
+    /**
+     * Normaliza un nombre de envase o unidad eliminando tildes y plurales
+     * simples (`botellas` -> `botella`) para comparar presentaciones equivalentes.
+     */
+    internal fun normalizarTokenEmpaque(texto: String): String {
+        val base = texto.trim().lowercase()
+            .replace("á", "a")
+            .replace("é", "e")
+            .replace("í", "i")
+            .replace("ó", "o")
+            .replace("ú", "u")
+        if (base.length <= 3) return base
+        if (base.endsWith("es") && base.dropLast(2) in ENVASES_MAESTROS) {
+            return base.dropLast(2)
+        }
+        if (base.endsWith("s") && base.dropLast(1) in ENVASES_MAESTROS) {
+            return base.dropLast(1)
+        }
+        return when {
+            base.endsWith("es") && base.length > 5 -> base.dropLast(2)
+            base.endsWith("s") -> base.dropLast(1)
+            else -> base
+        }
+    }
+
+    /**
+     * Determina si [presentacion] representa al envase maestro completo del
+     * producto (por ejemplo `Botella` guardada con `cantidad = 1.0` en un
+     * producto de `750 ml`), evitando dividir `1` entre `750` como si fuese
+     * `1 ml`.
+     *
+     * @param presentacion Presentación evaluada.
+     * @param empaqueMaestro Nombre del envase maestro en la ficha (ej. "Botella").
+     * @param contenidoMaestroTexto Contenido del envase maestro (ej. "750").
+     * @param unidadContenidoMaestro Unidad del contenido maestro (ej. "ml").
+     */
+    fun esPresentacionEnvaseMaestro(
+        presentacion: PresentacionProducto,
+        empaqueMaestro: String,
+        contenidoMaestroTexto: String?,
+        unidadContenidoMaestro: String
+    ): Boolean {
+        val qty = presentacion.cantidad.toDouble()
+        if (!qty.isFinite() || qty <= 0.0) return false
+        val empMaestro = normalizarTokenEmpaque(empaqueMaestro)
+        val empPres = normalizarTokenEmpaque(
+            presentacion.empaque.ifBlank {
+                presentacion.nombre.substringBefore(" x", presentacion.nombre).trim()
+            }
+        )
+        val unidadPres = presentacion.unidadMedida.trim()
+        val unidadProd = unidadContenidoMaestro.trim()
+        val perfilProd = PerfilUnidades.perfilDeUnidad(unidadProd)
+        val perfilPres = PerfilUnidades.perfilDeUnidad(unidadPres)
+        val contenidoNum = contenidoMaestroTexto
+            ?.trim()
+            ?.takeWhile { it.isDigit() || it == '.' || it == ',' }
+            ?.replace(',', '.')
+            ?.toDoubleOrNull()
+            ?: 1.0
+
+        val mismoEmpaque = empMaestro.isNotBlank() && empPres == empMaestro
+        val tokenUnidadPres = normalizarTokenEmpaque(unidadPres)
+        val presEsConteoEnvase = unidadPres.isBlank() ||
+            tokenUnidadPres == empMaestro ||
+            tokenUnidadPres in ENVASES_MAESTROS
+
+        // 1. Mismo empaque que el envase maestro y contado en envases (`<= 1.0` envase),
+        // evitando confundir presentaciones pesadas en submultiplos reales (`0.5 g` = `500 mg`).
+        if (mismoEmpaque && qty <= 1.0 && perfilPres != PerfilUnidades.PerfilFisico.LIQUIDO &&
+            perfilPres != PerfilUnidades.PerfilFisico.PESO && presEsConteoEnvase
+        ) {
+            return true
+        }
+
+        val esContinuo = perfilProd == PerfilUnidades.PerfilFisico.LIQUIDO ||
+            perfilProd == PerfilUnidades.PerfilFisico.PESO
+        val cantEnUnidadProd = PerfilUnidades.normalizarA(qty, unidadPres, unidadProd)
+        val nombreLower = presentacion.nombre.trim().lowercase()
+        val unidadProdLower = unidadProd.lowercase()
+        val declaraSubunidadUno = unidadProdLower.isNotBlank() && (
+            nombreLower.contains("1 $unidadProdLower") ||
+                nombreLower.contains("1$unidadProdLower")
+            )
+
+        // 2. Líquido/peso cuya presentación tiene el mismo empaque y quedó guardada con `cantidad == 1.0`
+        // (aunque `unidadMedida` haya heredado `"ml"` o `"g"`), salvo que declare explícitamente `"1 ml"`.
+        if (esContinuo && mismoEmpaque && cantEnUnidadProd <= 1.0 && contenidoNum > 1.0 && !declaraSubunidadUno) {
+            return true
+        }
+
+        // 3. Líquido/peso con cantidad 1.0 expresada en unidad discreta de envase o vacía.
+        if (esContinuo && qty == 1.0 && perfilPres != perfilProd && presEsConteoEnvase) {
+            return true
+        }
+
+        return false
+    }
+
+    /**
+     * Verdadero si [presentacion] expresa su cantidad directamente en envases
+     * discretos (por ejemplo "Caja x 6 Botellas") sobre un producto de contenido
+     * líquido o en peso (`ml`, `L`, `g`, `kg`), de modo que no debe dividirse
+     * entre `factorContenido` (`750 ml`).
+     */
+    internal fun esCantidadMedidaEnEnvases(
+        presentacion: PresentacionProducto,
+        empaqueMaestro: String,
+        unidadContenidoMaestro: String
+    ): Boolean {
+        val perfilProd = PerfilUnidades.perfilDeUnidad(unidadContenidoMaestro)
+        if (perfilProd != PerfilUnidades.PerfilFisico.LIQUIDO &&
+            perfilProd != PerfilUnidades.PerfilFisico.PESO
+        ) {
+            return false
+        }
+        val unidadPres = presentacion.unidadMedida.trim()
+        val perfilPres = PerfilUnidades.perfilDeUnidad(unidadPres)
+        if (perfilPres == perfilProd) return false
+        val tokenUnidad = normalizarTokenEmpaque(unidadPres)
+        val tokenMaestro = normalizarTokenEmpaque(empaqueMaestro)
+        return unidadPres.isBlank() || tokenUnidad == tokenMaestro || tokenUnidad in ENVASES_MAESTROS
+    }
+
+    /**
+     * Unidades físicas del lote maestro equivalentes a 1 unidad de [presentacion].
+     * Garantiza que un envase maestro completo (`Botella` en `Alcohol 750 ml`)
+     * equivalga siempre a `1.0` unidad física y nunca a `1/750`.
+     */
+    fun resolverFisicoPorUnidad(
+        producto: MoldeProductos,
+        presentacion: PresentacionProducto
+    ): Double {
+        if (esPresentacionEnvaseMaestro(
+                presentacion = presentacion,
+                empaqueMaestro = producto.empaque,
+                contenidoMaestroTexto = producto.contenido,
+                unidadContenidoMaestro = producto.contenidoUnidad
+            )
+        ) {
+            return 1.0
+        }
+        if (esCantidadMedidaEnEnvases(presentacion, producto.empaque, producto.contenidoUnidad)) {
+            return presentacion.cantidad.toDouble().coerceAtLeast(0.0)
+        }
+        val unidadProducto = producto.contenidoUnidad.ifBlank { producto.empaque }
+        val factor = factorContenido(producto.contenido, producto.presentaciones, unidadProducto)
+        val cantUnidadProd = PerfilUnidades.normalizarA(
+            presentacion.cantidad.toDouble(),
+            presentacion.unidadMedida,
+            unidadProducto
+        )
+        return stockFisicoParaVender(cantUnidadProd, factor).coerceAtLeast(0.0)
+    }
+
     fun factorContenido(
         contenidoTexto: String?,
         presentaciones: List<PresentacionProducto>,
@@ -210,30 +371,58 @@ object UnidadVentaHelper {
      *   Vender "2 Cajas" (cantidad=360):
      *     fisicoTotal = 2.0 → DescuentoLote(LoteA, 1.0) + DescuentoLote(LoteB, 1.0) ✅
      */
+    @JvmOverloads
     fun calcularDescuentoFEFO(
         producto: MoldeProductos,
-        presentacion: PresentacionProducto
+        presentacion: PresentacionProducto,
+        cantidadUnidades: Int = 1,
+        loteInicialNumero: String = ""
     ): Result<List<DescuentoLote>> {
-        // Unidad en la que "habla" el producto (L, ml, kg, g, Tab...). El usuario la ve así.
-        val unidadProducto = producto.contenidoUnidad.ifBlank { producto.empaque }
-        // El factor se expresa en ESA misma unidad: numerador y divisor hablan igual.
-        val factor = factorContenido(producto.contenido, producto.presentaciones, unidadProducto)
+        val fisicoUnitario = resolverFisicoPorUnidad(producto, presentacion)
+        val fisicoTotal = kotlin.math.round(
+            (fisicoUnitario * cantidadUnidades.coerceAtLeast(1)) * 1_000_000.0
+        ) / 1_000_000.0
 
-        // Normalizar la presentación vendida a la unidad del producto (R3/cerebro 04):
-        // si el producto está en "L" y venden "vaso 100 ml", convertir 100 ml → 0.1 L
-        // antes de descontar. Así el consumo coincide física y matemáticamente sin importar
-        // cómo escribió el usuario (L, ml, kg, g). El usuario nunca ve ml sueltos.
-        val cantidadEnUnidadProducto = PerfilUnidades.normalizarA(
-            presentacion.cantidad.toDouble(),
-            presentacion.unidadMedida,
-            unidadProducto
-        )
-        val fisicoTotal = stockFisicoParaVender(cantidadEnUnidadProducto, factor)
-
-        // 2. Validar stock suficiente en lotes VIGENTES (R3/Sanitaria/Negocio: muestras y productos con costo 0 son vendibles)
-        val vendibles = producto.lotes.values.filter { lote ->
+        // 2. Validar stock suficiente en lotes VIGENTES y VALORIZADOS.
+        //    Las muestras o lotes sin costo no se venden por POS: no ensucian
+        //    el margen ni el costo real. Si el producto tiene precio de compra
+        //    de referencia, el lote sin costo explícito sí puede venderse con
+        //    ese costo (contrato de ContratoOperativoVentaInventarioTest).
+        //    La regla vive en VendibilidadLote: la caja, la ficha y la prioridad
+        //    de lote responden exactamente lo mismo.
+        val lotesConStock = producto.lotes.values.filter { it.cantidad > 0.0 }
+        val lotesRetirados = lotesConStock.filter { it.retiroLoteActivo }
+        val vendibles = lotesConStock.filter { lote ->
+            VendibilidadLote.esVendible(
+                lote = lote,
+                precioCompraReferencia = producto.precioCompra,
+                diasAlerta = producto.diasAlertaVencimiento
+            )
+        }
+        if (vendibles.isEmpty() && lotesRetirados.isNotEmpty()) {
+            val lote = lotesRetirados.first()
+            return Result.failure(
+                Exception(
+                    "El lote '${lote.numero}' de '${producto.nombre}' está retirado. No se puede vender."
+                )
+            )
+        }
+        val noValorizadosVigentes = lotesConStock.filter { lote ->
             val estado = FechaVencimientoHelper.clasificarLote(lote.vencimiento, producto.diasAlertaVencimiento)
-            lote.cantidad > 0.0 && (estado == EstadoVencimientoLote.VIGENTE || estado == EstadoVencimientoLote.POR_VENCER)
+            val vigente = estado == EstadoVencimientoLote.VIGENTE || estado == EstadoVencimientoLote.POR_VENCER
+            val sinCosto = lote.noValorizado ||
+                (CostoRealLote.costoUnitario(lote) <= 0.0 && producto.precioCompra <= 0.0)
+            vigente && sinCosto
+        }
+        if (vendibles.isEmpty() && noValorizadosVigentes.isNotEmpty()) {
+            val lote = noValorizadosVigentes.first()
+            val cero = com.app.administradorfarmadon.base_datos.MonedaHelper.formatearSimple(0.0)
+            return Result.failure(
+                Exception(
+                    "El lote '${lote.numero}' de '${producto.nombre}' no tiene costo registrado ($cero). " +
+                        "Registra la compra o valoriza el lote antes de venderlo."
+                )
+            )
         }
         val stockDisponible = vendibles.sumOf { it.cantidad.coerceAtLeast(0.0) }
         val stockVencido = producto.lotes.values.filter { lote ->
@@ -246,6 +435,18 @@ object UnidadVentaHelper {
         }.sumOf { it.cantidad }
 
         if (stockDisponible < fisicoTotal) {
+            val esEnEnvases = esPresentacionEnvaseMaestro(
+                presentacion = presentacion,
+                empaqueMaestro = producto.empaque,
+                contenidoMaestroTexto = producto.contenido,
+                unidadContenidoMaestro = producto.contenidoUnidad
+            ) || esCantidadMedidaEnEnvases(
+                presentacion = presentacion,
+                empaqueMaestro = producto.empaque,
+                unidadContenidoMaestro = producto.contenidoUnidad
+            )
+            val unidadProd = producto.contenidoUnidad.ifBlank { producto.empaque }
+            val factor = factorContenido(producto.contenido, producto.presentaciones, unidadProd)
             val disponibleContenido = (stockDisponible * factor).toLong()
             val unidad = producto.contenidoUnidad.ifBlank { producto.empaque.ifBlank { "unidades" } }
             val mensaje = when {
@@ -256,22 +457,36 @@ object UnidadVentaHelper {
                     "El stock de '${producto.nombre}' está vencido. Retíralo del anaquel (Inventario → Merma)."
                 }
                 stockDisponible <= 0.0 -> "Producto agotado."
+                esEnEnvases -> {
+                    "Stock insuficiente: quedan ${FormatoCantidadInventario.formatear(stockDisponible, producto)} disponibles."
+                }
                 else -> "Stock insuficiente: quedan $disponibleContenido $unidad disponibles."
             }
             return Result.failure(Exception(mensaje))
         }
 
         // 3. ORDEN DE CONSUMO — CONTRATO PARA EL POS:
-        //    a) PRIORIDAD DEL DUEÑO: si marcó un lote prioritario (con existencia y vigente), sale primero.
-        //    b) Resto y sin prioridad: FEFO (primero vence, primero sale).
+        //    a) LOTE ELEGIDO EN EL CARRITO ([loteInicialNumero]): es el lote
+        //       físico que la cajera va a dispensar en esta venta; sale
+        //       primero y el resto sigue FEFO. Si ya no existe o no es
+        //       vendible, se ignora sin romper la venta.
+        //    b) PRIORIDAD DEL DUEÑO: si marcó un lote prioritario (con existencia y vigente), sale primero.
+        //    c) Resto y sin prioridad: FEFO (primero vence, primero sale).
         //    El dueño decide su estrategia; el sistema la ejecuta sin preguntar en caja.
         val lotesEnOrden = run {
-            val ordenados = vendibles.sortedBy { FechaVencimientoHelper.diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
+            val ordenados = OrdenLotesFefo.ordenar(vendibles)
+            val buscado = loteInicialNumero.trim()
+            val elegido = if (buscado.isNotBlank()) {
+                ordenados.firstOrNull {
+                    it.numero.equals(buscado, ignoreCase = true) || it.loteId.equals(buscado, ignoreCase = true)
+                }
+            } else null
             val prioId = producto.lotePrioritarioId.trim()
             val prioritario = ordenados.firstOrNull {
                 it.loteId.equals(prioId, ignoreCase = true) || it.numero.equals(prioId, ignoreCase = true)
             }
-            if (prioritario != null) listOf(prioritario) + ordenados.filter { it != prioritario } else ordenados
+            val cola = ordenados.filter { it != elegido && it != prioritario }
+            (listOfNotNull(elegido, prioritario) + cola).distinct()
         }
 
         var restaPorDescontar = fisicoTotal
@@ -303,7 +518,7 @@ object UnidadVentaHelper {
         lotes: List<LoteProducto>,
         prioId: String
     ): List<LoteProducto> {
-        val ordenados = lotes.sortedBy { FechaVencimientoHelper.diasHastaVencer(it.vencimiento) ?: Int.MAX_VALUE }
+        val ordenados = OrdenLotesFefo.ordenar(lotes)
         if (prioId.isBlank()) return ordenados
         val prioritario = ordenados.firstOrNull {
             it.loteId.equals(prioId, ignoreCase = true) || it.numero.equals(prioId, ignoreCase = true)

@@ -1,5 +1,8 @@
 package com.app.administradorfarmadon.compras.ui.componentes.comun
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,12 +13,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Search
+import compose.icons.feathericons.X
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -50,10 +53,13 @@ fun CampoBuscadorModerno(
     placeholder: String,
     modifier: Modifier = Modifier,
     altura: Dp = 42.dp,
-    iconoInicio: ImageVector = Icons.Default.Search,
-    keyboardActions: KeyboardActions = KeyboardActions.Default
+    iconoInicio: ImageVector = FeatherIcons.Search,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    campoTactilId: String = "buscador_${placeholder.hashCode()}",
 ) {
     var estaEnfocado by remember { mutableStateOf(false) }
+    val estadoTexto = rememberTextoSincronizado(busqueda, onBusquedaChange)
+    val textoVisible = estadoTexto.value.text
 
     Surface(
         color = FDColors.InputBackground,
@@ -84,7 +90,7 @@ fun CampoBuscadorModerno(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart
             ) {
-                if (busqueda.isEmpty()) {
+                if (textoVisible.isEmpty()) {
                     Text(
                         text = placeholder,
                         style = FDType.Body.copy(
@@ -96,11 +102,19 @@ fun CampoBuscadorModerno(
                     )
                 }
 
-                BasicTextField(
-                    value = busqueda,
-                    onValueChange = onBusquedaChange,
+                BasicTextFieldAutoAjustable(
+                    value = estadoTexto.value,
+                    onValueChange = { estadoTexto.onValueChange(it) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .vioraKeyboard(
+                            idCampo = campoTactilId,
+                            etiqueta = placeholder,
+                            valorActual = textoVisible,
+                            modo = ModoTecladoViora.ALFANUMERICO,
+                            placeholder = placeholder,
+                            alCambiarValor = { estadoTexto.onTextoDirecto(it) }
+                        )
                         .onFocusChanged { estaEnfocado = it.isFocused },
                     textStyle = FDType.Body.copy(
                         color = FDColors.InputText,
@@ -114,13 +128,13 @@ fun CampoBuscadorModerno(
                 )
             }
 
-            if (busqueda.isNotEmpty()) {
+            if (textoVisible.isNotEmpty()) {
                 IconButton(
-                    onClick = { onBusquedaChange("") },
+                    onClick = { estadoTexto.limpiar() },
                     modifier = Modifier.size(24.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = FeatherIcons.X,
                         contentDescription = "Limpiar búsqueda",
                         tint = FDColors.TextTertiary,
                         modifier = Modifier.size(16.dp)

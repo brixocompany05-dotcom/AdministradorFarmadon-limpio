@@ -26,6 +26,7 @@ import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.HistorialLoteMapper
@@ -51,7 +52,6 @@ internal fun InspectorHistorialLote(
     modifier: Modifier = Modifier
 ) {
     val colores = TokensFarmadon.colores
-    val (singular, plural) = resolverPerfilUnidad(p)
 
     // Cálculo verificado de trazabilidad del lote (SSOT Padre-Hijos)
     val totalVendidoEfectivo = if (lote.ventasRegistradas > 0.001) {
@@ -63,7 +63,6 @@ internal fun InspectorHistorialLote(
         }.sumOf { it.cantidadAbsoluta }
     }
     val totalIngresado = lote.cantidad + lote.cantidadBloqueada + totalVendidoEfectivo
-    val empaqueTotalStr = if (totalIngresado == 1.0) singular else plural
 
     Surface(
         color = EstiloApple.fondoTarjeta,
@@ -127,27 +126,27 @@ internal fun InspectorHistorialLote(
             ) {
                 MetricaTrazabilidadItem(
                     etiqueta = "Total recibido",
-                    valor = "${HistorialLoteMapper.formatearCantidad(totalIngresado)} $empaqueTotalStr",
+                    valor = FormatoCantidadInventario.formatear(totalIngresado, p),
                     colorTexto = FDColors.TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
                 MetricaTrazabilidadItem(
-                    etiqueta = "Vendido caja",
-                    valor = "${HistorialLoteMapper.formatearCantidad(totalVendidoEfectivo)} $empaqueTotalStr",
+                    etiqueta = "Vendido",
+                    valor = FormatoCantidadInventario.formatear(totalVendidoEfectivo, p),
                     colorTexto = if (totalVendidoEfectivo > 0.001) FDColors.Primary else FDColors.TextSecondary,
                     modifier = Modifier.weight(1f)
                 )
                 if (lote.cantidadBloqueada > 0.001) {
                     MetricaTrazabilidadItem(
                         etiqueta = "En cuarentena",
-                        valor = "${HistorialLoteMapper.formatearCantidad(lote.cantidadBloqueada)} $empaqueTotalStr",
+                        valor = FormatoCantidadInventario.formatear(lote.cantidadBloqueada, p),
                         colorTexto = FDColors.Warning,
                         modifier = Modifier.weight(1f)
                     )
                 }
                 MetricaTrazabilidadItem(
                     etiqueta = "Disponible",
-                    valor = "${HistorialLoteMapper.formatearCantidad(lote.cantidad)} $empaqueTotalStr",
+                    valor = FormatoCantidadInventario.formatear(lote.cantidad, p),
                     colorTexto = if (lote.cantidad > 0.001) colores.estadoExito else FDColors.TextSecondary,
                     modifier = Modifier.weight(1f)
                 )
@@ -265,7 +264,7 @@ private fun MetricaTrazabilidadItem(
                     fontFamily = InterPremium,
                     color = colorTexto
                 ),
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -284,17 +283,22 @@ internal fun TarjetaMovimientoLoteItem(
     p: MoldeProductos
 ) {
     val colores = TokensFarmadon.colores
-    val (singular, plural) = resolverPerfilUnidad(p)
-    val empaqueStr = if (mov.cantidadAbsoluta == 1.0) singular else plural
-    val cantStr = HistorialLoteMapper.formatearCantidad(mov.cantidadAbsoluta)
+    val cantStr = FormatoCantidadInventario.formatear(mov.cantidadAbsoluta, p)
 
     val (textoVariacion, colorVariacion) = when (mov.impacto) {
-        TipoImpactoLote.ENTRADA -> "+$cantStr $empaqueStr" to colores.estadoExito
-        TipoImpactoLote.SALIDA -> "-$cantStr $empaqueStr" to colores.estadoPeligro
-        TipoImpactoLote.CUARENTENA_BLOQUEO -> "🔒 -$cantStr $empaqueStr" to FDColors.Warning
-        TipoImpactoLote.CUARENTENA_LIBERACION -> "🔓 +$cantStr $empaqueStr" to FDColors.Primary
-        TipoImpactoLote.ANULACION -> "↩ -$cantStr $empaqueStr" to colores.estadoPeligro
-        TipoImpactoLote.INFORMATIVO -> "0 $empaqueStr" to FDColors.TextSecondary
+        TipoImpactoLote.ENTRADA -> "+$cantStr" to colores.estadoExito
+        TipoImpactoLote.SALIDA -> "-$cantStr" to colores.estadoPeligro
+        TipoImpactoLote.CUARENTENA_BLOQUEO -> "🔒 -$cantStr" to FDColors.Warning
+        TipoImpactoLote.CUARENTENA_LIBERACION -> "🔓 +$cantStr" to FDColors.Primary
+        TipoImpactoLote.ANULACION -> "↩ -$cantStr" to colores.estadoPeligro
+        TipoImpactoLote.INFORMATIVO -> {
+            val etiqueta = if (mov.tipoLegible.contains("Reembolso", ignoreCase = true)) {
+                "Dinero"
+            } else {
+                "Sin cambio"
+            }
+            etiqueta to FDColors.TextSecondary
+        }
     }
 
     val badgeColor = when (mov.impacto) {

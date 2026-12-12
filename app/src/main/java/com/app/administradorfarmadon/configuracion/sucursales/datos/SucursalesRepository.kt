@@ -1,12 +1,16 @@
 package com.app.administradorfarmadon.configuracion.sucursales.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
+import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compartido.logica.PermisoSede
 import com.app.administradorfarmadon.compartido.logica.PuertaDueno
+import com.app.administradorfarmadon.configuracion.pos.datos.PosConfigMapper
+import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
 import com.app.administradorfarmadon.configuracion.sucursales.logica.PermisoSucursales
 import com.app.administradorfarmadon.configuracion.metodospago.datos.MetodosPagoMapper
 import com.google.firebase.auth.FirebaseAuth
@@ -73,7 +77,7 @@ class SucursalesRepository(
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.e(TAG, "Error escuchando plan de la farmacia: ${error.message}", error)
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
                 if (snapshot != null && snapshot.exists()) {
@@ -113,7 +117,7 @@ class SucursalesRepository(
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.e(TAG, "Error escuchando sucursales: ${error.message}", error)
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
 
@@ -160,15 +164,15 @@ class SucursalesRepository(
      * Puerta canónica del módulo (R5.1): solo el dueño parado en la Sede
      * Principal puede guardar, suspender o borrar sucursales.
      *
-     * Usa la regla única [PermisoSucursales] con el mismo orden dueño→sede
-     * que Facturación: el sello de dueño se revisa antes que la sede, para
+     * Usa la regla única [PermisoSucursales] con el mismo orden permiso→sede
+     * que Configuración: el permiso especial se revisa antes que la sede, para
      * que ningún atajo de navegación deje pasar a un colaborador.
      */
     private fun validarPermisoPrincipal(accion: String) {
-        val esDueno = PuertaDueno.esDueno(rolNombre = SessionManager.rol)
+        val tienePermiso = com.app.administradorfarmadon.compartido.logica.PermisosSesion.gestionarSedes
         val sucursalActiva = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId }
         val esSedePrincipal = sucursalActiva.equals("principal", ignoreCase = true)
-        val motivo = PermisoSucursales.mensajeDenegacion(accion, esDueno, esSedePrincipal)
+        val motivo = PermisoSucursales.mensajeDenegacion(accion, tienePermiso, esSedePrincipal)
         if (motivo != null) throw IllegalStateException(motivo)
     }
 
@@ -257,11 +261,11 @@ class SucursalesRepository(
                             if (freshMax != null) maxTx = freshMax
                         } catch (_: Exception) { /* conserva maxPermitidoGlobal si falla lectura tx */ }
                     }
-                    // PARIDAD CON EL PANEL: solo sedes ACTIVAS consumen cupo
-                    // (el panel cuenta la subcolección con activa==true). Las
-                    // desactivadas quedan fuera del conteo — cero off-by-N.
-                    val activasEnDoc = base.count { it["activa"] as? Boolean != false }
-                    if (activasEnDoc >= maxTx) {
+                    // Mantenimiento no es eliminación: TODAS las sedes existentes
+                    // ocupan cupo, estén operando o en mantenimiento. Solo
+                    // eliminar una sede libera su lugar en el plan.
+                    val ocupadasEnDoc = base.size
+                    if (ocupadasEnDoc >= maxTx) {
                         throw IllegalStateException("LIMITE_ALCANZADO: Tu plan contratado permite hasta $maxTx sedes.")
                     }
 
@@ -296,6 +300,49 @@ class SucursalesRepository(
                 val seriesRef = FarmadonPaths.facturacionSeries(db, clienteId)
                 val seriesSnap = tx.get(seriesRef)
                 val proximoIndice = (seriesSnap.getLong("proximoIndice") ?: 1L).coerceAtLeast(1L)
+
+                // La sede nueva hereda las reglas POS de la Sede Principal dentro
+                // de la MISMA transacción. Si la principal aún no tiene reglas
+                // vigentes, nace con los valores por defecto (0 = sin límite).
+                val principalPosConfigSnap = tx.get(
+                    FarmadonPaths.sucursal(db, clienteId, "principal")
+                        .collection("catalogos").document("posConfig")
+                )
+                val configHeredada: PosConfig
+                val origenConfig: String
+                if (principalPosConfigSnap.exists()) {
+                    val base = PosConfigMapper.mapearDocumentoAPosConfig(
+                        principalPosConfigSnap.data,
+                        clienteId,
+                        "principal",
+                        existe = true
+                    )
+                    if (base.estaVigente) {
+                        configHeredada = base.copy(
+                            farmaciaId = clienteId,
+                            sucursalId = sucursalId,
+                            existeEnServidor = true,
+                            esBorrador = false
+                        )
+                        origenConfig = "Copia de Sede Principal"
+                    } else {
+                        configHeredada = PosConfig(
+                            farmaciaId = clienteId,
+                            sucursalId = sucursalId,
+                            existeEnServidor = true,
+                            esBorrador = false
+                        )
+                        origenConfig = "Valores por defecto"
+                    }
+                } else {
+                    configHeredada = PosConfig(
+                        farmaciaId = clienteId,
+                        sucursalId = sucursalId,
+                        existeEnServidor = true,
+                        esBorrador = false
+                    )
+                    origenConfig = "Valores por defecto"
+                }
 
                 // RESERVA 001 + CERO SERIES REPETIDAS: sobre las sedes frescas
                 // ya leídas arriba se averigua qué índices están ocupados.
@@ -378,10 +425,24 @@ class SucursalesRepository(
                 // 1c. Avanzar atómicamente el contador de series fiscales de la farmacia
                 tx.set(seriesRef, mapOf("proximoIndice" to proximoContador), SetOptions.merge())
 
-                // 1d. SIN BORRADOR AUTOMÁTICO: la sede nueva nace SIN documento posConfig.
-                //     Nada de números copiados ni valores de código: todo lo escribe el
-                //     administrador en Configuración > Ventas/POS. Sin documento guardado
-                //     el POS muestra el formulario vacío y bloquea cobros (APERTURA PENDIENTE).
+                // 1d. La sede nace con las reglas POS de la Sede Principal (o con
+                //     los valores por defecto si la principal aún no las guardó).
+                //     La escritura viaja en esta misma transacción: si la sede no
+                //     se crea, sus reglas tampoco existen.
+                val actorUid = auth.currentUser?.uid ?: ""
+                tx.set(
+                    FarmadonPaths.sucursal(db, clienteId, sucursalId)
+                        .collection("catalogos").document("posConfig"),
+                    PosConfigMapper.crearMapaParaGuardar(
+                        config = configHeredada,
+                        farmaciaId = clienteId,
+                        sucursalId = sucursalId,
+                        usuarioId = actorUid,
+                        usuarioNombre = origenConfig,
+                        rolUsuario = "Sistema",
+                        ahoraMs = HoraServidor.ahoraMs()
+                    )
+                )
 
                 // 2. Array resumen = ESPEJO reconstruido desde los documentos reales
                 //    (misma base de la validación + la sede nueva). La Principal jamás
@@ -394,12 +455,10 @@ class SucursalesRepository(
                     codigoInterno = codigoSecuencial,
                     esPrincipal = false
                 )
-                // JUSTICIA DE CUPO CONSISTENTE (paridad total): el techo compara
-                // ACTIVAS contra ACTIVAS — sedes desactivadas jamás bloquean una
-                // creación legítima ni simulan inconsistencia que no existe.
-                val activasTrasCrear = nuevaLista.count { it["activa"] as? Boolean != false }
-                if (activasTrasCrear > maxTx) {
-                    throw IllegalStateException("INCONSISTENCIA_CUPO: Se superaría el cupo de $maxTx sedes activas del plan.")
+                // El espejo tampoco puede superar el cupo: se cuentan todas las
+                // sedes existentes, incluidas las que están en mantenimiento.
+                if (nuevaLista.size > maxTx) {
+                    throw IllegalStateException("INCONSISTENCIA_CUPO: Se superaría el cupo de $maxTx sedes del plan.")
                 }
                 tx.update(farmaciaRef, mapOf(
                     "sucursales" to nuevaLista,
@@ -441,6 +500,9 @@ class SucursalesRepository(
                 val responsableAnterior = existingSnap.getString("responsable") ?: ""
                 val activaAnterior = existingSnap.getBoolean("activa") ?: true
 
+                // Reactivar mantenimiento no cambia el cupo: la sede nunca dejó
+                // de existir ni de ocupar su lugar. Solo eliminarla lo libera.
+
                 val data = ContratosSucursalPadre.mapaDocumentoSucursal(
                     sucursalId = sucursal.id,
                     clienteId = clienteId,
@@ -459,8 +521,8 @@ class SucursalesRepository(
                 tx.update(docRef, data)
 
                 // Espejo reconstruido: la sede editada con sus valores nuevos
-                // (incluido activa, que libera cupo al desactivar), el resto
-                // desde sus documentos frescos.
+                // (incluido activa, que no altera el cupo: mantenimiento sigue
+                // existiendo), el resto desde sus documentos frescos.
                 val listaActualizada = base.map { item ->
                     if (item["id"] == sucursal.id) {
                         ContratosSucursalPadre.mapaResumenParaFarmacia(
@@ -609,12 +671,18 @@ class SucursalesRepository(
             .await()
 
         return usersSnap.documents
-            .filter { it.getBoolean("dadoDeBaja") != true }
+            .filter {
+                it.getBoolean("dadoDeBaja") != true &&
+                    it.getBoolean("esDueno") != true &&
+                    !PuertaDueno.esDueno(
+                        rolNombre = it.getString("rolNombre") ?: it.getString("rol") ?: ""
+                    )
+            }
             .map { doc ->
             com.app.administradorfarmadon.configuracion.sucursales.logica.ColaboradorItem(
                 id = doc.id,
                 nombre = doc.getString("nombre") ?: doc.getString("usuario") ?: "Colaborador",
-                rol = doc.getString("rol") ?: "Personal"
+                rol = doc.getString("rolNombre") ?: doc.getString("rol") ?: "Personal"
             )
         }
     }

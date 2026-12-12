@@ -52,7 +52,7 @@ fun PlanEncabezado(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
-                .background(EstiloApple.fondoPista)
+                .background(EstiloApple.fondoTarjeta)
                 .clickable { onVolver() },
             contentAlignment = Alignment.Center
         ) {
@@ -68,9 +68,9 @@ fun PlanEncabezado(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Mi plan y facturación",
+                text = "Mi plan y suscripción",
                 style = EstiloApple.cuerpo.copy(
-                    fontSize = 24.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.4).sp
                 ),
@@ -79,10 +79,10 @@ fun PlanEncabezado(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Estado de tu suscripción, comprobantes y canales de pago",
+                text = "Estado de tu membresía, beneficios incluidos e historial de pagos",
                 style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                 color = FDColors.TextSecondary,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }

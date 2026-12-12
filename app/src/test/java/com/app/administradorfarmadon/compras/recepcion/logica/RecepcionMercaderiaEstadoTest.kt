@@ -95,13 +95,15 @@ class RecepcionMercaderiaEstadoTest {
         estado.items[0].bonificacionGratis = "2"
         estado.items[0].loteNumero = "LOTE123"
         estado.items[0].vencimiento = "12/2028"
+        // Primera compra: el costo real se captura de la factura (ya no se deduce).
+        estado.items[0].costoUnitario = "50.00"
 
         val itemsAsentar = estado.construirItemsAAsentar()
         org.junit.Assert.assertNotNull(itemsAsentar)
         val item = itemsAsentar!!.first()
         assertEquals(10, item.cantidadComprada)
         assertEquals(2, item.bonificacionGratis)
-        assertEquals(12, item.cantidadTotal)
+        assertEquals(12.0, item.cantidadTotal, 0.001)
         assertEquals(500.0, item.costoTotalReal, 0.001)
         // 500 / 12 = 41.666...
         assertEquals(41.6666, item.costoUnitarioReal, 0.001)
@@ -159,7 +161,7 @@ class RecepcionMercaderiaEstadoTest {
         val items = estado.construirItemsAAsentar()
         org.junit.Assert.assertNotNull(items)
         val item = items!!.first()
-        assertEquals("El estante recibe unidades FÍSICAS (2 cajas), no contenido", 2, item.cantidadTotal)
+        assertEquals("El estante recibe unidades FÍSICAS (2 cajas), no contenido", 2.0, item.cantidadTotal, 0.001)
         assertEquals("Costo por caja en el lote", 25.0, item.costoUnitarioReal, 0.001)
         assertEquals(50.0, item.costoTotalReal, 0.001)
     }
@@ -273,6 +275,7 @@ class RecepcionMercaderiaEstadoTest {
 
         // Modificar solo el costo unitario de 2.50 a 3.00
         estado.items[0].costoUnitario = "3.00"
+        estado.items[0].costoModificado = true
         assertTrue("Modificar solo el costo unitario debe activar hayDatosSinGuardar", estado.hayDatosSinGuardar)
     }
 
@@ -298,6 +301,25 @@ class RecepcionMercaderiaEstadoTest {
         estado.items[0].cantidadRecibir = "2"
         estado.onUsarSaldoAFavorChanged(true)
         assertTrue("Aplicar saldo a favor debe activar hayDatosSinGuardar", estado.hayDatosSinGuardar)
+    }
+
+    @Test
+    fun `pedido sin proveedor mantiene condicion al contado y no permite credito`() {
+        val pedido = PedidoCompra(
+            id = "pedido-sin-prov",
+            proveedorId = "",
+            proveedorNombre = "Sin Proveedor",
+            items = listOf(
+                ItemPedidoCompra(productoId = "p-1", cantidad = 5, precioCompra = 10.0)
+            )
+        )
+        val estado = RecepcionMercaderiaEstado(pedido = pedido)
+
+        assertTrue(estado.esPedidoSinProveedor)
+        assertEquals("Contado", estado.condicionPago)
+
+        estado.onCondicionPagoChanged("Crédito")
+        assertEquals("Contado", estado.condicionPago)
     }
 
     // ── C5 (raíz): el regalo NO cierra el saldo del pedido ──
@@ -355,13 +377,14 @@ class RecepcionMercaderiaEstadoTest {
         )
         val estado = RecepcionMercaderiaEstado(pedido = pedido)
         estado.items[0].cantidadRecibir = "10"
+        estado.items[0].costoUnitario = "5.00"
         assertEquals(50.0, estado.totalFacturaFinal, 0.001)
         org.junit.Assert.assertFalse(estado.hayDescuadrePapel)
         assertEquals("", estado.notasActaDescuadre("S/"))
     }
 
     @Test
-    fun `C4 monto del papel distinto a las filas detecta descuadre y deja constancia`() {
+    fun `C4 exceso recibido contra el papel detecta anomalia y deja constancia`() {
         val pedido = PedidoCompra(
             id = "pedido-c4b",
             items = listOf(
@@ -370,18 +393,40 @@ class RecepcionMercaderiaEstadoTest {
         )
         val estado = RecepcionMercaderiaEstado(pedido = pedido)
         estado.items[0].cantidadRecibir = "10"
-        // Las filas suman 50; el papel dice 100
-        estado.onMontoFacturaChanged("100")
+        estado.items[0].costoUnitario = "5.00"
+        estado.onFacturaChanged("F001-1")
+        // Las filas suman 50; el papel dice 40: llegó más de lo facturado.
+        estado.onMontoFacturaChanged("40")
 
-        // La deuda sigue el PAPEL (decisión del dueño), no la suma de filas
-        assertEquals(100.0, estado.totalFacturaFinal, 0.001)
+        // La deuda sigue el PAPEL (decisión del dueño), no la suma de filas.
+        assertEquals(40.0, estado.totalFacturaFinal, 0.001)
         assertTrue(estado.hayDescuadrePapel)
-        // El descuadre es |papel − filas| = |100 − 50| = 50
-        assertEquals(50.0, kotlin.math.abs(estado.verdadFactura.diferencia), 0.001)
+        // El descuadre es |papel − recibido| = |40 − 50| = 10.
+        assertEquals(10.0, kotlin.math.abs(estado.verdadFactura.diferencia), 0.001)
         val notas = estado.notasActaDescuadre("S/")
         assertTrue("La constancia debe nombrar el papel", notas.contains("papel"))
-        assertTrue("La constancia debe nombrar las filas", notas.contains("filas"))
+        assertTrue("La constancia debe nombrar lo recibido", notas.contains("recibido"))
+        assertTrue("La constancia debe decir que sobra", notas.contains("Sobran"))
         assertTrue("La constancia debe decir que el usuario confirmó", notas.contains("confirmó"))
+    }
+
+    @Test
+    fun `C4 faltante contra el papel se informa pero no es anomalia`() {
+        val pedido = PedidoCompra(
+            id = "pedido-c4-faltante",
+            items = listOf(
+                ItemPedidoCompra(productoId = "p-1", cantidad = 10, precioCompra = 5.0)
+            )
+        )
+        val estado = RecepcionMercaderiaEstado(pedido = pedido)
+        estado.items[0].cantidadRecibir = "10"
+        estado.items[0].costoUnitario = "5.00"
+        // Las filas suman 50; el papel dice 100: falta mercadería, no es exceso.
+        estado.onMontoFacturaChanged("100")
+
+        assertEquals(100.0, estado.totalFacturaFinal, 0.001)
+        org.junit.Assert.assertFalse(estado.hayDescuadrePapel)
+        assertEquals("", estado.notasActaDescuadre("S/"))
     }
 
     @Test

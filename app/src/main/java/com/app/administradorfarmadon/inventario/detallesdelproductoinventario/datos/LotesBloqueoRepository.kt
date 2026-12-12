@@ -714,4 +714,5 @@ class LotesBloqueoRepository(
             Result.failure(e)
         }
     }
+
 }

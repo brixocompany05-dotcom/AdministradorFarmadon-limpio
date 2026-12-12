@@ -67,10 +67,28 @@ class PagosMixtosEditorState(
         proximoId = 0
     }
 
+    /**
+     * Actualiza el monto máximo disponible sin pisar lo que la persona escribió.
+     *
+     * El máximo cambia al alternar "Recibido / Factura", al ajustar cantidades o al
+     * recalcular el saldo. Solo se auto-completa cuando el monto actual era el
+     * automático anterior (o estaba vacío); si la persona ya eligió un importe
+     * distinto, se respeta y la validación lo revisa con la verdad visible.
+     *
+     * @param nuevoMonto Nuevo máximo permitido para el pago.
+     */
     fun actualizarMontoMaximo(nuevoMonto: Double) {
+        val maxAnterior = montoMaximoActual
         montoMaximoActual = nuevoMonto
         if (autoCompletarTotalUnicoMetodo && filas.size == 1) {
-            filas[0].montoTexto = if (nuevoMonto > 0) String.format(Locale.US, "%.2f", nuevoMonto) else ""
+            val fila = filas[0]
+            val valorActual = fila.montoTexto.replace(',', '.').toDoubleOrNull()
+            val eraAutomatico = fila.montoTexto.isBlank() ||
+                (maxAnterior > 0.0 && valorActual != null &&
+                    kotlin.math.abs(valorActual - maxAnterior) <= 0.01)
+            if (eraAutomatico) {
+                fila.montoTexto = if (nuevoMonto > 0) String.format(Locale.US, "%.2f", nuevoMonto) else ""
+            }
         }
     }
 

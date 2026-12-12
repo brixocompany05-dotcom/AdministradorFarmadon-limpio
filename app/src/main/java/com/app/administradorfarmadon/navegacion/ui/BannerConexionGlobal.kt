@@ -21,9 +21,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
 import com.app.administradorfarmadon.appconexioninternet.NetworkHealthMonitor
-import com.app.administradorfarmadon.appconexioninternet.NetworkStatus
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 
 /**
@@ -42,33 +43,30 @@ fun BannerConexionGlobal() {
         enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut()
     ) {
-        val esDesconectado = estadoRed.status == NetworkStatus.DESCONECTADO
-        val colorBase = if (esDesconectado) FDColors.Error else FDColors.Warning
-
-        Surface(
+        // Píldora flotante suave bajo la barra de estado: sin franja saturada
+        // tapando los íconos del sistema; el color vive solo en el punto.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp),
-            color = colorBase.copy(alpha = 0.90f),
-            shadowElevation = 4.dp
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = EstiloApple.ambar.copy(alpha = 0.16f),
+                shadowElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
-                            .background(colorBase)
+                            .background(EstiloApple.rojo)
                     )
                     Text(
                         text = estadoRed.textoBannerGlobal,
@@ -76,22 +74,24 @@ fun BannerConexionGlobal() {
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
                         ),
-                        color = Color.White
+                        color = EstiloApple.textoTitulo,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-
-                TextButton(
-                    onClick = { NetworkHealthMonitor.reevaluarInmediato() },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "Reintentar",
-                        style = TokensFarmadon.tipografia.etiqueta.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        ),
-                        color = Color.White
-                    )
+                    TextButton(
+                        onClick = { NetworkHealthMonitor.reevaluarInmediato() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Reintentar",
+                            style = TokensFarmadon.tipografia.etiqueta.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp
+                            ),
+                            color = EstiloApple.acento
+                        )
+                    }
                 }
             }
         }

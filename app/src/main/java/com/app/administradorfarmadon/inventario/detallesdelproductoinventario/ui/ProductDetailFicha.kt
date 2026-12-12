@@ -38,6 +38,8 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleUnidades
+import com.app.administradorfarmadon.inventario.compartido.logica.OrdenLotesFefo
+import com.app.administradorfarmadon.inventario.compartido.logica.ValorInventarioHelper
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.ProductDetailMapper
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
 
@@ -116,7 +118,7 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                     FichaMetricCard("Stock total", "${stockTotal.toInt()} ${p.empaque.ifBlank { "Unidad" }}", Modifier.weight(1f))
                     FichaMetricCard("Stock mínimo", "${p.stockMinimoBase.toInt()} ${p.empaque.ifBlank { "Unidad" }}", Modifier.weight(1f))
                     
-                    val valorTotal = p.lotes.values.sumOf { (it.cantidad + it.cantidadBloqueada) * com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote.costoUnitario(it) }
+                    val valorTotal = ValorInventarioHelper.valorDeLotes(p.lotes.values)
                     FichaMetricCard("Valor total en inventario", MonedaHelper.formatear(valorTotal), Modifier.weight(1.2f), highlight = true)
                 }
             }
@@ -157,7 +159,7 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                     }
                     HorizontalDivider(color = FDColors.Border, thickness = 0.5.dp)
                     
-                    p.lotes.values.sortedBy { it.vencimiento }.forEach { lote ->
+                    OrdenLotesFefo.ordenar(p.lotes.values).forEach { lote ->
                         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1.5f)) {
                                 Text(lote.numero.uppercase(), style = FDType.Body.copy(fontWeight = FontWeight.Bold))
@@ -231,8 +233,14 @@ internal fun ModuloFichaInformativaGeneral(p: MoldeProductos) {
                         }
                         
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(MonedaHelper.formatear(pres.precioventa), style = FDType.Heading3.copy(color = FDColors.Primary, fontWeight = FontWeight.Black))
-                            Text("Precio de Venta", style = FDType.Caption.copy(fontSize = 9.sp, color = FDColors.TextTertiary))
+                            Text(
+                                text = if (pres.esSoloConteo) "Solo conteo" else MonedaHelper.formatear(pres.precioventa),
+                                style = FDType.Heading3.copy(color = FDColors.Primary, fontWeight = FontWeight.Black)
+                            )
+                            Text(
+                                text = if (pres.esSoloConteo) "No se vende" else "Precio de Venta",
+                                style = FDType.Caption.copy(fontSize = 9.sp, color = FDColors.TextTertiary)
+                            )
                         }
                     }
                 }

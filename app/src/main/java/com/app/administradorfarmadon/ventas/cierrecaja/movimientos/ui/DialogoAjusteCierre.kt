@@ -2,18 +2,24 @@ package com.app.administradorfarmadon.ventas.cierrecaja.movimientos.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.cierrecaja.arqueo.ui.TabMiniArqueo
 import com.app.administradorfarmadon.ventas.compartido.logica.CatalogoMotivosCaja
 import com.app.administradorfarmadon.ventas.compartido.logica.MontoFormateador
@@ -42,6 +48,9 @@ fun DialogoAjusteCierre(
     val montoValido = montoParsed != null && montoParsed > 0.0
     val esSuma = direccion == MovimientoCaja.AJUSTE_SUMA
     val listo = !procesando && montoValido && motivoSel.isNotBlank() && observacionTexto.trim().length >= 4
+    val focusObservacion = remember { FocusRequester() }
+    val controllerViora = LocalVioraKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     POSSideSheet(
         visible = true,
@@ -51,52 +60,23 @@ fun DialogoAjusteCierre(
         subtitulo = "Declara dinero que el turno no registró. Quedará marcado como AJUSTE DE CIERRE con tu nombre y la fecha real: no modifica el pasado.",
         ancho = 560.dp,
         acciones = {
-            OutlinedButton(
+            BotonPastilla(
+                texto = "Cancelar",
                 onClick = onDismiss,
-                enabled = !procesando,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp),
-                shape = FDShapes.Small
-            ) {
-                Text(
-                    "Cancelar",
-                    color = FDColors.TextSecondary,
-                    style = FDType.Label.copy(fontSize = 12.sp)
-                )
-            }
-            Button(
+                habilitado = !procesando,
+                modifier = Modifier.weight(1f)
+            )
+            BotonPastilla(
+                texto = if (procesando) "Guardando…" else "Guardar ajuste",
                 onClick = {
                     val monto = MontoFormateador.normalizarMontoEstricto(montoTexto) ?: 0.0
                     onConfirmar(direccion, monto, motivoSel, observacionTexto.trim())
                 },
-                enabled = listo,
-                modifier = Modifier
-                    .weight(1.4f)
-                    .height(42.dp),
-                shape = FDShapes.Small,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = FDColors.Warning,
-                    contentColor = FDColors.PearlWhite
-                )
-            ) {
-                if (procesando) {
-                    CircularProgressIndicator(
-                        color = FDColors.PearlWhite,
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text(
-                        "Guardar ajuste",
-                        style = FDType.Label.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
-                            color = FDColors.PearlWhite
-                        )
-                    )
-                }
-            }
+                colorFondo = EstiloApple.ambar,
+                habilitado = listo,
+                cargando = procesando,
+                modifier = Modifier.weight(1.4f)
+            )
         },
         contenido = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -114,7 +94,7 @@ fun DialogoAjusteCierre(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(FDColors.InputBackground, FDShapes.Small)
+                        .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -137,7 +117,12 @@ fun DialogoAjusteCierre(
                     onValueChange = { montoTexto = it },
                     label = "Monto ($simboloMoneda)",
                     placeholder = "0.00",
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    alSiguiente = { runCatching { focusObservacion.requestFocus() } },
+                    mostrarLimpiar = true,
                     enabled = !procesando,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -158,6 +143,13 @@ fun DialogoAjusteCierre(
                     placeholder = "Qué se corrigió y por qué…",
                     singleLine = false,
                     minLines = 2,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    focusRequester = focusObservacion,
+                    alListo = {
+                        controllerViora?.cerrar()
+                        focusManager.clearFocus(force = true)
+                    },
+                    mostrarLimpiar = true,
                     enabled = !procesando,
                     modifier = Modifier.fillMaxWidth()
                 )

@@ -177,6 +177,9 @@ class SucursalEliminacionHandlerTest {
         val doc: QueryDocumentSnapshot = mockk()
         every { doc.id } returns id
         every { doc.getBoolean("dadoDeBaja") } returns dadoDeBaja
+        every { doc.getBoolean("esDueno") } returns false
+        every { doc.getString("rolNombre") } returns null
+        every { doc.getString("rol") } returns null
         return doc
     }
 
@@ -193,6 +196,9 @@ class SucursalEliminacionHandlerTest {
         every { snap.exists() } returns true
         every { snap.getString("sucursalId") } returns sucursalId
         every { snap.getBoolean("dadoDeBaja") } returns dadoDeBaja
+        every { snap.getBoolean("esDueno") } returns false
+        every { snap.getString("rolNombre") } returns null
+        every { snap.getString("rol") } returns null
         return snap
     }
 

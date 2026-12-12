@@ -55,8 +55,8 @@ class PedidoCompraRepository(
      * Clave segura de documento por ID de proveedor: R1/C5 identidad única por ID.
      * Si no tiene id, 'prov_nom_' + slug. Ya no colisionan por nombre si tienen distinto id.
      */
-    fun claveCarritoDocPorId(proveedorId: String?, proveedorNombre: String = ""): String =
-        carrito.claveCarritoDocPorId(proveedorId, proveedorNombre)
+    fun claveCarritoDocPorId(proveedorId: String?): String =
+        carrito.claveCarritoDocPorId(proveedorId)
 
     /**
      * Escritura del carrito compartido, ATÓMICA e IDEMPOTENTE (multiusuario seguro).
@@ -64,9 +64,6 @@ class PedidoCompraRepository(
      * 1 sola transacción por lote de toques (todo-o-nada).
      * Idempotencia por intentId: si se reintenta por corte de red y el servidor ya
      * lo había aplicado, retorna éxito directo sin duplicar ni sumar deltas dos veces.
-     * Migra el borrador legado (por nombre) a la clave prov_<id> cuando
-     * [absorberBorradorLegado] es true: el caller solo lo envía cuando el nombre
-     * identifica una única ficha (homónimos: el legado no se toca, R1).
      *
      * cambios: productoId -> delta a sumar (positivo o negativo).
      */
@@ -78,8 +75,7 @@ class PedidoCompraRepository(
         usuarioId: String = "",
         usuarioNombre: String = "",
         intentId: String = "",
-        proveedorId: String? = null,
-        absorberBorradorLegado: Boolean = false
+        proveedorId: String? = null
     ): Result<Unit> =
         carrito.guardarProductosCarrito(
             proveedorNombre = proveedorNombre,
@@ -89,8 +85,28 @@ class PedidoCompraRepository(
             usuarioId = usuarioId,
             usuarioNombre = usuarioNombre,
             intentId = intentId,
-            proveedorId = proveedorId,
-            absorberBorradorLegado = absorberBorradorLegado
+            proveedorId = proveedorId
+        )
+
+    /**
+     * Guarda la presentación elegida para una línea del carrito compartido.
+     * Es independiente de la cantidad: cambiar de empaque no toca las unidades.
+     */
+    suspend fun guardarSeleccionPresentacion(
+        proveedorNombre: String,
+        productoId: String,
+        seleccion: SeleccionPresentacionCarrito,
+        farmaciaIdParam: String? = null,
+        sucursalIdParam: String? = null,
+        proveedorId: String? = null
+    ): Result<Unit> =
+        carrito.guardarSeleccionPresentacion(
+            proveedorNombre = proveedorNombre,
+            productoId = productoId,
+            seleccion = seleccion,
+            farmaciaIdParam = farmaciaIdParam,
+            sucursalIdParam = sucursalIdParam,
+            proveedorId = proveedorId
         )
 
     /**
@@ -121,16 +137,14 @@ class PedidoCompraRepository(
         productoId: String,
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null,
-        proveedorId: String? = null,
-        absorberBorradorLegado: Boolean = false
+        proveedorId: String? = null
     ): Result<Unit> =
         carrito.quitarProductoDeCarrito(
             proveedorNombre = proveedorNombre,
             productoId = productoId,
             farmaciaIdParam = farmaciaIdParam,
             sucursalIdParam = sucursalIdParam,
-            proveedorId = proveedorId,
-            absorberBorradorLegado = absorberBorradorLegado
+            proveedorId = proveedorId
         )
 
     /**
@@ -159,7 +173,6 @@ class PedidoCompraRepository(
         destinoNombre: String,
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null,
-        absorberDestinoLegado: Boolean = false,
         usuarioId: String = "",
         usuarioNombre: String = "",
         esperado: Map<String, Int>? = null
@@ -170,7 +183,6 @@ class PedidoCompraRepository(
             destinoNombre = destinoNombre,
             farmaciaIdParam = farmaciaIdParam,
             sucursalIdParam = sucursalIdParam,
-            absorberDestinoLegado = absorberDestinoLegado,
             usuarioId = usuarioId,
             usuarioNombre = usuarioNombre,
             esperado = esperado
@@ -181,7 +193,6 @@ class PedidoCompraRepository(
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null,
         proveedorId: String? = null,
-        absorberBorradorLegado: Boolean = false,
         snapshotEsperado: Map<String, Int>? = null
     ): Result<Unit> =
         carrito.eliminarCarritoProveedor(
@@ -189,7 +200,6 @@ class PedidoCompraRepository(
             farmaciaIdParam = farmaciaIdParam,
             sucursalIdParam = sucursalIdParam,
             proveedorId = proveedorId,
-            absorberBorradorLegado = absorberBorradorLegado,
             snapshotEsperado = snapshotEsperado
         )
 
@@ -298,7 +308,8 @@ class PedidoCompraRepository(
         usuarioNombre: String,
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null,
-        absorberBorradorLegado: Boolean = false
+        sumarAOrdenExistente: Boolean = false,
+        seleccionesUi: Map<String, SeleccionPresentacionCarrito> = emptyMap()
     ): Result<PedidoCompra> =
         escritura.enviarPedidoDesdeCarrito(
             proveedorId = proveedorId,
@@ -309,7 +320,8 @@ class PedidoCompraRepository(
             usuarioNombre = usuarioNombre,
             farmaciaIdParam = farmaciaIdParam,
             sucursalIdParam = sucursalIdParam,
-            absorberBorradorLegado = absorberBorradorLegado
+            sumarAOrdenExistente = sumarAOrdenExistente,
+            seleccionesUi = seleccionesUi
         )
 
     /**

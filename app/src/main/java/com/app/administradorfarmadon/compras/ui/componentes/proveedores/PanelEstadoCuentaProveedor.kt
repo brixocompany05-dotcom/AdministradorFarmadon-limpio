@@ -14,19 +14,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras
 import com.app.administradorfarmadon.compras.logica.repartirConsumoNotas
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.modelo.AjusteFactura
+import com.app.administradorfarmadon.inventario.compartido.modelo.CreditoDisponibleNota
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
+import com.app.administradorfarmadon.inventario.compartido.modelo.MovimientoSaldoProveedor
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoEtiquetaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.RecorteDocumentoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.TextoAutoAjustadoApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.ReglaDocumentoApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
 import java.util.Locale
 
 /**
@@ -37,16 +45,14 @@ import java.util.Locale
  * 2. Aplicar crédito por nota a otra factura pendiente del mismo proveedor.
  * 3. Registrar un reembolso con comprobante de respaldo (sin afirmar entrada a Caja).
  * 4. Declarar una pérdida formal identificando qué créditos se declaran perdidos.
- * 5. Consultar el historial detallado de movimientos contables del saldo.
  *
  * La aplicación de crédito reparte las notas seleccionadas en orden hasta cubrir exactamente
  * el saldo pendiente de la factura destino (el resto queda disponible para la próxima compra)
  * y el procesamiento lo gobierna el Padre mediante [procesando] (UDF / R25).
  *
- * Cada movimiento del historial que nació de una factura con marca **tocable** abre esa
- * factura de origen mediante [onAbrirFacturaOrigen]; si no trae factura, o si esa factura
- * no está entre las [facturasProveedor] cargadas, la fila queda estática y sin indicador
- * de acción (R3: jamás una fila que prometa un destino inexistente).
+ * Esta vista SOLO muestra créditos vigentes: el historial de movimientos cerrados vive
+ * en su propia pestaña (`Historial`) para que nadie sume registros ya usados como deuda
+ * viva (R3, R31).
  *
  * Este bloque vive DENTRO del documento continuo de la ficha: no trae tarjeta
  * propia, se apoya en la superficie del panel y sus secciones se separan con
@@ -62,7 +68,6 @@ fun PanelEstadoCuentaProveedor(
     onAplicarCreditoFactura: (facturaId: String, consumos: List<ComandoOperacionCompras.ConsumoCreditoNota>, notas: String, onComplete: (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
     onRegistrarReembolso: (comprobante: String, consumos: List<ComandoOperacionCompras.ConsumoCreditoNota>, motivo: String, onComplete: (Result<Unit>) -> Unit) -> Unit = { _, _, _, _ -> },
     onDeclararSaldoPerdido: (motivo: String, consumos: List<ComandoOperacionCompras.ConsumoCreditoNota>, onComplete: (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
-    onAbrirFacturaOrigen: (facturaId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val saldoCrudo = proveedor.saldoAFavor
@@ -106,32 +111,38 @@ fun PanelEstadoCuentaProveedor(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "El proveedor te debe",
+                    style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp),
+                    color = FDColors.TextTertiary
+                )
+                BotonGuiaDirecta(tutorialId = "compras_saldo_favor_proveedor")
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "El proveedor te debe",
-                        style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp),
-                        color = FDColors.TextTertiary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (saldoCorrupto) {
-                            "Saldo negativo en servidor: avisa a soporte, no se oculta."
-                        } else if (saldoAFavor > 0.01) {
-                            if (creditosDisponibles.isNotEmpty()) {
-                                "Puedes aplicarlo a una factura pendiente o pedir el reembolso."
-                            } else {
-                                "Puedes pedir el reembolso o darlo por perdido."
-                            }
+                Text(
+                    text = if (saldoCorrupto) {
+                        "Saldo negativo en servidor: avisa a soporte, no se oculta."
+                    } else if (saldoAFavor > 0.01) {
+                        if (creditosDisponibles.isNotEmpty()) {
+                            "Puedes aplicarlo a una factura pendiente o pedir el reembolso."
                         } else {
-                            "Sin saldos ni créditos pendientes con este proveedor."
-                        },
-                        style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                        color = if (saldoCorrupto) EstiloApple.rojo else FDColors.TextSecondary
-                    )
-                }
+                            "Puedes pedir el reembolso o darlo por perdido."
+                        }
+                    } else {
+                        "Sin saldos ni créditos pendientes con este proveedor."
+                    },
+                    style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                    color = if (saldoCorrupto) EstiloApple.rojo else FDColors.TextSecondary,
+                    modifier = Modifier.weight(1f)
+                )
                 Text(
                     text = "$simboloMoneda " + String.format(Locale.US, "%.2f", saldoCrudo),
                     style = EstiloApple.cifra.copy(fontSize = 24.sp),
@@ -504,90 +515,329 @@ fun PanelEstadoCuentaProveedor(
                 }
             }
 
-            // Historial de movimientos del saldo y créditos
-            val historialSaldo = proveedor.historialSaldoAFavor.sortedByDescending { it.fechaMs }
-            if (historialSaldo.isNotEmpty()) {
-                var verHistorialSaldo by remember(proveedor.id) { mutableStateOf(false) }
+            // ── Detalle del saldo VIGENTE (sin mezclar notas ya resueltas) ──
+            if (creditosDisponibles.isNotEmpty()) {
+                var verDetalleSaldo by remember(proveedor.id) { mutableStateOf(false) }
                 BotonPastilla(
-                    texto = if (verHistorialSaldo) "Ocultar movimientos" else "Ver movimientos (${historialSaldo.size})",
-                    icono = if (verHistorialSaldo) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    onClick = { verHistorialSaldo = !verHistorialSaldo },
+                    texto = if (verDetalleSaldo) {
+                        "Ocultar los créditos vigentes"
+                    } else {
+                        "Ver los ${creditosDisponibles.size} créditos vigentes"
+                    },
+                    icono = if (verDetalleSaldo) {
+                        Icons.Default.ExpandLess
+                    } else {
+                        Icons.Default.ExpandMore
+                    },
+                    onClick = { verDetalleSaldo = !verDetalleSaldo },
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (verHistorialSaldo) {
+                if (verDetalleSaldo) {
                     Column {
-                        historialSaldo.forEachIndexed { indice, mov ->
-                            val esIngreso = mov.tipo == "SALDO_A_FAVOR_ANULACION" || mov.tipo == "SALDO_A_FAVOR_NOTA_CREDITO"
-                            // Enlace a la factura de origen: solo si el movimiento trae factura
-                            // Y esa factura ya está cargada en pantalla. Si no, la fila queda
-                            // estática y sin chevron, para no prometer un destino que no se
-                            // podría abrir (R3; criterio B.1 del plan).
-                            val facturaOrigenCargada =
-                                mov.facturaId.isNotBlank() && facturasProveedor.any { it.id == mov.facturaId }
-                            // La fila tocable usa el toque del módulo (se hunde y vuelve),
-                            // no la onda de Android: es una fila de documento, no un botón
-                            // del sistema (R18, F7).
-                            val toqueFila: Modifier = if (facturaOrigenCargada) {
-                                Modifier.toqueApple { onAbrirFacturaOrigen(mov.facturaId) }
-                            } else {
-                                Modifier
-                            }
-                            Column {
-                                if (indice > 0) {
-                                    ReglaDocumentoApple(sangria = 0.dp)
-                                }
-                                Column(
-                                    modifier = toqueFila.padding(vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = etiquetaMovimientoSaldo(mov.tipo),
-                                            style = EstiloApple.cuerpo.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                                            color = if (esIngreso) EstiloApple.verde else EstiloApple.ambar,
-                                            modifier = Modifier.weight(1f).padding(end = 6.dp)
-                                        )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = (if (esIngreso) "+" else "-") + "$simboloMoneda " + String.format(Locale.US, "%.2f", kotlin.math.abs(mov.monto)),
-                                                style = EstiloApple.cifra.copy(fontSize = 15.sp),
-                                                color = FDColors.TextPrimary
-                                            )
-                                            if (facturaOrigenCargada) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = "Abrir la factura de origen",
-                                                    tint = FDColors.TextTertiary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = (mov.motivo.ifBlank { mov.documento }).ifBlank { "Movimiento registrado" },
-                                        style = EstiloApple.cuerpo.copy(fontSize = 13.sp),
-                                        color = FDColors.TextSecondary
+                        creditosDisponibles.forEachIndexed { indice, credito ->
+                            if (indice > 0) ReglaDocumentoApple(sangria = 0.dp)
+                            FilaCreditoVigente(
+                                credito = credito,
+                                factura = facturasProveedor.firstOrNull {
+                                    it.numeroFactura.equals(
+                                        credito.facturaOrigen,
+                                        ignoreCase = true
                                     )
-                                    Text(
-                                        text = (mov.fechaLegible.ifBlank { "—" }) + (if (mov.usuarioNombre.isNotBlank()) " · ${mov.usuarioNombre}" else ""),
-                                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                                        color = FDColors.TextTertiary
-                                    )
-                                }
-                            }
+                                },
+                                simboloMoneda = simboloMoneda
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+/**
+ * Fila de un crédito VIGENTE: qué nota lo formó, de qué factura, qué salió y
+ * por qué. No mezcla notas viejas ya consumidas.
+ *
+ * La cantidad y el motivo físico se leen de la nota real de la factura; el
+ * movimiento del saldo no necesita inventar ni duplicar esos datos.
+ *
+ * @param credito Crédito disponible con su origen.
+ * @param factura Factura de la que nació la nota, si está cargada.
+ * @param simboloMoneda Símbolo del contrato del negocio.
+ */
+@Composable
+internal fun FilaCreditoVigente(
+    credito: CreditoDisponibleNota,
+    factura: FacturaCompra?,
+    simboloMoneda: String
+) {
+    val ajuste = factura?.ajustesFactura?.firstOrNull {
+        it.numeroDocumento.equals(credito.numeroDocumento, ignoreCase = true) ||
+            it.id.equals(credito.creditoId, ignoreCase = true)
+    }
+    Column(
+        modifier = Modifier.padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp)
+            ) {
+                TextoAutoAjustadoApple(
+                    texto = credito.numeroDocumento.ifBlank { "Crédito del proveedor" },
+                    tamanoMax = 14.sp,
+                    tamanoMin = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = FDColors.TextPrimary
+                )
+            }
+            InsigniaCapsula(
+                texto = "Vigente",
+                color = EstiloApple.verde,
+                modifier = Modifier.padding(end = 8.dp)
+            )
+            Text(
+                text = "$simboloMoneda " + String.format(Locale.US, "%.2f", credito.montoDisponible),
+                style = EstiloApple.cifra.copy(fontSize = 15.sp),
+                color = FDColors.TextPrimary
+            )
+        }
+        val origen = buildList {
+            if (credito.facturaOrigen.isNotBlank()) add("Factura ${credito.facturaOrigen}")
+            if (credito.fechaLegible.isNotBlank()) add(credito.fechaLegible)
+            if (credito.usuarioNombre.isNotBlank()) add(credito.usuarioNombre)
+        }.joinToString(" · ")
+        if (origen.isNotBlank()) {
+            Text(
+                text = origen,
+                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                color = FDColors.TextTertiary
+            )
+        }
+        val salida = detalleFisicoNota(ajuste)
+        if (salida.isNotBlank()) {
+            Text(
+                text = salida,
+                style = EstiloApple.cuerpo.copy(fontSize = 12.5.sp),
+                color = FDColors.TextSecondary
+            )
+        }
+        val motivo = motivoFisicoLegible(
+            ajuste?.motivo?.trim().orEmpty(),
+            credito.numeroDocumento
+        )
+        if (motivo.isNotBlank()) {
+            Text(
+                text = "Motivo: $motivo",
+                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                color = FDColors.TextSecondary
+            )
+        }
+        val ajustado = credito.montoOriginal - credito.montoDisponible
+        if (ajustado > 0.001) {
+            Text(
+                text = "Nota original $simboloMoneda " +
+                    String.format(Locale.US, "%.2f", credito.montoOriginal) +
+                    " · ya usado o ajustado $simboloMoneda " +
+                    String.format(Locale.US, "%.2f", ajustado),
+                style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
+                color = FDColors.TextTertiary
+            )
+        }
+    }
+}
+
+/**
+ * Fila de un movimiento del historial de saldo (auditoría). Muestra documento,
+ * qué salió, por qué y cuánto, con su estado explícito para que un registro
+ * cerrado jamás se lea como dinero todavía disponible (R3, R31).
+ *
+ * @param mov Movimiento del historial del proveedor.
+ * @param factura Factura vinculada, si está cargada.
+ * @param simboloMoneda Símbolo del contrato del negocio.
+ * @param estado Estado real del movimiento: vigente, aplicado, reembolsado o sin efecto.
+ * @param onAbrirFactura Abre la factura de origen.
+ */
+@Composable
+internal fun FilaMovimientoSaldo(
+    mov: MovimientoSaldoProveedor,
+    factura: FacturaCompra?,
+    simboloMoneda: String,
+    estado: EstadoMovimientoSaldo,
+    onAbrirFactura: (String) -> Unit
+) {
+    val esEgreso = esEgresoMovimientoSaldo(mov.tipo) || mov.monto < 0.0
+    val esIngreso = !esEgreso
+    val ajuste = factura?.ajustesFactura?.firstOrNull {
+        it.numeroDocumento.equals(mov.numeroDocumento, ignoreCase = true) ||
+            it.id.equals(mov.creditoId, ignoreCase = true)
+    }
+    val toqueFila: Modifier = if (factura != null) {
+        Modifier.toqueApple { onAbrirFactura(factura.id) }
+    } else {
+        Modifier
+    }
+    val colorEstado = when (estado) {
+        EstadoMovimientoSaldo.VIGENTE -> EstiloApple.verde
+        EstadoMovimientoSaldo.APLICADO -> EstiloApple.acento
+        EstadoMovimientoSaldo.REEMBOLSADO -> FDColors.TextSecondary
+        EstadoMovimientoSaldo.SIN_EFECTO -> EstiloApple.rojo
+    }
+    val colorMonto = if (estado == EstadoMovimientoSaldo.VIGENTE) {
+        if (esIngreso) EstiloApple.verde else EstiloApple.ambar
+    } else {
+        FDColors.TextSecondary
+    }
+    Column(
+        modifier = toqueFila.padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp)
+            ) {
+                TextoAutoAjustadoApple(
+                    texto = etiquetaMovimientoSaldo(mov.tipo),
+                    tamanoMax = 14.sp,
+                    tamanoMin = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (estado == EstadoMovimientoSaldo.VIGENTE) EstiloApple.verde else FDColors.TextPrimary
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                InsigniaCapsula(texto = estado.rotulo, color = colorEstado)
+                Text(
+                    text = (if (esIngreso) "+" else "−") + "$simboloMoneda " +
+                        String.format(Locale.US, "%.2f", kotlin.math.abs(mov.monto)),
+                    style = EstiloApple.cifra.copy(
+                        fontSize = 15.sp,
+                        textDecoration = if (estado == EstadoMovimientoSaldo.SIN_EFECTO) {
+                            TextDecoration.LineThrough
+                        } else {
+                            TextDecoration.None
+                        }
+                    ),
+                    color = colorMonto
+                )
+                if (factura != null) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Abrir la factura de origen",
+                        tint = FDColors.TextTertiary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        val documento = buildList {
+            val doc = mov.numeroDocumento.trim().ifBlank { mov.documento.trim() }
+            if (doc.isNotBlank()) add(doc)
+            val fac = mov.facturaNumero.trim().ifBlank { mov.facturaOrigen.trim() }
+            if (fac.isNotBlank()) add("Factura $fac")
+        }.joinToString(" · ")
+        if (documento.isNotBlank()) {
+            Text(
+                text = documento,
+                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                color = FDColors.TextTertiary
+            )
+        }
+        // "Salió" solo pertenece a una nota que nació de una salida física;
+        // un ajuste o un uso es dinero, no otra salida de mercadería.
+        val esNotaFisica = mov.tipo == "SALDO_A_FAVOR_NOTA_CREDITO" ||
+            mov.tipo == "SALDO_A_FAVOR_ANULACION"
+        val salida = if (esNotaFisica) detalleFisicoNota(ajuste) else ""
+        if (salida.isNotBlank()) {
+            Text(
+                text = salida,
+                style = EstiloApple.cuerpo.copy(fontSize = 12.5.sp),
+                color = FDColors.TextSecondary
+            )
+        }
+        val motivo = motivoFisicoLegible(
+            ajuste?.motivo?.trim().orEmpty().ifBlank { mov.motivo.trim() },
+            mov.numeroDocumento
+        )
+        if (motivo.isNotBlank()) {
+            Text(
+                text = "Motivo: $motivo",
+                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                color = FDColors.TextSecondary
+            )
+        }
+        Text(
+            text = mov.fechaLegible.ifBlank { "—" } +
+                (if (mov.usuarioNombre.isNotBlank()) " · ${mov.usuarioNombre}" else ""),
+            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+            color = FDColors.TextTertiary
+        )
+    }
+}
+
+/**
+ * Limpia el motivo de una nota para que explique el hecho, no repita el número.
+ *
+ * Los registros viejos guardaban "Nota de crédito N° X"; las notas nuevas
+ * guardan "Motivo real · Nota de crédito N° X". Aquí se quita la parte que solo
+ * repite el documento y se conserva el motivo físico.
+ *
+ * @param motivo Motivo guardado en la nota o en el movimiento.
+ * @param numeroDocumento Número de la nota de crédito.
+ * @return Motivo físico legible, o vacío si no aporta nada.
+ */
+private fun motivoFisicoLegible(motivo: String, numeroDocumento: String): String {
+    var limpio = motivo.trim()
+    if (limpio.isBlank()) return ""
+    if (numeroDocumento.isNotBlank()) {
+        val repetido = Regex(
+            "(?i)\\s*[·-]?\\s*nota de crédito\\s*n[°º]?\\s*" +
+                Regex.escape(numeroDocumento.trim())
+        )
+        limpio = repetido.replace(limpio, "").trim()
+    }
+    limpio = limpio.removePrefix("·").removeSuffix("·").trim()
+    if (limpio.equals(numeroDocumento.trim(), ignoreCase = true)) return ""
+    if (limpio.equals("nota de crédito", ignoreCase = true)) return ""
+    return limpio
+}
+
+/**
+ * Texto de lo que físicamente salió, leído de la nota real de la factura.
+ *
+ * @param ajuste Nota de crédito de la factura, si existe.
+ * @return "Salió: 1 tableta de Paracetamol…" o vacío si no hay dato.
+ */
+private fun detalleFisicoNota(ajuste: AjusteFactura?): String {
+    if (ajuste == null) return ""
+    val lineas = com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
+        .lineasDeAjuste(ajuste)
+        .filter { it.productoId.isNotBlank() || it.productoNombre.isNotBlank() || it.cantidad > 0.0 }
+    if (lineas.isEmpty()) return ""
+    val partes = lineas.map { linea ->
+        val cantidad = linea.cantidadTexto.trim().ifBlank {
+            val entera = linea.cantidad > 0.001 &&
+                kotlin.math.abs(linea.cantidad - kotlin.math.round(linea.cantidad)) < 0.001
+            if (entera) "${linea.cantidad.toInt()} un." else ""
+        }
+        val producto = linea.productoNombre.trim()
+        listOf(cantidad, producto).filter { it.isNotBlank() }.joinToString(" de ")
+    }.filter { it.isNotBlank() }
+    return if (partes.isEmpty()) "" else "Salió: ${partes.joinToString(" · ")}"
 }
 
 /** Traducción en español claro de cada tipo de movimiento del saldo a favor (R3, R11). */
@@ -600,6 +850,7 @@ internal fun etiquetaMovimientoSaldo(tipo: String): String {
         "USO_CREDITO_FACTURA", "USO_SALDO_A_FAVOR" -> "Crédito aplicado a factura"
         "SALDO_USADO_RECEPCION" -> "Usado en recepción"
         "SALDO_DECLARADO_PERDIDO", "PERDIDA" -> "Declarado perdido"
+        "RECONCILIACION_SALDO_A_FAVOR", "AJUSTE_SALDO_A_FAVOR" -> "Ajuste de saldo a favor"
         else -> tipo.ifBlank { "Movimiento" }
     }
 }

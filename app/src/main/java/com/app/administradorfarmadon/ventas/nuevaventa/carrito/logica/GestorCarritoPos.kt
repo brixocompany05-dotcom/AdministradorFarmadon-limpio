@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica
 
 import com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.VendibilidadLote
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.ResolvedProductPresentation
@@ -39,6 +40,14 @@ object GestorCarritoPos {
         cantidadInicial: Int = 1,
         maxDisponible: Int
     ): ResultadoCarrito {
+        val presentacionViva = producto.presentaciones.firstOrNull {
+            it.presentacionId == res.presentacionId
+        }
+        if (presentacionViva?.esSoloConteo == true) {
+            return ResultadoCarrito.Error(
+                "La presentación '${res.nombrePresentacion}' solo sirve para contar el estante y no se vende."
+            )
+        }
         if (res.precioVenta <= 0.0) {
             return ResultadoCarrito.Error(
                 "La presentación '${res.nombrePresentacion}' no tiene precio de venta. Avisa al administrador para poder cobrarla."
@@ -208,6 +217,9 @@ object GestorCarritoPos {
         val nuevaPres = producto.presentaciones.firstOrNull { it.presentacionId == nuevaPresentacionId }
             ?: return ResultadoCarrito.Error("La presentación seleccionada no existe en inventario.")
 
+        if (nuevaPres.esSoloConteo) {
+            return ResultadoCarrito.Error("La presentación '${nuevaPres.nombre}' solo sirve para contar el estante y no se vende.")
+        }
         if (nuevaPres.precioventa <= 0.0) {
             return ResultadoCarrito.Error("La presentación '${nuevaPres.nombre}' no tiene precio asignado.")
         }
@@ -261,6 +273,58 @@ object GestorCarritoPos {
         return ResultadoCarrito.Exito(
             nuevoCarrito = lista,
             mensajeAlerta = aviso
+        )
+    }
+
+    /**
+     * Cambia el lote de dispensación de una línea a otro lote vivo y vendible
+     * del mismo producto. El consumo al cobrar empieza por este lote y sigue
+     * FEFO (UnidadVentaHelper), así el Kardex cuenta la verdad dispensada.
+     */
+    fun cambiarLote(
+        carritoActual: List<ItemVenta>,
+        producto: MoldeProductos,
+        presentacionId: String,
+        loteNumero: String
+    ): ResultadoCarrito {
+        val lista = carritoActual.toMutableList()
+        val indexActual = lista.indexOfFirst {
+            it.productoId == producto.indice && it.presentacionId == presentacionId
+        }
+        if (indexActual < 0) return ResultadoCarrito.Exito(carritoActual)
+
+        val buscado = loteNumero.trim()
+        val lote = producto.lotes.values.firstOrNull {
+            it.numero.equals(buscado, ignoreCase = true) || it.loteId.equals(buscado, ignoreCase = true)
+        } ?: return ResultadoCarrito.Error("El lote '$buscado' ya no existe para ${producto.nombre}.")
+
+        if (lote.cantidad <= 0.001) {
+            return ResultadoCarrito.Error("El lote '${lote.numero}' ya no tiene stock disponible.")
+        }
+        if (!VendibilidadLote.esVendible(
+                lote = lote,
+                precioCompraReferencia = producto.precioCompra,
+                diasAlerta = producto.diasAlertaVencimiento
+            )
+        ) {
+            return ResultadoCarrito.Error(
+                "El lote '${lote.numero}' no se puede vender (vencido, retirado, bloqueado o sin costo)."
+            )
+        }
+
+        val itemViejo = lista[indexActual]
+        if (itemViejo.loteSugerido.equals(lote.numero, ignoreCase = true)) {
+            return ResultadoCarrito.Exito(carritoActual)
+        }
+
+        lista[indexActual] = itemViejo.copy(
+            loteSugerido = lote.numero,
+            loteVencimientoSugerido = lote.vencimiento
+        )
+
+        return ResultadoCarrito.Exito(
+            nuevoCarrito = lista,
+            mensajeAlerta = "Lote de dispensación: ${lote.numero} (vence ${lote.vencimiento})."
         )
     }
 }

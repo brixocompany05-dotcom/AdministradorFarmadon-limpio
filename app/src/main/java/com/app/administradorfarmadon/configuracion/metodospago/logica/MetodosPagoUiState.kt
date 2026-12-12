@@ -59,9 +59,9 @@ data class MetodosPagoUiState(
     val cuentaActual: InstanciaPago?
         get() = instanciasTipo.firstOrNull()
 
-    /** Sedes visibles en el selector según permisos multi-sede (R1). */
+    /** Sedes visibles en el selector según permisos multi-sede y existencia de más de 1 sede activa (R1). */
     val sucursalesVisibles: List<SucursalCatalogo>
-        get() = if (puedeConfigurarMultisede) {
+        get() = if (puedeConfigurarMultisede && sucursales.count { it.activa } > 1) {
             sucursales
         } else {
             sucursales.filter { it.id == sucursalConfiguradaId }

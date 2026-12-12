@@ -458,6 +458,14 @@ class AjusteInventarioViewModel @JvmOverloads constructor(
                         }
                     }
                     onSuccess()
+                    val farmaciaPost = SessionManager.clienteIdGarantizado
+                    val sucursalPost = SessionManager.sucursalIdEfectiva
+                    if (farmaciaPost.isNotBlank() && sucursalPost.isNotBlank()) {
+                        viewModelScope.launch {
+                            com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher
+                                .evaluarProductosPostOperacion(farmaciaPost, sucursalPost, listOf(p.indice))
+                        }
+                    }
                 }
                 is ResultadoOperacionFinanciera.Conflicto -> {
                     // Contenido editado sobre intento ya registrado: la identidad
@@ -606,6 +614,14 @@ class AjusteInventarioViewModel @JvmOverloads constructor(
                         }
                     }
                     onSuccess()
+                    val farmaciaPost = SessionManager.clienteIdGarantizado
+                    val sucursalPost = SessionManager.sucursalIdEfectiva
+                    if (farmaciaPost.isNotBlank() && sucursalPost.isNotBlank()) {
+                        viewModelScope.launch {
+                            com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher
+                                .evaluarProductosPostOperacion(farmaciaPost, sucursalPost, listOf(p.indice))
+                        }
+                    }
                 }
                 is ResultadoOperacionFinanciera.Conflicto -> {
                     // Contenido editado sobre intento ya registrado: la identidad

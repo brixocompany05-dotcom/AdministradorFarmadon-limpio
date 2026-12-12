@@ -25,10 +25,12 @@
     <style name="Theme.App.Splash"
         parent="Theme.SplashScreen">
 
-        <item name="windowSplashScreenBackground">#000000</item>
+        <item name="android:windowBackground">#070B17</item>
+
+        <item name="windowSplashScreenBackground">#070B17</item>
 
         <item name="windowSplashScreenAnimatedIcon">
-            @android:color/transparent
+            @drawable/ic_viora_splash_logo
         </item>
 
         <item name="windowSplashScreenIconBackgroundColor">

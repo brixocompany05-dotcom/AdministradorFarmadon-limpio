@@ -1,9 +1,7 @@
 package com.app.administradorfarmadon.compras.ui.componentes.cuentas
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,27 +14,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
 import com.app.administradorfarmadon.compras.logica.formatearCantidadFactura
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
 import com.app.administradorfarmadon.inventario.compartido.modelo.AjusteFactura
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.ItemFacturaCompra
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import java.util.Locale
 
 /**
- * Sección PRODUCTOS de una factura de compra (R3).
+ * Pestaña PRODUCTOS de una factura de compra bajo el estándar 2026
+ * «Interfaz Táctil, Visual y Silenciosa» (`12-cerebro-diseno` §R31).
  *
- * Tabla en detalle ancho y tarjetas en detalle angosto. Las cantidades
- * fraccionarias no se truncan y el pie reconcilia la suma de líneas con el
- * total del documento y aclara las bonificaciones.
+ * - **Filas estructuradas sin tablas grises de ERP:** cada producto se muestra
+ *   en una fila limpia con números tabulares (`tnum`), píldora gráfica de cantidad
+ *   y presentación, lote/vencimiento sutil y subtotal a la derecha.
+ * - **Pie de reconciliación silencioso:** solo aparece cuando hay varios productos,
+ *   bonificaciones o diferencia con el total del papel.
  */
 @Composable
 fun SeccionProductosFacturados(
@@ -44,8 +43,6 @@ fun SeccionProductosFacturados(
     simboloMoneda: String,
     modifier: Modifier = Modifier
 ) {
-    val s = recordarMedidaAdaptativa()
-
     if (factura.items.isEmpty()) {
         Box(
             modifier = modifier
@@ -54,8 +51,8 @@ fun SeccionProductosFacturados(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Sin productos en el documento.",
-                style = FDType.BodySmall,
+                text = "Sin productos en el comprobante",
+                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
                 color = FDColors.TextTertiary
             )
         }
@@ -65,298 +62,239 @@ fun SeccionProductosFacturados(
     val totalUnidades = factura.items.sumOf { it.cantidadTotal }
     val totalBonificacion = factura.items.sumOf { it.bonificacionGratis }
     val sumLineas = factura.items.sumOf { it.costoTotal }
-    val totalAjustadas = factura.items.sumOf { item ->
-        CalculoFinancieroFactura.calcularUnidadesAjustadasDeLinea(item, factura.items, factura.ajustesFactura)
-    }
+
+    val mostrarPie = factura.items.size > 1 ||
+        totalBonificacion > 0.001 ||
+        (kotlin.math.abs(sumLineas - factura.totalPapel) > 0.01 && factura.totalPapel > 0.01)
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(s.gapSmall)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "PRODUCTOS FACTURADOS (${factura.items.size})",
-                style = FDType.Label.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp),
-                color = FDColors.TextTertiary
+        factura.items.forEachIndexed { indice, item ->
+            FilaProductoFacturadoApple(
+                item = item,
+                itemsFactura = factura.items,
+                ajustes = factura.ajustesFactura,
+                simboloMoneda = simboloMoneda
             )
-            Text(
-                text = "${formatearCantidadFactura(totalUnidades)} und. en total",
-                style = FDType.Caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                color = FDColors.TextTertiary
-            )
-        }
-
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            if (maxWidth >= 500.dp) {
-                TablaProductosFactura(
-                    items = factura.items,
-                    ajustes = factura.ajustesFactura,
-                    simboloMoneda = simboloMoneda
+            if (indice < factura.items.lastIndex) {
+                HorizontalDivider(
+                    color = EstiloApple.separador.copy(alpha = 0.3f),
+                    thickness = 0.5.dp
                 )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    factura.items.forEach { item ->
-                        TarjetaProductoFactura(
-                            item = item,
-                            itemsFactura = factura.items,
-                            ajustes = factura.ajustesFactura,
-                            simboloMoneda = simboloMoneda
-                        )
-                    }
-                }
             }
         }
 
-        ResumenProductosFactura(
-            cantidadProductos = factura.items.size,
-            totalUnidades = totalUnidades,
-            totalBonificacion = totalBonificacion,
-            totalAjustadas = totalAjustadas,
-            sumLineas = sumLineas,
-            totalPapel = factura.totalPapel,
-            simboloMoneda = simboloMoneda
-        )
-    }
-}
-
-/** Tabla de productos para detalles anchos. */
-@Composable
-private fun TablaProductosFactura(
-    items: List<ItemFacturaCompra>,
-    ajustes: List<AjusteFactura>,
-    simboloMoneda: String
-) {
-    Surface(
-        color = FDColors.Surface,
-        shape = FDShapes.Small,
-        border = BorderStroke(0.7.dp, FDColors.Border)
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "DESCRIPCIÓN / LOTE",
-                    style = FDType.Label.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Black),
-                    color = FDColors.TextTertiary,
-                    modifier = Modifier.weight(1.7f)
-                )
-                Text(
-                    text = "CANT.",
-                    style = FDType.Label.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Black),
-                    color = FDColors.TextTertiary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(0.7f)
-                )
-                Text(
-                    text = "P. UNIT",
-                    style = FDType.Label.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Black),
-                    color = FDColors.TextTertiary,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(0.9f)
-                )
-                Text(
-                    text = "SUBTOTAL",
-                    style = FDType.Label.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Black),
-                    color = FDColors.TextTertiary,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(0.9f)
-                )
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = FDColors.Border.copy(alpha = 0.5f))
-            items.forEachIndexed { indice, item ->
-                FilaTablaProducto(
-                    item = item,
-                    itemsFactura = items,
-                    ajustes = ajustes,
-                    simboloMoneda = simboloMoneda
-                )
-                if (indice < items.lastIndex) {
-                    HorizontalDivider(thickness = 0.5.dp, color = FDColors.Border.copy(alpha = 0.25f))
-                }
-            }
+        if (mostrarPie) {
+            HorizontalDivider(
+                color = EstiloApple.separador.copy(alpha = 0.35f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+            ResumenProductosFacturaApple(
+                cantidadProductos = factura.items.size,
+                totalUnidades = totalUnidades,
+                mostrarUnidadesFisicas = factura.items.none { it.factorContenido > 0.0 },
+                totalBonificacion = totalBonificacion,
+                sumLineas = sumLineas,
+                totalPapel = factura.totalPapel,
+                simboloMoneda = simboloMoneda,
+                modifier = Modifier.padding(top = 8.dp)
+            )
         }
     }
 }
 
-/** Una fila de la tabla: descripción/lote, cantidad, precio y subtotal. */
+/**
+ * Fila limpia de un ítem facturado: nombre en peso Semibold, píldora gráfica de
+ * presentación + cantidad, metadatos de lote/vencimiento y precio unitario × subtotal tabular.
+ */
 @Composable
-private fun FilaTablaProducto(
+private fun FilaProductoFacturadoApple(
     item: ItemFacturaCompra,
     itemsFactura: List<ItemFacturaCompra>,
     ajustes: List<AjusteFactura>,
     simboloMoneda: String
 ) {
     val yaAjustada = CalculoFinancieroFactura.calcularUnidadesAjustadasDeLinea(item, itemsFactura, ajustes)
+    val presentacionVisible = CalculoFinancieroFactura
+        .nombrePresentacionVisible(item.empaque)
+        .ifBlank { "unidad" }
+    val usaPresentacion = item.factorContenido > 0.0 && item.cantidadComprada > 0.0
+    val textoCantidad = if (usaPresentacion) {
+        val nombrePres = if (kotlin.math.abs(item.cantidadComprada - 1.0) < 0.0001) {
+            presentacionVisible.lowercase()
+        } else {
+            FormatoCantidadInventario.pluralizarUnidad(presentacionVisible).lowercase()
+        }
+        val contenido = item.cantidadComprada * item.factorContenido
+        val unidadContenido = if (kotlin.math.abs(contenido - 1.0) < 0.0001) {
+            item.unidadContenido.ifBlank { "und" }.lowercase()
+        } else {
+            FormatoCantidadInventario
+                .pluralizarUnidad(item.unidadContenido.ifBlank { "und" })
+                .lowercase()
+        }
+        "${formatearCantidadFactura(item.cantidadComprada)} $nombrePres" +
+            " (${formatearCantidadFactura(contenido)} $unidadContenido)"
+    } else {
+        val cantBase = when {
+            item.cantidadComprada > 0.0 -> item.cantidadComprada
+            item.bonificacionGratis > 0.0 -> 0.0
+            else -> item.cantidadTotal
+        }
+        val unidadPlural = if (kotlin.math.abs(cantBase - 1.0) < 0.0001) {
+            presentacionVisible.lowercase()
+        } else {
+            FormatoCantidadInventario.pluralizarUnidad(presentacionVisible).lowercase()
+        }
+        "${formatearCantidadFactura(cantBase)} $unidadPlural"
+    }
+    val loteTexto = textoLoteProducto(item)
+    val costoUnitarioVisible = when {
+        usaPresentacion && item.cantidadComprada > 0.0 && item.costoTotal > 0.0 -> item.costoTotal / item.cantidadComprada
+        item.costoUnitario > 0.0 -> item.costoUnitario
+        item.cantidadTotal > 0.0 && item.costoTotal > 0.0 -> item.costoTotal / item.cantidadTotal
+        else -> 0.0
+    }
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1.7f)) {
-                Text(
-                    text = item.productoNombre.ifBlank { "Producto sin nombre" },
-                    style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = textoLoteProducto(item),
-                    style = FDType.Caption.copy(fontSize = 9.sp),
-                    color = FDColors.TextTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Column(
-                modifier = Modifier.weight(0.7f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = formatearCantidadFactura(item.cantidadTotal),
-                    style = FDType.Numeric.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
-                    color = FDColors.TextPrimary,
-                    maxLines = 1
-                )
-                if (item.bonificacionGratis > 0.0) {
-                    Text(
-                        text = "+${formatearCantidadFactura(item.bonificacionGratis)} bonif.",
-                        style = FDType.Caption.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.Success,
-                        maxLines = 1
-                    )
-                }
-                if (yaAjustada > 0.001) {
-                    Text(
-                        text = "-${formatearCantidadFactura(yaAjustada)} NC",
-                        style = FDType.Caption.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.Error,
-                        maxLines = 1
-                    )
-                }
-            }
-            Text(
-                text = formatoMontoProducto(simboloMoneda, item.costoUnitario),
-                style = FDType.Numeric.copy(fontSize = 10.sp),
-                color = FDColors.TextSecondary,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                modifier = Modifier.weight(0.9f)
-            )
-            Text(
-                text = formatoMontoProducto(simboloMoneda, item.costoTotal),
-                style = FDType.Numeric.copy(fontSize = 11.sp, fontWeight = FontWeight.Black),
-                color = FDColors.TextPrimary,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                modifier = Modifier.weight(0.9f)
-            )
-        }
-    }
-}
-
-/** Tarjeta de producto para detalles angostos. */
-@Composable
-private fun TarjetaProductoFactura(
-    item: ItemFacturaCompra,
-    itemsFactura: List<ItemFacturaCompra>,
-    ajustes: List<AjusteFactura>,
-    simboloMoneda: String
-) {
-    val yaAjustada = CalculoFinancieroFactura.calcularUnidadesAjustadasDeLinea(item, itemsFactura, ajustes)
-
-    Surface(
-        color = FDColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(0.7.dp, FDColors.Border)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = item.productoNombre.ifBlank { "Producto sin nombre" },
-                style = FDType.Body.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = FDColors.TextPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = textoLoteProducto(item),
-                style = FDType.Caption.copy(fontSize = 9.5.sp),
-                color = FDColors.TextTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "${formatearCantidadFactura(item.cantidadTotal)} und.",
-                    style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.TextSecondary,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "${formatoMontoProducto(simboloMoneda, item.costoUnitario)} c/u",
-                    style = FDType.Caption.copy(fontSize = 10.5.sp),
-                    color = FDColors.TextSecondary
-                )
-                Text(
-                    text = formatoMontoProducto(simboloMoneda, item.costoTotal),
-                    style = FDType.Numeric.copy(fontSize = 12.sp, fontWeight = FontWeight.Black),
-                    color = FDColors.TextPrimary,
-                    maxLines = 1
-                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = EstiloApple.fondoPista
+                ) {
+                    Text(
+                        text = textoCantidad,
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = FDColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+
+                if (item.bonificacionGratis > 0.0) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = EstiloApple.fondoPista
+                    ) {
+                        Text(
+                            text = "+${formatearCantidadFactura(item.bonificacionGratis)} regalo",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = FDColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (yaAjustada > 0.001) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = EstiloApple.fondoPista
+                    ) {
+                        Text(
+                            text = "−${formatearCantidadFactura(yaAjustada)} NC",
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = FDColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (loteTexto.isNotBlank()) {
+                    Text(
+                        text = loteTexto,
+                        style = EstiloApple.auxiliar.copy(
+                            fontSize = 11.5.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = FDColors.TextTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            if (item.bonificacionGratis > 0.0) {
-                Text(
-                    text = "+${formatearCantidadFactura(item.bonificacionGratis)} bonificación (no se cobra)",
-                    style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.Success
-                )
-            }
-            if (yaAjustada > 0.001) {
-                Text(
-                    text = "-${formatearCantidadFactura(yaAjustada)} und. acreditadas por Nota de Crédito",
-                    style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                    color = FDColors.Error
-                )
-            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = formatoMontoProducto(simboloMoneda, item.costoTotal),
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = FDColors.TextPrimary,
+                maxLines = 1
+            )
+            Text(
+                text = "${formatoMontoProducto(simboloMoneda, costoUnitarioVisible)} c/u",
+                style = EstiloApple.auxiliar.copy(
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = FDColors.TextTertiary,
+                maxLines = 1
+            )
         }
     }
 }
 
-/** Pie de productos: conteos, suma de líneas y reconciliación con el papel. */
+/** Pie de productos limpio con números tabulares. */
 @Composable
-private fun ResumenProductosFactura(
+private fun ResumenProductosFacturaApple(
     cantidadProductos: Int,
     totalUnidades: Double,
+    mostrarUnidadesFisicas: Boolean,
     totalBonificacion: Double,
-    totalAjustadas: Double = 0.0,
     sumLineas: Double,
     totalPapel: Double,
-    simboloMoneda: String
+    simboloMoneda: String,
+    modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
@@ -365,50 +303,58 @@ private fun ResumenProductosFactura(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "$cantidadProductos productos · ${formatearCantidadFactura(totalUnidades)} und.",
-                style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                text = (if (cantidadProductos == 1) "1 producto" else "$cantidadProductos productos") +
+                    if (mostrarUnidadesFisicas) {
+                        " · ${formatearCantidadFactura(totalUnidades)} und."
+                    } else {
+                        ""
+                    },
+                style = EstiloApple.auxiliar.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = FDColors.TextSecondary
             )
             Text(
-                text = "Suma de líneas ${formatoMontoProducto(simboloMoneda, sumLineas)}",
-                style = FDType.Caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                text = "Subtotal ${formatoMontoProducto(simboloMoneda, sumLineas)}",
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = FDColors.TextPrimary
             )
         }
         if (totalBonificacion > 0.0) {
             Text(
-                text = "Incluye ${formatearCantidadFactura(totalBonificacion)} und. de bonificación: no se cobran y no suman al subtotal.",
-                style = FDType.Caption.copy(fontSize = 9.5.sp),
-                color = FDColors.Success
-            )
-        }
-        if (totalAjustadas > 0.001) {
-            Text(
-                text = "Se descontaron ${formatearCantidadFactura(totalAjustadas)} und. por Notas de Crédito registradas.",
-                style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
-                color = FDColors.Error
+                text = "+${formatearCantidadFactura(totalBonificacion)} und. de regalo sin costo",
+                style = EstiloApple.auxiliar.copy(
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = FDColors.TextSecondary
             )
         }
         if (kotlin.math.abs(sumLineas - totalPapel) > 0.01 && totalPapel > 0.01) {
             Text(
-                text = "El total del documento es ${formatoMontoProducto(simboloMoneda, totalPapel)}; la diferencia con la suma de líneas puede venir de ajustes del proveedor o redondeos.",
-                style = FDType.Caption.copy(fontSize = 9.5.sp),
+                text = "Comprobante físico: ${formatoMontoProducto(simboloMoneda, totalPapel)}",
+                style = EstiloApple.auxiliar.copy(
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = FDColors.TextTertiary
             )
         }
     }
 }
 
-/** Lote, vencimiento y empaque en una sola línea legible. */
+/** Lote y vencimiento en una sola línea legible. */
 private fun textoLoteProducto(item: ItemFacturaCompra): String = buildString {
     if (item.loteNumero.isNotBlank()) append("Lote ${item.loteNumero}")
     if (item.vencimiento.isNotBlank()) {
         if (isNotEmpty()) append(" · ")
         append("Vence ${item.vencimiento}")
-    }
-    if (item.empaque.isNotBlank()) {
-        if (isNotEmpty()) append(" · ")
-        append(item.empaque)
     }
 }
 

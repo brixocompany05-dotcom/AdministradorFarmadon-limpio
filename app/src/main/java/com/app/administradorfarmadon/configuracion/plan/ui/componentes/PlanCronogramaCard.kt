@@ -9,18 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.Event
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,6 +23,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,23 +32,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.plan.datos.PlanFacturacionInfo
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.IconoAjusteApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.Calendar
+import compose.icons.feathericons.Clock
+import compose.icons.feathericons.Gift
+import compose.icons.feathericons.Layers
+import compose.icons.feathericons.Play
 
 /**
- * Cronograma y vigencia del plan, con el aspecto de iOS.
- *
- * Tarjeta blanca con borde de pelo: el estado de la suscripción en una
- * cápsula, las tres fechas clave en cajas grises y la barra fina del consumo
- * del ciclo mensual.
- *
- * @param planInfo Información real del plan.
- * @param onExplorarPlanes Aviso al abrir el catálogo de planes.
- * @param modifier Modificador del contenedor.
+ * Tarjeta Héroe luminosa estilo Apple/Stripe para la suscripción activa,
+ * acompañada de las métricas de vigencia sin marcos dobles ni ruido visual.
  */
 @Composable
 fun PlanCronogramaCard(
@@ -60,24 +50,22 @@ fun PlanCronogramaCard(
     onExplorarPlanes: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val s = recordarMedidaAdaptativa()
-
     val badgeTexto = when {
         planInfo.estadoSuscripcion == "sin_suscripcion" -> "Sin suscripción"
         planInfo.estadoSuscripcion == "pausado" -> "En pausa comercial"
         planInfo.estadoSuscripcion == "suspendido" -> "Suspendido"
         planInfo.estadoSuscripcion == "vencida" -> "Vencida"
         planInfo.estadoSuscripcion == "por_vencer" -> "Por vencer"
-        planInfo.tieneBeneficioCortesia -> "Cortesía (+${planInfo.diasCortesia} días)"
+        planInfo.tieneBeneficioCortesia -> "Cortesía (+${planInfo.diasCortesia}d)"
         planInfo.estadoSuscripcion == "prueba" -> "Período de prueba"
         else -> "Activa"
     }
 
-    val colorEstado = when (planInfo.estadoSuscripcion) {
-        "vencida", "suspendido" -> EstiloApple.rojo
-        "por_vencer" -> EstiloApple.ambar
-        "pausado" -> EstiloApple.grafito
-        else -> EstiloApple.verde
+    val gradienteHero = when (planInfo.estadoSuscripcion) {
+        "vencida", "suspendido" -> listOf(Color(0xFFE11D48), Color(0xFFB91C1C))
+        "por_vencer" -> listOf(Color(0xFFF59E0B), Color(0xFFEA580C))
+        "pausado", "sin_suscripcion" -> listOf(Color(0xFF475569), Color(0xFF334155))
+        else -> listOf(Color(0xFF4F46E5), Color(0xFF007AFF))
     }
 
     val tieneCicloReal = (planInfo.fechaInicioMs > 0L && planInfo.fechaFinMs > planInfo.fechaInicioMs) ||
@@ -101,187 +89,261 @@ fun PlanCronogramaCard(
     } else {
         (diasConsumidos / totalDiasCiclo).coerceIn(0f, 1f)
     }
-    val colorBarra = if (estaVencida) EstiloApple.rojo else EstiloApple.acento
 
-    Surface(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        // ── TARJETA HÉROE DE PLAN CON DEGRADADO LUMINOSO ──
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Brush.linearGradient(gradienteHero))
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconoAjusteApple(
-                    icono = Icons.Default.CalendarMonth,
-                    color = EstiloApple.indigo
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Cronograma y vigencia",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Control del ciclo de facturación y vigencia del servicio",
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                        color = FDColors.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                if (!planInfo.sincronizadoServidor) {
-                    InsigniaCapsula(
-                        texto = "Sincronizando…",
-                        color = EstiloApple.ambar
-                    )
-                }
-                InsigniaCapsula(
-                    texto = badgeTexto,
-                    color = colorEstado
-                )
-            }
+            // Destellos ambientales suaves para profundidad premium
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 42.dp, y = (-38).dp)
+                    .size(160.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = (-30).dp, y = 44.dp)
+                    .size(120.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.07f))
+            )
 
-            LineaFina()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DatoVigenciaBloque(
-                    label = "Fecha de alta",
-                    valor = planInfo.fechaInicio.ifBlank { "—" },
-                    icono = Icons.Default.PlayArrow,
-                    modifier = Modifier.weight(1f)
-                )
-                DatoVigenciaBloque(
-                    label = if (planInfo.tieneBeneficioCortesia) "Prórroga" else "Días prueba",
-                    valor = if (planInfo.tieneBeneficioCortesia) {
-                        "+${planInfo.diasCortesia}d"
-                    } else if (planInfo.diasPruebaContratados > 0) {
-                        "${planInfo.diasPruebaContratados}d"
-                    } else {
-                        "—"
-                    },
-                    icono = Icons.Default.CardGiftcard,
-                    modifier = Modifier.weight(1f)
-                )
-                DatoVigenciaBloque(
-                    label = "Próximo vencimiento",
-                    valor = planInfo.fechaFin.ifBlank { "—" },
-                    icono = Icons.Default.Event,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Consumo del ciclo mensual
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Fila superior: estado + acción principal de explorar planes
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Consumo del ciclo mensual",
-                        style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp)
-                    )
-                    Text(
-                        text = when {
-                            planInfo.estadoSuscripcion == "sin_suscripcion" -> "Sin suscripción"
-                            !tieneCicloReal -> "Sin ciclo activo"
-                            else -> "${planInfo.diasRestantesTotal} días restantes"
-                        },
-                        style = EstiloApple.cuerpoPequeno.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = if (planInfo.diasRestantesTotal <= 2 &&
-                            planInfo.estadoSuscripcion != "sin_suscripcion" &&
-                            planInfo.estadoSuscripcion != "vencida"
-                        ) {
-                            EstiloApple.rojo
-                        } else {
-                            FDColors.TextPrimary
-                        }
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(EstiloApple.separador)
-                ) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .fillMaxWidth(progresoCiclo)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(colorBarra)
-                    )
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
+                        Text(
+                            text = if (!planInfo.sincronizadoServidor) "$badgeTexto · Sincronizando" else badgeTexto,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Surface(
+                        onClick = onExplorarPlanes,
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.22f),
+                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = FeatherIcons.Layers,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Explorar planes",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
 
+                // Nombre del plan + Tarifa principal luminosa
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    Text(
-                        text = "Inicio: ${planInfo.fechaInicio.ifBlank { "—" }}",
-                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                        color = FDColors.TextTertiary
-                    )
-                    Text(
-                        text = "Corte: ${planInfo.fechaFin.ifBlank { "—" }}",
-                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                        color = FDColors.TextTertiary
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "TU SUSCRIPCIÓN ACTUAL",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Text(
+                            text = planInfo.planNombre.ifBlank { "Plan Viora" },
+                            color = Color.White,
+                            fontSize = 25.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.End) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "${planInfo.monedaSimbolo} ${"%.2f".format(planInfo.precioMensual)}",
+                                color = Color.White,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.5).sp
+                            )
+                            Text(
+                                text = " / ${planInfo.periodo}",
+                                color = Color.White.copy(alpha = 0.80f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+                        if (planInfo.precioProximaRenovacion != null &&
+                            planInfo.precioProximaRenovacion > 0.0 &&
+                            planInfo.precioProximaRenovacion != planInfo.precioMensual
+                        ) {
+                            Text(
+                                text = "Próx. renovación ${planInfo.monedaSimbolo} ${"%.2f".format(planInfo.precioProximaRenovacion)}",
+                                color = Color.White.copy(alpha = 0.82f),
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+
+                // Progreso del ciclo integrado dentro de la tarjeta héroe
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Ciclo vigente",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = when {
+                                planInfo.estadoSuscripcion == "sin_suscripcion" -> "Sin suscripción"
+                                !tieneCicloReal -> "Sin ciclo activo"
+                                planInfo.diasRestantesTotal == 1 -> "1 día restante"
+                                else -> "${planInfo.diasRestantesTotal} días restantes"
+                            },
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.24f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progresoCiclo)
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Inicio ${planInfo.fechaInicio.ifBlank { "—" }}",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.5.sp
+                        )
+                        Text(
+                            text = "Corte ${planInfo.fechaFin.ifBlank { "—" }}",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.5.sp
+                        )
+                    }
                 }
             }
+        }
 
-            if (planInfo.tieneBeneficioCortesia) {
-                BloqueCortesiaRespetada(planInfo = planInfo)
-            }
-
-            BotonPastilla(
-                texto = "Catálogo de planes y opciones de mejora",
-                onClick = onExplorarPlanes,
-                icono = Icons.Default.Layers,
-                modifier = Modifier.fillMaxWidth()
+        // ── MÉTRICAS BENTO DE VIGENCIA ──
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            DatoVigenciaBento(
+                label = "Fecha de alta",
+                valor = planInfo.fechaInicio.ifBlank { "—" },
+                icono = FeatherIcons.Play,
+                colorAcento = EstiloApple.acento,
+                modifier = Modifier.weight(1f)
             )
+            DatoVigenciaBento(
+                label = if (planInfo.tieneBeneficioCortesia) "Prórroga" else "Días prueba",
+                valor = when {
+                    planInfo.tieneBeneficioCortesia -> "+${planInfo.diasCortesia}d"
+                    planInfo.diasPruebaContratados > 0 -> "${planInfo.diasPruebaContratados}d"
+                    else -> "—"
+                },
+                icono = FeatherIcons.Gift,
+                colorAcento = EstiloApple.verde,
+                modifier = Modifier.weight(1f)
+            )
+            DatoVigenciaBento(
+                label = "Próximo corte",
+                valor = planInfo.fechaFin.ifBlank { "—" },
+                icono = FeatherIcons.Calendar,
+                colorAcento = EstiloApple.indigo,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (planInfo.tieneBeneficioCortesia) {
+            BloqueCortesiaRespetada(planInfo = planInfo)
         }
     }
 }
 
-/**
- * Bloque informativo de cortesía activa y respeto del compromiso.
- *
- * Se muestra solo mientras la cortesía está vigente (dato calculado con la misma
- * regla de BRIXO, no etiqueta guardada). Explica el motivo, cuándo se otorgó y que
- * el mes pago empieza al terminar la cortesía. Solo lee datos existentes; jamás
- * escribe ni borra nada.
- *
- * @param planInfo información del plan con los datos de cortesía ya calculados.
- * @param modifier modificador externo opcional.
- */
 @Composable
 private fun BloqueCortesiaRespetada(
     planInfo: PlanFacturacionInfo,
@@ -290,77 +352,91 @@ private fun BloqueCortesiaRespetada(
     val motivo = planInfo.motivoCortesia.trim()
         .ifBlank { "Cortesía comercial autorizada por BRIXO" }
     val cuando = planInfo.fechaOtorgamientoCortesia.trim()
-    val lineaMotivo = if (cuando.isNotBlank()) "$motivo. Otorgada el $cuando." else "$motivo."
+    val lineaMotivo = if (cuando.isNotBlank()) "$motivo · Otorgada el $cuando." else "$motivo."
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(EstiloApple.verde.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-            .padding(14.dp),
-        verticalAlignment = Alignment.Top
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = EstiloApple.verde.copy(alpha = 0.10f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.6.dp, EstiloApple.verde.copy(alpha = 0.30f))
     ) {
-        Icon(
-            imageVector = Icons.Default.CardGiftcard,
-            contentDescription = null,
-            tint = EstiloApple.verde,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Column {
-            Text(
-                text = "Cortesía activa: $lineaMotivo",
-                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                color = FDColors.TextPrimary
-            )
-            if (planInfo.fechaFin.isNotBlank()) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(EstiloApple.verde.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = FeatherIcons.Gift,
+                    contentDescription = null,
+                    tint = EstiloApple.verde,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Si pagas ahora, tu mes pago empieza el ${planInfo.fechaFin}.",
-                    style = EstiloApple.cuerpoPequeno.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
+                    text = "Cortesía activa: $lineaMotivo",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                     color = FDColors.TextPrimary
                 )
+                if (planInfo.fechaFin.isNotBlank()) {
+                    Text(
+                        text = "Si pagas ahora, tu mes pago empieza el ${planInfo.fechaFin}.",
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = FDColors.TextPrimary
+                    )
+                }
             }
         }
     }
 }
 
-/**
- * Caja gris con un dato de vigencia: la etiqueta arriba y el valor abajo.
- *
- * @param label Nombre del dato.
- * @param valor Valor del dato.
- * @param icono Glifo del dato.
- * @param modifier Modificador del contenedor.
- */
 @Composable
-private fun DatoVigenciaBloque(
+private fun DatoVigenciaBento(
     label: String,
     valor: String,
     icono: ImageVector,
+    colorAcento: Color,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .heightIn(min = 72.dp)
-            .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .clip(RoundedCornerShape(14.dp))
+            .background(EstiloApple.fondoPista)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Icon(
-                imageVector = icono,
-                contentDescription = null,
-                tint = EstiloApple.grisIcono,
-                modifier = Modifier.size(13.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colorAcento.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icono,
+                    contentDescription = null,
+                    tint = colorAcento,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
             Text(
                 text = label,
-                style = EstiloApple.tituloGrupo.copy(fontSize = 10.sp),
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                color = FDColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -368,8 +444,8 @@ private fun DatoVigenciaBloque(
         Text(
             text = valor,
             style = EstiloApple.cuerpo.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold
             ),
             color = FDColors.TextPrimary,
             maxLines = 1,

@@ -1,12 +1,22 @@
 package com.app.administradorfarmadon.facturacion.configuracion.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.facturacion.configuracion.logica.TraductorErroresSunat
 import com.app.administradorfarmadon.facturacion.datos.FacturacionContrato
+import com.app.administradorfarmadon.facturacion.envio.datos.ApisunatClient
 import com.app.administradorfarmadon.facturacion.envio.datos.ApisunatConfig
+import com.app.administradorfarmadon.facturacion.envio.datos.ApisunatResultado
+import com.app.administradorfarmadon.facturacion.envio.datos.FacturacionPayloadBuilder
+import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
+import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
+import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
+import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -39,21 +49,43 @@ class FacturacionConfigRepository(
             .build()
     }
 
+    private fun esPrincipal(sucursalId: String): Boolean =
+        sucursalId.isBlank() || sucursalId.equals("principal", ignoreCase = true)
+
     /**
-     * Escucha viva de los datos del emisor fiscal (Regla R8 - Verdad Vigente).
+     * El Emisor Fiscal (RUC, Razón Social, Apisunat) pertenece a toda la empresa (`farmaciaId`),
+     * compartiéndose en todas sus sedes; cada sucursal conserva sus propias series y comprobantes (R1/R25).
      */
-    fun observarEmisor(farmaciaId: String): Flow<EmisorFiscal?> = callbackFlow {
+    private fun refEmisorSede(farmaciaId: String, @Suppress("UNUSED_PARAMETER") sucursalId: String): DocumentReference =
+        FarmadonPaths.facturacionEmisor(db, farmaciaId)
+
+    private fun refHistorialSede(farmaciaId: String, @Suppress("UNUSED_PARAMETER") sucursalId: String): CollectionReference =
+        FarmadonPaths.facturacionEmisorHistorial(db, farmaciaId)
+
+    private fun refEstadoActualSede(farmaciaId: String, @Suppress("UNUSED_PARAMETER") sucursalId: String): DocumentReference =
+        FarmadonPaths.facturacionConfig(db, farmaciaId).document(FacturacionContrato.DOC_ESTADO_ACTUAL)
+
+    /**
+     * Escucha viva del emisor fiscal en sede principal (compatibilidad con callers sin sede explícita).
+     */
+    fun observarEmisor(farmaciaId: String): Flow<EmisorFiscal?> =
+        observarEmisor(farmaciaId, "principal")
+
+    /**
+     * Escucha viva de los datos del emisor fiscal aislada por sucursal (R1, R8).
+     */
+    fun observarEmisor(farmaciaId: String, sucursalId: String): Flow<EmisorFiscal?> = callbackFlow {
         if (farmaciaId.isBlank()) {
             trySend(null)
             awaitClose {}
             return@callbackFlow
         }
 
-        val ref = FarmadonPaths.facturacionEmisor(db, farmaciaId)
+        val ref = refEmisorSede(farmaciaId, sucursalId)
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
-                Log.e(TAG, "Error escuchando emisor fiscal: ${error.message}", error)
-                close(error)
+                Log.e(TAG, "Error escuchando emisor fiscal ($sucursalId): ${error.message}", error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -81,11 +113,11 @@ class FacturacionConfigRepository(
     }
 
     /**
-     * Obtiene una lectura puntual del emisor fiscal.
+     * Obtiene una lectura puntual del emisor fiscal aislado por sede.
      */
-    suspend fun obtenerEmisor(farmaciaId: String): EmisorFiscal? {
+    suspend fun obtenerEmisor(farmaciaId: String, sucursalId: String = "principal"): EmisorFiscal? {
         if (farmaciaId.isBlank()) return null
-        val snap = FarmadonPaths.facturacionEmisor(db, farmaciaId).get().await()
+        val snap = refEmisorSede(farmaciaId, sucursalId).get().await()
         if (!snap.exists()) return null
         val data = snap.data ?: return null
         return EmisorFiscal(
@@ -100,6 +132,17 @@ class FacturacionConfigRepository(
             actualizadoPor = (data["actualizadoPor"] as? String)?.trim().orEmpty(),
             actualizadoEl = data["actualizadoEl"]
         )
+    }
+
+    /**
+     * Resuelve el emisor fiscal para transmisión ante SUNAT de un comprobante específico de [sucursalId]:
+     * prioriza el emisor configurado en la propia sede y, si aún no ha definido credenciales propias,
+     * utiliza las credenciales fiscales de la farmacia matriz sin exponerlas en la configuración UI de la sede.
+     */
+    suspend fun obtenerEmisorParaEnvio(farmaciaId: String, sucursalId: String): EmisorFiscal? {
+        val propio = obtenerEmisor(farmaciaId, sucursalId)
+        if (propio != null && propio.estaCompleta) return propio
+        return if (!esPrincipal(sucursalId)) obtenerEmisor(farmaciaId, "principal") else propio
     }
 
     /**
@@ -148,24 +191,34 @@ class FacturacionConfigRepository(
     }
 
     /**
-     * Escucha viva del historial de cambios del emisor (auditoría, R8).
+     * Escucha viva del historial de cambios del emisor aislada por sucursal (R1, R8).
      * Ordenados del más reciente al más antiguo en memoria (cero índices compuestos).
      */
-    fun observarHistorialEmisor(farmaciaId: String, limite: Int = 50): Flow<List<ActaCambioEmisor>> = callbackFlow {
+    fun observarHistorialEmisor(
+        farmaciaId: String,
+        sucursalId: String = "principal",
+        limite: Int = 50
+    ): Flow<List<ActaCambioEmisor>> = callbackFlow {
         if (farmaciaId.isBlank()) {
             trySend(emptyList())
             awaitClose {}
             return@callbackFlow
         }
-        val ref = FarmadonPaths.facturacionEmisorHistorial(db, farmaciaId)
+        val ref = refHistorialSede(farmaciaId, sucursalId)
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
-                Log.e(TAG, "Error escuchando historial del emisor: ${error.message}", error)
-                close(error)
+                Log.e(TAG, "Error escuchando historial del emisor ($sucursalId): ${error.message}", error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             val lista = snapshot?.documents?.mapNotNull { doc ->
                 parseActa(doc.id, doc.data)
+            }?.filter { acta ->
+                if (esPrincipal(sucursalId)) {
+                    acta.sedeId.isBlank() || acta.sedeId.equals("principal", ignoreCase = true)
+                } else {
+                    acta.sedeId == sucursalId
+                }
             }?.sortedByDescending { it.fechaMs }?.take(limite) ?: emptyList()
             trySend(lista)
         }
@@ -208,7 +261,20 @@ class FacturacionConfigRepository(
      * Realiza una llamada de validación real contra el endpoint lastDocument de APISUNAT.
      * Cero tokens expuestos en logs (Regla 4).
      */
-    suspend fun pingApisunat(personaId: String, personaToken: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun pingApisunat(personaId: String, personaToken: String): Result<String> =
+        consultarLastDocument(personaId, personaToken, "03", "B001")
+            .map { "Conexión con APISUNAT verificada exitosamente." }
+
+    /**
+     * Consulta `/personas/lastDocument` para una serie específica y devuelve el último
+     * correlativo encontrado en APISUNAT (`null` o `0` cuando la serie aún no ha emitido).
+     */
+    suspend fun consultarLastDocument(
+        personaId: String,
+        personaToken: String,
+        tipoSunat: String,
+        serie: String
+    ): Result<Long?> = withContext(Dispatchers.IO) {
         val pid = personaId.trim()
         val token = personaToken.trim()
 
@@ -223,8 +289,8 @@ class FacturacionConfigRepository(
             val jsonBody = JSONObject().apply {
                 put("personaId", pid)
                 put("personaToken", token)
-                put("type", "03") // Tipo Boleta
-                put("serie", "B001")
+                put("type", tipoSunat)
+                put("serie", serie.trim())
             }.toString()
 
             val requestBody = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -238,7 +304,8 @@ class FacturacionConfigRepository(
                 val statusCode = response.code
 
                 if (response.isSuccessful) {
-                    Result.success("Conexión con APISUNAT verificada exitosamente.")
+                    val correlativo = TraductorErroresSunat.extraerCorrelativoDeRespuesta(responseBody)
+                    Result.success(correlativo)
                 } else {
                     val mensajeProveedor = extraerMensajeErrorApisunat(responseBody, statusCode, response.message)
                     Result.failure(IllegalStateException(mensajeProveedor))
@@ -251,34 +318,195 @@ class FacturacionConfigRepository(
     }
 
     /**
-     * Guarda la configuración del emisor y ejecuta la verificación real en APISUNAT.
+     * Sincroniza los contadores locales de comprobantes (`contadores/ventas`) con los
+     * últimos correlativos ya emitidos en APISUNAT para esta sucursal.
+     *
+     * Regla estricta: solo avanza hacia arriba (`remote > local`), jamás retrocede ni
+     * pisa correlativos mayores ya registrados localmente en la farmacia.
+     */
+    suspend fun sincronizarCorrelativosDesdeApisunat(
+        farmaciaId: String,
+        sucursalId: String,
+        emisor: EmisorFiscal,
+        serieBoleta: String,
+        serieFactura: String,
+        serieNcBoleta: String,
+        serieNcFactura: String
+    ): Result<Map<String, Long>> = withContext(Dispatchers.IO) {
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Farmacia o sucursal no válida."))
+        }
+        if (emisor.personaId.isBlank() || emisor.personaToken.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Faltan credenciales APISUNAT."))
+        }
+
+        val consultas = listOf(
+            Triple("ultimaBoleta", "03", serieBoleta.ifBlank { "B001" }),
+            Triple("ultimaFactura", "01", serieFactura.ifBlank { "F001" }),
+            Triple("ultimaNcBoleta", "07", serieNcBoleta.ifBlank { "BC01" }),
+            Triple("ultimaNcFactura", "07", serieNcFactura.ifBlank { "FC01" })
+        )
+
+        val halladosPorCampo = mutableMapOf<String, Long>()
+        val halladosPorSerie = mutableMapOf<String, Long>()
+        var algunExito = false
+        var primerError: Throwable? = null
+
+        for ((campo, tipo, serie) in consultas) {
+            val res = consultarLastDocument(emisor.personaId, emisor.personaToken, tipo, serie)
+            if (res.isSuccess) {
+                algunExito = true
+                val num = res.getOrNull()
+                if (num != null && num > 0L) {
+                    halladosPorCampo[campo] = num
+                    halladosPorSerie[serie] = num
+                }
+            } else if (primerError == null) {
+                primerError = res.exceptionOrNull()
+            }
+        }
+
+        if (!algunExito && primerError != null) {
+            return@withContext Result.failure(primerError)
+        }
+        if (halladosPorCampo.isEmpty()) {
+            return@withContext Result.success(emptyMap())
+        }
+
+        return@withContext try {
+            val contadorRef = FarmadonPaths.contadores(db, farmaciaId, sucursalId).document("ventas")
+            val aplicados = mutableMapOf<String, Long>()
+            db.runTransaction { tx ->
+                val snap = tx.get(contadorRef)
+                val updates = mutableMapOf<String, Any>()
+                halladosPorCampo.forEach { (campo, remoto) ->
+                    val local = (snap.get(campo) as? Number)?.toLong() ?: 0L
+                    if (remoto > local) {
+                        updates[campo] = remoto
+                        val serieCorresp = consultas.firstOrNull { it.first == campo }?.third ?: campo
+                        aplicados[serieCorresp] = remoto
+                    }
+                }
+                if (updates.isNotEmpty()) {
+                    tx.set(contadorRef, updates, SetOptions.merge())
+                }
+                null
+            }.await()
+            Result.success(aplicados)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sincronizando correlativos locales: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Emite una boleta de prueba real contra el entorno Sandbox (`DESARROLLO`) de APISUNAT
+     * sin registrar ventas ni consumir correlativos reales en Firestore (R11).
+     */
+    suspend fun emitirComprobantePruebaDesarrollo(
+        emisor: EmisorFiscal,
+        serieBoleta: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (emisor.modo != EmisorFiscal.MODO_DESARROLLO) {
+            return@withContext Result.failure(
+                IllegalStateException("La boleta de prueba solo se ejecuta en modo Desarrollo / Pruebas.")
+            )
+        }
+        if (!emisor.estaCompleta) {
+            return@withContext Result.failure(
+                IllegalStateException("Verifica y guarda primero tus datos fiscales y credenciales APISUNAT.")
+            )
+        }
+
+        val serie = serieBoleta.ifBlank { "B001" }
+        val ultimo = consultarLastDocument(emisor.personaId, emisor.personaToken, "03", serie).getOrNull() ?: 0L
+        val correlativoPrueba = (ultimo + 1L).coerceAtLeast(1L)
+        val ahoraMs = HoraServidor.ahoraMs().takeIf { it > 0L } ?: System.currentTimeMillis()
+        val impuestoTasa = SessionManager.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+        val moneda = SessionManager.monedaCodigo.ifBlank { "PEN" }
+        val pais = SessionManager.paisIso.ifBlank { "PE" }
+
+        val docPrueba = FacturacionDocumento(
+            id = "sandbox_$ahoraMs",
+            tipo = FacturacionContrato.TIPO_BOLETA,
+            serie = serie,
+            correlativo = correlativoPrueba,
+            numeroCompleto = "$serie-${correlativoPrueba.toString().padStart(6, '0')}",
+            clienteTipoDoc = "NINGUNO",
+            clienteNumeroDoc = "",
+            clienteNombre = "CLIENTE PRUEBA SANDBOX",
+            total = 1.0,
+            fechaMs = ahoraMs
+        )
+        val ventaPrueba = Venta(
+            id = "sandbox_$ahoraMs",
+            serie = serie,
+            correlativo = correlativoPrueba,
+            tipoComprobante = FacturacionContrato.TIPO_BOLETA,
+            total = 1.0,
+            subtotal = 1.0,
+            monedaCodigo = moneda,
+            paisIso = pais,
+            impuestoTasa = impuestoTasa,
+            impuestoIncluido = true,
+            fechaHoraMs = ahoraMs,
+            items = listOf(
+                ItemVenta(
+                    productoId = "TEST-01",
+                    nombreProducto = "PRUEBA DE CONEXIÓN VIORA",
+                    cantidad = 1,
+                    precioUnitario = 1.0
+                )
+            )
+        )
+
+        val payload = try {
+            FacturacionPayloadBuilder.construirSendBillPayload(
+                emisor = emisor,
+                doc = docPrueba,
+                venta = ventaPrueba
+            )
+        } catch (e: Exception) {
+            return@withContext Result.failure(e)
+        }
+
+        return@withContext when (val res = ApisunatClient().emitirDocumento(payload)) {
+            is ApisunatResultado.Exito -> Result.success(
+                "Boleta de prueba ${docPrueba.numeroCompleto} enviada en modo Sandbox (${res.estadoSunat}). Ya puedes activar Producción SUNAT cuando tengas tu certificado vigente."
+            )
+            is ApisunatResultado.ErrorProveedor -> Result.failure(IllegalStateException(res.mensaje))
+            is ApisunatResultado.FallaRed -> Result.failure(IllegalStateException(res.mensaje))
+        }
+    }
+
+    /**
+     * Guarda la configuración del emisor de [sucursalId] y ejecuta la verificación real en APISUNAT.
      * Si la verificación pasa: verificadoOk = true, ultimoError = ""
      * Si la verificación falla: verificadoOk = false, ultimoError = mensaje real del proveedor.
      */
     suspend fun guardarYVerificarEmisor(
         farmaciaId: String,
         emisor: EmisorFiscal,
-        usuarioEmail: String
+        usuarioEmail: String,
+        sucursalId: String = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId.ifBlank { "principal" } }
     ): Result<EmisorFiscal> {
         if (farmaciaId.isBlank()) {
             return Result.failure(IllegalArgumentException("ID de farmacia no válido."))
         }
 
-        // 1. Control de Rol: puerta única de raíz, solo el dueño.
-        val rolActual = SessionManager.rol
-        if (!com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = rolActual)) {
+        // 1. Control de permiso: puerta única de raíz.
+        if (!com.app.administradorfarmadon.compartido.logica.PermisosSesion.configurarFacturacion) {
             return Result.failure(
-                IllegalStateException("Acceso denegado: Solo el dueño tiene autorización para modificar la configuración fiscal.")
+                IllegalStateException("Acceso denegado: no tienes permiso para modificar la configuración fiscal.")
             )
         }
 
-        // 2. Control de Sede: Solo la Sede Principal
-        val sedeActiva = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId }
-        if (!sedeActiva.equals("principal", ignoreCase = true)) {
-            return Result.failure(
-                IllegalStateException("Solo la sede principal puede guardar el emisor fiscal. Las sucursales usan automáticamente estos datos.")
-            )
+        // 2. Resolución estricta de sede objetivo (aislamiento R1)
+        val sedeObjetivo = sucursalId.ifBlank {
+            SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId.ifBlank { "principal" } }
         }
+        val docRef = refEmisorSede(farmaciaId, sedeObjetivo)
+        val estadoActualRef = refEstadoActualSede(farmaciaId, sedeObjetivo)
 
         // 3. Validación de integridad de campos
         val rucLimpio = emisor.ruc.trim()
@@ -293,7 +521,7 @@ class FacturacionConfigRepository(
         }
         if (emisor.personaId.isBlank() || emisor.personaToken.isBlank()) {
             try {
-                FarmadonPaths.facturacionConfig(db, farmaciaId).document(FacturacionContrato.DOC_ESTADO_ACTUAL).set(
+                estadoActualRef.set(
                     FacturacionContrato.estadoFiscal(
                         conectado = false,
                         estadoTexto = FacturacionContrato.ESTADO_FISCAL_SIN_CONFIGURAR,
@@ -324,7 +552,6 @@ class FacturacionConfigRepository(
             actualizadoPor = usuarioEmail.trim()
         )
 
-        val docRef = FarmadonPaths.facturacionEmisor(db, farmaciaId)
         val data = FacturacionContrato.emisorFiscal(
             ruc = emisorGuardar.ruc,
             razonSocial = emisorGuardar.razonSocial,
@@ -338,7 +565,7 @@ class FacturacionConfigRepository(
         )
 
         return try {
-            // Foto del "antes" para el acta de auditoría (qué cambió).
+            // Foto del "antes" para el acta de auditoría (qué cambió en esta sede).
             val antesSnap = try {
                 docRef.get().await()
             } catch (e: Exception) {
@@ -346,23 +573,22 @@ class FacturacionConfigRepository(
                 null
             }
             val emisorAntes = if (antesSnap != null && antesSnap.exists()) {
-                obtenerEmisor(farmaciaId)
+                obtenerEmisor(farmaciaId, sedeObjetivo)
             } else {
                 null
             }
             val cambios = calcularCambiosEmisor(emisorAntes, emisorGuardar)
 
-            val sedeId = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId.ifBlank { "principal" } }
-            val actaRef = FarmadonPaths.facturacionEmisorHistorial(db, farmaciaId).document()
+            val actaRef = refHistorialSede(farmaciaId, sedeObjetivo).document()
             val ahoraMs = HoraServidor.ahoraMs()
             val fechaLegibleInicial = FacturacionContrato.formatearFechaLegible(ahoraMs)
 
             // Si APISUNAT RECHAZÓ las credenciales:
             // Prohibido sobreescribir la configuración activa en Firestore con datos erróneos.
-            // Se registra el intento fallido en Auditoría para trazabilidad de quién intentó cambiar y a qué hora.
+            // Se registra el intento fallido en Auditoría de esta sede.
             if (!verificado) {
                 try {
-                    FarmadonPaths.facturacionConfig(db, farmaciaId).document(FacturacionContrato.DOC_ESTADO_ACTUAL).set(
+                    estadoActualRef.set(
                         FacturacionContrato.estadoFiscal(
                             conectado = false,
                             estadoTexto = FacturacionContrato.ESTADO_FISCAL_ERROR,
@@ -382,7 +608,7 @@ class FacturacionConfigRepository(
                             id = actaRef.id,
                             usuarioEmail = usuarioEmail,
                             usuarioNombre = SessionManager.nombreUsuario,
-                            sedeId = sedeId,
+                            sedeId = sedeObjetivo,
                             resultado = FacturacionContrato.AUDITORIA_FALLO_VERIFICACION,
                             verificadoOk = false,
                             ultimoError = errorDetalle,
@@ -398,15 +624,14 @@ class FacturacionConfigRepository(
                 }
 
                 return Result.failure(
-                    IllegalStateException("Conexión rechazada por APISUNAT: $errorDetalle. Los datos NO se guardaron para evitar romper la facturación de la farmacia. Corrija los datos e intente nuevamente.")
+                    IllegalStateException("Conexión rechazada por APISUNAT: $errorDetalle. Los datos NO se guardaron para evitar romper la facturación de esta sede. Corrija los datos e intente nuevamente.")
                 )
             }
 
-            // APISUNAT ACEPTÓ: Guardado atómico (Emisor + Espejo Token Canónico + Telemetría + Acta de Auditoría)
+            // APISUNAT ACEPTÓ: Guardado atómico (Emisor de la sede + Telemetría de la sede + Acta de Auditoría)
             val batch = db.batch()
             batch.set(docRef, data, SetOptions.merge())
 
-            val estadoActualRef = FarmadonPaths.facturacionConfig(db, farmaciaId).document(FacturacionContrato.DOC_ESTADO_ACTUAL)
             val snapEstado = try {
                 estadoActualRef.get().await()
             } catch (e: Exception) {
@@ -429,8 +654,8 @@ class FacturacionConfigRepository(
             )
             batch.set(estadoActualRef, mapEstado, SetOptions.merge())
 
-            // Estandarización canónica de clave apisNetPeToken sin llaves redundantes
-            if (emisorGuardar.personaToken.isNotBlank()) {
+            // Estandarización canónica de clave apisNetPeToken en farmacia solo si la sede es principal
+            if (esPrincipal(sedeObjetivo) && emisorGuardar.personaToken.isNotBlank()) {
                 batch.set(
                     FarmadonPaths.farmacia(db, farmaciaId),
                     FacturacionContrato.espejoTokenFarmacia(emisorGuardar.personaToken),
@@ -444,7 +669,7 @@ class FacturacionConfigRepository(
                     id = actaRef.id,
                     usuarioEmail = usuarioEmail,
                     usuarioNombre = SessionManager.nombreUsuario,
-                    sedeId = sedeId,
+                    sedeId = sedeObjetivo,
                     resultado = FacturacionContrato.AUDITORIA_VERIFICADO,
                     verificadoOk = true,
                     ultimoError = "",

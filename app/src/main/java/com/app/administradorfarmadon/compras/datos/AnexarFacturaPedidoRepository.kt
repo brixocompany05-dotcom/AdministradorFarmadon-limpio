@@ -138,9 +138,17 @@ class AnexarFacturaPedidoRepository(
                 val proveedorNombreTx = pedidoSnap.getString("proveedorNombre") ?: ""
                 val proveedorRucTx = pedidoSnap.getString("proveedorRuc") ?: ""
                 val numeroOrdenTx = pedidoSnap.getString("numeroOrden") ?: ""
+                val esCompraSinProveedor = proveedorIdTx.isBlank() &&
+                    com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor(proveedorNombreTx)
+                if (esCompraSinProveedor && condicionPago.contains("Crédito", ignoreCase = true)) {
+                    throw IllegalArgumentException(
+                        "Un pedido sin proveedor no admite crédito; registra el comprobante al contado."
+                    )
+                }
 
                 val provKey = when {
                     proveedorIdTx.isNotBlank() -> proveedorIdTx.trim()
+                    esCompraSinProveedor -> "SIN_PROV_${pedidoId.trim()}"
                     proveedorNombreTx.isNotBlank() -> proveedorNombreTx.trim().uppercase().replace("/", "-").replace(" ", "_").replace(".", "__DOT__")
                     else -> ""
                 }
@@ -171,6 +179,15 @@ class AnexarFacturaPedidoRepository(
                             }
                             vtoNorm
                         }
+                        val contenidoPresentacionesRaw = ri["contenidoPresentaciones"] as? Map<*, *>
+                        val contenidoPresentaciones = contenidoPresentacionesRaw
+                            ?.mapNotNull { (clave, valor) ->
+                                val nombre = (clave as? String)?.trim().orEmpty()
+                                val contenido = (valor as? Number)?.toDouble() ?: 0.0
+                                if (nombre.isNotBlank() && contenido > 0.0) nombre to contenido else null
+                            }
+                            ?.toMap()
+                            ?: emptyMap()
                         itemsFacturaSinConsolidar.add(
                             FacturaContrato.itemFactura(
                                 productoId = ri["productoId"] as? String ?: "",
@@ -182,7 +199,10 @@ class AnexarFacturaPedidoRepository(
                                 cantidadComprada = ((ri["cantidadComprada"] as? Number)?.toDouble() ?: 0.0),
                                 bonificacionGratis = ((ri["bonificacionGratis"] as? Number)?.toDouble() ?: 0.0),
                                 costoTotal = ((ri["costoTotalReal"] as? Number)?.toDouble() ?: 0.0),
-                                costoUnitario = ((ri["costoUnitarioReal"] as? Number)?.toDouble() ?: 0.0)
+                                costoUnitario = ((ri["costoUnitarioReal"] as? Number)?.toDouble() ?: 0.0),
+                                factorContenido = ((ri["factorContenido"] as? Number)?.toDouble() ?: 0.0),
+                                unidadContenido = ri["unidadContenido"] as? String ?: "",
+                                contenidoPresentaciones = contenidoPresentaciones
                             )
                         )
                     }

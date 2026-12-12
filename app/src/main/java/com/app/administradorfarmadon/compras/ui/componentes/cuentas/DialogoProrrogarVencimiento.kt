@@ -4,8 +4,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
@@ -13,37 +19,50 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonSecundario
+import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.compartido.logica.ZonaComercial
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import com.app.administradorfarmadon.compras.logica.EstadoFacturaVisual
 import com.app.administradorfarmadon.compras.logica.clasificarEstadoVisualFactura
 import com.app.administradorfarmadon.compras.ui.componentes.comun.CampoSelectorFechaPadre
 import com.app.administradorfarmadon.compras.ui.componentes.comun.DialogoFechaCompletaComprasPadre
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
+import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.visibleSobreTeclado
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.X
 import java.text.SimpleDateFormat
 import java.util.*
 
 /**
- * Diálogo modal para registrar una prórroga de fecha de vencimiento en una factura a crédito (R19, R23).
- *
- * @param factura Instancia de [FacturaCompra] sujeta a prórroga.
- * @param estadoFactura Estado opcional del comprobante.
- * @param procesando Indicador de guardado asíncrono en curso.
- * @param errorProrroga Mensaje de error desacoplado del flujo de prórroga (R19).
- * @param onDismiss Callback para cancelar o cerrar el diálogo.
- * @param onConfirmarProrroga Callback que emite la nueva fecha (DD/MM/AAAA) y el motivo obligatorio.
+ * Diálogo modal limpio estilo Apple 2026 para prorrogar la fecha de vencimiento
+ * de una factura a crédito, con scroll interno y despeje automático sobre el teclado Viora.
  */
 @Composable
 fun DialogoProrrogarVencimiento(
@@ -54,8 +73,7 @@ fun DialogoProrrogarVencimiento(
     onDismiss: () -> Unit,
     onConfirmarProrroga: (nuevaFecha: String, motivo: String) -> Unit
 ) {
-    val s = recordarMedidaAdaptativa()
-    val zona = com.app.administradorfarmadon.compartido.logica.ZonaComercial.horaria()
+    val zona = ZonaComercial.horaria()
     val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.US).apply {
         timeZone = zona
         isLenient = false
@@ -64,15 +82,8 @@ fun DialogoProrrogarVencimiento(
     val keyboardController = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
     val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
-    BackHandler(enabled = true) {
-        when {
-            isKeyboardVisible -> { keyboardController?.hide(); focusManager.clearFocus(force = true) }
-            procesando -> { /* guardando: no se cierra a medias */ }
-            else -> onDismiss()
-        }
-    }
 
-    fun hoyServidor(): Date = Date(com.app.administradorfarmadon.compartido.logica.HoraServidor.ahoraMs())
+    fun hoyServidor(): Date = Date(HoraServidor.ahoraMs())
 
     fun hoyCero(): Calendar = Calendar.getInstance(zona).apply {
         time = hoyServidor()
@@ -83,12 +94,16 @@ fun DialogoProrrogarVencimiento(
     val esAnulada = estadoFactura.equals("ANULADA", ignoreCase = true) || estadoVisual == EstadoFacturaVisual.ANULADA
     val mensajeSinProrroga = when (estadoVisual) {
         EstadoFacturaVisual.ANULADA -> "Factura anulada, nada que prorrogar"
-        EstadoFacturaVisual.CUBIERTA_POR_NC -> "Cubierta por NC, nada que prorrogar"
+        EstadoFacturaVisual.CUBIERTA_POR_NC -> "Cubierta por nota de crédito, nada que prorrogar"
         EstadoFacturaVisual.CUBIERTA_POR_CREDITO -> "Cubierta por crédito, nada que prorrogar"
         EstadoFacturaVisual.PAGADA -> "Factura pagada, nada que prorrogar"
         EstadoFacturaVisual.CONTADO_VENCIDO -> "Factura al contado, sin plazo de prórroga"
         EstadoFacturaVisual.SIN_MONTO -> "Factura sin monto, nada que prorrogar"
-        EstadoFacturaVisual.ABONO_PARCIAL, EstadoFacturaVisual.PENDIENTE, EstadoFacturaVisual.VENCIDA -> null
+        EstadoFacturaVisual.SIN_TOTAL_FIJO -> "Comprobante sin total fijo, sin plazo de prórroga"
+        EstadoFacturaVisual.ABONO_PARCIAL,
+        EstadoFacturaVisual.AJUSTE_PARCIAL,
+        EstadoFacturaVisual.PENDIENTE,
+        EstadoFacturaVisual.VENCIDA -> null
     }
     val sinProrrogaPosible = mensajeSinProrroga != null
     var fechaTexto by remember(factura.id) { mutableStateOf(factura.fechaVencimientoPago.ifBlank { sdf.format(hoyServidor()) }) }
@@ -96,18 +111,18 @@ fun DialogoProrrogarVencimiento(
     var errorFecha by remember { mutableStateOf<String?>(null) }
     var mostrarSelectorFecha by remember { mutableStateOf(false) }
 
-    // Vencimiento vigente (referencia mínima de la prórroga): nunca se acepta una
-    // fecha igual o ANTERIOR al vencimiento actual ni anterior a hoy.
     val vencimientoActual: Date? = try {
         factura.fechaVencimientoPago.takeIf { it.isNotBlank() }?.let { sdf.parse(it) }
-    } catch (e: Exception) { null }
+    } catch (_: Exception) {
+        null
+    }
 
     val fechaBaseInvalida = factura.fechaVencimientoPago.isNotBlank() && vencimientoActual == null
 
     fun sumarDias(dias: Int) {
-        if (esAnulada || procesando) return
+        if (esAnulada || procesando || sinProrrogaPosible) return
         if (fechaBaseInvalida) {
-            errorFecha = "No se puede prorrogar: la fecha de vencimiento actual no se puede leer (${factura.fechaVencimientoPago}). Corrige la fecha en Cuentas; no se inventa una fecha base."
+            errorFecha = "No se puede prorrogar: la fecha actual no es legible (${factura.fechaVencimientoPago})."
             return
         }
         val baseDate = if (factura.fechaVencimientoPago.isNotBlank()) (vencimientoActual ?: hoyServidor()) else hoyServidor()
@@ -123,233 +138,339 @@ fun DialogoProrrogarVencimiento(
         onDismissRequest = { if (!procesando) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        // Regla "Bloquear Teclado": este diálogo tampoco abre el teclado si está activada.
         AplicarBloqueoTecladoVentana()
-        Box(
-            modifier = Modifier.fillMaxSize()
-                .background(FDColors.Background.copy(alpha = 0.6f))
-                .windowInsetsPadding(WindowInsets.systemBars).imePadding()
-                .padding(s.padCard),
+        ContenedorVentanaConTecladoViora(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.42f))
+                .windowInsetsPadding(WindowInsets.systemBars)
+                .despejarTecladoViora()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { if (!procesando) onDismiss() }
+                .padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
+            val tecladoProrroga = LocalVioraKeyboardController.current
+            val tecladoVioraActivo = UxPrefs.tecladoVioraEnPantallaFlow.collectAsState().value
+            val tecladoVioraVisible = tecladoProrroga?.visible == true && tecladoVioraActivo
+
+            val cerrarTecladoActual = {
+                tecladoProrroga?.cerrar()
+                keyboardController?.hide()
+                focusManager.clearFocus(force = true)
+            }
+
+            BackHandler(enabled = true) {
+                when {
+                    tecladoVioraVisible || isKeyboardVisible -> cerrarTecladoActual()
+                    !procesando -> onDismiss()
+                }
+            }
+
             Surface(
-                color = FDColors.Surface,
-                shape = RoundedCornerShape(s.radiusCard),
-                border = BorderStroke(s.borderWidth, FDColors.Border),
+                color = EstiloApple.fondoTarjeta,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                shadowElevation = if (FDColors.isDark) 0.dp else 18.dp,
                 modifier = Modifier
-                    .widthIn(max = 480.dp)
+                    .widthIn(max = 500.dp)
                     .fillMaxWidth(0.92f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(s.padCardLarge),
-                    verticalArrangement = Arrangement.spacedBy(s.gapMedium)
-                ) {
-                    // Header quiet
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Cabecera fija
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 22.dp, end = 16.dp, top = 18.dp, bottom = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(s.xs)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(
+                                    (if (esAnulada) EstiloApple.rojo else EstiloApple.acento).copy(alpha = 0.12f)
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.CalendarMonth, null, tint = if (esAnulada) FDColors.Error else FDColors.Primary, modifier = Modifier.size(s.iconSmall))
-                            Column {
+                            Icon(
+                                imageVector = Icons.Default.CalendarMonth,
+                                contentDescription = null,
+                                tint = if (esAnulada) EstiloApple.rojo else EstiloApple.acento,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (esAnulada) "Factura anulada" else "Prorrogar vencimiento",
+                                style = EstiloApple.tituloSeccion.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                                color = FDColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Factura ${factura.numeroFactura.ifBlank { "S/N" }}",
+                                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                color = EstiloApple.textoSecundario,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BotonGuiaDirecta(tutorialId = "compras_facturas_pagar")
+                        Surface(
+                            shape = CircleShape,
+                            color = EstiloApple.fondoPista,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .toqueApple(enabled = !procesando) {
+                                    cerrarTecladoActual()
+                                    onDismiss()
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = FeatherIcons.X,
+                                    contentDescription = "Cerrar",
+                                    tint = EstiloApple.textoSecundario,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = EstiloApple.bordeTarjeta.copy(alpha = 0.55f), thickness = 0.5.dp)
+
+                    // Cuerpo con scroll para despejar comodamente el teclado Viora
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 22.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        if (esAnulada) {
+                            Surface(
+                                color = EstiloApple.rojo.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.5.dp, EstiloApple.rojo.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Esta factura fue anulada en otra sesión.",
+                                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                                        color = EstiloApple.rojo
+                                    )
+                                    if (factura.motivoAnulacion.isNotBlank()) {
+                                        Text(
+                                            text = "Motivo: ${factura.motivoAnulacion}",
+                                            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                            color = EstiloApple.textoSecundario
+                                        )
+                                    }
+                                    Text(
+                                        text = "No se puede prorrogar un comprobante anulado.",
+                                        style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                        color = EstiloApple.textoSecundario
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Text(
-                                    text = if (esAnulada) "Factura anulada" else "Prorrogar vencimiento",
-                                    style = FDType.Label.copy(fontWeight = FontWeight.Black, fontSize = s.textLabel.value.sp * 0.92f),
-                                    color = if (esAnulada) FDColors.Error else FDColors.TextTertiary
+                                    text = "Vencimiento actual:",
+                                    style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                                    color = EstiloApple.textoSecundario
                                 )
                                 Text(
-                                    text = "Factura: ${factura.numeroFactura}",
-                                    style = FDType.Heading3.copy(fontSize = s.textBody.value.sp, fontWeight = FontWeight.Bold),
+                                    text = factura.fechaVencimientoPago.ifBlank { "Sin fecha fijada" },
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = FDColors.TextPrimary
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "AGREGAR PLAZO RÁPIDO",
+                                    style = EstiloApple.tituloColumna
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(7, 15, 30, 45).forEach { dias ->
+                                        Surface(
+                                            color = EstiloApple.fondoPista,
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .toqueApple(enabled = !procesando && !sinProrrogaPosible) { sumarDias(dias) }
+                                        ) {
+                                            Text(
+                                                text = "+$dias días",
+                                                style = EstiloApple.cuerpoPequeno.copy(
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = FDColors.TextPrimary,
+                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            CampoSelectorFechaPadre(
+                                valor = fechaTexto,
+                                etiqueta = "Nueva fecha de pago",
+                                pista = "Toca para elegir en el calendario",
+                                habilitado = !procesando && !esAnulada && !sinProrrogaPosible,
+                                esError = errorFecha != null,
+                                mensajeError = errorFecha,
+                                onClick = {
+                                    cerrarTecladoActual()
+                                    mostrarSelectorFecha = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (mostrarSelectorFecha) {
+                                DialogoFechaCompletaComprasPadre(
+                                    fechaActual = fechaTexto.ifBlank { null },
+                                    titulo = "Nueva fecha de vencimiento",
+                                    soloFuturasOHoy = true,
+                                    fechaMinima = factura.fechaVencimientoPago.ifBlank { null },
+                                    onFechaSeleccionada = {
+                                        fechaTexto = it
+                                        errorFecha = null
+                                    },
+                                    onDismissRequest = { mostrarSelectorFecha = false }
+                                )
+                            }
+
+                            CampoMotivoProrrogaApple(
+                                valor = motivoTexto,
+                                onValorChange = {
+                                    motivoTexto = it
+                                    errorFecha = null
+                                },
+                                habilitado = !procesando && !sinProrrogaPosible,
+                                idCampo = "prorroga_motivo_${factura.id}",
+                                alListo = cerrarTecladoActual
+                            )
+
+                            val errorAMostrar = errorFecha ?: errorProrroga
+                            if (errorAMostrar != null) {
+                                Text(
+                                    text = errorAMostrar,
+                                    style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+                                    color = EstiloApple.rojo
+                                )
+                            }
+
+                            if (mensajeSinProrroga != null) {
+                                Text(
+                                    text = mensajeSinProrroga,
+                                    style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                                    color = EstiloApple.textoSecundario
+                                )
+                            }
+                        }
+                    }
+
+                    // Pie fijo limpio
+                    HorizontalDivider(color = EstiloApple.bordeTarjeta.copy(alpha = 0.55f), thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = {
+                                cerrarTecladoActual()
+                                onDismiss()
+                            },
+                            enabled = !procesando,
+                            shape = CircleShape,
+                            color = EstiloApple.fondoPista,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Cancelar",
+                                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
                                     color = FDColors.TextPrimary
                                 )
                             }
                         }
 
-                        IconButton(onClick = { if (!procesando) onDismiss() }, enabled = !procesando) {
-                            Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = FDColors.TextTertiary)
-                        }
-                    }
-
-                    HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f), thickness = s.separatorH)
-
-                    if (esAnulada) {
-                        Surface(
-                            color = FDColors.Error.copy(alpha = 0.08f),
-                            shape = RoundedCornerShape(s.radiusInput),
-                            border = BorderStroke(s.borderWidth, FDColors.Error.copy(alpha = 0.25f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(s.padCard),
-                                verticalArrangement = Arrangement.spacedBy(s.xs * 0.7f)
-                            ) {
-                                Text(
-                                    "Esta factura fue anulada en otra sesión.",
-                                    style = FDType.Body.copy(fontSize = s.textBody.value.sp, fontWeight = FontWeight.Bold),
-                                    color = FDColors.Error
-                                )
-                                if (factura.motivoAnulacion.isNotBlank()) {
-                                    Text(
-                                        "Motivo: ${factura.motivoAnulacion}",
-                                        style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.92f),
-                                        color = FDColors.TextSecondary
-                                    )
-                                }
-                                Text(
-                                    "No se puede prorrogar.",
-                                    style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.92f),
-                                    color = FDColors.TextSecondary
-                                )
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = "Vencimiento actual: ${factura.fechaVencimientoPago.ifBlank { "Sin fecha fijada" }}",
-                            style = FDType.BodySmall.copy(fontSize = s.textBody.value.sp * 0.92f),
-                            color = FDColors.TextSecondary
-                        )
-
-                        // Botones Rápidos de Días — pills quiet
-                        Column(verticalArrangement = Arrangement.spacedBy(s.xs * 0.6f)) {
-                            Text("Agregar plazo rápido", style = FDType.Label.copy(fontSize = s.textLabel.value.sp * 0.82f, fontWeight = FontWeight.Bold), color = FDColors.TextTertiary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(s.xs)) {
-                                listOf(7, 15, 30, 45).forEach { dias ->
-                                    Surface(
-                                        color = FDColors.TextPrimary.copy(alpha = 0.05f),
-                                        shape = RoundedCornerShape(s.radiusChip),
-                                        border = BorderStroke(s.borderWidth * 0.5f, FDColors.Border),
-                                        modifier = Modifier.clickable { sumarDias(dias) }
-                                    ) {
-                                        Text(
-                                            text = "+$dias días",
-                                            style = FDType.Label.copy(fontSize = s.textLabel.value.sp * 0.92f, fontWeight = FontWeight.Bold),
-                                            color = FDColors.TextPrimary,
-                                            modifier = Modifier.padding(horizontal = s.sm, vertical = s.xs * 0.6f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Selector Padre de Nueva Fecha
-                        CampoSelectorFechaPadre(
-                            valor = fechaTexto,
-                            etiqueta = "Nueva fecha de pago",
-                            pista = "Toca para elegir en el calendario",
-                            habilitado = !procesando && !esAnulada && !sinProrrogaPosible,
-                            esError = errorFecha != null,
-                            mensajeError = errorFecha,
-                            onClick = { mostrarSelectorFecha = true },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        if (mostrarSelectorFecha) {
-                            DialogoFechaCompletaComprasPadre(
-                                fechaActual = fechaTexto.ifBlank { null },
-                                titulo = "Nueva fecha de vencimiento",
-                                soloFuturasOHoy = true,
-                                fechaMinima = factura.fechaVencimientoPago.ifBlank { null },
-                                onFechaSeleccionada = {
-                                    fechaTexto = it
-                                    errorFecha = null
-                                },
-                                onDismissRequest = { mostrarSelectorFecha = false }
-                            )
-                        }
-
-                        // Campo Motivo (obligatorio)
-                        OutlinedTextField(
-                            value = motivoTexto,
-                            onValueChange = {
-                                motivoTexto = it
-                                errorFecha = null
-                            },
-                            label = { Text("Motivo de la prórroga (obligatorio)", fontSize = s.textLabel.value.sp * 0.92f) },
-                            singleLine = true,
-                            enabled = !procesando,
-                            shape = RoundedCornerShape(s.radiusInput),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = FDColors.SurfaceElevated,
-                                unfocusedContainerColor = FDColors.SurfaceElevated,
-                                focusedBorderColor = FDColors.BorderFocus,
-                                unfocusedBorderColor = FDColors.Border
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(s.inputMinH)
-                        )
-
-                        val errorAMostrar = errorFecha ?: errorProrroga
-                        if (errorAMostrar != null) {
-                            Text(
-                                text = errorAMostrar,
-                                style = FDType.Label.copy(fontSize = s.textLabel.value.sp, fontWeight = FontWeight.Bold),
-                                color = FDColors.Error
-                            )
-                        }
-
-                        if (mensajeSinProrroga != null) {
-                            Text(
-                                text = mensajeSinProrroga.lowercase(),
-                                style = FDType.Label.copy(fontSize = s.textLabel.value.sp * 0.92f, fontWeight = FontWeight.Bold),
-                                color = FDColors.TextSecondary
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FDBotonSecundario(
-                                texto = "CANCELAR",
-                                onClick = onDismiss,
-                                habilitado = !procesando,
-                                modifier = Modifier.weight(1f)
-                            )
+                        if (!esAnulada) {
                             val textoBoton = when {
-                                procesando -> "GUARDANDO…"
-                                mensajeSinProrroga != null -> mensajeSinProrroga.uppercase()
-                                else -> "APLICAR PRÓRROGA"
+                                procesando -> "Guardando…"
+                                sinProrrogaPosible -> "No prorrogable"
+                                else -> "Aplicar prórroga"
                             }
-                            FDBotonPrimario(
-                                texto = textoBoton,
+                            val habilitadoGuardar = !procesando && !sinProrrogaPosible
+                            Button(
                                 onClick = {
-                                    if (esAnulada || procesando || sinProrrogaPosible) return@FDBotonPrimario
+                                    if (!habilitadoGuardar) return@Button
                                     if (fechaBaseInvalida) {
-                                        errorFecha = "No se puede prorrogar: la fecha de vencimiento actual no se puede leer (${factura.fechaVencimientoPago}). Corrige la fecha en Cuentas; no se inventa una fecha base."
-                                        return@FDBotonPrimario
+                                        errorFecha = "No se puede prorrogar: la fecha actual no es legible (${factura.fechaVencimientoPago})."
+                                        return@Button
                                     }
                                     val fTrim = fechaTexto.trim()
                                     if (fTrim.isBlank()) {
                                         errorFecha = "Elige la nueva fecha de pago antes de guardar."
-                                        return@FDBotonPrimario
+                                        return@Button
                                     }
                                     if (!fTrim.matches(Regex("\\d{2}/\\d{2}/\\d{4}"))) {
-                                        errorFecha = "Fecha no válida. Usa día/mes/año."
-                                        return@FDBotonPrimario
+                                        errorFecha = "Fecha no válida. Usa DD/MM/AAAA."
+                                        return@Button
                                     }
                                     val mTrim = motivoTexto.trim()
                                     if (mTrim.isBlank()) {
                                         errorFecha = "Indica un motivo breve para la prórroga."
-                                        return@FDBotonPrimario
+                                        return@Button
                                     }
                                     try {
                                         val parsed = sdf.parse(fTrim)
                                         if (parsed == null) {
                                             errorFecha = "Formato no válido. Usa DD/MM/AAAA."
-                                            return@FDBotonPrimario
+                                            return@Button
                                         }
-                                        // Una prórroga es postergar hacia ADELANTE: la nueva fecha
-                                        // debe superar el MÁS ALTO entre el vencimiento vigente y hoy
-                                        // (un vencimiento viejo no autoriza a guardar en el pasado).
-                                        val nueva = Calendar.getInstance(zona).apply { time = parsed; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+                                        val nueva = Calendar.getInstance(zona).apply {
+                                            time = parsed
+                                            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                                            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                                        }
                                         val hoy = hoyCero()
                                         val vencCero = vencimientoActual?.let {
-                                             Calendar.getInstance(zona).apply { time = it; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+                                            Calendar.getInstance(zona).apply {
+                                                time = it
+                                                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                                                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                                            }
                                         }
                                         val vencCeroFuturo = vencCero?.takeIf { !it.before(hoy) }
                                         val minimo = vencCeroFuturo ?: hoy
@@ -360,19 +481,145 @@ fun DialogoProrrogarVencimiento(
                                             } else {
                                                 "La prórroga debe ser una fecha futura (después de hoy)."
                                             }
-                                            return@FDBotonPrimario
+                                            return@Button
                                         }
-                                        keyboardController?.hide(); focusManager.clearFocus()
+                                        cerrarTecladoActual()
                                         onConfirmarProrroga(sdf.format(parsed), mTrim)
-                                    } catch (e: Exception) {
+                                    } catch (_: Exception) {
                                         errorFecha = "Fecha no válida."
                                     }
                                 },
-                                habilitado = !procesando && !sinProrrogaPosible,
-                                cargando = procesando,
-                                modifier = Modifier.weight(1.4f)
-                            )
+                                enabled = habilitadoGuardar,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EstiloApple.acento,
+                                    contentColor = Color.White,
+                                    disabledContainerColor = EstiloApple.fondoPista,
+                                    disabledContentColor = EstiloApple.textoMuted
+                                ),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .height(44.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (procesando) {
+                                        CargaApple(size = 15.dp, strokeWidth = 2.dp)
+                                    }
+                                    Text(
+                                        text = textoBoton,
+                                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampoMotivoProrrogaApple(
+    valor: String,
+    onValorChange: (String) -> Unit,
+    habilitado: Boolean,
+    idCampo: String,
+    alListo: () -> Unit
+) {
+    val estadoTexto = rememberTextoSincronizado(valor, onValorChange)
+    val textoVisible = estadoTexto.value.text
+    var enfocado by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .visibleSobreTeclado(78.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "Motivo de la prórroga (obligatorio)",
+            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+            color = EstiloApple.textoSecundario
+        )
+        Surface(
+            color = EstiloApple.fondoCampo,
+            shape = RoundedCornerShape(EstiloApple.radioCampo),
+            border = if (enfocado && habilitado) BorderStroke(1.5.dp, EstiloApple.acento) else null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (textoVisible.isEmpty()) {
+                        Text(
+                            text = "Ej. acuerdo de crédito con proveedor",
+                            style = EstiloApple.cuerpo.copy(fontSize = 14.sp),
+                            color = FDColors.TextTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextFieldAutoAjustable(
+                        value = estadoTexto.value,
+                        onValueChange = { estadoTexto.onValueChange(it) },
+                        enabled = habilitado,
+                        singleLine = true,
+                        textStyle = EstiloApple.cuerpo.copy(
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary
+                        ),
+                        cursorBrush = SolidColor(EstiloApple.acento),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { alListo() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { enfocado = it.isFocused }
+                            .vioraKeyboard(
+                                idCampo = idCampo,
+                                etiqueta = "Motivo de la prórroga",
+                                valorActual = textoVisible,
+                                modo = ModoTecladoViora.ALFANUMERICO,
+                                habilitado = habilitado,
+                                placeholder = "Ej. acuerdo de crédito con proveedor",
+                                alListo = alListo,
+                                cerrarAlListo = true,
+                                alCambiarValor = { estadoTexto.onTextoDirecto(it) }
+                            )
+                    )
+                }
+
+                if (habilitado && textoVisible.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(EstiloApple.fondoPista)
+                            .clickable { estadoTexto.onTextoDirecto("") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Limpiar motivo",
+                            tint = FDColors.TextTertiary,
+                            modifier = Modifier.size(12.dp)
+                        )
                     }
                 }
             }

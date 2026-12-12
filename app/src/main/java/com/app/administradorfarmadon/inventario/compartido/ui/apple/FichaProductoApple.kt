@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,24 +29,35 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ALTURA_DOCK_VIORA_DP
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 
 /**
@@ -562,6 +575,77 @@ fun BarraAccionFichaApple(
  * @param colorSecundario Color de la acción secundaria (rojo para lo que borra).
  * @param modifier Modificador del contenedor.
  */
+/**
+ * Diálogo minimalista para confirmar salida sin guardar: sin ícono ni doble botón,
+ * solo un mensaje limpio y una única acción directa. Tocar fuera o Atrás cancela.
+ */
+@Composable
+fun DialogoDescartarLimpioApple(
+    titulo: String,
+    mensaje: String,
+    textoAccion: String = "Descartar y salir",
+    onCerrar: () -> Unit,
+    onDescartar: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Dialog(
+        onDismissRequest = onCerrar,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = EstiloApple.fondoTarjeta,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(0.5.dp, FDColors.Border),
+            shadowElevation = 14.dp,
+            modifier = modifier
+                .widthIn(max = 360.dp)
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = titulo,
+                    style = EstiloApple.tituloSeccion.copy(fontSize = 17.sp),
+                    color = FDColors.TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = mensaje,
+                    style = EstiloApple.cuerpo.copy(fontSize = 13.5.sp),
+                    color = FDColors.TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(EstiloApple.rojo.copy(alpha = 0.12f))
+                        .toqueApple(onClick = onDescartar),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = textoAccion,
+                        color = EstiloApple.rojo,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun DialogoAccionApple(
     icono: ImageVector,
@@ -679,20 +763,72 @@ fun PopoverApple(
     contenido: @Composable ColumnScope.() -> Unit
 ) {
     if (!abierto) return
+    val density = LocalDensity.current
+    val usarTecladoViora by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
+    val usaTecladoIpadReal = usarTecladoViora && LocalVioraKeyboardController.current != null
+    val tecladoVioraAbierto = LocalVioraKeyboardController.current?.visible == true && usaTecladoIpadReal
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val tecladoIpadPx = if (tecladoVioraAbierto) with(density) {
+        if (LocalVioraKeyboardController.current?.flotante == true) {
+            (ALTURA_DOCK_VIORA_DP * 0.75f).roundToPx()
+        } else {
+            ALTURA_DOCK_VIORA_DP.roundToPx()
+        }
+    } else 0
+    val tecladoBottomPx = maxOf(imeBottomPx, tecladoIpadPx)
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
+    val tecladoBottomDp = with(density) { tecladoBottomPx.toDp() }
+    val maxAlturaDisponible = (screenHeightDp - tecladoBottomDp - 48.dp).coerceIn(160.dp, 320.dp)
+    val desplazamientoYPx = with(density) { desplazamientoY.roundToPx() }
+    val margenPx = with(density) { 12.dp.roundToPx() }
+
+    val positionProvider = remember(alineacion, desplazamientoYPx, tecladoBottomPx, margenPx) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                val baseX = when (alineacion) {
+                    Alignment.TopEnd, Alignment.BottomEnd, Alignment.CenterEnd ->
+                        anchorBounds.right - popupContentSize.width
+                    Alignment.TopCenter, Alignment.BottomCenter, Alignment.Center ->
+                        anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
+                    else -> anchorBounds.left
+                }
+                val x = baseX.coerceIn(
+                    margenPx,
+                    (windowSize.width - popupContentSize.width - margenPx).coerceAtLeast(margenPx)
+                )
+
+                val limiteInferior = (windowSize.height - tecladoBottomPx - margenPx)
+                    .coerceAtLeast(margenPx + popupContentSize.height)
+                val yDebajo = anchorBounds.top + desplazamientoYPx
+                val yEncima = anchorBounds.top - popupContentSize.height - margenPx
+                val y = when {
+                    yDebajo + popupContentSize.height <= limiteInferior -> yDebajo
+                    yEncima >= margenPx -> yEncima
+                    else -> (limiteInferior - popupContentSize.height).coerceAtLeast(margenPx)
+                }
+                return IntOffset(x, y)
+            }
+        }
+    }
+
     Popup(
-        alignment = alineacion,
-        offset = IntOffset(x = 0, y = with(LocalDensity.current) { desplazamientoY.roundToPx() }),
+        popupPositionProvider = positionProvider,
         onDismissRequest = onCerrar,
         properties = PopupProperties(
-            focusable = focusable,
+            focusable = focusable && !usaTecladoIpadReal,
             dismissOnBackPress = true,
-            dismissOnClickOutside = dismissOnClickOutside
+            dismissOnClickOutside = dismissOnClickOutside && (!focusable || !tecladoVioraAbierto)
         )
     ) {
         Surface(
             modifier = modifier
                 .width(ancho)
-                .heightIn(max = 320.dp),
+                .heightIn(max = maxAlturaDisponible),
             color = EstiloApple.fondoTarjeta,
             shape = RoundedCornerShape(14.dp),
             border = BorderStroke(0.5.dp, FDColors.Border),

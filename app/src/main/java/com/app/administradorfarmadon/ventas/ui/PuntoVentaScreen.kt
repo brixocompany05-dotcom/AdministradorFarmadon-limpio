@@ -1,30 +1,53 @@
 package com.app.administradorfarmadon.ventas.ui
 
+import androidx.compose.ui.res.painterResource
+import com.app.administradorfarmadon.R
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.CreditCard
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.key.*
+import android.os.SystemClock
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import com.app.administradorfarmadon.compartido.escaneo.ObservadorEscanerHid
+import com.app.administradorfarmadon.compartido.escaneo.ReglasEscanerHid
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -34,16 +57,18 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FarmadonAppTheme
 import java.util.Locale
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.ventas.cierrecaja.ui.SubmoduloCierreCaja
+import com.app.administradorfarmadon.ventas.cierrecaja.ui.SubmoduloHistorialCaja
 import com.app.administradorfarmadon.ventas.compartido.logica.PosNavState
 import com.app.administradorfarmadon.ventas.compartido.logica.esTurnoVencido
 import com.app.administradorfarmadon.ventas.compartido.ui.POSSideSheet
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
-import com.app.administradorfarmadon.ventas.devoluciones.ui.SubmoduloDevoluciones
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaViewModel
 import com.app.administradorfarmadon.ventas.nuevaventa.ui.SubmoduloNuevaVenta
 import com.app.administradorfarmadon.ventas.ventasdia.ui.SubmoduloVentasDia
@@ -51,7 +76,8 @@ import com.app.administradorfarmadon.ventas.ventasdia.ui.SubmoduloVentasDia
 /**
  * PANTALLA PRINCIPAL DE VENTAS / POS (R1/R3/R8).
  * Administra los submódulos: Nueva Venta, Ventas del Día, Cierre de Caja y Devoluciones.
- * Incluye navegación fluida con pestañas animadas, atajos de teclado F1-F4 e indicadores de turno en vivo.
+ * Las devoluciones NO son destino de la isla: cada comprobante tiene su hoja propia.
+ * Incluye navegación fluida con pestañas animadas, atajos de teclado F1-F3 e indicadores de turno en vivo.
  *
  * Zoom gobernado canónicamente por la clase Padre [PadreDisenoFarmadon] al 95%.
  */
@@ -67,25 +93,34 @@ fun PuntoVentaScreen(
     }
 
     val simboloMoneda = SessionManager.monedaSimbolo.ifBlank { "S/" }
+    // El cajero cobra y cierra su turno; devoluciones y anulaciones son
+    // operaciones de dinero reservadas a supervisor, administrador o dueño.
+    val puedeOperarDinero = PuertaDueno.puedeOperarDinero(SessionManager.rol)
 
-    // El carrito y estado del POS vive a nivel de pantalla general para sobrevivir a cambios de pestaña
-    val nuevaVentaViewModel: NuevaVentaViewModel = viewModel()
+    // El carrito y estado del POS vive a nivel de sesión/actividad para abrir al instante sin recargar al cambiar de módulo
+    val owner = LocalContext.current as? androidx.lifecycle.ViewModelStoreOwner
+    val nuevaVentaViewModel: NuevaVentaViewModel =
+        if (owner != null) viewModel(viewModelStoreOwner = owner) else viewModel()
     val uiStateVenta by nuevaVentaViewModel.uiState.collectAsState()
 
     val pestanaEfectiva = remember(pestanaInicial) {
         PosNavState.resolverPestana(pestanaInicial)
     }
 
-    var submoduloActivo by rememberSaveable { mutableStateOf(pestanaEfectiva) }
-    var ventaParaDevolver by remember { mutableStateOf<Venta?>(null) }
+    var submoduloActivo by rememberSaveable {
+        mutableStateOf(pestanaEfectiva)
+    }
     var ventaParaVer by remember { mutableStateOf<Venta?>(null) }
     var mostrarConfirmacionSalida by remember { mutableStateOf(false) }
     var mostrarAvisoCobroEnVuelo by remember { mutableStateOf(false) }
-    var islaExpandida by remember { mutableStateOf(false) }
 
-    // Buffer para captura global de escáner físico de código de barras
-    var barcodeBuffer by remember { mutableStateOf("") }
-    var lastScanKeyTimeMs by remember { mutableLongStateOf(0L) }
+    // Captura global de escáner físico de código de barras.
+    // Observa la ráfaga a NIVEL DE PANTALLA: el código se arma sin que el
+    // buscador tenga el foco y el terminador se consume aquí, antes de que
+    // llegue al botón de volver o a la acción del campo (R26/R27).
+    val observadorEscaner = remember {
+        ObservadorEscanerHid(esCodigoAceptado = ReglasEscanerHid::pareceCodigoDeBarras)
+    }
 
     LaunchedEffect(pestanaInicial) {
         if (!pestanaInicial.isNullOrBlank()) {
@@ -94,8 +129,25 @@ fun PuntoVentaScreen(
         }
     }
 
+    val tecladoPos = LocalVioraKeyboardController.current
+    val tecladoEnPantallaHabilitado by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
+    val tecladoVioraVisibleEnPos = tecladoPos?.visible == true && tecladoEnPantallaHabilitado
+    val focusManagerPos = LocalFocusManager.current
+
+    LaunchedEffect(tecladoEnPantallaHabilitado) {
+        if (!tecladoEnPantallaHabilitado) {
+            tecladoPos?.cerrar()
+            PosNavState.tecladoTactilVisible = false
+        }
+    }
+
+    LaunchedEffect(tecladoVioraVisibleEnPos) {
+        PosNavState.tecladoTactilVisible = tecladoVioraVisibleEnPos
+    }
+
     LaunchedEffect(submoduloActivo) {
         PosNavState.pestanaActiva = submoduloActivo
+        tecladoPos?.cerrar()
         PosNavState.tecladoTactilVisible = false
     }
 
@@ -111,8 +163,10 @@ fun PuntoVentaScreen(
     }
 
     BackHandler(enabled = true) {
-        if (PosNavState.tecladoTactilVisible) {
+        if (tecladoVioraVisibleEnPos || (PosNavState.tecladoTactilVisible && tecladoEnPantallaHabilitado)) {
+            tecladoPos?.cerrar()
             PosNavState.tecladoTactilVisible = false
+            focusManagerPos.clearFocus(force = true)
             return@BackHandler
         }
         if (uiStateVenta.procesandoCobro) {
@@ -122,158 +176,82 @@ fun PuntoVentaScreen(
         }
     }
 
+        CompositionLocalProvider(LocalVioraKeyboardController provides tecladoPos) {
         Box(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .background(EstiloApple.fondoAgrupado)
         ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
+                .despejarTecladoViora()
                 .onPreviewKeyEvent { keyEvent ->
-                    if (keyEvent.type == KeyEventType.KeyDown) {
-                        when (keyEvent.key) {
-                            Key.F1, Key.F2, Key.F3, Key.F4 -> {
-                                if (uiStateVenta.procesandoCobro) {
-                                    mostrarAvisoCobroEnVuelo = true
-                                    true
-                                } else {
-                                    submoduloActivo = when (keyEvent.key) {
-                                        Key.F1 -> "NUEVA VENTA"
-                                        Key.F2 -> "VENTAS DEL DÍA"
-                                        Key.F3 -> "CIERRE DE CAJA"
-                                        else -> "DEVOLUCIONES"
-                                    }
-                                    true
-                                }
-                            }
-                            Key.Enter, Key.NumPadEnter -> {
-                                if (submoduloActivo == "NUEVA VENTA" && barcodeBuffer.trim().length >= 3) {
-                                    val codigo = barcodeBuffer.trim()
-                                    barcodeBuffer = ""
-                                    nuevaVentaViewModel.escanearCodigoBarras(codigo)
-                                    true
-                                } else {
-                                    barcodeBuffer = ""
-                                    false
-                                }
-                            }
-                            else -> {
-                                if (submoduloActivo == "NUEVA VENTA") {
-                                    val char = keyEvent.nativeKeyEvent.unicodeChar
-                                    if (char != 0) {
-                                        val now = System.currentTimeMillis()
-                                        // Las pistolas de código de barras emiten ráfagas ultrarrápidas (< 80ms)
-                                        if (now - lastScanKeyTimeMs > 80L) {
-                                            barcodeBuffer = ""
-                                        }
-                                        lastScanKeyTimeMs = now
-                                        val c = char.toChar()
-                                        if (!c.isISOControl() && (c.isLetterOrDigit() || c == '-' || c == '_')) {
-                                            barcodeBuffer += c
-                                        }
-                                    }
-                                }
+                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val ahora = SystemClock.uptimeMillis()
+                    val esSufijoPistola = observadorEscaner.esSufijoResidual(ahora)
+                    when (keyEvent.key) {
+                        Key.Enter, Key.NumPadEnter -> {
+                            // Sufijo residual que deja la pistola tras el código:
+                            // se consume sin efecto para no disparar nada más.
+                            if (esSufijoPistola) return@onPreviewKeyEvent true
+                            val codigo = observadorEscaner.terminador(ahora)
+                            if (codigo != null && submoduloActivo == "NUEVA VENTA") {
+                                nuevaVentaViewModel.escanearCodigoBarras(codigo)
+                                true
+                            } else {
                                 false
                             }
                         }
-                    } else false
+                        Key.Tab -> {
+                            val codigo = observadorEscaner.terminadorTab(ahora)
+                            if (codigo != null && submoduloActivo == "NUEVA VENTA") {
+                                nuevaVentaViewModel.escanearCodigoBarras(codigo)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Key.Escape -> {
+                            if (esSufijoPistola) return@onPreviewKeyEvent true
+                            if (observadorEscaner.hayRafagaConfirmada) {
+                                observadorEscaner.reiniciar()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> {
+                            // Los caracteres imprimibles NO se consumen aquí: los
+                            // consume el campo enfocado (si lo hay) para que la
+                            // escritura manual siga normal. El observador solo
+                            // aprende el ritmo para saber si es una ráfaga.
+                            val unicode = keyEvent.nativeKeyEvent.unicodeChar
+                            if (unicode != 0) {
+                                val c = unicode.toChar()
+                                if (ReglasEscanerHid.esCaracterDeCodigo(c)) {
+                                    observadorEscaner.caracter(c, ahora)
+                                }
+                            }
+                            false
+                        }
+                    }
                 },
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-        // Espacio libre superior para que la Dynamic Island flote sin tapar el contenido de la pantalla.
-        // Se reduce con resorte suave cuando el teclado de búsqueda está visible para ganar espacio útil vertical.
-        val espaciadorSuperior by animateDpAsState(
-            targetValue = if (PosNavState.tecladoTactilVisible) 2.dp else 44.dp,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-            label = "espaciadorSuperiorPos"
-        )
-        Spacer(modifier = Modifier.height(espaciadorSuperior))
+        val tecladoPosActivo = PosNavState.tecladoTactilVisible && tecladoEnPantallaHabilitado
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AnimatedContent(
-                targetState = submoduloActivo,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
-                },
-                label = "transicion_submodulos_pos"
-            ) { pestana ->
-                when (pestana) {
-                    "NUEVA VENTA" -> SubmoduloNuevaVenta(
-                        simboloMoneda = simboloMoneda,
-                        viewModel = nuevaVentaViewModel,
-                        onNavigate = { ruta ->
-                            if (ruta == "caja" || ruta == "CIERRE DE CAJA") {
-                                submoduloActivo = "CIERRE DE CAJA"
-                            } else {
-                                onNavigate(ruta)
-                            }
-                        },
-                        onVerVenta = { venta ->
-                            ventaParaVer = venta
-                            submoduloActivo = "VENTAS DEL DÍA"
-                        }
-                    )
-                    "VENTAS DEL DÍA" -> SubmoduloVentasDia(
-                        simboloMoneda = simboloMoneda,
-                        ventaInicial = ventaParaVer,
-                        onVentaConsumida = { ventaParaVer = null },
-                        onDevolver = { v ->
-                            ventaParaDevolver = v
-                            submoduloActivo = "DEVOLUCIONES"
-                        },
-                        onBuscarEnDevoluciones = {
-                            ventaParaDevolver = null
-                            submoduloActivo = "DEVOLUCIONES"
-                        },
-                        onAbrirCaja = { submoduloActivo = "CIERRE DE CAJA" }
-                    )
-                    "CIERRE DE CAJA" -> SubmoduloCierreCaja(simboloMoneda)
-                    "DEVOLUCIONES" -> SubmoduloDevoluciones(
-                        simboloMoneda = simboloMoneda,
-                        ventaInicial = ventaParaDevolver,
-                        onVentaConsumida = { ventaParaDevolver = null },
-                        onAbrirCaja = { submoduloActivo = "CIERRE DE CAJA" }
-                    )
-                }
-            }
-        }
-    }
-
-    // ── OVERLAY DISMISS FLUIDO APPLE: AL TOCAR CUALQUIER LADO FUERA SE CIERRA Y SE QUEDA EN EL SUBMÓDULO ACTUAL ──
-    if (islaExpandida) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.35f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    islaExpandida = false
-                }
-        )
-    }
-
-    // ── DYNAMIC ISLAND REAL APPLE (FLOTA EN EL CENTRO SUPERIOR) ──
-    // Se oculta fluidamente hacia arriba cuando el teclado táctil está activo para despejar la vista
-    AnimatedVisibility(
-        visible = !PosNavState.tecladoTactilVisible,
-        enter = fadeIn(animationSpec = tween(180)) + slideInVertically(animationSpec = tween(220)) { -it },
-        exit = fadeOut(animationSpec = tween(140)) + slideOutVertically(animationSpec = tween(180)) { -it },
-        modifier = Modifier.align(Alignment.TopCenter)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            CapsulaNavegacionPosApple(
-                expandida = islaExpandida,
-                onToggleExpandida = { islaExpandida = it },
+        // Barra superior moderna integrada (sin tarjetas flotantes ni chips de Android)
+        if (!tecladoPosActivo) {
+            BarraNavegacionPosModerna(
                 submoduloActivo = submoduloActivo,
                 totalItemsCarrito = uiStateVenta.totalItems,
+                totalVenta = uiStateVenta.total,
+                simboloMoneda = simboloMoneda,
                 procesandoCobro = uiStateVenta.procesandoCobro,
+                fiadoActivo = uiStateVenta.posConfig.fiado.activo,
+                onAbrirCuentasPorCobrar = { onNavigate("cuentas_por_cobrar") },
                 onSeleccionarPestana = { nuevaPestana ->
                     submoduloActivo = nuevaPestana
                 },
@@ -281,6 +259,99 @@ fun PuntoVentaScreen(
                     mostrarAvisoCobroEnVuelo = true
                 }
             )
+        }
+
+        // Pestañas pre-calentadas en memoria: 0 ms de retraso y cero reconstrucciones al alternar
+        val visitados = remember {
+            mutableStateMapOf(
+                "NUEVA VENTA" to true,
+                "VENTAS DEL DÍA" to true,
+                "CIERRE DE CAJA" to true,
+                "HISTORIAL CAJA" to true
+            )
+        }
+
+        // Al volver a Vender, la frescura de stock/precios se reintenta si
+        // su escucha había caído (si está sana, no hace nada).
+        LaunchedEffect(submoduloActivo) {
+            if (submoduloActivo == "NUEVA VENTA") {
+                nuevaVentaViewModel.reintentarFrescura()
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (visitados["NUEVA VENTA"] == true) {
+                val activo = submoduloActivo == "NUEVA VENTA"
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (activo) 1f else 0f)
+                        .graphicsLayer { alpha = if (activo) 1f else 0f }
+                        .background(EstiloApple.fondoAgrupado)
+                ) {
+                    SubmoduloNuevaVenta(
+                        simboloMoneda = simboloMoneda,
+                        viewModel = nuevaVentaViewModel,
+                        onNavigate = { ruta ->
+                            if (ruta == "caja" || ruta == "CIERRE DE CAJA") {
+                                submoduloActivo = "CIERRE DE CAJA"
+                            } else if (ruta == "VENTAS DEL DÍA") {
+                                submoduloActivo = "VENTAS DEL DÍA"
+                            } else {
+                                onNavigate(ruta)
+                            }
+                        }
+                    )
+                }
+            }
+            if (visitados["VENTAS DEL DÍA"] == true) {
+                val activo = submoduloActivo == "VENTAS DEL DÍA"
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (activo) 1f else 0f)
+                        .graphicsLayer { alpha = if (activo) 1f else 0f }
+                        .background(EstiloApple.fondoAgrupado)
+                ) {
+                    SubmoduloVentasDia(
+                        simboloMoneda = simboloMoneda,
+                        ventaInicial = ventaParaVer,
+                        onVentaConsumida = { ventaParaVer = null },
+                        onBuscarEnDevoluciones = {},
+                        onDevolverEnDevoluciones = { _ -> },
+                        onAbrirCaja = { submoduloActivo = "CIERRE DE CAJA" },
+                        esVisible = activo
+                    )
+                }
+            }
+            if (visitados["CIERRE DE CAJA"] == true) {
+                val activo = submoduloActivo == "CIERRE DE CAJA"
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (activo) 1f else 0f)
+                        .graphicsLayer { alpha = if (activo) 1f else 0f }
+                        .background(EstiloApple.fondoAgrupado)
+                ) {
+                    SubmoduloCierreCaja(simboloMoneda = simboloMoneda, esVisible = activo)
+                }
+            }
+            if (visitados["HISTORIAL CAJA"] == true) {
+                val activo = submoduloActivo == "HISTORIAL CAJA"
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (activo) 1f else 0f)
+                        .graphicsLayer { alpha = if (activo) 1f else 0f }
+                        .background(EstiloApple.fondoAgrupado)
+                ) {
+                    SubmoduloHistorialCaja(simboloMoneda = simboloMoneda, esVisible = activo)
+                }
+            }
         }
     }
 
@@ -352,6 +423,8 @@ fun PuntoVentaScreen(
             }
         }
     )
+
+    }
     }
 }
 
@@ -361,137 +434,149 @@ fun PuntoVentaScreen(
 private data class PestanaPos(
     val key: String,
     val titulo: String,
-    val emoji: String,
+    val tituloCorto: String,
+    val iconoResId: Int,
+    val atajo: String,
     val contador: Int = 0
 )
 
 /**
- * CÁPSULA DYNAMIC ISLAND REAL APPLE (R18, R22).
+ * Isla flotante del POS estilo Dynamic Island de iOS/iPadOS.
  *
- * Morfología orgánica idéntica a iOS / iPadOS:
- * - Fondo negro puro (#000000) con borde translúcido sutil.
- * - Estado compacto: Píldora curva perfecta (220dp ancho, 38dp alto) que no estorba.
- * - Expansión elástica: La misma píldora crece en ancho y alto con física de resorte (Spring)
- *   revelando los 4 destinos en cápsulas de vidrio sin botón ✕.
- * - Cierre orgánico: Al tocar fuera de la isla, se repliega de inmediato permaneciendo en la vista actual.
+ * Dos estados vivos sobre la misma píldora (vidrio en claro, negra en
+ * oscuro, sin velar el fondo): compacta estrecha y fija (destino actual +
+ * estado con palabra, o actividad de cobro con total) y expandida (los 3
+ * destinos en glifos de trazo fino + atajo F), con resorte Apple (Medium,
+ * sin rebote). Se cierra tocando la isla o tocando fuera.
+ * Las devoluciones NO son un destino: cada comprobante tiene su hoja propia.
+ *
+ * @param expandida muestra los 3 destinos; el toque en la isla alterna.
+ * @param totalVenta total vivo para la actividad de cobro.
+ * @param simboloMoneda símbolo del contrato del negocio (F3).
  */
 @Composable
-private fun CapsulaNavegacionPosApple(
-    expandida: Boolean,
-    onToggleExpandida: (Boolean) -> Unit,
+private fun BarraNavegacionPosModerna(
     submoduloActivo: String,
     totalItemsCarrito: Int,
+    totalVenta: Double,
+    simboloMoneda: String,
     procesandoCobro: Boolean,
+    fiadoActivo: Boolean,
+    onAbrirCuentasPorCobrar: () -> Unit,
     onSeleccionarPestana: (String) -> Unit,
     onBloqueadoPorCobro: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pestanas = remember(totalItemsCarrito) {
         listOf(
-            PestanaPos("NUEVA VENTA", "Nueva Venta", "🛍️", totalItemsCarrito),
-            PestanaPos("VENTAS DEL DÍA", "Ventas del Día", "📊"),
-            PestanaPos("CIERRE DE CAJA", "Arqueo y Cierre", "💼"),
-            PestanaPos("DEVOLUCIONES", "Devoluciones", "🔄")
+            PestanaPos("NUEVA VENTA", "Nueva Venta", "Vender", R.drawable.ic_pos_vender, "", totalItemsCarrito),
+            PestanaPos("VENTAS DEL DÍA", "Ventas del Día", "Ventas", R.drawable.ic_pos_ventas, ""),
+            PestanaPos("CIERRE DE CAJA", "Arqueo y Cierre", "Caja", R.drawable.ic_pos_caja, ""),
+            PestanaPos("HISTORIAL CAJA", "Historial de Cierres", "Historial", R.drawable.ic_pos_historial, "")
         )
     }
 
-    val pestanaActual = pestanas.firstOrNull { it.key == submoduloActivo } ?: pestanas.first()
+    val esOscuro = FDColors.isDark
+    val textoActivo = if (esOscuro) androidx.compose.ui.graphics.Color(0xFFF8FAFC) else androidx.compose.ui.graphics.Color(0xFF1D1D1F)
+    val textoInactivo = if (esOscuro) androidx.compose.ui.graphics.Color(0xFF8E8E93) else androidx.compose.ui.graphics.Color(0xFF6E6E73)
 
-    // Animaciones de morfología de resorte Apple
-    val anchoAnimado by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (expandida) 610.dp else 220.dp,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.76f, stiffness = 420f),
-        label = "ancho_dynamic_island"
-    )
-    val altoAnimado by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (expandida) 56.dp else 38.dp,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.76f, stiffness = 420f),
-        label = "alto_dynamic_island"
-    )
-    val radioBordeAnimado by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (expandida) 28.dp else 19.dp,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.76f, stiffness = 420f),
-        label = "radio_dynamic_island"
-    )
-
-    Surface(
-        onClick = {
-            if (!expandida) onToggleExpandida(true)
-        },
-        shape = RoundedCornerShape(radioBordeAnimado),
-        color = Color.Black,
-        border = BorderStroke(1.dp, Color(0x33FFFFFF)),
-        shadowElevation = 10.dp,
+    Column(
         modifier = modifier
-            .width(anchoAnimado)
-            .height(altoAnimado)
+            .fillMaxWidth()
+            .statusBarsPadding()
     ) {
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
             contentAlignment = Alignment.Center
         ) {
-            AnimatedContent(
-                targetState = expandida,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(150, delayMillis = 60)) togetherWith
-                        fadeOut(animationSpec = tween(100))
-                },
-                label = "contenido_dynamic_island"
-            ) { estaExpandida ->
-                if (estaExpandida) {
-                    // ── CONTENIDO EXPANDIDO DENTRO DEL ISLAND (4 BOTONES A ANCHO COMPLETO SIN BOTÓN X) ──
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+            if (procesandoCobro) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Payments,
+                        contentDescription = null,
+                        tint = EstiloApple.ambar,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Cobrando $simboloMoneda ${String.format(Locale.US, "%.2f", totalVenta)}…",
+                        style = FDType.Label.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textoActivo),
+                        maxLines = 1
+                    )
+                }
+            } else {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .width(460.dp)
+                        .fillMaxHeight()
+                        .background(
+                            EstiloApple.fondoPista,
+                            androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                        )
+                        .padding(3.dp)
+                ) {
+
+                    Row(modifier = Modifier.fillMaxSize()) {
                         pestanas.forEach { pestana ->
                             val esActiva = submoduloActivo == pestana.key
+                            val colorContenido = if (esActiva) textoActivo else textoInactivo
 
-                            Surface(
-                                onClick = {
-                                    onToggleExpandida(false)
-                                    if (procesandoCobro) {
-                                        onBloqueadoPorCobro()
-                                    } else {
-                                        onSeleccionarPestana(pestana.key)
-                                    }
-                                },
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (esActiva) Color(0xFF2563EB) else Color(0x14FFFFFF),
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (esActiva) EstiloApple.fondoTarjeta else androidx.compose.ui.graphics.Color.Transparent,
+                                        androidx.compose.foundation.shape.RoundedCornerShape(11.dp)
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        if (procesandoCobro) {
+                                            onBloqueadoPorCobro()
+                                        } else {
+                                            onSeleccionarPestana(pestana.key)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxSize(),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(text = pestana.emoji, fontSize = 14.sp)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = pestana.titulo,
-                                        fontFamily = com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (esActiva) FontWeight.Bold else FontWeight.SemiBold,
-                                        color = if (esActiva) Color.White else Color(0xFFCCCCCC)
+                                    Icon(
+                                        painter = painterResource(id = pestana.iconoResId),
+                                        contentDescription = pestana.titulo,
+                                        tint = colorContenido,
+                                        modifier = Modifier.size(18.dp)
                                     )
-
+                                    Text(
+                                        text = pestana.tituloCorto,
+                                        style = FDType.Label.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = if (esActiva) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (esActiva) textoActivo else textoInactivo
+                                        ),
+                                        maxLines = 1
+                                    )
                                     if (pestana.contador > 0) {
-                                        Spacer(Modifier.width(4.dp))
-                                        Surface(
-                                            color = Color(0xFFEF4444),
-                                            shape = RoundedCornerShape(8.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .background(EstiloApple.grafito, androidx.compose.foundation.shape.CircleShape)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
                                         ) {
                                             Text(
                                                 text = "${pestana.contador}",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                style = FDType.Numeric.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = androidx.compose.ui.graphics.Color.White
+                                                )
                                             )
                                         }
                                     }
@@ -499,62 +584,67 @@ private fun CapsulaNavegacionPosApple(
                             }
                         }
                     }
-                } else {
-                    // ── CONTENIDO COMPACTO DEL DYNAMIC ISLAND ──
-                    Row(
+                }
+                if (fiadoActivo) {
+                    Surface(
+                        onClick = onAbrirCuentasPorCobrar,
+                        shape = RoundedCornerShape(12.dp),
+                        color = EstiloApple.fondoTarjeta,
+                        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 20.dp)
+                            .height(38.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = pestanaActual.emoji,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = pestanaActual.titulo,
-                                fontFamily = com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-
-                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (pestanaActual.contador > 0) {
-                                Surface(
-                                    color = Color(0xFF2563EB),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = "${pestanaActual.contador}",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                                    )
-                                }
-                            }
-                            // Indicador dinámico sutil Apple (punto brillante cian)
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF38BDF8))
+                            Icon(
+                                imageVector = FeatherIcons.CreditCard,
+                                contentDescription = "Cuentas por cobrar",
+                                tint = EstiloApple.textoSecundario,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Por cobrar",
+                                style = FDType.Label.copy(
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textoActivo
+                                ),
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Insignia de conteo de la isla: acento de iOS, números tabulares.
+ *
+ * @param contador ítems del carrito del destino.
+ */
+@Composable
+private fun InsigniaContadorIsla(contador: Int) {
+    Surface(
+        color = EstiloApple.acento,
+        shape = RoundedCornerShape(9.dp)
+    ) {
+        Text(
+            text = "$contador",
+            style = FDType.Numeric.copy(
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Black,
+                fontFeatureSettings = "tnum",
+                color = EstiloApple.textoSobreAcentoIsla
+            ),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }
 

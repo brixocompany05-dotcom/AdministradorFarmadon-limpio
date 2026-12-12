@@ -5,6 +5,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.demanda.datos.DemandaPerdidaRepository
+import com.app.administradorfarmadon.compartido.demanda.modelo.DemandaPerdidaItem
+import com.app.administradorfarmadon.compartido.demanda.modelo.EstadoDemandaPerdida
 import com.app.administradorfarmadon.compras.casos.*
 import com.app.administradorfarmadon.compras.casos.AplicarDescartarFaltantesPedido
 import com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras
@@ -18,11 +21,14 @@ import com.app.administradorfarmadon.configuracion.metodospago.datos.MetodosPago
 import com.app.administradorfarmadon.inventario.compartido.datos.FacturaCompraRepository
 
 import com.app.administradorfarmadon.inventario.compartido.datos.ProveedorRepository
+import com.app.administradorfarmadon.inventario.compartido.logica.ProductosCreadosRecientes
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos.InventarioFirestoreRepository
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PresentacionResumen
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,14 +56,15 @@ class ComprasViewModel @JvmOverloads constructor(
 
     private val metodosPagoRepository: MetodosPagoRepository = MetodosPagoRepository(),
     private val aplicarAbono: AplicarAbonoFactura = AplicarAbonoFactura(),
+    private val aplicarAnulacionAbono: AplicarAnulacionAbonoFactura = AplicarAnulacionAbonoFactura(),
     private val aplicarNotaCredito: AplicarNotaCreditoFactura = AplicarNotaCreditoFactura(),
     private val aplicarAnulacion: AplicarAnulacionFactura = AplicarAnulacionFactura(),
     private val aplicarRecepcion: AplicarRecepcionPedido = AplicarRecepcionPedido(),
     private val aplicarDescartarFaltantes: AplicarDescartarFaltantesPedido = AplicarDescartarFaltantesPedido(),
     private val aplicarAnexar: AplicarAnexarFactura = AplicarAnexarFactura(),
     private val aplicarProrroga: AplicarProrrogaVencimiento = AplicarProrrogaVencimiento(),
-    private val aplicarRevision: AplicarMarcarRevisionFactura = AplicarMarcarRevisionFactura(),
-    private val aplicarSaldoProveedor: AplicarSaldoProveedor = AplicarSaldoProveedor()
+    private val aplicarSaldoProveedor: AplicarSaldoProveedor = AplicarSaldoProveedor(),
+    private val demandaPerdidaRepository: DemandaPerdidaRepository = DemandaPerdidaRepository()
 ) : ViewModel() {
 
     companion object {
@@ -122,10 +129,10 @@ class ComprasViewModel @JvmOverloads constructor(
         generacionContexto = generacionContexto,
         inventarioRepository = inventarioRepository,
         aplicarAbono = aplicarAbono,
+        aplicarAnulacionAbono = aplicarAnulacionAbono,
         aplicarNotaCredito = aplicarNotaCredito,
         aplicarAnulacion = aplicarAnulacion,
-        aplicarProrroga = aplicarProrroga,
-        aplicarRevision = aplicarRevision
+        aplicarProrroga = aplicarProrroga
     )
 
     private val proveedoresCoordinador: GestionProveedoresCoordinador = GestionProveedoresCoordinador(
@@ -185,6 +192,13 @@ class ComprasViewModel @JvmOverloads constructor(
         sincronizacionCoordinador.iniciarEscuchasTiempoReal()
         val jobCarrito = carritoGestor.iniciarCarritoCompartido()
         sincronizacionCoordinador.registrarEscuchaJob(jobCarrito)
+        // Un producto creado en esta sesión no existe en la foto del catálogo.
+        // Se suma en cuanto nace, aunque Compras se abra después de crearlo.
+        viewModelScope.launch {
+            ProductosCreadosRecientes.ids.collect { pendientes ->
+                pendientes.forEach { id -> incorporarProductoNuevoAlCatalogo(id) }
+            }
+        }
     }
 
     private fun reiniciarEscuchasPorCambioDeSucursal() {
@@ -228,6 +242,10 @@ class ComprasViewModel @JvmOverloads constructor(
                 historialError = null,
                 pedidosMesServidor = emptyList(),
                 horaConsultaMesMs = null,
+                demandaPerdidaPendiente = emptyList(),
+                demandaPerdidaError = null,
+                procesandoDemandaId = null,
+                demandaPendienteCreacion = null,
                 limitePedidos = 50,
                 cargandoMesPedidos = false,
                 errorPedidosMes = null,
@@ -262,8 +280,6 @@ class ComprasViewModel @JvmOverloads constructor(
                 farmaciaRecepcionActiva = "",
                 errorRecepcion = null,
                 enviandoPedido = false,
-                productoPendienteConfirmar = null,
-                cantidadExtraPropuesta = 0,
                 mostrarDialogoAnulacion = false,
                 facturaParaAnularId = null,
                 procesandoAnulacion = false,
@@ -358,8 +374,30 @@ class ComprasViewModel @JvmOverloads constructor(
 
     fun reintentarSincronizacionCarrito(proveedorNombre: String? = null) = carritoGestor.reintentarSincronizacionCarrito(proveedorNombre)
 
-    fun modificarCantidadProducto(producto: PharmProduct, delta: Int, ignorarAviso: Boolean = false) =
-        carritoGestor.modificarCantidadProducto(producto, delta, ignorarAviso)
+    fun modificarCantidadProducto(producto: PharmProduct, delta: Int) =
+        carritoGestor.modificarCantidadProducto(producto, delta)
+
+    /**
+     * Elige el empaque (Caja, Blíster, Unidad…) de una línea del carrito.
+     * La cantidad se reinicia a 0 si la línea ya tenía unidades, para no
+     * convertir una cantidad de cajas en blísters sin que la persona lo vea.
+     */
+    fun seleccionarPresentacionCarrito(
+        proveedorClave: String,
+        proveedorId: String,
+        proveedorNombre: String,
+        producto: PharmProduct,
+        presentacion: PresentacionResumen
+    ) = carritoGestor.seleccionarPresentacionCarrito(
+        proveedorClave = proveedorClave,
+        proveedorId = proveedorId,
+        proveedorNombre = proveedorNombre,
+        producto = producto,
+        presentacion = presentacion
+    )
+
+    /** Prepara el borrador de reposición con los faltantes reales del catálogo. */
+    fun prepararPedidoSugerido() = carritoGestor.prepararPedidoSugerido()
 
     /**
      * Ajusta una línea del carrito del proveedor abierto, aunque el producto no
@@ -367,10 +405,6 @@ class ComprasViewModel @JvmOverloads constructor(
      */
     fun modificarCantidadEnCarritoProveedor(claveProveedor: String, productoId: String, delta: Int) =
         carritoGestor.modificarCantidadEnCarritoProveedor(claveProveedor, productoId, delta)
-
-    fun confirmarAdicionExtra() = carritoGestor.confirmarAdicionExtra()
-
-    fun descartarAdicionExtra() = carritoGestor.descartarAdicionExtra()
 
     fun limpiarPedidoProveedor(proveedorNombre: String, borrarServidor: Boolean = true) =
         carritoGestor.limpiarPedidoProveedor(proveedorNombre, borrarServidor)
@@ -451,20 +485,15 @@ class ComprasViewModel @JvmOverloads constructor(
         if (farmaciaId.isBlank() || sucursalId.isBlank() || productoId.isBlank()) return
         viewModelScope.launch {
             try {
-                val producto = inventarioRepository.leerFicha(farmaciaId, sucursalId, productoId)
-                if (producto != null) {
-                    _uiState.update { current ->
-                        val catalogoActualizado = if (current.todosLosProductos.none { it.id == producto.id }) {
-                            current.todosLosProductos + producto
-                        } else current.todosLosProductos
-                        current.copy(
-                            todosLosProductos = catalogoActualizado,
-                            nuevoProductoParaRecepcion = producto
-                        )
-                    }
+                val producto = inventarioRepository.leerFichaRecienEscrita(farmaciaId, sucursalId, productoId)
+                if (producto != null && contextoDeSesionSigueSiendo(farmaciaId, sucursalId)) {
+                    sincronizacionCoordinador.incorporarProductoRecienCreado(producto, farmaciaId, sucursalId)
+                    _uiState.update { it.copy(nuevoProductoParaRecepcion = producto) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.util.Log.e("ComprasViewModel", "Error incorporando producto recién creado a recepción: ${e.message}")
+                Log.e(TAG, "Error incorporando producto recién creado a recepción: ${e.message}", e)
             }
         }
     }
@@ -472,6 +501,172 @@ class ComprasViewModel @JvmOverloads constructor(
     fun consumirNuevoProductoRecepcion() {
         _uiState.update { it.copy(nuevoProductoParaRecepcion = null) }
     }
+
+    // ── DEMANDA PERDIDA (Mostrador POS → Reposición) ──
+
+    /** Marca pendiente de creación de ficha para cerrarla al volver de Nuevo Producto. */
+    fun prepararCreacionDesdeDemanda(item: DemandaPerdidaItem) {
+        _uiState.update { it.copy(demandaPendienteCreacion = item) }
+    }
+
+    /**
+     * Completa la demanda cuando la persona regresa tras crear la ficha en Inventario
+     * e incorpora el nuevo producto al catálogo de Compras.
+     */
+    fun completarCreacionDesdeDemanda(productoId: String) {
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        val pendiente = _uiState.value.demandaPendienteCreacion
+        if (productoId.isNotBlank() && farmaciaId.isNotBlank() && sucursalId.isNotBlank()) {
+            viewModelScope.launch {
+                try {
+                    val producto = inventarioRepository.leerFichaRecienEscrita(farmaciaId, sucursalId, productoId)
+                    if (producto != null && contextoDeSesionSigueSiendo(farmaciaId, sucursalId)) {
+                        sincronizacionCoordinador.incorporarProductoRecienCreado(producto, farmaciaId, sucursalId)
+                    }
+                    if (pendiente != null) {
+                        demandaPerdidaRepository.marcarEstado(
+                            itemId = pendiente.id,
+                            nuevoEstado = EstadoDemandaPerdida.ATENDIDA,
+                            versionEsperada = pendiente.version
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo cerrar demanda tras crear producto: ${e.message}", e)
+                } finally {
+                    _uiState.update {
+                        it.copy(
+                            demandaPendienteCreacion = null,
+                            mensajeExito = if (pendiente != null) "Producto creado para «${pendiente.nombreVisible}»." else it.mensajeExito
+                        )
+                    }
+                }
+            }
+        } else {
+            _uiState.update { it.copy(demandaPendienteCreacion = null) }
+        }
+    }
+
+    /**
+     * Suma el producto agotado al borrador del proveedor habitual (o Sin Proveedor)
+     * y cierra la alerta de demanda perdida para no duplicar pedidos.
+     */
+    fun pedirDesdeDemandaPerdida(item: DemandaPerdidaItem) {
+        if (_uiState.value.procesandoDemandaId != null) return
+        val producto = _uiState.value.todosLosProductos.firstOrNull { it.id == item.productoId }
+        if (producto == null) {
+            _uiState.update { it.copy(mensajeError = "Este producto ya no está en el catálogo de esta sede.") }
+            return
+        }
+        _uiState.update { it.copy(procesandoDemandaId = item.id, mensajeError = null) }
+        viewModelScope.launch {
+            try {
+                modificarCantidadProducto(producto, 1)
+                val res = demandaPerdidaRepository.marcarEstado(
+                    itemId = item.id,
+                    nuevoEstado = EstadoDemandaPerdida.ATENDIDA,
+                    versionEsperada = item.version
+                )
+                res.onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            procesandoDemandaId = null,
+                            mensajeExito = "Agregado al borrador de pedido: ${producto.name}"
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            procesandoDemandaId = null,
+                            mensajeError = err.message ?: "Se agregó al borrador, pero no se pudo actualizar el aviso."
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                if (_uiState.value.procesandoDemandaId == item.id) {
+                    _uiState.update { it.copy(procesandoDemandaId = null) }
+                }
+            }
+        }
+    }
+
+    /** Descarta un faltante anotado en mostrador que la farmacia decide no pedir. */
+    fun descartarDemandaPerdida(item: DemandaPerdidaItem) {
+        if (_uiState.value.procesandoDemandaId != null) return
+        _uiState.update { it.copy(procesandoDemandaId = item.id, mensajeError = null) }
+        viewModelScope.launch {
+            try {
+                val res = demandaPerdidaRepository.marcarEstado(
+                    itemId = item.id,
+                    nuevoEstado = EstadoDemandaPerdida.DESCARTADA,
+                    versionEsperada = item.version
+                )
+                res.onSuccess {
+                    _uiState.update { it.copy(procesandoDemandaId = null) }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            procesandoDemandaId = null,
+                            mensajeError = err.message ?: "No se pudo descartar la solicitud."
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                if (_uiState.value.procesandoDemandaId == item.id) {
+                    _uiState.update { it.copy(procesandoDemandaId = null) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Suma al catálogo de Compras un producto creado en esta sesión.
+     *
+     * Lee solo su ficha canónica: la transacción de creación ya la dejó en la
+     * caché local, así que aparece al instante en «Vincular producto» y en
+     * «Sin proveedor». Si la lectura falla, la próxima recarga completa lo
+     * recupera; nunca se pinta un producto inventado ni a medias.
+     */
+    private fun incorporarProductoNuevoAlCatalogo(productoId: String) {
+        val id = productoId.trim()
+        if (id.isBlank()) return
+        if (_uiState.value.todosLosProductos.any { it.id == id }) {
+            ProductosCreadosRecientes.consumir(id)
+            return
+        }
+        val farmaciaId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val producto = inventarioRepository.leerFichaRecienEscrita(farmaciaId, sucursalId, id)
+                if (producto == null) {
+                    // La ficha no existe: no hay nada real que mostrar.
+                    ProductosCreadosRecientes.consumir(id)
+                    return@launch
+                }
+                if (!contextoDeSesionSigueSiendo(farmaciaId, sucursalId)) return@launch
+                sincronizacionCoordinador.incorporarProductoRecienCreado(producto, farmaciaId, sucursalId)
+                ProductosCreadosRecientes.consumir(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Se conserva pendiente: la próxima lectura o el próximo aviso lo retoma.
+                Log.e(TAG, "No se pudo sumar el producto recién creado al catálogo: ${e.message}", e)
+            }
+        }
+    }
+
+    /** La lectura terminó en la misma farmacia y sede donde empezó (R1). */
+    private fun contextoDeSesionSigueSiendo(farmaciaId: String, sucursalId: String): Boolean =
+        farmaciaId == SessionManager.clienteIdGarantizado &&
+            sucursalId == SessionManager.sucursalIdEfectiva
 
     fun anexarFacturaAOrden(
         pedidoId: String,
@@ -564,15 +759,19 @@ class ComprasViewModel @JvmOverloads constructor(
         onResult: (Boolean, String) -> Unit
     ) = proveedoresCoordinador.reactivarProveedor(proveedor, onResult)
 
-    fun migrarProductosLegadosCoincidencia(onResult: (Boolean, String) -> Unit) =
-        proveedoresCoordinador.migrarProductosLegadosCoincidencia(onResult)
-
     fun vincularProductoAProveedor(
         productoId: String,
         proveedor: Proveedor,
         cantidadAPedir: Int = 0,
         onResultado: ((Result<Unit>) -> Unit)? = null
     ) = proveedoresCoordinador.vincularProductoAProveedor(productoId, proveedor, cantidadAPedir, onResultado)
+
+    /** Afiliación masiva: varios productos al mismo proveedor en una sola operación. */
+    fun vincularProductosMasivo(
+        productoIds: List<String>,
+        proveedor: Proveedor,
+        onResultado: ((Result<Unit>) -> Unit)? = null
+    ) = proveedoresCoordinador.vincularProductosMasivo(productoIds, proveedor, onResultado)
 
     fun desvincularProductoDeProveedor(
         productoId: String,
@@ -601,7 +800,62 @@ class ComprasViewModel @JvmOverloads constructor(
      * @param facturaId Identificador único de la factura.
      */
     fun seleccionarFactura(facturaId: String) {
+        // Una selección manual en Facturas rompe el rastro de regreso al proveedor:
+        // el botón de volver solo pertenece al recorrido que nació en su historial.
+        if (_uiState.value.facturaOrigenProveedorId != null) {
+            _uiState.update { it.copy(facturaOrigenProveedorId = null) }
+        }
         cuentasCoordinador.seleccionarFactura(facturaId)
+    }
+
+    /**
+     * Abre la factura de origen desde el historial de un proveedor y recuerda el
+     * camino de regreso a esa misma ficha y a su pestaña Historial (R18, R32).
+     *
+     * @param proveedorId Proveedor desde cuyo historial se abrió la factura.
+     * @param facturaId Factura de origen seleccionada.
+     */
+    fun abrirFacturaDesdeHistorialProveedor(proveedorId: String, facturaId: String) {
+        // Se pausa la escucha de la ficha mientras la persona revisa la factura
+        // (R8), pero se conserva el proveedor seleccionado para que su pestaña,
+        // su scroll y su contexto vuelvan exactamente al regresar (R18, R32).
+        establecerProveedorAbiertoReposicion(null)
+        _uiState.update {
+            it.copy(
+                tabSeleccionada = "CUENTAS",
+                facturaSeleccionadaId = facturaId,
+                facturaOrigenProveedorId = proveedorId.ifBlank { null },
+                subpestanaProveedorSolicitada = null,
+                mensajeError = null
+            )
+        }
+    }
+
+    /**
+     * Regresa de la factura de origen a la ficha del proveedor y a su pestaña
+     * Historial, sin perder el contexto del recorrido (R18, R32).
+     */
+    fun volverAHistorialProveedor() {
+        val proveedorId = _uiState.value.facturaOrigenProveedorId ?: return
+        _uiState.update {
+            it.copy(
+                tabSeleccionada = "PROVEEDORES",
+                facturaSeleccionadaId = "",
+                facturaOrigenProveedorId = null,
+                subpestanaProveedorSolicitada = "HISTORIAL",
+                mensajeError = null
+            )
+        }
+        seleccionarProveedor(proveedorId)
+    }
+
+    /**
+     * Consume la pestaña solicitada por el regreso para no forzarla en cada
+     * recomposición de la ficha del proveedor.
+     */
+    fun consumirSubpestanaProveedorSolicitada() {
+        if (_uiState.value.subpestanaProveedorSolicitada == null) return
+        _uiState.update { it.copy(subpestanaProveedorSolicitada = null) }
     }
 
     /**
@@ -634,15 +888,15 @@ class ComprasViewModel @JvmOverloads constructor(
         pagos: List<PagoDetalle> = emptyList()
     ) = cuentasCoordinador.registrarAbonoFactura(facturaId, monto, metodoPago, numeroOperacion, pagos)
 
+    fun anularAbonoFactura(facturaId: String, abonoId: String, motivo: String = "") =
+        cuentasCoordinador.anularAbonoFactura(facturaId, abonoId, motivo)
+
     fun abrirDialogoProrroga(factura: FacturaCompra) = cuentasCoordinador.abrirDialogoProrroga(factura)
 
     fun cerrarDialogoProrroga() = cuentasCoordinador.cerrarDialogoProrroga()
 
     fun prorrogarVencimientoFactura(facturaId: String, nuevaFechaVencimiento: String, motivo: String = "") =
         cuentasCoordinador.prorrogarVencimientoFactura(facturaId, nuevaFechaVencimiento, motivo)
-
-    fun marcarFacturaRevisada(facturaId: String) =
-        cuentasCoordinador.marcarFacturaRevisada(facturaId)
 
     fun abrirDialogoNotaCredito(factura: FacturaCompra) = cuentasCoordinador.abrirDialogoNotaCredito(factura)
 
@@ -656,9 +910,10 @@ class ComprasViewModel @JvmOverloads constructor(
         productoId: String = "",
         productoNombre: String = "",
         loteNumero: String = "",
-        cantidad: Double = 0.0
+        cantidad: Double = 0.0,
+        lineas: List<ComandoOperacionCompras.LineaNotaCredito> = emptyList()
     ) = cuentasCoordinador.registrarNotaCredito(
-        facturaId, numeroDocumento, monto, motivo, productoId, productoNombre, loteNumero, cantidad
+        facturaId, numeroDocumento, monto, motivo, productoId, productoNombre, loteNumero, cantidad, lineas
     )
 
     fun abrirDialogoAnularFactura(factura: FacturaCompra) = cuentasCoordinador.abrirDialogoAnularFactura(factura)
@@ -670,8 +925,16 @@ class ComprasViewModel @JvmOverloads constructor(
         respuestaPlata: String?,
         metodoDevolucion: String? = null,
         referenciaDevolucion: String? = null,
-        conDevolucion: Boolean = true
-    ) = cuentasCoordinador.confirmarAnulacionFactura(motivo, respuestaPlata, metodoDevolucion, referenciaDevolucion, conDevolucion)
+        conDevolucion: Boolean = true,
+        devolverRetenidas: Boolean = false
+    ) = cuentasCoordinador.confirmarAnulacionFactura(
+        motivo,
+        respuestaPlata,
+        metodoDevolucion,
+        referenciaDevolucion,
+        conDevolucion,
+        devolverRetenidas
+    )
 
     // ── SALDO A FAVOR DE PROVEEDOR ──
 
@@ -791,6 +1054,9 @@ class ComprasViewModel @JvmOverloads constructor(
     fun reintentarEscuchas() = sincronizacionCoordinador.reintentarEscuchas()
 
     fun recargarInventarioSilencioso() = sincronizacionCoordinador.recargarInventarioSilencioso()
+
+    /** Al volver a Compras, incluye el producto recién creado en pedidos y en vincular. */
+    fun refrescarCatalogoAlVolverAPantalla() = sincronizacionCoordinador.refrescarCatalogoAlVolverAPantalla()
 
     internal fun esFallaDeRed(error: Throwable?, detalle: String = ""): Boolean =
         carritoGestor.esFallaDeRed(error, detalle)

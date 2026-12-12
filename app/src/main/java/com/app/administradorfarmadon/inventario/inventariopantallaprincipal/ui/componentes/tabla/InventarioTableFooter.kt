@@ -1,17 +1,23 @@
 package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.tabla
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,102 +57,124 @@ fun InventarioTableFooter(
     errorMetricas: TraductorErroresHumanos.AvisoHumano? = null,
     onReintentarMetricas: () -> Unit = {}
 ) {
-    Surface(
-        color = FDColors.SurfaceElevated,
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(40.dp)
+            .background(EstiloApple.fondoCabeceraPanel.copy(alpha = 0.85f))
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Izquierda: Conteo de productos visible
-            Text(
-                text = "Mostrando $totalMostrados de $totalSede productos en esta sede",
-                style = EstiloApple.auxiliar.copy(
-                    color = FDColors.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            )
-
-            // Derecha: Métricas y valorización contable
-            if (errorMetricas != null && !metricasCompletas) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            HorizontalDivider(color = EstiloApple.bordeTarjeta.copy(alpha = 0.6f), thickness = 0.5.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Izquierda: Indicadores útiles de disponibilidad y vencimiento
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "⚠️ ${errorMetricas.causa}",
-                        style = EstiloApple.auxiliar.copy(
-                            color = FDColors.Error,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    )
-                    Text(
-                        text = "Reintentar",
-                        style = EstiloApple.auxiliar.copy(
-                            color = EstiloApple.acento,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        modifier = Modifier.clickable { onReintentarMetricas() }
-                    )
-                }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val moneda = monedaSimbolo.ifBlank { MonedaHelper.simboloMoneda() }
-                    val textoValor = if (metricasCompletas) {
-                        "$moneda " + String.format(Locale.US, "%.2f", valorTotal)
-                    } else {
-                        "…"
+                    val disponibles = (totalSede - sinStockCount).coerceAtLeast(0)
+                    if (metricasCompletas) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(EstiloApple.verde, CircleShape)
+                            )
+                            Text(
+                                text = "$disponibles con stock",
+                                style = EstiloApple.auxiliar.copy(
+                                    color = EstiloApple.textoSecundario,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                        }
+                        if (porVencerCount > 0) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .background(EstiloApple.ambar, CircleShape)
+                                )
+                                Text(
+                                    text = "$porVencerCount por vencer/vencidos",
+                                    style = EstiloApple.auxiliar.copy(
+                                        color = EstiloApple.ambar,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum"
+                                    )
+                                )
+                            }
+                        }
                     }
-                    Text(
-                        text = "Valor en stock: $textoValor",
-                        style = EstiloApple.auxiliar.copy(
-                            color = FDColors.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
-                        )
-                    )
+                }
 
-                    if (sinStockCount > 0) {
+                // Derecha: Valorización contable destacada con tipografía gruesa Apple
+                if (errorMetricas != null && !metricasCompletas) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = "• $sinStockCount sin stock",
+                            text = errorMetricas.causa,
                             style = EstiloApple.auxiliar.copy(
                                 color = FDColors.Error,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.5.sp
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         )
-                    }
-
-                    if (porVencerCount > 0) {
                         Text(
-                            text = "• $porVencerCount por vencer",
+                            text = "Reintentar",
                             style = EstiloApple.auxiliar.copy(
-                                color = FDColors.Warning,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.5.sp
+                                color = EstiloApple.acento,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            modifier = Modifier.clickable { onReintentarMetricas() }
+                        )
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val moneda = monedaSimbolo.ifBlank { MonedaHelper.simboloMoneda() }
+                        val textoValor = if (metricasCompletas) {
+                            "$moneda " + String.format(Locale.US, "%.2f", valorTotal)
+                        } else {
+                            "…"
+                        }
+                        Text(
+                            text = "Valor",
+                            style = EstiloApple.auxiliar.copy(
+                                color = EstiloApple.textoSecundario,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.5.sp
+                            )
+                        )
+                        Text(
+                            text = textoValor,
+                            style = EstiloApple.tituloSeccion.copy(
+                                color = EstiloApple.textoTitulo,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                fontFeatureSettings = "tnum"
                             )
                         )
                     }
-
-                    Text(
-                        text = "• Sincronizado",
-                        style = EstiloApple.auxiliar.copy(
-                            color = FDColors.TextTertiary,
-                            fontSize = 11.sp
-                        )
-                    )
                 }
             }
         }

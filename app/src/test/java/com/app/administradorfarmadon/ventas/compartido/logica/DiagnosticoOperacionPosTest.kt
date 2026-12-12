@@ -5,6 +5,7 @@ import com.app.administradorfarmadon.appconexioninternet.NetworkStatus
 import com.google.firebase.firestore.FirebaseFirestoreException
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -157,5 +158,23 @@ class DiagnosticoOperacionPosTest {
         val completo = diag.mensajeCompleto()
         assertTrue(completo.contains("Razón específica de negocio sin maquillar"))
         assertTrue(completo.contains(diag.titulo))
+    }
+
+    // R28: el botón Reintentar solo se promete cuando reintentar con la misma
+    // huella idempotente es seguro (red caída o servidor saturado). Todo lo
+    // demás se resuelve revisando datos, sesión o turno.
+    @Test
+    fun `red caida y servidor saturado admiten reintento`() {
+        assertTrue(DiagnosticoOperacionPos.esReintentable(TipoFallaOperacionPos.SIN_CONEXION_RED))
+        assertTrue(DiagnosticoOperacionPos.esReintentable(TipoFallaOperacionPos.LIMITE_SERVIDOR_SATURADO))
+    }
+
+    @Test
+    fun `negocio conflicto turno permisos y errores internos no visten reintento`() {
+        assertFalse(DiagnosticoOperacionPos.esReintentable(TipoFallaOperacionPos.VALIDACION_NEGOCIO))
+        assertFalse(DiagnosticoOperacionPos.esReintentable(TipoFallaOperacionPos.CONFLICTO_STOCK_O_CONCURRENCIA))
+        assertFalse(DiagnosticoOperacionPos.esReintentable(TipoFallaOperacionPos.TURNO_CAJA_INVALIDO))
+        assertFalse(DiagnosticoOperacionPos.esReintentable(TipoFallaOperacionPos.PERMISOS_O_SESION))
+        assertFalse(DiagnosticoOperacionPos.esReintentable(TipoFallaOperacionPos.ERROR_INTERNO_FIREBASE))
     }
 }

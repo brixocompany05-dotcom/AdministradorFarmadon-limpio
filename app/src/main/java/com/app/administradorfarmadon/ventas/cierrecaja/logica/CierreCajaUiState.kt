@@ -25,6 +25,9 @@ data class CierreCajaUiState(
     val mostrarDialogoApertura: Boolean = false,
     val mostrarDialogoMovimiento: Boolean = false,
     val tipoMovimientoManual: String = MovimientoCaja.TIPO_INGRESO,
+    val montoSugeridoMovimiento: Double? = null,
+    val movimientoEditando: MovimientoCaja? = null,
+    val movimientoEliminandoId: String? = null,
     val mostrarDialogoAjusteCierre: Boolean = false,
     val direccionAjusteCierre: String = MovimientoCaja.AJUSTE_SUMA,
     val ajustePendienteDireccion: String = "",
@@ -36,7 +39,8 @@ data class CierreCajaUiState(
     val sesionCerradaResultado: CajaSesion? = null,
     val historialSesiones: List<CajaSesion> = emptyList(),
     val pestanaHistorialActiva: Boolean = false,
-    val imprimiendoReporte: Boolean = false
+    val imprimiendoReporte: Boolean = false,
+    val detalleTurnoHistorial: DetalleTurnoCerrado = DetalleTurnoCerrado()
 ) {
     /** Total contado físicamente sumando cada billete y moneda ingresada. */
     val totalContado: Double
@@ -51,3 +55,30 @@ data class CierreCajaUiState(
     val estaAbierta: Boolean
         get() = estadoCaja.estado == CajaSesion.ESTADO_ABIERTA
 }
+
+data class ResumenVentaTurno(
+    val id: String = "",
+    val numeroCompleto: String = "",
+    val total: Double = 0.0,
+    val totalItems: Int = 0,
+    val fechaHoraMs: Long = 0L,
+    val estado: String = "COMPLETADA"
+)
+
+data class ResumenDevolucionTurno(
+    val id: String = "",
+    val numeroVenta: String = "",
+    val montoReembolso: Double = 0.0,
+    val metodoReembolso: String = "EFECTIVO",
+    val motivo: String = "",
+    val tipoDevolucion: String = "DEVOLUCION",
+    val fechaMs: Long = 0L
+)
+
+data class DetalleTurnoCerrado(
+    val sesionId: String = "",
+    val cargando: Boolean = false,
+    val ventas: List<ResumenVentaTurno> = emptyList(),
+    val movimientosManuales: List<MovimientoCaja> = emptyList(),
+    val devoluciones: List<ResumenDevolucionTurno> = emptyList()
+)

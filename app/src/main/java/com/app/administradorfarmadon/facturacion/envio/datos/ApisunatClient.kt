@@ -9,23 +9,25 @@ import okhttp3.ResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Response
 import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
+import kotlin.jvm.JvmSuppressWildcards
 
 interface ApisunatApi {
 
     @POST("personas/v1/sendBill")
     suspend fun sendBill(
-        @Body request: Map<String, Any?>
+        @Body request: Map<String, @JvmSuppressWildcards Any?>
     ): Response<ResponseBody>
 
     @POST("personas/v1/voidBill")
     suspend fun voidBill(
-        @Body request: Map<String, Any?>
+        @Body request: Map<String, @JvmSuppressWildcards Any?>
     ): Response<ResponseBody>
 
     @GET("documents/{id}/getById")
@@ -111,6 +113,7 @@ class ApisunatClient(
             val retrofit = Retrofit.Builder()
                 .baseUrl(baseUrl)
                 .client(okHttpClient)
+                .addConverterFactory(MoshiConverterFactory.create(moshi))
                 .build()
 
             return retrofit.create(ApisunatApi::class.java)
@@ -144,14 +147,20 @@ class ApisunatClient(
     ): ApisunatResultado {
         return try {
             val response = api.getDocumentById(documentId, personaId, personaToken)
-            procesarRespuesta(response)
+            // getById no repite el ID en el cuerpo: se usa el ID consultado
+            // para no declarar "ACEPTADO sin constancia" cuando el documento
+            // sí existe y solo falta el identificador en la respuesta.
+            procesarRespuesta(response, documentIdSolicitado = documentId)
         } catch (e: Exception) {
             Log.e(TAG, "Error consultando documento $documentId: ${e.message}", e)
             ApisunatResultado.FallaRed(e, e.message ?: "Falla al consultar documento")
         }
     }
 
-    internal fun procesarRespuesta(response: Response<ResponseBody>): ApisunatResultado {
+    internal fun procesarRespuesta(
+        response: Response<ResponseBody>,
+        documentIdSolicitado: String = ""
+    ): ApisunatResultado {
         val statusCode = response.code()
         val bodyString = try {
             if (response.isSuccessful) {
@@ -166,7 +175,8 @@ class ApisunatClient(
         if (response.isSuccessful && bodyString.isNotBlank()) {
             return try {
                 val json = mapAdapter.fromJson(bodyString) ?: emptyMap()
-                val docId = ((json["_id"] as? String) ?: (json["documentId"] as? String)).orEmpty().trim()
+                val docId = (((json["_id"] as? String) ?: (json["documentId"] as? String)).orEmpty().trim())
+                    .ifBlank { documentIdSolicitado.trim() }
 
                 // Determinar el estado SUNAT devuelto con igualdad estricta (cero contains engañosos)
                 val statusRaw = (json["status"] as? String).orEmpty().trim().uppercase()
@@ -174,9 +184,17 @@ class ApisunatClient(
                 val sunatResponse = json["sunatResponse"] as? Map<String, Any?>
                 @Suppress("UNCHECKED_CAST")
                 val cdrResponse = sunatResponse?.get("cdrResponse") as? Map<String, Any?>
-                val descripcionCdr = (cdrResponse?.get("description") as? String).orEmpty().ifBlank {
-                    (json["message"] as? String).orEmpty()
-                }
+                @Suppress("UNCHECKED_CAST")
+                val sunatErrorMap = sunatResponse?.get("error") as? Map<String, Any?>
+                val sunatErrorTexto = listOfNotNull(
+                    sunatErrorMap?.get("code")?.toString()?.takeIf { it.isNotBlank() },
+                    sunatErrorMap?.get("message")?.toString()?.takeIf { it.isNotBlank() }
+                        ?: (sunatResponse?.get("error") as? String)?.takeIf { it.isNotBlank() }
+                ).joinToString(" | ")
+                val descripcionCdr = (cdrResponse?.get("description") as? String).orEmpty()
+                    .ifBlank { sunatErrorTexto }
+                    .ifBlank { textoDeError(json["message"]) }
+                    .ifBlank { textoDeError(json["error"]) }
 
                 val xmlUrl = ((json["xml"] as? String) ?: (json["xmlUrl"] as? String)).orEmpty().trim()
                 val cdrUrl = ((json["cdr"] as? String) ?: (json["cdrUrl"] as? String)).orEmpty().trim()
@@ -290,16 +308,16 @@ class ApisunatClient(
             }
         }
 
-        // Falla HTTP o error del proveedor
-        var statusErr = ""
-        val mensajeError = try {
-            val errJson = mapAdapter.fromJson(bodyString) ?: emptyMap()
-            statusErr = (errJson["status"] as? String).orEmpty().trim().uppercase()
-            val msg = (errJson["message"] as? String) ?: (errJson["error"] as? String) ?: response.message()
-            msg.ifBlank { "Error HTTP $statusCode" }
+        // Falla HTTP o error del proveedor: se conserva el mensaje real del cuerpo
+        // para que la persona vea la causa y no un "Error HTTP 400" sin salida (R19).
+        var errJson: Map<String, Any?> = emptyMap()
+        try {
+            errJson = mapAdapter.fromJson(bodyString) ?: emptyMap()
         } catch (_: Exception) {
-            response.message().ifBlank { "Error HTTP $statusCode" }
+            // El cuerpo no es JSON; se usa como texto de diagnóstico.
         }
+        val statusErr = (errJson["status"] as? String).orEmpty().trim().uppercase()
+        val mensajeError = construirMensajeError(statusCode, response.message(), bodyString, errJson)
 
         // Quemado SOLO si status == "RECHAZADO" o error semántico 422 de SUNAT. Error 400 de formato = número LIBRE.
         val esRechazoSunat = statusErr == "RECHAZADO" || statusCode == 422
@@ -310,5 +328,40 @@ class ApisunatClient(
             esRechazoSunat = esRechazoSunat,
             rawJson = bodyString
         )
+    }
+
+    /**
+     * Construye el mensaje visible de un error del proveedor fiscal.
+     *
+     * Prioriza `message` o `error` del JSON; si no existen, muestra el cuerpo
+     * real recortado. Nunca deja un "Error HTTP" sin causa ni expone tokens:
+     * la respuesta de APISUNAT no los contiene.
+     */
+    private fun construirMensajeError(
+        statusCode: Int,
+        responseMessage: String,
+        bodyString: String,
+        errJson: Map<String, Any?>
+    ): String {
+        val mensajeJson = textoDeError(errJson["message"])
+        val errorJson = textoDeError(errJson["error"])
+        val detalle = when {
+            mensajeJson.isNotBlank() -> mensajeJson
+            errorJson.isNotBlank() -> errorJson
+            else -> bodyString.trim()
+        }.take(500)
+        val base = responseMessage.ifBlank { "Error HTTP $statusCode" }
+        return if (detalle.isBlank() || detalle == base) base else "Error HTTP $statusCode: $detalle"
+    }
+
+    /**
+     * Convierte cualquier valor de error del proveedor a texto legible.
+     * APISUNAT puede devolver `error` como texto, objeto o lista; ninguno se
+     * descarta porque todos explican la causa real del rechazo.
+     */
+    private fun textoDeError(valor: Any?): String = when (valor) {
+        null -> ""
+        is String -> valor.trim()
+        else -> valor.toString().trim()
     }
 }

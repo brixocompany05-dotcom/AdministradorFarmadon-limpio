@@ -215,7 +215,7 @@ fun AvisoFlotanteOrdenCerrada(
 
 /**
  * Alerta en tiempo real cuando un lote ya pertenece a otro producto o está
- * duplicado entre filas (R3, R18, 06-cerebro-diseno).
+ * duplicado entre filas (R3, R18, 12-cerebro-diseno).
  *
  * @param conflicto Conflicto detectado, o null cuando ya se corrigió.
  * @param onCorregir Lleva el foco a la fila que debe corregirse.

@@ -61,10 +61,12 @@ data class SucursalesUiState(
     val pasoActual: Int = 1
 ) {
     /**
-     * Sedes que consumen cupo del plan: solo las activas, igual que en el
-     * servidor. Una sede desactivada por mantenimiento libera su lugar.
+     * Sedes que ocupan cupo del plan: todas las existentes.
+     *
+     * Mantenimiento no es eliminación: una sede en mantenimiento sigue
+     * existiendo y conserva su lugar en el plan. Solo eliminarla libera cupo.
      */
-    val sedesActivas: Int get() = sucursales.count { it.activa }
+    val sedesOcupadas: Int get() = sucursales.size
 
     val sucursalesFiltradas: List<Sucursal> get() {
         return when (filtroEstado) {
@@ -74,8 +76,8 @@ data class SucursalesUiState(
         }
     }
 
-    val puedeCrearMas: Boolean get() = !limiteNoConfigurado && sedesActivas < maxSucursales
-    val porcentajeOcupado: Float get() = if (maxSucursales > 0) (sedesActivas.toFloat() / maxSucursales.toFloat()).coerceIn(0f, 1f) else 1f
+    val puedeCrearMas: Boolean get() = !limiteNoConfigurado && sedesOcupadas < maxSucursales
+    val porcentajeOcupado: Float get() = if (maxSucursales > 0) (sedesOcupadas.toFloat() / maxSucursales.toFloat()).coerceIn(0f, 1f) else 1f
     /** Plan multi-sede (R1 / F1): solo si maxSucursales > 1 se permite asignar personal itinerante ("todas"). */
     val planPermiteMultiSede: Boolean get() = maxSucursales > 1
 

@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.configuracion.pos.ui.componentes
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,10 +16,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CopyAll
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.pos.logica.PosConfigUiState
+import com.app.administradorfarmadon.configuracion.pos.logica.PosConfigValidador
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
@@ -51,128 +55,84 @@ fun PanelEstadoYGuardado(
     onGuardar: () -> Unit,
     onAplicarATodas: (() -> Unit)? = null
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(EstiloApple.fondoTarjeta, RoundedCornerShape(EstiloApple.radioTarjeta))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    val hayCambios = PosConfigValidador.hayCambios(uiState)
+    val colorEstado = when {
+        hayCambios -> EstiloApple.ambar
+        uiState.existeEnServidor && !uiState.esBorrador -> EstiloApple.verde
+        else -> EstiloApple.acento
+    }
+    val textoEstado = when {
+        hayCambios -> "Tienes cambios sin guardar"
+        uiState.existeEnServidor && !uiState.esBorrador -> {
+            val fecha = if (uiState.actualizadoEnMs > 0L) {
+                SimpleDateFormat("dd/MM HH:mm", LocalLocale.current.platformLocale).format(Date(uiState.actualizadoEnMs))
+            } else "reciente"
+            "Guardado · $fecha"
+        }
+        else -> "Funcionando con valores recomendados"
+    }
+
+    Surface(
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(0.5.dp, FDColors.Border),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconoAjusteApple(
-                icono = Icons.Default.Store,
-                color = EstiloApple.verde
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Estado de la sede",
-                    style = EstiloApple.cuerpo.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = FDColors.TextPrimary
-                )
-                Text(
-                    text = uiState.sucursalSeleccionadaNombre,
-                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                    color = FDColors.TextSecondary,
-                    maxLines = 1
-                )
-            }
-        }
-
-        LineaFina()
-
-        // Estado de las reglas en esta sede
-        if (uiState.existeEnServidor && !uiState.esBorrador) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(EstiloApple.verde.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = EstiloApple.verde,
-                    modifier = Modifier.size(20.dp)
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(colorEstado)
                 )
-                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    val fecha = if (uiState.actualizadoEnMs > 0L) {
-                        SimpleDateFormat("dd/MM/yyyy HH:mm", LocalLocale.current.platformLocale)
-                            .format(Date(uiState.actualizadoEnMs))
-                    } else {
-                        "Reciente"
-                    }
                     Text(
-                        text = "Reglas activas y guardadas",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = FDColors.TextPrimary
+                        text = uiState.sucursalSeleccionadaNombre,
+                        style = EstiloApple.cuerpo.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = FDColors.TextPrimary,
+                        maxLines = 1
                     )
                     Text(
-                        text = "Guardado por ${uiState.actualizadoPorNombre} el $fecha",
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                        color = FDColors.TextSecondary
+                        text = textoEstado,
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                        color = FDColors.TextSecondary,
+                        maxLines = 1
                     )
                 }
             }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(EstiloApple.ambar.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    imageVector = Icons.Default.WarningAmber,
-                    contentDescription = null,
-                    tint = EstiloApple.ambar,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Cambios sin guardar",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = FDColors.TextPrimary
-                    )
-                    Text(
-                        text = "Para activar estos límites en esta sede, presiona «Guardar reglas de esta sede».",
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                        color = FDColors.TextSecondary
-                    )
-                }
-            }
-        }
 
-        BotonPastilla(
-            texto = if (uiState.guardando) "Guardando..." else "Guardar reglas de esta sede",
-            onClick = onGuardar,
-            icono = Icons.Default.Save,
-            principal = true,
-            habilitado = !uiState.guardando && !uiState.aplicandoATodas,
-            cargando = uiState.guardando,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (onAplicarATodas != null && uiState.sucursales.size > 1) {
             BotonPastilla(
-                texto = if (uiState.aplicandoATodas) "Aplicando..." else "Aplicar a todas las sedes",
-                onClick = onAplicarATodas,
-                icono = Icons.Default.CopyAll,
-                habilitado = !uiState.guardando && !uiState.aplicandoATodas,
+                texto = when {
+                    uiState.guardando -> "Guardando…"
+                    !hayCambios -> "Todo al día"
+                    else -> "Guardar cambios"
+                },
+                onClick = onGuardar,
+                icono = Icons.Default.Save,
+                principal = true,
+                habilitado = !uiState.guardando && !uiState.aplicandoATodas && hayCambios,
+                cargando = uiState.guardando,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            if (onAplicarATodas != null && uiState.puedeElegirSede && uiState.sucursales.count { it.activa } > 1) {
+                BotonPastilla(
+                    texto = if (uiState.aplicandoATodas) "Copiando…" else "Copiar a todas las sedes",
+                    onClick = onAplicarATodas,
+                    icono = Icons.Default.CopyAll,
+                    habilitado = !uiState.guardando && !uiState.aplicandoATodas,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }

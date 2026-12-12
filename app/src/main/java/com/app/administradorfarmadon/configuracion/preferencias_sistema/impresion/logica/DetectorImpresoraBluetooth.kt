@@ -1,6 +1,5 @@
 package com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica
 
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.logica.DetectorTecladoFisico
 
 /**
  * Información pura de un dispositivo Bluetooth vinculado o detectado por el sistema.
@@ -108,6 +107,35 @@ object DetectorImpresoraBluetooth {
     const val BT_MAJOR_HEALTH = 0x0900
     const val BT_MAJOR_UNCATEGORIZED = 0x1F00
 
+    /**
+     * Nombres que en Bluetooth suelen ser lectores de código de barras, no
+     * impresoras. Se revisan antes de [TOKENS_IMPRESORA] porque algunas marcas
+     * (Zebra, Honeywell) fabrican ambos tipos de equipo.
+     */
+    private val TOKENS_LECTOR_CODIGO_BARRAS = listOf(
+        "barcode",
+        "scanner",
+        "reader",
+        "hid pos",
+        "tms hidkeyboard",
+        "symbol",
+        "honeywell",
+        "zebra",
+        "datalogic",
+        "newland",
+        "netum",
+        "eyoyo",
+        "inateck",
+        "tera",
+        "opticon",
+        "cipherlab",
+        "urovo",
+        "2d ",
+        "1d ",
+        "ccd ",
+        "laser"
+    )
+
     private val TOKENS_IMPRESORA = listOf(
         "printer",
         "impresora",
@@ -209,7 +237,7 @@ object DetectorImpresoraBluetooth {
         }
 
         val min = nombreLimpio.lowercase()
-        if (DetectorTecladoFisico.esLectorCodigoBarras(nombreLimpio)) return false
+        if (TOKENS_LECTOR_CODIGO_BARRAS.any { min.contains(it) }) return false
         if (TOKENS_NO_IMPRESORA.any { min.contains(it) }) return false
 
         when (candidato.majorDeviceClass) {
@@ -241,7 +269,7 @@ object DetectorImpresoraBluetooth {
         if (esImpresoraTermica(candidato)) return true
 
         val min = nombreLimpio.lowercase()
-        if (DetectorTecladoFisico.esLectorCodigoBarras(nombreLimpio)) return false
+        if (TOKENS_LECTOR_CODIGO_BARRAS.any { min.contains(it) }) return false
         if (TOKENS_NO_IMPRESORA.any { min.contains(it) }) return false
 
         return when (candidato.majorDeviceClass) {

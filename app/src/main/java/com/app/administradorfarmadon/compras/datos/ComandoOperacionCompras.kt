@@ -55,6 +55,50 @@ sealed interface ComandoOperacionCompras {
         }
     }
 
+    /**
+     * Anula un abono registrado por error, conservando el rastro original y
+     * devolviendo la factura a su saldo real. La corrección se audita con
+     * quién, cuándo y por qué, y vuelve a sincronizar la recepción del pedido.
+     */
+    data class AnularAbonoFactura(
+        override val operacionId: String,
+        override val farmaciaId: String,
+        override val sucursalId: String,
+        override val usuarioEmail: String,
+        override val usuarioNombre: String,
+        val facturaId: String,
+        val abonoId: String,
+        val motivo: String,
+        override val usuarioRol: String = ""
+    ) : ComandoOperacionCompras {
+        override fun calcularPayloadHuella(): String {
+            return "ANULAR_ABONO|$farmaciaId|$sucursalId|$facturaId|$abonoId|" +
+                "${motivo.trim().uppercase()}|${usuarioEmail.trim().lowercase()}"
+        }
+    }
+
+    /**
+     * Línea física de una nota de crédito multi-producto.
+     */
+    data class LineaNotaCredito(
+        val productoId: String,
+        val productoNombre: String = "",
+        /** Empaque que el proveedor facturó (ej. "Caja"). Es la unidad de control. */
+        val empaque: String = "",
+        val loteNumero: String = "",
+        /** Cantidad en la presentación elegida (ej. 1 blíster). */
+        val cantidad: Double,
+        val costoUnitario: Double = 0.0,
+        /** Presentación elegida por la persona (ej. "Blíster"). */
+        val presentacion: String = "",
+        /** Cantidad convertida al empaque facturado (1 blíster = 0.1 caja). */
+        val cantidadEnEmpaque: Double = 0.0,
+        /** Contenido de la presentación elegida (10 tabletas). */
+        val contenidoPresentacion: Double = 0.0,
+        /** Unidad del contenido (Tableta, ml, g...). */
+        val unidadContenido: String = ""
+    )
+
     data class RegistrarNotaCreditoFactura(
         override val operacionId: String,
         override val farmaciaId: String,
@@ -69,10 +113,25 @@ sealed interface ComandoOperacionCompras {
         val productoNombre: String = "",
         val loteNumero: String = "",
         val cantidad: Double = 0.0,
+        /** Líneas afectadas cuando la nota cubre varios productos o lotes. */
+        val lineas: List<LineaNotaCredito> = emptyList(),
         override val usuarioRol: String = ""
     ) : ComandoOperacionCompras {
         override fun calcularPayloadHuella(): String {
-            return "REGISTRAR_NC|$farmaciaId|$sucursalId|$facturaId|${numeroDocumento.trim().uppercase()}|${String.format(Locale.US, "%.2f", monto)}|${motivo.trim().uppercase()}|$productoId|${loteNumero.trim().uppercase()}|${String.format(Locale.US, "%.2f", cantidad)}"
+            val lineasHuella = if (lineas.isNotEmpty()) {
+                lineas.sortedWith(
+                    compareBy({ it.productoId }, { it.loteNumero }, { it.empaque }, { it.presentacion })
+                ).joinToString(";") {
+                    "${it.productoId.trim()}|${it.loteNumero.trim().uppercase()}|" +
+                        "${it.empaque.trim().uppercase()}|${it.presentacion.trim().uppercase()}|" +
+                        "${String.format(Locale.US, "%.2f", it.cantidad)}|" +
+                        "${String.format(Locale.US, "%.4f", it.cantidadEnEmpaque)}"
+                }
+            } else {
+                "$productoId|${loteNumero.trim().uppercase()}|${String.format(Locale.US, "%.2f", cantidad)}"
+            }
+            return "REGISTRAR_NC|$farmaciaId|$sucursalId|$facturaId|${numeroDocumento.trim().uppercase()}|" +
+                "${String.format(Locale.US, "%.2f", monto)}|${motivo.trim().uppercase()}|$lineasHuella"
         }
     }
 
@@ -88,6 +147,10 @@ sealed interface ComandoOperacionCompras {
         val guiaRetiro: String,
         val motivo: String,
         val modalidadCompensacion: String = "",
+        /** Condición real de la factura (CONTADO / CREDITO), leída del comprobante. */
+        val condicionPagoFactura: String = "",
+        /** Vencimiento real de la factura cuando es al crédito. */
+        val vencimientoPagoFactura: String = "",
         override val usuarioRol: String = ""
     ) : ComandoOperacionCompras {
         override fun calcularPayloadHuella(): String {
@@ -104,13 +167,14 @@ sealed interface ComandoOperacionCompras {
         val facturaId: String,
         val motivo: String,
         val conDevolucion: Boolean = true,
+        val devolverRetenidas: Boolean = false,
         val respuestaPlata: String = "",
         val metodoDevolucion: String = "",
         val referenciaDevolucion: String = "",
         override val usuarioRol: String = ""
     ) : ComandoOperacionCompras {
         override fun calcularPayloadHuella(): String {
-            return "ANULAR_FACTURA|$farmaciaId|$sucursalId|${facturaId.trim()}|${motivo.trim().uppercase()}|$conDevolucion|${respuestaPlata.trim().uppercase()}|${metodoDevolucion.trim().uppercase()}|${referenciaDevolucion.trim().uppercase()}"
+            return "ANULAR_FACTURA|$farmaciaId|$sucursalId|${facturaId.trim()}|${motivo.trim().uppercase()}|$conDevolucion|$devolverRetenidas|${respuestaPlata.trim().uppercase()}|${metodoDevolucion.trim().uppercase()}|${referenciaDevolucion.trim().uppercase()}"
         }
     }
 
@@ -147,6 +211,10 @@ sealed interface ComandoOperacionCompras {
         val costoUnitario: Double = 0.0,
         val proveedorNombre: String = "",
         val proveedorId: String = "",
+        /** Factura del proveedor que respalda la reposición (canje). */
+        val facturaOrigen: String = "",
+        /** Expediente de reclamo que originó la reposición. */
+        val reclamoId: String = "",
         override val usuarioRol: String = ""
     ) : ComandoOperacionCompras {
         override fun calcularPayloadHuella(): String {
@@ -170,6 +238,33 @@ sealed interface ComandoOperacionCompras {
     ) : ComandoOperacionCompras {
         override fun calcularPayloadHuella(): String {
             return "SALIDA_AJUSTE|$farmaciaId|$sucursalId|${productId.trim()}|${loteNumero.trim().uppercase()}|$tipo|${String.format(Locale.US, "%.2f", cantidad)}|${motivo.trim().uppercase()}"
+        }
+    }
+
+    data class SalidaMuestra(
+        override val operacionId: String,
+        override val farmaciaId: String,
+        override val sucursalId: String,
+        override val usuarioEmail: String,
+        override val usuarioNombre: String,
+        val productId: String,
+        val productoNombre: String,
+        val empaque: String,
+        val loteNumero: String,
+        val vencimiento: String,
+        val cantidad: Double,
+        val destino: String, // PROFESIONAL | USO_INTERNO | DEVOLUCION_PROVEEDOR
+        val destinatario: String = "",
+        val nota: String = "",
+        val valorReferencialUnitario: Double = 0.0,
+        override val usuarioRol: String = ""
+    ) : ComandoOperacionCompras {
+        override fun calcularPayloadHuella(): String {
+            // El valor referencial no entra en la huella: es informativo y sale
+            // del precio de la ficha, que puede cambiar sin cambiar la entrega.
+            return "SALIDA_MUESTRA|$farmaciaId|$sucursalId|${productId.trim()}|" +
+                "${loteNumero.trim().uppercase()}|${String.format(Locale.US, "%.3f", cantidad)}|" +
+                "${destino.trim().uppercase()}|${destinatario.trim().uppercase()}|${nota.trim().uppercase()}"
         }
     }
 
@@ -209,20 +304,6 @@ sealed interface ComandoOperacionCompras {
         }
     }
 
-    data class MarcarRevisionFactura(
-        override val operacionId: String,
-        override val farmaciaId: String,
-        override val sucursalId: String,
-        override val usuarioEmail: String,
-        override val usuarioNombre: String,
-        val facturaId: String,
-        override val usuarioRol: String = ""
-    ) : ComandoOperacionCompras {
-        override fun calcularPayloadHuella(): String {
-            return "MARCAR_REVISION|$farmaciaId|$sucursalId|${facturaId.trim()}|${usuarioEmail.trim().lowercase()}|${usuarioNombre.trim().uppercase()}"
-        }
-    }
-
     data class RecepcionPedido(
         override val operacionId: String,
         override val farmaciaId: String,
@@ -251,7 +332,7 @@ sealed interface ComandoOperacionCompras {
     ) : ComandoOperacionCompras {
         override fun calcularPayloadHuella(): String {
             val itemsStr = items.sortedBy { it.productoId + it.loteNumero }
-                .joinToString(";") { "${it.productoId}:${it.loteNumero}:${it.cantidadTotal}:${String.format(Locale.US, "%.2f", it.costoUnitarioReal)}" }
+                .joinToString(";") { "${it.productoId}:${it.loteNumero}:${com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper.formatearCantidad(it.cantidadTotal)}:${String.format(Locale.US, "%.2f", it.costoUnitarioReal)}" }
             val listaPagos = if (pagosRecepcion.isNotEmpty()) {
                 pagosRecepcion.map {
                     "${it.metodoPago.trim().uppercase()}:${String.format(Locale.US, "%.2f", it.monto)}:${it.numeroOperacion.trim().uppercase()}"

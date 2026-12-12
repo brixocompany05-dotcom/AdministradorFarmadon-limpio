@@ -2,19 +2,24 @@ package com.app.administradorfarmadon.inventario.editarproductosinventario.ui.co
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,31 +32,34 @@ import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDLottieFeedba
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.FilaValorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.ProgresoCamposObligatoriosApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFichaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.TituloGrupo
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CondicionVenta
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.filasResultado
-import com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes.FilaVerificacionItem
-import com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes.PanelVerificacionGuardado
+import com.app.administradorfarmadon.inventario.compartido.logica.CondicionVenta
+import com.app.administradorfarmadon.inventario.compartido.logica.filasResultado
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.BotonGuardarFichaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.FilaVerificacionItem
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.PanelVerificacionGuardado
 import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.EditarProductoUiState
 import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.EstadoGuardadoEdicion
 
 /**
  * Panel derecho: resumen en vivo de la ficha en edición y acción principal.
  *
- * El botón se activa únicamente si hubo cambios reales y la ficha está
- * completa. Comparte el mismo botón con la barra inferior de la tablet
- * chica (dueño único: [BotonGuardarProductoEditarApple]).
+ * El botón se activa cuando hay cambios reales; los datos faltantes lo
+ * explican como siempre y tocar conduce al campo en el formulario.
+ * Comparte el botón con crear (dueño único: [BotonGuardarFichaApple]).
  */
 @Composable
 fun EditarResumenPanel(
     state: EditarProductoUiState,
     onSave: () -> Unit,
     onRetry: () -> Unit,
+    onCorregir: () -> Unit,
     onSuccessExit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -228,8 +236,10 @@ fun EditarResumenPanel(
                                 modifier = Modifier.padding(top = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                BotonGuardarProductoEditarApple(
-                                    state = state,
+                                BotonGuardarFichaApple(
+                                    texto = state.textoBotonGuardar,
+                                    listoParaGuardar = state.listoParaGuardar,
+                                    habilitado = state.isAnyFieldChanged,
                                     onSave = onSave,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -246,64 +256,78 @@ fun EditarResumenPanel(
                     }
 
                     EstadoGuardadoEdicion.GUARDANDO -> {
-                        PanelVerificacionGuardado(
-                            nombre = state.nombre,
-                            fasesCompletadas = state.fasesCompletadas,
-                            faseActual = state.faseVerificacionActual
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 32.dp, horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CargaApple(
+                                size = 28.dp,
+                                strokeWidth = 3.dp,
+                                color = EstiloApple.acento
+                            )
+                            Text(
+                                text = "Actualizando...",
+                                style = EstiloApple.tituloSeccion.copy(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = EstiloApple.textoTitulo,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = state.nombre.ifBlank { "Producto" },
+                                style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                                color = EstiloApple.textoSecundario,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     EstadoGuardadoEdicion.EXITO -> {
+                        LaunchedEffect(Unit) {
+                            kotlinx.coroutines.delay(900)
+                            onSuccessExit()
+                        }
                         Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 32.dp, horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Spacer(modifier = Modifier.height(20.dp))
-
-                                FDLottieFeedback(
-                                    resId = R.raw.anim_exito,
-                                    isLoop = false,
-                                    size = 90.dp
-                                )
-
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "¡Ficha actualizada con éxito!",
-                                        style = EstiloApple.tituloSeccion.copy(
-                                            fontSize = 17.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = EstiloApple.verde
-                                        ),
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "Los datos de \"${state.nombre}\" ya están actualizados en tu inventario.",
-                                        style = EstiloApple.cuerpo.copy(
-                                            fontSize = 14.sp,
-                                            color = FDColors.TextSecondary
-                                        ),
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
-                                }
-                            }
-
-                            BotonPastilla(
-                                texto = "Volver al inventario",
-                                onClick = onSuccessExit,
-                                principal = true,
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .bounceClick()
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(EstiloApple.verde.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = EstiloApple.verde,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Text(
+                                text = "Actualizado con éxito",
+                                style = EstiloApple.tituloSeccion.copy(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = EstiloApple.verde,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = state.nombre.ifBlank { "Producto" },
+                                style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                                color = EstiloApple.textoSecundario,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -372,15 +396,41 @@ fun EditarResumenPanel(
                                 }
                             }
 
-                            BotonPastilla(
-                                texto = if (state.baselineSnapshot == null) "Reintentar carga" else "Reintentar actualización",
-                                onClick = onRetry,
-                                icono = Icons.Default.Refresh,
-                                principal = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .bounceClick()
-                            )
+                            if (state.errorReintentable) {
+                                BotonPastilla(
+                                    texto = if (state.baselineSnapshot == null) "Reintentar carga" else "Reintentar actualización",
+                                    onClick = onRetry,
+                                    icono = Icons.Default.Refresh,
+                                    principal = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bounceClick()
+                                )
+                            } else if (state.baselineSnapshot == null) {
+                                // La ficha no se pudo cargar por una causa que no se
+                                // arregla reintentando (por ejemplo, ya no existe):
+                                // la salida honesta es volver al inventario.
+                                BotonPastilla(
+                                    texto = "Volver al inventario",
+                                    onClick = onSuccessExit,
+                                    principal = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bounceClick()
+                                )
+                            } else {
+                                // Error de negocio: no se reintenta a ciegas. Se
+                                // vuelve a la ficha con lo escrito para corregir
+                                // el dato que corresponda.
+                                BotonPastilla(
+                                    texto = "Volver a la ficha",
+                                    onClick = onCorregir,
+                                    principal = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bounceClick()
+                                )
+                            }
                         }
                     }
                 }

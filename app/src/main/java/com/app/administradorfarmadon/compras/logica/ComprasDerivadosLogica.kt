@@ -24,7 +24,8 @@ data class ComprasEstadoDerivado(
     val facturasPagadasCount: Int,
     val productosDelProveedorSeleccionado: List<PharmProduct>,
     val proveedoresFiltradosDirectorio: List<Proveedor>,
-    val saldoYaAcreditadoFacturaAnular: Double
+    val saldoYaAcreditadoFacturaAnular: Double,
+    val sugerenciasReposicion: List<SugerenciaReposicion>
 )
 
 /**
@@ -32,27 +33,60 @@ data class ComprasEstadoDerivado(
  * a partir de la verdad actual del estado.
  */
 fun calcularDerivadosCompras(state: ComprasUiState): ComprasEstadoDerivado {
-    val provActivos = state.proveedores.filter { it.activo }
-    val grupos = agruparProductosPorProveedor(state.todosLosProductos, provActivos, state.busquedaQuery)
-    val enCamino = pedidosEnCaminoPorProducto(state.pedidosAbiertos)
-    val activos = pedidosActivosPorProveedor(state.pedidosPorProveedor, state.todosLosProductos, state.proveedores)
+    val tab = state.tabSeleccionada
+    val esReposicion = tab == "REPOSICION" || tab.isBlank()
+    val esProveedores = tab == "PROVEEDORES"
+
+    // Cálculos pesados de catálogo y reposición solo cuando la pestaña los necesita (R34)
+    val grupos = if (esReposicion) {
+        val provActivos = state.proveedores.filter { it.activo }
+        agruparProductosPorProveedor(state.todosLosProductos, provActivos, state.busquedaQuery)
+    } else emptyMap()
+
+    val enCamino = if (esReposicion) pedidosEnCaminoPorProducto(state.pedidosAbiertos) else emptyMap()
+
+    val activos = if (esReposicion) {
+        pedidosActivosPorProveedor(
+            pedidosPorProveedor = state.pedidosPorProveedor,
+            todosLosProductos = state.todosLosProductos,
+            proveedores = state.proveedores,
+            presentaciones = state.presentacionesCarrito
+        )
+    } else emptyList()
+
     val provSel = seleccionarProveedorEntidad(state.proveedores, state.proveedorSeleccionadoId)
     val facturasProv = if (provSel != null) state.facturas.filter { it.proveedorId == provSel.id } else emptyList()
-    val deuda = if (provSel != null) deudaPendienteProveedor(state.facturas, provSel, state.proveedores) else 0.0
-    val cantPend = if (provSel != null) facturasPendientesCountProveedor(state.facturas, provSel, state.proveedores) else 0
-    val cantPag = if (provSel != null) facturasPagadasCountProveedor(state.facturas, provSel, state.proveedores) else 0
-    val delProv = productosDelProveedorSeleccionado(
-        state.todosLosProductos,
-        state.facturas,
-        state.proveedores,
-        state.proveedorSeleccionadoId
-    )
+    val deuda = if (provSel != null) deudaPendienteProveedor(state.facturas, provSel) else 0.0
+    val cantPend = if (provSel != null) facturasPendientesCountProveedor(state.facturas, provSel) else 0
+    val cantPag = if (provSel != null) facturasPagadasCountProveedor(state.facturas, provSel) else 0
+    val delProv = if (esProveedores) {
+        productosDelProveedorSeleccionado(
+            state.todosLosProductos,
+            state.facturas,
+            state.proveedores,
+            state.proveedorSeleccionadoId
+        )
+    } else emptyList()
+
     // El directorio gestiona su propio filtro local (activos, con saldo, archivados, búsqueda).
-    // Proveer la lista total de proveedores para que los contadores y archivados funcionen correctamente.
     val dirProveedores = state.proveedores
-    val saldoYaAcreditado = state.facturaParaAnular?.let { fact ->
-        saldoYaAcreditadoPorNotas(state.proveedores.firstOrNull { it.id == fact.proveedorId }, fact.id)
-    } ?: 0.0
+    val saldoYaAcreditado = if (esProveedores) {
+        state.facturaParaAnular?.let { fact ->
+            saldoYaAcreditadoPorNotas(state.proveedores.firstOrNull { it.id == fact.proveedorId }, fact.id)
+        } ?: 0.0
+    } else 0.0
+
+    val sugerencias = if (esReposicion) {
+        filtrarSugerenciasBloqueadas(
+            sugerencias = calcularSugerenciasReposicion(
+                productos = state.todosLosProductos,
+                enCamino = enCamino,
+                carrito = carritoPlano(state.pedidosPorProveedor)
+            ),
+            pedidosAbiertos = state.pedidosAbiertos,
+            proveedores = state.proveedores
+        )
+    } else emptyList()
 
     return ComprasEstadoDerivado(
         gruposPorProveedor = grupos,
@@ -65,6 +99,7 @@ fun calcularDerivadosCompras(state: ComprasUiState): ComprasEstadoDerivado {
         facturasPagadasCount = cantPag,
         productosDelProveedorSeleccionado = delProv,
         proveedoresFiltradosDirectorio = dirProveedores,
-        saldoYaAcreditadoFacturaAnular = saldoYaAcreditado
+        saldoYaAcreditadoFacturaAnular = saldoYaAcreditado,
+        sugerenciasReposicion = sugerencias
     )
 }

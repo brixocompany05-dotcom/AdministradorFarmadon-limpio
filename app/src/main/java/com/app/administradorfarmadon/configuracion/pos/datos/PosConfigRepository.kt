@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.configuracion.pos.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
@@ -6,10 +7,11 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.configuracion.metodospago.datos.SucursalCatalogo
 import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
 import com.app.administradorfarmadon.configuracion.pos.modelo.PosDescuentoConfig
+import com.app.administradorfarmadon.configuracion.pos.modelo.PosFiadoConfig
+import com.google.firebase.firestore.SetOptions
 import com.app.administradorfarmadon.configuracion.sucursales.datos.SucursalesPaths
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -50,13 +52,14 @@ class PosConfigRepository(
         }
         val reg = SucursalesPaths.sucursales(db, f).addSnapshotListener { snap, err ->
             if (err != null) {
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             val lista = snap?.documents?.mapNotNull { doc ->
                 SucursalCatalogo(
                     id = doc.id,
-                    nombre = doc.getString("nombre") ?: "Sede sin nombre"
+                    nombre = doc.getString("nombre") ?: "Sede sin nombre",
+                    activa = doc.getBoolean("activa") != false
                 )
             } ?: emptyList()
             trySend(lista)
@@ -76,7 +79,7 @@ class PosConfigRepository(
                 // Error real (red/permiso/servidor): se propaga, no se viste de
                 // "sin configuración". El .catch de cada pantalla lo muestra con su
                 // causa y su Reintentar (R19 / F6: un error nunca parece vacío).
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             if (snap == null || !snap.exists()) {
@@ -121,8 +124,8 @@ class PosConfigRepository(
         usuarioNombre: String,
         rolUsuario: String
     ): Result<Unit> {
-        if (!com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = rolUsuario)) {
-            return Result.failure(SecurityException("Solo el dueño puede modificar las reglas del POS."))
+        if (!com.app.administradorfarmadon.compartido.logica.PermisosSesion.configurarPos) {
+            return Result.failure(SecurityException("No tienes permiso para modificar las reglas del POS."))
         }
 
         val s = sucursalId.ifBlank { "principal" }
@@ -141,9 +144,74 @@ class PosConfigRepository(
                 usuarioNombre = usuarioNombre,
                 rolUsuario = rolUsuario
             )
-            docRef.set(mapa, SetOptions.merge()).await()
+            docRef.set(mapa).await()
             Result.success(Unit)
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Guarda SOLO la sección fiado de la sede (merge: no toca el resto de
+     * reglas). Puerta exclusiva del dueño: nadie más enciende el crédito.
+     */
+    suspend fun guardarFiado(
+        sucursalId: String,
+        fiado: PosFiadoConfig,
+        usuarioId: String,
+        usuarioNombre: String,
+        rolUsuario: String
+    ): Result<Unit> {
+        if (!com.app.administradorfarmadon.compartido.logica.PermisosSesion.esDueno) {
+            return Result.failure(SecurityException("Solo el dueño puede configurar el fiado de la farmacia."))
+        }
+        val s = sucursalId.ifBlank { "principal" }
+        val f = SessionManager.clienteIdGarantizado
+        if (f.isBlank()) {
+            return Result.failure(IllegalStateException("No hay una farmacia identificada en la sesión activa."))
+        }
+        return try {
+            val docRef = refPosConfig(s)
+            val snap = docRef.get().await()
+            val ahoraMs = System.currentTimeMillis()
+            if (!snap.exists()) {
+                val base = obtener(s)
+                docRef.set(
+                    PosConfigMapper.crearMapaParaGuardar(
+                        config = base.copy(fiado = fiado),
+                        farmaciaId = f,
+                        sucursalId = s,
+                        usuarioId = usuarioId,
+                        usuarioNombre = usuarioNombre,
+                        rolUsuario = rolUsuario,
+                        ahoraMs = ahoraMs
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "fiado" to mapOf(
+                            "activo" to fiado.activo,
+                            "plazoDiasDefecto" to fiado.plazoDiasDefecto,
+                            "limiteDefectoCentimos" to fiado.limiteDefectoCentimos,
+                            "permitirParcial" to fiado.permitirParcial,
+                            "bloquearSiVencida" to fiado.bloquearSiVencida
+                        ),
+                        "guardadoPorId" to usuarioId,
+                        "guardadoPorNombre" to usuarioNombre.trim(),
+                        "guardadoPorRol" to rolUsuario.trim(),
+                        "guardadoEnMs" to ahoraMs,
+                        "actualizadoPorId" to usuarioId,
+                        "actualizadoPorNombre" to usuarioNombre.trim(),
+                        "actualizadoPorRol" to rolUsuario.trim(),
+                        "actualizadoEnMs" to ahoraMs
+                    ),
+                    SetOptions.merge()
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Result.failure(e)
         }
     }
@@ -157,8 +225,8 @@ class PosConfigRepository(
         usuarioNombre: String,
         rolUsuario: String
     ): Result<Int> {
-        if (!com.app.administradorfarmadon.compartido.logica.PuertaDueno.esDueno(rolNombre = rolUsuario)) {
-            return Result.failure(SecurityException("Solo el dueño puede aplicar reglas masivas."))
+        if (!com.app.administradorfarmadon.compartido.logica.PermisosSesion.configurarPos) {
+            return Result.failure(SecurityException("No tienes permiso para aplicar reglas masivas."))
         }
         val f = SessionManager.clienteIdGarantizado
         if (f.isBlank()) {
@@ -191,7 +259,7 @@ class PosConfigRepository(
                 // La ruta usa la MISMA farmacia `f` capturada al inicio (R1/F1): no se
                 // vuelve a consultar la sesión dentro del batch, así un cambio de sesión
                 // durante la espera no mezcla contextos ni escribe en otra farmacia.
-                batch.set(refPosConfig(sId, f), mapa, SetOptions.merge())
+                batch.set(refPosConfig(sId, f), mapa)
             }
             batch.commit().await()
             Result.success(operaciones.size)

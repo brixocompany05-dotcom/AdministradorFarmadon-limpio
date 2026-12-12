@@ -10,9 +10,10 @@ import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadProdu
  * ("mg", "mg/5mL"). `medidaConcentracion` es solo el espejo del envase
  * ("30 Tab") y nunca se lee como dosis.
  *
- * Gobierna además la matriz de coherencia entre forma farmacéutica, unidad de
- * concentración, envase comercial y unidad del contenido, para que la interfaz
- * filtre opciones imposibles y el guardado valide con la misma regla.
+ * La coherencia se decide por pareja (forma + envase + unidad de contenido),
+ * no por listas sueltas: cada forma declara exactamente qué unidades acepta
+ * en cada envase. Así la interfaz no ofrece una pareja que el guardado va a
+ * rechazar y el catálogo físico no contradice la ficha clínica.
  *
  * Kotlin puro: sin Android, Firebase ni Compose. Se prueba en JVM.
  */
@@ -30,133 +31,224 @@ object CatalogoFarmaceutico {
     /**
      * Regla física y clínica de una familia de formas farmacéuticas.
      *
-     * @property empaquesCompatibles Envases donde esa forma puede existir.
-     * @property unidadesContenido Unidades de medida del contenido del envase.
+     * @property contenidoPorEmpaque Unidades de contenido que esa forma admite
+     *        en cada envase concreto. Es la verdad clínica por pareja.
      * @property unidadesConcentracion Unidades de dosis válidas para esa forma.
      */
     private data class PerfilForma(
-        val empaquesCompatibles: Set<String>,
-        val unidadesContenido: Set<String>,
+        val contenidoPorEmpaque: Map<String, Set<String>>,
         val unidadesConcentracion: Set<String>
+    ) {
+        /** Envases donde esa forma puede existir. */
+        val empaquesCompatibles: Set<String>
+            get() = contenidoPorEmpaque.keys
+
+        /** Unión de unidades de contenido de la forma, para filtros parciales. */
+        val unidadesContenido: Set<String>
+            get() = contenidoPorEmpaque.values.flatten().toSet()
+
+        /**
+         * Unidades que esa forma admite en un envase concreto.
+         *
+         * La comparación ignora mayúsculas y tildes para que "Blister" y
+         * "Blíster" no creen dos reglas distintas.
+         */
+        fun unidadesPara(empaque: String): Set<String> {
+            val clave = claveEmpaque(empaque)
+            return contenidoPorEmpaque.entries
+                .firstOrNull { claveEmpaque(it.key) == clave }
+                ?.value
+                .orEmpty()
+        }
+    }
+
+    /** Pareja clínica canónica, expuesta para la prueba de cero contradicciones. */
+    internal data class ParContenido(
+        val forma: String,
+        val empaque: String,
+        val unidad: String
     )
+
+    private fun perfil(
+        concentracion: Set<String>,
+        vararg contenido: Pair<String, Set<String>>
+    ): PerfilForma = PerfilForma(contenido.toMap(), concentracion)
 
     private val CONCENTRACION_SOLIDA = setOf("mg", "g", "mcg", "UI")
     private val CONCENTRACION_TOPICA = setOf("mg", "g", "mcg", "UI", "%")
     private val CONCENTRACION_LIQUIDA = setOf("mg", "g", "mcg", "UI", "%", "mg/mL", "mg/5mL", "UI/mL")
     private val CONCENTRACION_TODAS = setOf("mg", "g", "mcg", "UI", "%", "mg/mL", "mg/5mL", "UI/mL")
 
+    private val EMPAQUES_OTRO: List<String> = listOf(
+        "Caja", "Frasco", "Botella", "Tubo", "Blíster", "Ampolla", "Sobre",
+        "Gotero", "Spray", "Lata", "Bolsa", "Pote", "Inhalador", "Sachet",
+        "Tira", "Paquete", "Unidad"
+    )
+
+    private val UNIDADES_CONTENIDO_OTRO: Set<String> = setOf(
+        "Tab", "Cáp", "Sob", "Und", "Par", "ml", "L", "Got", "g", "kg", "Dosis"
+    )
+
     /**
      * Matriz canónica por forma farmacéutica (SSOT - R25).
+     *
+     * Cada forma declara el contenido real de cada envase. No hay productos
+     * cartesianos: un Frasco de tabletas acepta Tab/Cáp, un Frasco de polvo
+     * acepta g/kg y un Frasco de jarabe acepta ml/L, sin mezclarse entre sí.
      */
     private val PERFILES_POR_FORMA: Map<String, PerfilForma> = buildMap {
-        val solidosOrales = PerfilForma(
-            empaquesCompatibles = setOf("Caja", "Blíster", "Frasco", "Sobre", "Tira", "Unidad"),
-            unidadesContenido = setOf("Tab", "Cáp", "Und"),
-            unidadesConcentracion = CONCENTRACION_SOLIDA
+        val solidosOrales = perfil(
+            CONCENTRACION_SOLIDA,
+            "Caja" to setOf("Tab", "Cáp", "Und"),
+            "Blíster" to setOf("Tab", "Cáp", "Und"),
+            "Frasco" to setOf("Tab", "Cáp"),
+            "Sobre" to setOf("Tab", "Cáp"),
+            "Tira" to setOf("Tab", "Cáp", "Und"),
+            "Unidad" to setOf("Tab", "Cáp", "Und")
         )
         listOf("TABLETA", "CAPSULA", "COMPRIMIDO", "GRAGEA").forEach { put(it, solidosOrales) }
 
         put(
             "EFERVESCENTE",
-            PerfilForma(
-                empaquesCompatibles = setOf("Caja", "Tubo", "Sobre", "Blíster", "Frasco", "Tira", "Unidad"),
-                unidadesContenido = setOf("Tab", "Sob", "g", "Und"),
-                unidadesConcentracion = CONCENTRACION_SOLIDA
+            perfil(
+                CONCENTRACION_SOLIDA,
+                "Caja" to setOf("Tab", "Und"),
+                "Tubo" to setOf("Tab", "Und"),
+                "Sobre" to setOf("Tab"),
+                "Blíster" to setOf("Tab"),
+                "Frasco" to setOf("Tab"),
+                "Tira" to setOf("Tab"),
+                "Unidad" to setOf("Tab", "Und")
             )
         )
 
-        val polvosYGranulados = PerfilForma(
-            empaquesCompatibles = setOf("Caja", "Sobre", "Frasco", "Pote", "Lata", "Sachet", "Bolsa", "Unidad"),
-            unidadesContenido = setOf("Sob", "g", "kg", "mg", "Und"),
-            unidadesConcentracion = CONCENTRACION_TOPICA
+        val polvosYGranulados = perfil(
+            CONCENTRACION_TOPICA,
+            "Caja" to setOf("Sob", "Und"),
+            "Sobre" to setOf("g"),
+            "Frasco" to setOf("g", "kg"),
+            "Pote" to setOf("g", "kg"),
+            "Lata" to setOf("g", "kg"),
+            "Sachet" to setOf("g"),
+            "Bolsa" to setOf("Sob", "g", "kg"),
+            "Unidad" to setOf("g", "Und")
         )
         listOf("POLVO", "GRANULADO").forEach { put(it, polvosYGranulados) }
 
-        val liquidosOralesYTopicos = PerfilForma(
-            empaquesCompatibles = setOf("Frasco", "Botella", "Caja", "Sachet", "Sobre", "Unidad"),
-            unidadesContenido = setOf("ml", "L"),
-            unidadesConcentracion = CONCENTRACION_LIQUIDA
+        val liquidosOralesYTopicos = perfil(
+            CONCENTRACION_LIQUIDA,
+            "Frasco" to setOf("ml", "L"),
+            "Botella" to setOf("ml", "L"),
+            "Caja" to setOf("Und"),
+            "Sachet" to setOf("ml"),
+            "Sobre" to setOf("ml"),
+            "Unidad" to setOf("ml", "Und")
         )
         listOf("JARABE", "SUSPENSION", "LOCION", "SHAMPOO").forEach { put(it, liquidosOralesYTopicos) }
 
         put(
             "SOLUCION",
-            PerfilForma(
-                empaquesCompatibles = setOf("Frasco", "Botella", "Gotero", "Ampolla", "Spray", "Caja", "Bolsa", "Sachet", "Unidad"),
-                unidadesContenido = setOf("ml", "L", "Got", "Dosis", "Und"),
-                unidadesConcentracion = CONCENTRACION_LIQUIDA
+            perfil(
+                CONCENTRACION_LIQUIDA,
+                "Frasco" to setOf("ml", "L", "Got"),
+                "Botella" to setOf("ml", "L"),
+                "Gotero" to setOf("ml", "Got"),
+                "Ampolla" to setOf("ml"),
+                "Spray" to setOf("ml", "L", "Got"),
+                "Caja" to setOf("Und"),
+                "Bolsa" to setOf("ml", "L"),
+                "Sachet" to setOf("ml"),
+                "Unidad" to setOf("ml", "Und")
             )
         )
 
         put(
             "GOTAS",
-            PerfilForma(
-                empaquesCompatibles = setOf("Gotero", "Frasco", "Caja", "Unidad"),
-                unidadesContenido = setOf("ml", "Got"),
-                unidadesConcentracion = CONCENTRACION_LIQUIDA
+            perfil(
+                CONCENTRACION_LIQUIDA,
+                "Gotero" to setOf("ml", "Got"),
+                "Frasco" to setOf("ml", "Got"),
+                "Caja" to setOf("Und"),
+                "Unidad" to setOf("ml", "Und")
             )
         )
 
-        val inyectables = PerfilForma(
-            empaquesCompatibles = setOf("Ampolla", "Frasco", "Caja", "Unidad"),
-            unidadesContenido = setOf("ml", "UI", "Dosis", "mg", "g", "Und"),
-            unidadesConcentracion = CONCENTRACION_LIQUIDA
+        val inyectables = perfil(
+            CONCENTRACION_LIQUIDA,
+            "Ampolla" to setOf("ml"),
+            "Frasco" to setOf("ml", "g"),
+            "Caja" to setOf("Und"),
+            "Unidad" to setOf("Und")
         )
         listOf("AMPOLLA", "INYECTABLE", "SOLUCION INYECTABLE").forEach { put(it, inyectables) }
 
-        val semisolidTopicos = PerfilForma(
-            empaquesCompatibles = setOf("Tubo", "Pote", "Frasco", "Sachet", "Sobre", "Caja", "Unidad"),
-            unidadesContenido = setOf("g", "mg", "ml"),
-            unidadesConcentracion = CONCENTRACION_TOPICA
+        val semisolidosTopicos = perfil(
+            CONCENTRACION_TOPICA,
+            "Tubo" to setOf("g", "mg", "ml"),
+            "Pote" to setOf("g", "mg", "ml"),
+            "Frasco" to setOf("g", "mg", "ml"),
+            "Sachet" to setOf("g", "mg", "ml"),
+            "Sobre" to setOf("g", "mg", "ml"),
+            "Caja" to setOf("Und"),
+            "Unidad" to setOf("g", "ml", "Und")
         )
-        listOf("CREMA", "POMADA", "GEL", "UNGUENTO").forEach { put(it, semisolidTopicos) }
+        listOf("CREMA", "POMADA", "GEL", "UNGUENTO").forEach { put(it, semisolidosTopicos) }
 
         put(
             "JABON",
-            PerfilForma(
-                empaquesCompatibles = setOf("Caja", "Barra", "Frasco", "Botella", "Pote", "Paquete", "Unidad")
-                    .intersect(setOf("Caja", "Frasco", "Botella", "Pote", "Paquete", "Unidad")),
-                unidadesContenido = setOf("g", "ml", "L", "Und"),
-                unidadesConcentracion = CONCENTRACION_TOPICA
+            perfil(
+                CONCENTRACION_TOPICA,
+                "Caja" to setOf("Und"),
+                "Frasco" to setOf("ml", "L", "g"),
+                "Botella" to setOf("ml", "L", "g"),
+                "Pote" to setOf("g", "ml"),
+                "Paquete" to setOf("Und"),
+                "Unidad" to setOf("Und", "g")
             )
         )
 
-        val aerosoles = PerfilForma(
-            empaquesCompatibles = setOf("Inhalador", "Spray", "Frasco", "Lata", "Caja", "Unidad"),
-            unidadesContenido = setOf("Dosis", "ml", "g", "UI"),
-            unidadesConcentracion = CONCENTRACION_LIQUIDA
+        val aerosoles = perfil(
+            CONCENTRACION_LIQUIDA,
+            "Inhalador" to setOf("Dosis"),
+            "Spray" to setOf("ml", "L", "Dosis", "Und"),
+            "Frasco" to setOf("ml", "Dosis"),
+            "Lata" to setOf("ml", "L", "Dosis", "Und"),
+            "Caja" to setOf("Und"),
+            "Unidad" to setOf("Und")
         )
         listOf("INHALADOR", "SUSPENSION AEROSOL", "SPRAY").forEach { put(it, aerosoles) }
 
-        val supositoriosYOvulos = PerfilForma(
-            empaquesCompatibles = setOf("Caja", "Blíster", "Tira", "Sobre", "Unidad"),
-            unidadesContenido = setOf("Und", "Cáp", "Tab"),
-            unidadesConcentracion = CONCENTRACION_TOPICA
+        val supositoriosYOvulos = perfil(
+            CONCENTRACION_TOPICA,
+            "Caja" to setOf("Und"),
+            "Blíster" to setOf("Und"),
+            "Tira" to setOf("Und"),
+            "Sobre" to setOf("Und"),
+            "Unidad" to setOf("Und")
         )
         listOf("SUPOSITORIO", "OVULO").forEach { put(it, supositoriosYOvulos) }
 
         put(
             "PARCHE",
-            PerfilForma(
-                empaquesCompatibles = setOf("Caja", "Sobre", "Sachet", "Paquete", "Unidad"),
-                unidadesContenido = setOf("Und", "Sob"),
-                unidadesConcentracion = CONCENTRACION_TOPICA
+            perfil(
+                CONCENTRACION_TOPICA,
+                "Caja" to setOf("Und"),
+                "Sobre" to setOf("Und"),
+                "Sachet" to setOf("Und"),
+                "Paquete" to setOf("Und"),
+                "Unidad" to setOf("Und")
             )
         )
 
         put(
             "OTRO",
-            PerfilForma(
-                empaquesCompatibles = setOf(
-                    "Caja", "Frasco", "Botella", "Tubo", "Blíster", "Ampolla", "Sobre",
-                    "Gotero", "Spray", "Lata", "Bolsa", "Pote", "Inhalador", "Sachet",
-                    "Tira", "Paquete", "Unidad"
-                ),
-                unidadesContenido = setOf(
-                    "Tab", "Cáp", "Sob", "Und", "Par", "ml", "L", "Got",
-                    "mg", "g", "kg", "mcg", "UI", "Dosis"
-                ),
-                unidadesConcentracion = CONCENTRACION_TODAS
+            perfil(
+                CONCENTRACION_TODAS,
+                *EMPAQUES_OTRO.map { emp ->
+                    emp to com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
+                        .obtenerUnidadesPorEmpaque(emp)
+                        .toSet()
+                }.toTypedArray()
             )
         )
     }
@@ -166,6 +258,21 @@ object CatalogoFarmaceutico {
 
     private fun nombreForma(formaCanonica: String): String =
         formaCanonica.lowercase().replaceFirstChar { it.titlecase() }
+
+    /**
+     * Todas las parejas clínicas canónicas, sin el cajón "OTRO".
+     *
+     * La usa la prueba que exige que ningún par clínico sea rechazado por el
+     * catálogo físico. Es interna: no es API de pantalla.
+     */
+    internal fun paresDeContenido(): List<ParContenido> =
+        PERFILES_POR_FORMA.entries
+            .filter { it.key != "OTRO" }
+            .flatMap { (forma, perfil) ->
+                perfil.contenidoPorEmpaque.flatMap { (empaque, unidades) ->
+                    unidades.map { ParContenido(forma, empaque, it) }
+                }
+            }
 
     /**
      * Unidades de concentración válidas según la forma farmacéutica elegida.
@@ -195,6 +302,9 @@ object CatalogoFarmaceutico {
 
     /**
      * Unidades de contenido compatibles con la forma farmacéutica elegida.
+     *
+     * Es la unión de la forma. Cuando ya hay un envase elegido, usa la
+     * sobrecarga con [empaque] para respetar la pareja exacta.
      */
     fun obtenerUnidadesContenidoPorForma(forma: String, todasLasUnidades: List<String>): List<String> {
         val formaCanonica = normalizarForma(forma)
@@ -202,6 +312,28 @@ object CatalogoFarmaceutico {
         val filtradas = todasLasUnidades.filter { uni ->
             val uClave = claveUnidad(uni)
             perfil.unidadesContenido.any { claveUnidad(it) == uClave }
+        }
+        return if (filtradas.isNotEmpty()) filtradas else todasLasUnidades
+    }
+
+    /**
+     * Unidades de contenido que la forma admite en un envase concreto.
+     *
+     * Es la verdad por pareja: si la forma no declara ese envase, devuelve la
+     * unión de la forma para no bloquear una elección parcial.
+     */
+    fun obtenerUnidadesContenidoPorForma(
+        forma: String,
+        empaque: String,
+        todasLasUnidades: List<String>
+    ): List<String> {
+        val formaCanonica = normalizarForma(forma)
+        val perfil = PERFILES_POR_FORMA[formaCanonica] ?: return todasLasUnidades
+        val unidades = perfil.unidadesPara(empaque)
+        if (unidades.isEmpty()) return obtenerUnidadesContenidoPorForma(forma, todasLasUnidades)
+        val filtradas = todasLasUnidades.filter { uni ->
+            val uClave = claveUnidad(uni)
+            unidades.any { claveUnidad(it) == uClave }
         }
         return if (filtradas.isNotEmpty()) filtradas else todasLasUnidades
     }
@@ -227,6 +359,8 @@ object CatalogoFarmaceutico {
         val compatibles = FORMAS_FARMACEUTICAS.filter { forma ->
             (empTrim.isBlank() || errorFormaYEmpaque(forma, empTrim) == null) &&
                 (uniTrim.isBlank() || errorFormaYUnidad(forma, uniTrim) == null) &&
+                (empTrim.isBlank() || uniTrim.isBlank() ||
+                    errorFormaEmpaqueYUnidad(forma, empTrim, uniTrim) == null) &&
                 (dosisUni.isBlank() || errorFormaYConcentracion(forma, dosisUni) == null)
         }
         return if (compatibles.isNotEmpty()) compatibles else FORMAS_FARMACEUTICAS
@@ -259,7 +393,9 @@ object CatalogoFarmaceutico {
     /**
      * Dice si la forma farmacéutica contradice la unidad del contenido del envase.
      *
-     * Una tableta no se mide en ml ni un jarabe se cuenta en tabletas o gramos.
+     * Es una revisión de forma: si la unidad existe para esa forma en algún
+     * envase, no la bloquea. La pareja exacta la decide
+     * [errorFormaEmpaqueYUnidad] cuando ya hay envase.
      *
      * @param forma Forma farmacéutica elegida (texto del catálogo).
      * @param unidadContenido Unidad del contenido del envase ("Tab", "ml"...).
@@ -282,6 +418,41 @@ object CatalogoFarmaceutico {
                 "La forma ${nombreForma(formaCanonica)} no se mide en $uniLimpia. " +
                     "Revisa la forma o usa: $sugeridas."
         }
+    }
+
+    /**
+     * Dice si una forma acepta una unidad de contenido en un envase concreto.
+     *
+     * Es la verdad por pareja: evita que una forma permita "Frasco + Und"
+     * solo porque "Und" existe para otro envase de la misma forma.
+     *
+     * @param forma Forma farmacéutica elegida.
+     * @param empaque Envase elegido.
+     * @param unidadContenido Unidad del contenido elegida.
+     * @return Mensaje para la persona, o null si la pareja es válida.
+     */
+    fun errorFormaEmpaqueYUnidad(
+        forma: String,
+        empaque: String,
+        unidadContenido: String
+    ): String? {
+        val formaCanonica = normalizarForma(forma)
+        val empLimpio = empaque.trim()
+        val uniLimpia = unidadContenido.trim()
+        if (formaCanonica.isBlank() || empLimpio.isBlank() || uniLimpia.isBlank()) {
+            return null
+        }
+        val perfil = PERFILES_POR_FORMA[formaCanonica] ?: return null
+        val unidades = perfil.unidadesPara(empLimpio)
+        if (unidades.isEmpty()) {
+            return errorFormaYEmpaque(formaCanonica, empLimpio)
+        }
+        val unidad = claveUnidad(uniLimpia)
+        val combina = unidades.any { claveUnidad(it) == unidad }
+        if (combina) return null
+        val sugeridas = unidades.take(5).joinToString(", ")
+        return "La forma ${nombreForma(formaCanonica)} no combina $empLimpio con $uniLimpia. " +
+            "Usa: $sugeridas."
     }
 
     /**
@@ -517,3 +688,12 @@ object CatalogoFarmaceutico {
         return dosis
     }
 }
+
+/**
+ * Clave de comparación de un envase: sin mayúsculas ni tildes.
+ *
+ * Vive fuera del objeto para que [CatalogoFarmaceutico.PerfilForma] pueda
+ * usarla sin duplicar la normalización.
+ */
+private fun claveEmpaque(raw: String): String =
+    IdentidadProductoHelper.sinTildes(raw.trim().lowercase())

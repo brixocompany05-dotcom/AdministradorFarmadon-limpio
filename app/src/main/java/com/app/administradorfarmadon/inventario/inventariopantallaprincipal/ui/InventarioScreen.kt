@@ -1,15 +1,26 @@
 package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui
 
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.annotation.SuppressLint
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -21,7 +32,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.zIndex
@@ -30,7 +43,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
@@ -53,6 +66,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ALTURA_DOCK_VIORA_DP
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
@@ -76,6 +93,8 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logi
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PieInventario
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.debeMostrarVacioInventario
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.derivarOpcionOrden
+import androidx.compose.ui.platform.LocalContext
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.MotorAuditorInventario
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.esCambioSede
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.filtrarSobreTodaLaSede
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.resolverIndiceInicialLista
@@ -83,6 +102,7 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logi
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.logica.InventarioAlertasLogic
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.notificaciones.ui.AlertasSidePanel
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.animacion.rememberInventarioLayoutState
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.BotAuditorInventarioSheet
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.InventarioHeaderToolbar
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.comunes.SaaSBackground
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.paginacion.InfiniteLoadingFooter
@@ -91,11 +111,12 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.c
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.tabla.ProductRow
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.tabla.InventarioTableHeader
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.tabla.InventoryColumns
-import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.DialogosMantenimientoInventario
-import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.tabla.InventarioTableFooter
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.tabla.ProductRowSkeleton
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.CapturaEscaneoHardware
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.recuerdoFlingAppleSuave
+import com.app.administradorfarmadon.inventario.importarcatalogo.ui.ImportarCatalogoScreen
 
 /**
  * Pantalla principal del módulo de inventario.
@@ -122,12 +143,18 @@ fun InventarioScreen(
     onNavigateToCrearProducto: () -> Unit = {},
     onNavigateToCrearProductoConCodigo: (String) -> Unit = {},
     onNavigateToEditarProducto: (String) -> Unit = {},
+    onNavigateToDuplicarProducto: (String) -> Unit = {},
+    onNavigateToReposicionCompras: () -> Unit = {},
     onDetailStateChanged: (Boolean) -> Unit = {},
     onFocusModeChanged: (Boolean) -> Unit = {},
     productoIdInicial: String? = null,
     abrirEnModoEntrada: Boolean = false,
     volverACrearTrasEntrada: Boolean = false,
-    onConsumirNavegacionDirecta: () -> Unit = {}
+    abrirAlertasInicial: Boolean = false,
+    abrirTrasladosInicial: Boolean = false,
+    onConsumirNavegacionDirecta: () -> Unit = {},
+    planPermiteMultiSede: Boolean = false,
+    sucursalesDisponibles: List<com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal> = emptyList()
 ) {
     val s = recordarMedidaAdaptativa()
 
@@ -137,7 +164,8 @@ fun InventarioScreen(
     // Lista visible: el cálculo derivado mismo, sin copia en el estado (R25).
     val listaVisible by viewModel.listaVisible.collectAsStateWithLifecycle()
     // Universo completo de la sede: base de los conteos del panel de filtros y resolución inmediata de alertas (R25).
-    val productosSede by viewModel.productosSede.collectAsStateWithLifecycle()
+    val productosSedeState = viewModel.productosSede.collectAsStateWithLifecycle()
+    val puedeImportarCatalogo by viewModel.puedeImportarCatalogo.collectAsStateWithLifecycle()
     val searchQuery = uiState.searchQuery
 
     var selectedProductId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -149,28 +177,95 @@ fun InventarioScreen(
     var modoSalidaDirecto by rememberSaveable { mutableStateOf(false) }
     var loteDirectoId by rememberSaveable { mutableStateOf<String?>(null) }
     var isAlertasPanelOpen by remember { mutableStateOf(false) }
-    // saveable: girar la tablet no cierra la ventana abierta; el proceso sigue
-    // vivo en el ViewModel y al volver se ve el mismo avance.
-    var mostrarMantenimientoCatalogo by rememberSaveable { mutableStateOf(false) }
-    var mostrarMantenimientoCategorias by rememberSaveable { mutableStateOf(false) }
-    var mostrarReparacionIdentidad by rememberSaveable { mutableStateOf(false) }
+    var mostrarImportarCatalogo by rememberSaveable { mutableStateOf(false) }
+    var mostrarSelectorParecido by rememberSaveable { mutableStateOf(false) }
+    var mostrarImportarLista by rememberSaveable { mutableStateOf(false) }
+    val importarListaViewModel: com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.ImportarListaViewModel = viewModel()
+    // El Excel se carga DIRECTO: tocar «Importar lista» abre el selector de
+    // archivos al instante; al elegir, la pantalla completa entra ya en
+    // revisión. Cancelar el selector no abre nada.
+    val lanzadorImportacionDirecto = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            importarListaViewModel.onArchivoElegido(
+                uri = uri,
+                nombresExistentes = productosSedeState.value.map { it.name }.toSet(),
+                codigosExistentes = productosSedeState.value.map { it.code }
+                    .filter { it.isNotBlank() }.toSet()
+            )
+            mostrarImportarLista = true
+        } else if (importarListaViewModel.hayBorrador()) {
+            // Canceló el selector: se retoma la revisión guardada tal cual.
+            mostrarImportarLista = true
+        }
+    }
+    val importacionUiState by importarListaViewModel.uiState.collectAsStateWithLifecycle()
+    var mostrarAuditorInventario by remember { mutableStateOf(false) }
+    val universoAuditor = if (productosSedeState.value.isNotEmpty()) productosSedeState.value else uiState.productsList
+    val reporteAuditor = remember(universoAuditor) { MotorAuditorInventario.auditar(universoAuditor) }
+    val lotesVencidosCount = remember(productosSedeState.value) {
+        com.app.administradorfarmadon.inventario.barridovencidos.logica
+            .BarridoVencidosCalculadora.contarLotesVencidos(productosSedeState.value)
+    }
+    var mostrarTrasladosSheet by rememberSaveable { mutableStateOf(false) }
+    var mostrarConteoSheet by rememberSaveable { mutableStateOf(false) }
+    var conteoAplicando by remember { mutableStateOf(false) }
+    var mostrarKardexSheet by rememberSaveable { mutableStateOf(false) }
+    var mostrarEtiquetasSheet by rememberSaveable { mutableStateOf(false) }
+    var mostrarBarridoSheet by rememberSaveable { mutableStateOf(false) }
+    var barridoAplicando by remember { mutableStateOf(false) }
     var detalleTabInicial by rememberSaveable { mutableIntStateOf(0) }
+    val mostrarConteo = com.app.administradorfarmadon.compartido.logica.PermisosSesion.operarDinero
+    val mostrarTraslados = planPermiteMultiSede &&
+        com.app.administradorfarmadon.compartido.logica.PermisosSesion.trasladarStock &&
+        sucursalesDisponibles.count { it.activa } > 1
+    // ViewModels secundarios se instancian bajo demanda (no al entrar a Inventario) para apertura instantánea.
+    val trasladosViewModel: com.app.administradorfarmadon.inventario.traslados.logica.TrasladosViewModel? =
+        if (mostrarTraslados) viewModel() else null
+    val trasladosUiStateState = trasladosViewModel?.uiState?.collectAsStateWithLifecycle()
+    val trasladosUiState = trasladosUiStateState?.value
     val focusRequesterBuscador = remember { FocusRequester() }
 
-    val permiteMantenimiento = remember {
-        com.app.administradorfarmadon.compartido.logica.PuertaDueno
-            .puedeOperarDinero(com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.rol)
+    val permiteMantenimiento = com.app.administradorfarmadon.compartido.logica.PuertaDueno
+        .puedeOperarDinero(com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.rol)
+    val hayOtrasSedes = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+        .hayOtrasSedesOperativas(planPermiteMultiSede, sucursalesDisponibles.count { it.activa })
+    val puedeMostrarImportarCatalogo = permiteMantenimiento && puedeImportarCatalogo && hayOtrasSedes
+
+    // Cualquier flujo superpuesto de pantalla completa en Inventario (ficha, conteo físico,
+    // traslados, kardex, etiquetas o importación) ocupa sus propios controles en las esquinas;
+    // avisamos al contenedor para ocultar elementos flotantes ajenos (R31/R32).
+    val hayHojaSuperpuesta = selectedProductId != null ||
+        (mostrarImportarCatalogo && puedeMostrarImportarCatalogo) ||
+        (mostrarTrasladosSheet && mostrarTraslados) ||
+        (mostrarConteoSheet && mostrarConteo) ||
+        mostrarKardexSheet ||
+        mostrarEtiquetasSheet ||
+        (mostrarBarridoSheet && mostrarConteo)
+
+    LaunchedEffect(hayHojaSuperpuesta) {
+        onDetailStateChanged(hayHojaSuperpuesta)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onDetailStateChanged(false) }
     }
 
     // Modo Conteo Físico retirado de la tabla: cada producto se cuadra desde su
     // ficha ("Ajustar stock"), sin abrir las 50 filas ni mezclar tareas (R25).
 
-    LaunchedEffect(productoIdInicial, abrirEnModoEntrada, volverACrearTrasEntrada) {
+    LaunchedEffect(productoIdInicial, abrirEnModoEntrada, volverACrearTrasEntrada, abrirAlertasInicial, abrirTrasladosInicial, mostrarTraslados) {
         if (!productoIdInicial.isNullOrBlank()) {
             selectedProductId = productoIdInicial
             modoEntradaDirecto = abrirEnModoEntrada
             accionesCreacionTrasEntrada = volverACrearTrasEntrada
-            onDetailStateChanged(true)
+            onConsumirNavegacionDirecta()
+        } else if (abrirAlertasInicial) {
+            isAlertasPanelOpen = true
+            viewModel.cargarAlertasTodaLaSede()
+            onConsumirNavegacionDirecta()
+        } else if (abrirTrasladosInicial && mostrarTraslados) {
+            mostrarTrasladosSheet = true
             onConsumirNavegacionDirecta()
         }
     }
@@ -186,7 +281,6 @@ fun InventarioScreen(
         modoSalidaDirecto = false
         loteDirectoId = null
         accionesCreacionTrasEntrada = false
-        onDetailStateChanged(false)
         PerfTracker.clearCache()
         if (!idCerrado.isNullOrBlank()) viewModel.sincronizarFichaDelDetalle(idCerrado)
     }
@@ -194,9 +288,7 @@ fun InventarioScreen(
     val closeSidePanels = {
         viewModel.setFilterPanelOpen(false)
         isAlertasPanelOpen = false
-        mostrarMantenimientoCatalogo = false
-        mostrarMantenimientoCategorias = false
-        mostrarReparacionIdentidad = false
+        mostrarImportarCatalogo = false
         modoEntradaDirecto = false
         modoSalidaDirecto = false
         loteDirectoId = null
@@ -209,43 +301,81 @@ fun InventarioScreen(
     val keyboardControllerInventario = LocalSoftwareKeyboardController.current
     val densityInventario = LocalDensity.current
     val isKeyboardVisibleInventario = WindowInsets.ime.getBottom(densityInventario) > 0
+    val tecladoInventario = LocalVioraKeyboardController.current
+    val tecladoVioraHabilitado by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
 
-    val hayAlgoQueCerrarInventario = isKeyboardVisibleInventario ||
+    LaunchedEffect(tecladoVioraHabilitado) {
+        if (!tecladoVioraHabilitado) tecladoInventario?.cerrar()
+    }
+
+    val hayAlgoQueCerrarInventario = tecladoInventario?.visible == true ||
+        isKeyboardVisibleInventario ||
         selectedProductId != null ||
+        (mostrarConteoSheet && mostrarConteo) ||
+        mostrarKardexSheet ||
+        (mostrarTrasladosSheet && mostrarTraslados) ||
+        mostrarEtiquetasSheet ||
+        (mostrarBarridoSheet && mostrarConteo) ||
         isAlertasPanelOpen ||
-        mostrarMantenimientoCategorias ||
-        mostrarReparacionIdentidad ||
-        mostrarMantenimientoCatalogo ||
         uiState.isFilterPanelOpen
 
     BackHandler(enabled = hayAlgoQueCerrarInventario) {
         when {
+            tecladoInventario?.visible == true -> {
+                tecladoInventario?.cerrar()
+                focusManagerInventario.clearFocus(force = true)
+            }
             isKeyboardVisibleInventario -> {
                 keyboardControllerInventario?.hide()
                 focusManagerInventario.clearFocus(force = true)
             }
             selectedProductId != null -> cerrarDetalle()
+            mostrarConteoSheet && mostrarConteo -> {
+                if (!conteoAplicando) mostrarConteoSheet = false
+            }
+            mostrarKardexSheet -> mostrarKardexSheet = false
+            mostrarBarridoSheet && mostrarConteo -> {
+                if (!barridoAplicando) mostrarBarridoSheet = false
+            }
+            mostrarTrasladosSheet && mostrarTraslados -> mostrarTrasladosSheet = false
+            mostrarEtiquetasSheet -> mostrarEtiquetasSheet = false
             isAlertasPanelOpen -> isAlertasPanelOpen = false
-            mostrarMantenimientoCategorias -> mostrarMantenimientoCategorias = false
-            mostrarReparacionIdentidad -> mostrarReparacionIdentidad = false
-            mostrarMantenimientoCatalogo -> mostrarMantenimientoCatalogo = false
             uiState.isFilterPanelOpen -> viewModel.setFilterPanelOpen(false)
         }
     }
 
+    // Lista continua: se dibuja todo lo cargado y el scroll pide el
+    // siguiente lote al acercarse al final (sin paginación por botones).
     val lazyListState = recordarEstadoListaInventario(totalVisible = listaVisible.size)
+    LaunchedEffect(searchQuery, estadoTab, filterState, uiState.sortColumn, uiState.sortDirection) {
+        if (lazyListState.firstVisibleItemIndex > 0) {
+            lazyListState.scrollToItem(0)
+        }
+    }
 
     // Abre el detalle de un producto con contexto precargado (0ms) y todo panel cerrado.
     fun abrirDetalleProducto(p: PharmProduct, initialTab: Int = 0) {
         closeSidePanels()
         detalleTabInicial = initialTab
         selectedProductId = p.id
+        val mapLotes = p.lotes.associateBy { it.loteId.ifBlank { it.numero } }
+        val presList = if (p.salePrice > 0) {
+            mutableListOf(
+                com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto(
+                    presentacionId = "principal",
+                    nombre = p.presentation.ifBlank { "Unidad" },
+                    precioventa = p.salePrice
+                )
+            )
+        } else mutableListOf()
+
         PerfTracker.cachedDetailProduct = MoldeProductos(
             indice = p.id,
             nombre = p.name,
             codigo = p.code,
             categoriaPrincipal = p.category,
             empaque = p.empaque,
+            precioCompra = p.purchasePrice,
             stockMinimoBase = p.minStock.toDouble(),
             requiereReceta = p.controlReceta,
             concentracion = p.concentration,
@@ -253,9 +383,12 @@ fun InventarioScreen(
             ubicacion = p.ubicacion,
             clasificacionControl = p.clasificacionControl,
             proveedorBaseId = p.proveedorId,
-            proveedorBaseNombre = p.proveedor
+            proveedorBaseNombre = p.proveedor,
+            laboratorio = p.laboratorio,
+            principiosActivos = p.principiosActivos,
+            presentaciones = presList,
+            lotes = mapLotes
         )
-        onDetailStateChanged(true)
     }
 
     // Ficha viva de una alerta: primero lo que se ve en la tabla, luego la
@@ -263,19 +396,51 @@ fun InventarioScreen(
     fun productoDeAlerta(productId: String): PharmProduct? =
         listaVisible.firstOrNull { it.id == productId }
             ?: uiState.productsList.firstOrNull { it.id == productId }
-            ?: productosSede.firstOrNull { it.id == productId }
+            ?: productosSedeState.value.firstOrNull { it.id == productId }
 
     // Abre el detalle solo por id (la ficha no está en memoria): el detalle la
     // trae del servidor con su pestaña, y los modos arrancan limpios.
-    fun abrirDetallePorId(productId: String, tabInicial: Int) {
+    fun abrirDetallePorId(productId: String, tabInicial: Int, loteNumero: String? = null) {
         viewModel.setFilterPanelOpen(false)
         isAlertasPanelOpen = false
         modoEntradaDirecto = false
         modoSalidaDirecto = false
-        loteDirectoId = null
+        loteDirectoId = loteNumero?.trim()?.ifBlank { null }
         detalleTabInicial = tabInicial
+        val p = productoDeAlerta(productId)
+        if (p != null) {
+            val mapLotes = p.lotes.associateBy { it.loteId.ifBlank { it.numero } }
+            val presList = if (p.salePrice > 0) {
+                mutableListOf(
+                    com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto(
+                        presentacionId = "principal",
+                        nombre = p.presentation.ifBlank { "Unidad" },
+                        precioventa = p.salePrice
+                    )
+                )
+            } else mutableListOf()
+            PerfTracker.cachedDetailProduct = MoldeProductos(
+                indice = p.id,
+                nombre = p.name,
+                codigo = p.code,
+                categoriaPrincipal = p.category,
+                empaque = p.empaque,
+                precioCompra = p.purchasePrice,
+                stockMinimoBase = p.minStock.toDouble(),
+                requiereReceta = p.controlReceta,
+                concentracion = p.concentration,
+                contenido = p.content,
+                ubicacion = p.ubicacion,
+                clasificacionControl = p.clasificacionControl,
+                proveedorBaseId = p.proveedorId,
+                proveedorBaseNombre = p.proveedor,
+                laboratorio = p.laboratorio,
+                principiosActivos = p.principiosActivos,
+                presentaciones = presList,
+                lotes = mapLotes
+            )
+        }
         selectedProductId = productId
-        onDetailStateChanged(true)
     }
 
     /**
@@ -332,20 +497,43 @@ fun InventarioScreen(
     // Reactivo (R1/R8): se escucha el flow para que un cambio de sede con la
     // pantalla abierta recargue; el valor crudo se resuelve al efectivo.
     val sedeCruda by SessionManager.sucursalFlow.collectAsStateWithLifecycle()
+    val usuarioSesion by SessionManager.cajeroFlow.collectAsStateWithLifecycle()
     val currentSucursalId = sedeCruda.ifBlank { SessionManager.sucursalIdEfectiva }
+    val currentFarmaciaId = SessionManager.clienteIdGarantizado
+    val currentSucursalNombre = remember(sucursalesDisponibles, currentSucursalId) {
+        sucursalesDisponibles.firstOrNull { it.id == currentSucursalId }?.nombre
+            ?: SessionManager.sucursalNombre.ifBlank { "Sede actual" }
+    }
+    val trasladosPorRecibirCount = remember(trasladosUiState?.traslados, currentSucursalId) {
+        trasladosUiState?.traslados.orEmpty().count {
+            it.estado == com.app.administradorfarmadon.inventario.traslados.modelo.EstadoTraslado.EN_TRANSITO &&
+                it.sucursalDestinoId == currentSucursalId
+        }
+    }
+    LaunchedEffect(mostrarTraslados, currentFarmaciaId, currentSucursalId) {
+        if (mostrarTraslados && currentFarmaciaId.isNotBlank() && currentSucursalId.isNotBlank()) {
+            trasladosViewModel?.iniciarObservacion(currentFarmaciaId, currentSucursalId)
+        }
+    }
     var sedeAnterior by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(currentSucursalId) {
+    LaunchedEffect(currentSucursalId, usuarioSesion) {
         if (currentSucursalId.isBlank()) return@LaunchedEffect
+        // El VM puede venir de otra sesión (vive en la Activity). Se sincroniza
+        // siempre; si ya soltó la sede vieja, el cambio de abajo no repite la carga.
+        val yaSincronizado = viewModel.sincronizarContextoDeSesion()
         if (sedeAnterior.isNullOrBlank()) {
             // Una sola carga al entrar: el ViewModel ya pidió esta sede en su
-            // init. Repetirla aquí reiniciaba la escucha y volvía a leer todo.
+            // init (o la acaba de sincronizar arriba).
             sedeAnterior = currentSucursalId
             return@LaunchedEffect
         }
         if (esCambioSede(sedeAnterior, currentSucursalId)) {
             sedeAnterior = currentSucursalId
             closeSidePanels()
-            viewModel.alCambiarSede()
+            if (!yaSincronizado) viewModel.alCambiarSede()
+            // Borradores de traslado nacieron con los productos y lotes de la sede anterior (R1).
+            trasladosViewModel?.limpiarSesion()
+            mostrarConteoSheet = false
         }
     }
 
@@ -365,6 +553,11 @@ fun InventarioScreen(
                     estuvoEnPausa = false
                     viewModel.refrescarAlertasLeidas()
                     viewModel.refrescarMetricasYAlertas()
+                    viewModel.cargarEtiquetasPendientes()
+                    viewModel.refrescarDisponibilidadImportacion()
+                    // Lo creado/editado fuera (crear, detalle, otra terminal)
+                    // entra en su posición sin recargar la lista completa.
+                    viewModel.refrescarPrimeraPagina()
                 }
                 else -> Unit
             }
@@ -383,36 +576,29 @@ fun InventarioScreen(
     val alertasActualizando by viewModel.estaCargandoAlertasGlobales.collectAsStateWithLifecycle()
     // Opciones de filtro con verdad de toda la sede (foto+fresco, no página parcial).
     val opcionesFiltros by viewModel.opcionesFiltros.collectAsStateWithLifecycle()
-    // Universo completo de la sede ya observado arriba como SSOT para alertas y filtros (R25).
-    // Organizador de categorías y verificación de identidad: estado y ejecución
-    // viven en el ViewModel, así el giro de la tablet no corta el proceso.
-    val catalogoCategorias by viewModel.catalogoCategorias.collectAsStateWithLifecycle()
-    val errorCatalogoCategorias by viewModel.errorCatalogoCategorias.collectAsStateWithLifecycle()
-    val operacionCategoria by viewModel.operacionCategoria.collectAsStateWithLifecycle()
-    val estadoReparacionIdentidad by viewModel.estadoReparacionIdentidad.collectAsStateWithLifecycle()
 
-    // Detección de fin de lista -> pide siguiente lote al ViewModel.
-    // Cuando la tabla ya se resuelve sobre toda la sede (pestaña, filtros o
-    // búsqueda escrita, con la foto completa) no hay nada más que traer: pedir
-    // páginas solo gastaría lecturas de Firebase y encendería un "cargando" que
-    // no aporta. La decisión la toma la MISMA regla que el ViewModel usa para
-    // elegir el universo de la tabla (dueña única, F1).
+    // Carga continua: al acercarse al final de lo ya cargado se pide el
+    // siguiente lote al ViewModel.
     LaunchedEffect(
         lazyListState,
         listaVisible.size,
         uiState.isLoadingMore,
+        uiState.isLoading,
         uiState.endOfListReached,
         estadoTab,
         filterState,
         searchQuery
     ) {
-        if (filtrarSobreTodaLaSede(estadoTab, filterState, searchQuery.isNotBlank()) && opcionesFiltros.completas) {
-            return@LaunchedEffect
-        }
         snapshotFlow { lazyListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
-            .collect { lastIndex ->
-                val total = listaVisible.size
-                if (lastIndex != null && total > 0 && lastIndex >= total - 20 && !uiState.isLoadingMore && !uiState.isLoading && !uiState.endOfListReached) {
+            .collect { ultimoIndice ->
+                if (ultimoIndice != null &&
+                    listaVisible.isNotEmpty() &&
+                    ultimoIndice >= listaVisible.size - 3 &&
+                    !uiState.isLoadingMore &&
+                    !uiState.isLoading &&
+                    !uiState.endOfListReached &&
+                    !(filtrarSobreTodaLaSede(estadoTab, filterState, searchQuery.isNotBlank()) && opcionesFiltros.completas)
+                ) {
                     viewModel.cargarMas()
                 }
             }
@@ -420,28 +606,25 @@ fun InventarioScreen(
 
     fun abrirPanelAlertas() {
         viewModel.setFilterPanelOpen(false)
-        viewModel.cargarAlertasTodaLaSede()
-        // La tanda de etiquetas por reimprimir se lee al abrir: es trabajo de la
-        // mañana y se ofrece junto a las alertas, sin pedirla en cada entrada.
-        viewModel.cargarEtiquetasPendientes()
+        // Las alertas y etiquetas ya se precargan al entrar a Inventario;
+        // solo refresca si aún no completó o hubo error previo.
+        if (!uiState.metricasCompletas || uiState.errorMetricas != null) {
+            viewModel.cargarAlertasTodaLaSede()
+            viewModel.cargarEtiquetasPendientes()
+        }
         isAlertasPanelOpen = true
     }
 
-    // Al abrir el centro de alertas/notificaciones, se marcan automáticamente como vistas
-    // (experiencia profesional e higiénica estilo startup: Slack, Linear, GitHub, iOS Notification Center).
-    // El badge se limpia de inmediato sin obligar a la persona a presionar un botón manual de "marcar como leído".
-    LaunchedEffect(isAlertasPanelOpen, alertas) {
-        if (isAlertasPanelOpen && alertas.isNotEmpty() && unreadAlertsCount > 0) {
-            viewModel.markAlertsAsRead()
-        }
-    }
+    // Abrir el panel NO marca nada como visto: "visto" no es "atendido". La marca
+    // de la sede avanza por fila al tocar su tarea, o en barrido consciente con el
+    // botón "Marcar todas" del panel. Así ninguna otra tablet pierde su aviso solo
+    // porque alguien abrió la campana de pasada.
 
     val productsList = uiState.productsList
     val isLoadingProducts = uiState.isLoading
 
     // Insignia con la fuente única de filtros: cada filtro cuenta una sola vez.
-    val activeFiltersCount = remember(filterState) {
-        com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioFilterLogic.contarFiltrosActivos(filterState)
+    val activeFiltersCount = remember(filterState) {        com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioFilterLogic.contarFiltrosActivos(filterState)
     }
 
     // Estados honestos de carga y búsqueda server-side
@@ -467,17 +650,9 @@ fun InventarioScreen(
         listaVacia = listaVisible.isEmpty()
     )
 
-    val detailViewModel: ProductDetailViewModel = viewModel()
-    val detailState = detailViewModel.uiState
-    LaunchedEffect(detailState) {
-        val st = detailState
-        if (st is ProductDetailState.Success) {
-            if (st.isDeleted) closeSidePanels()
-        }
-    }
-
-    // ── ESTRUCTURA PRINCIPAL (Enterprise Dark) ──────────────────
-    Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).imePadding().background(SaaSBackground)) {
+    // ── ESTRUCTURA PRINCIPAL (Apple Grouped Canvas) ──────────────────
+    CompositionLocalProvider(LocalVioraKeyboardController provides tecladoInventario) {
+    Box(modifier = Modifier.fillMaxSize().background(EstiloApple.fondoAgrupado)) {
         var bannerEscaneoCodigo by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(bannerEscaneoCodigo) {
             if (bannerEscaneoCodigo != null) {
@@ -489,10 +664,7 @@ fun InventarioScreen(
         // Escaneo manos libres en pantalla principal con pistola USB / Bluetooth:
         // Cero necesidad de tocar la pantalla o hacer clic en la caja de búsqueda (R14, R22).
         CapturaEscaneoHardware(
-            habilitado = selectedProductId == null &&
-                !mostrarMantenimientoCatalogo &&
-                !mostrarMantenimientoCategorias &&
-                !mostrarReparacionIdentidad,
+            habilitado = selectedProductId == null,
             onCodigoEscaneado = { codigo ->
                 bannerEscaneoCodigo = codigo
                 viewModel.onSearchQueryChanged(codigo)
@@ -539,7 +711,13 @@ fun InventarioScreen(
             }
         }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val boundsRef = remember { BoundsAnclaInventarioRef() }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { boundsRef.contenedor = it.boundsInRoot() }
+        ) {
             val layoutState = rememberInventarioLayoutState(
                 isDetailOpen = selectedProductId != null,
                 isFilterPanelOpen = uiState.isFilterPanelOpen,
@@ -566,155 +744,320 @@ fun InventarioScreen(
                         unreadAlertsCount = unreadAlertsCount,
                         onOpenAlerts = { abrirPanelAlertas() },
                         onNavigateToCrearProducto = onNavigateToCrearProducto,
+                        onAbrirSelectorParecido = {
+                            if (productosSedeState.value.isNotEmpty()) {
+                                mostrarSelectorParecido = true
+                            }
+                        },
+                        onAbrirImportarLista = {
+                            lanzadorImportacionDirecto.launch(arrayOf("*/*"))
+                        },
+                        hayProductosParaCopiar = productosSedeState.value.isNotEmpty(),
                         s = s,
                         puedeMantenimiento = permiteMantenimiento,
-                        onOpenMantenimiento = { mostrarMantenimientoCatalogo = true },
+                        puedeImportarCatalogo = puedeMostrarImportarCatalogo,
+                        onOpenImportarCatalogo = { mostrarImportarCatalogo = true },
                         estadoTab = estadoTab,
                         onSelectTab = { viewModel.seleccionarEstadoTab(it) },
                         totalProductosCount = uiState.totalProductsCount,
                         porReponerCount = uiState.porReponerCount,
                         porVencerCount = uiState.nearExpiryCount + uiState.expiredCount,
-                        pausadosCount = (uiState.totalProductsCount - uiState.activeProductsCount).coerceAtLeast(0)
+                        pausadosCount = (uiState.totalProductsCount - uiState.activeProductsCount).coerceAtLeast(0),
+                        valorTotal = uiState.totalInventoryValue,
+                        metricasCompletas = uiState.metricasCompletas,
+                        monedaSimbolo = MonedaHelper.simboloMoneda(),
+                        errorMetricas = uiState.errorMetricas,
+                        onReintentarMetricas = { viewModel.reintentarMetricas() },
+                        suppressSystemIme = tecladoVioraHabilitado,
+                        onEnfocarConTecladoDigital = null,
+                        onAlertasBounds = { boundsRef.alertas = it },
+                        onFiltrosBounds = { boundsRef.filtros = it },
+                        hallazgosAuditorCount = reporteAuditor.hallazgos.size,
+                        onOpenAuditor = {
+                            isAlertasPanelOpen = false
+                            mostrarAuditorInventario = true
+                        },
+                        mostrarTraslados = mostrarTraslados,
+                        trasladosPorRecibirCount = trasladosPorRecibirCount,
+                        onOpenTraslados = {
+                            trasladosViewModel?.limpiarMensajes()
+                            mostrarTrasladosSheet = true
+                        },
+                        mostrarConteo = mostrarConteo,
+                        onOpenConteo = {
+                            mostrarConteoSheet = true
+                        },
+                        mostrarKardex = true,
+                        onOpenKardex = {
+                            mostrarKardexSheet = true
+                        },
+                        mostrarEtiquetas = true,
+                        onOpenEtiquetas = {
+                            mostrarEtiquetasSheet = true
+                        },
+                        mostrarReposicion = mostrarConteo,
+                        onOpenReposicion = onNavigateToReposicionCompras,
+                        mostrarBarrido = mostrarConteo,
+                        lotesVencidosCount = if (mostrarConteo) lotesVencidosCount else 0,
+                        onOpenBarrido = {
+                            isAlertasPanelOpen = false
+                            viewModel.setFilterPanelOpen(false)
+                            mostrarBarridoSheet = true
+                        }
                     )
 
-                    // 2. TABLA INSET GROUPED (Hero principal estilo iPadOS Pro con Footer de métricas integrado)
+                    TiraContextualInventarioApple(
+                        visible = estadoTab == "POR_VENCER" && mostrarConteo && lotesVencidosCount > 0,
+                        colorPunto = EstiloApple.rojo,
+                        mensaje = if (lotesVencidosCount == 1) {
+                            "1 lote vencido listo para retirar o gestionar con proveedor."
+                        } else {
+                            "$lotesVencidosCount lotes vencidos listos para retirar o gestionar con proveedor."
+                        },
+                        textoAccion = "Iniciar barrido",
+                        onAccion = {
+                            isAlertasPanelOpen = false
+                            viewModel.setFilterPanelOpen(false)
+                            mostrarBarridoSheet = true
+                        }
+                    )
+
+                    TiraContextualInventarioApple(
+                        visible = estadoTab == "POR_REPONER" && mostrarConteo && uiState.porReponerCount > 0,
+                        colorPunto = EstiloApple.ambar,
+                        mensaje = if (uiState.porReponerCount == 1) {
+                            "1 producto con stock bajo o agotado listo para reponer."
+                        } else {
+                            "${uiState.porReponerCount} productos con stock bajo o agotado listos para reponer."
+                        },
+                        textoAccion = "Armar reposición",
+                        onAccion = {
+                            isAlertasPanelOpen = false
+                            viewModel.setFilterPanelOpen(false)
+                            onNavigateToReposicionCompras()
+                        }
+                    )
+
+                    TiraContextualInventarioApple(
+                        visible = importacionUiState.paso ==
+                            com.app.administradorfarmadon.inventario
+                                .inventariopantallaprincipal.logica.PasoImportarLista.REVISION &&
+                            importacionUiState.filas.isNotEmpty() &&
+                            !importacionUiState.terminado &&
+                            !mostrarImportarLista,
+                        colorPunto = EstiloApple.acento,
+                        mensaje = if (importacionUiState.productosListos == 1) {
+                            "Tienes una importación sin terminar: 1 producto de " +
+                                "${importacionUiState.nombreArchivo} listo para importar."
+                        } else {
+                            "Tienes una importación sin terminar: " +
+                                "${importacionUiState.productosListos} productos de " +
+                                "${importacionUiState.nombreArchivo} listos para importar."
+                        },
+                        textoAccion = "Continuar",
+                        onAccion = { mostrarImportarLista = true },
+                        textoSecundario = "Descartar",
+                        onSecundario = { importarListaViewModel.descartarBorrador() }
+                    )
+
+                    if (mostrarTraslados && trasladosPorRecibirCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp)
+                                .padding(bottom = 8.dp)
+                                .background(EstiloApple.acento.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (trasladosPorRecibirCount == 1) {
+                                    "Tienes 1 traslado enviado hacia esta sede por confirmar."
+                                } else {
+                                    "Tienes $trasladosPorRecibirCount traslados enviados hacia esta sede por confirmar."
+                                },
+                                color = EstiloApple.textoTitulo,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Revisar envío",
+                                color = EstiloApple.acento,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .background(EstiloApple.fondoTarjeta, RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        trasladosViewModel?.limpiarMensajes()
+                                        trasladosViewModel?.seleccionarTab(
+                                            com.app.administradorfarmadon.inventario.traslados.logica.TabTraslados.POR_RECIBIR
+                                        )
+                                        mostrarTrasladosSheet = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    // 2. Tarjeta blanca con altura fija adaptada a la pantalla (7 productos por página) y barra anclada.
                     Surface(
-                        color = FDColors.Surface,
+                        color = EstiloApple.fondoTarjeta,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(0.8.dp, FDColors.Border),
+                        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                        shadowElevation = 0.dp,
                         modifier = Modifier
-                            .weight(1f)
                             .fillMaxWidth()
-                            .padding(horizontal = s.padScreenH)
-                            .padding(top = 8.dp, bottom = 12.dp)
+                            .weight(1f)
+                            .padding(horizontal = 24.dp)
+                            .padding(top = 4.dp, bottom = 12.dp)
                     ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            InventarioTableHeader(
+                                cols = layoutState.cols,
+                                s = s,
+                                onToggleSort = { viewModel.toggleSort(it) },
+                                columnaOrden = uiState.sortColumn,
+                                direccionOrden = uiState.sortDirection
+                            )
+
                             LazyColumn(
                                 state = lazyListState,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                verticalArrangement = Arrangement.Top
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                contentPadding = PaddingValues(
+                                    bottom = if (tecladoInventario?.visible == true) tecladoInventario?.reservaAlturaDp ?: ALTURA_DOCK_VIORA_DP else 0.dp
+                                ),
+                                verticalArrangement = Arrangement.Top,
+                                flingBehavior = recuerdoFlingAppleSuave()
                             ) {
-                            stickyHeader(key = "table_header") {
-                                InventarioTableHeader(
-                                    cols = layoutState.cols,
-                                    s = s,
-                                    onToggleSort = { viewModel.toggleSort(it) },
-                                    columnaOrden = uiState.sortColumn,
-                                    direccionOrden = uiState.sortDirection
-                                )
-                            }
-
-                            if (isBusquedaCargando && listaVisible.isEmpty()) {
-                                items(5) {
-                                    ProductRowSkeleton(cols = layoutState.cols)
-                                }
-                            } else if (busquedaEstado is InventarioBusquedaEstado.Error) {
-                                item(key = "busqueda_error") {
-                                    AvisoErrorInventario(
-                                        aviso = busquedaEstado.aviso,
-                                        textoBoton = "Reintentar búsqueda",
-                                        onReintentar = { viewModel.reintentarBusqueda() }
-                                    )
-                                }
-                            } else if (isBusquedaVacia) {
-                                item(key = "busqueda_vacia") {
-                                    SinResultadosBusqueda(
-                                        consulta = uiState.searchQuery,
-                                        codigoParaCrear = codigoParaCrear,
-                                        onCrearConCodigo = onNavigateToCrearProductoConCodigo
-                                    )
-                                }
-                            } else if (buscandoConResultados) {
-                                filasProductosInventario(
-                                    productos = listaVisible,
-                                    cols = layoutState.cols,
-                                    s = s,
-                                    isCompact = isCompactMode,
-                                    selectedProductId = selectedProductId,
-                                    onAbrir = { p -> abrirDetalleProducto(p) }
-                                )
-                            } else if (isCargandoInicial) {
-                                items(10) {
-                                    ProductRowSkeleton(cols = layoutState.cols, s = s)
-                                }
-                            } else if (avisoCargaInicial != null && listaVisible.isEmpty()) {
-                                item(key = "carga_inicial_error") {
-                                    AvisoErrorInventario(
-                                        aviso = avisoCargaInicial,
-                                        textoBoton = "Volver a cargar",
-                                        onReintentar = { viewModel.refreshInventory() }
-                                    )
-                                }
-                            } else if (
-                                debeMostrarVacioInventario(
-                                    listaVacia = listaVisible.isEmpty(),
-                                    cargandoInicial = isCargandoInicial,
-                                    busquedaCargando = isBusquedaCargando,
-                                    hayErrorCarga = avisoCargaInicial != null
-                                )
-                            ) {
-                                item(key = "empty") {
-                                    EmptyInventarioState(
-                                        hasFilters = activeFiltersCount > 0 || searchQuery.isNotBlank(),
-                                        onClearFilters = {
-                                            viewModel.clearAllFilters()
-                                            viewModel.onSearchQueryChanged("")
-                                            viewModel.seleccionarEstadoTab("TODOS")
-                                        },
+                                if (isBusquedaCargando && listaVisible.isEmpty()) {
+                                    items(5) {
+                                        ProductRowSkeleton(cols = layoutState.cols)
+                                    }
+                                } else if (busquedaEstado is InventarioBusquedaEstado.Error) {
+                                    item(key = "busqueda_error") {
+                                        AvisoErrorInventario(
+                                            aviso = busquedaEstado.aviso,
+                                            textoBoton = "Reintentar búsqueda",
+                                            onReintentar = { viewModel.reintentarBusqueda() }
+                                        )
+                                    }
+                                } else if (isBusquedaVacia) {
+                                    item(key = "busqueda_vacia") {
+                                        SinResultadosBusqueda(
+                                            consulta = uiState.searchQuery,
+                                            codigoParaCrear = codigoParaCrear,
+                                            onCrearConCodigo = onNavigateToCrearProductoConCodigo
+                                        )
+                                    }
+                                } else if (buscandoConResultados) {
+                                    filasProductosInventario(
+                                        productos = listaVisible,
+                                        cols = layoutState.cols,
                                         s = s,
-                                        tab = estadoTab
+                                        isCompact = isCompactMode,
+                                        selectedProductId = selectedProductId,
+                                        onAbrir = { p -> abrirDetalleProducto(p) }
+                                    )
+                                } else if (isCargandoInicial) {
+                                    items(4, key = { "skel_$it" }) {
+                                        ProductRowSkeleton(cols = layoutState.cols, s = s)
+                                    }
+                                } else if (avisoCargaInicial != null && listaVisible.isEmpty()) {
+                                    item(key = "carga_inicial_error") {
+                                        AvisoErrorInventario(
+                                            aviso = avisoCargaInicial,
+                                            textoBoton = "Volver a cargar",
+                                            onReintentar = { viewModel.refreshInventory() }
+                                        )
+                                    }
+                                } else if (
+                                    debeMostrarVacioInventario(
+                                        listaVacia = listaVisible.isEmpty(),
+                                        cargandoInicial = isCargandoInicial,
+                                        busquedaCargando = isBusquedaCargando,
+                                        hayErrorCarga = avisoCargaInicial != null
+                                    )
+                                ) {
+                                    item(key = "empty") {
+                                        EmptyInventarioState(
+                                            hasFilters = activeFiltersCount > 0 || searchQuery.isNotBlank(),
+                                            onClearFilters = {
+                                                viewModel.clearAllFilters()
+                                                viewModel.onSearchQueryChanged("")
+                                                viewModel.seleccionarEstadoTab("TODOS")
+                                            },
+                                            onNavigateToCrearProducto = onNavigateToCrearProducto,
+                                            onNavigateToImportarCatalogo = if (puedeMostrarImportarCatalogo) {
+                                                { mostrarImportarCatalogo = true }
+                                            } else {
+                                                null
+                                            },
+                                            s = s,
+                                            tab = estadoTab
+                                        )
+                                    }
+                                } else {
+                                    filasProductosInventario(
+                                        productos = listaVisible,
+                                        cols = layoutState.cols,
+                                        s = s,
+                                        isCompact = isCompactMode,
+                                        selectedProductId = selectedProductId,
+                                        onAbrir = { p -> abrirDetalleProducto(p) }
                                     )
                                 }
-                            } else {
-                                filasProductosInventario(
-                                    productos = listaVisible,
-                                    cols = layoutState.cols,
-                                    s = s,
-                                    isCompact = isCompactMode,
-                                    selectedProductId = selectedProductId,
-                                    onAbrir = { p -> abrirDetalleProducto(p) }
-                                )
+
+                                // Pie honesto solo cuando hay carga o error en curso.
+                                if (pie !is PieInventario.Oculto) {
+                                    item(key = "infinite_footer") {
+                                        when (pie) {
+                                            is PieInventario.Error -> AvisoErrorPie(
+                                                aviso = pie.error.aviso,
+                                                onReintentar = {
+                                                    if (pie.error.esDeCargaInicial) viewModel.refreshInventory()
+                                                    else viewModel.cargarMas()
+                                                }
+                                            )
+                                            PieInventario.Buscando -> FilaCargaPequena(texto = "Buscando…")
+                                            PieInventario.CargandoMas -> InfiniteLoadingFooter(
+                                                isLoadingMore = true,
+                                                errorMessage = null
+                                            )
+                                            PieInventario.Oculto -> Unit
+                                        }
+                                    }
+                                }
                             }
 
-                            // Pie honesto: error con reintento, ruedita de búsqueda o carga de más.
-                            item(key = "infinite_footer") {
-                                when (pie) {
-                                    is PieInventario.Error -> AvisoErrorPie(
-                                        aviso = pie.error.aviso,
-                                        onReintentar = {
-                                            if (pie.error.esDeCargaInicial) viewModel.refreshInventory()
-                                            else viewModel.cargarMas()
-                                        }
-                                    )
-                                    PieInventario.Buscando -> FilaCargaPequena(texto = "Buscando…")
-                                    PieInventario.CargandoMas -> InfiniteLoadingFooter(
-                                        isLoadingMore = true,
-                                        errorMessage = null
-                                    )
-                                    PieInventario.Oculto -> InfiniteLoadingFooter(
-                                        isLoadingMore = false,
-                                        errorMessage = null
+                            val hayMasPorCargar = !uiState.endOfListReached &&
+                                !(filtrarSobreTodaLaSede(estadoTab, filterState, searchQuery.isNotBlank()) && opcionesFiltros.completas)
+                            if (listaVisible.isNotEmpty()) {
+                                HorizontalDivider(color = EstiloApple.bordeTarjeta.copy(alpha = 0.6f), thickness = 0.5.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(EstiloApple.fondoTarjeta)
+                                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Mostrando ${listaVisible.size} productos" +
+                                            if (hayMasPorCargar) " · sigue cargando al bajar" else "",
+                                        style = EstiloApple.auxiliar.copy(
+                                            color = EstiloApple.textoSecundario,
+                                            fontSize = 12.sp
+                                        )
                                     )
                                 }
                             }
                         }
-
-                        // Pie de estado de la tabla (Footer estilo macOS / iPadOS Pro)
-                        InventarioTableFooter(
-                            totalMostrados = listaVisible.size,
-                            totalSede = uiState.totalProductsCount,
-                            valorTotal = uiState.totalInventoryValue,
-                            metricasCompletas = uiState.metricasCompletas,
-                            sinStockCount = uiState.outOfStockCount,
-                            porVencerCount = uiState.nearExpiryCount + uiState.expiredCount,
-                            monedaSimbolo = MonedaHelper.simboloMoneda(),
-                            errorMetricas = uiState.errorMetricas,
-                            onReintentarMetricas = { viewModel.reintentarMetricas() }
-                        )
                     }
-                }
 
                     // Totales de toda la foto (R3/R5): jamás parciales de lo visible.
                     // Sin foto completa, el banner espera (la cinta muestra "…").
@@ -787,29 +1130,68 @@ fun InventarioScreen(
                 )
             }
 
-            AnimatedVisibility(
-                visible = uiState.isFilterPanelOpen,
-                enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                val panelWidth = (maxWidth * 0.35f).coerceIn(360.dp, 420.dp)
+            // Tocar fuera del teclado digital iPadOS lo oculta al instante
+            if (tecladoInventario?.visible == true) {
                 Box(
                     modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(19f)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            tecladoInventario?.cerrar()
+                            focusManagerInventario.clearFocus(force = true)
+                        }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = uiState.isFilterPanelOpen,
+                enter = fadeIn(tween(150)) + scaleIn(
+                    tween(180),
+                    initialScale = 0.94f,
+                    transformOrigin = TransformOrigin(1f, 0f)
+                ),
+                exit = fadeOut(tween(120)) + scaleOut(
+                    tween(140),
+                    targetScale = 0.95f,
+                    transformOrigin = TransformOrigin(1f, 0f)
+                ),
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) {
+                val panelWidth = (maxWidth * 0.34f).coerceIn(330.dp, 380.dp)
+                val topAncla = with(densityInventario) {
+                    val c = boundsRef.contenedor
+                    val b = boundsRef.filtros
+                    if (c != null && b != null) ((b.bottom - c.top).toDp() + 8.dp).coerceAtLeast(16.dp)
+                    else 124.dp
+                }
+                val endAncla = with(densityInventario) {
+                    val c = boundsRef.contenedor
+                    val b = boundsRef.filtros
+                    if (c != null && b != null) (c.right - b.right).toDp().coerceIn(12.dp, maxWidth - panelWidth - 12.dp)
+                    else 24.dp
+                }
+                val panelMaxHeight = (maxHeight - topAncla - 16.dp).coerceIn(220.dp, 520.dp)
+                Box(
+                    modifier = Modifier
+                        .padding(top = topAncla, end = endAncla)
                         .width(panelWidth)
-                        .fillMaxHeight()
-                        .padding(end = 12.dp, top = 8.dp, bottom = 12.dp)
+                        .wrapContentHeight()
+                        .heightIn(max = panelMaxHeight)
                 ) {
                     FilterSidePanel(
                         filterState = filterState,
-                        products = productosSede,
+                        products = productosSedeState.value,
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .wrapContentHeight()
                             .shadow(
-                                elevation = 20.dp,
-                                shape = RoundedCornerShape(20.dp),
-                                spotColor = Color.Black.copy(alpha = if (FDColors.isDark) 0.7f else 0.25f),
-                                ambientColor = Color.Black.copy(alpha = if (FDColors.isDark) 0.5f else 0.15f)
+                                elevation = 16.dp,
+                                shape = RoundedCornerShape(18.dp),
+                                spotColor = Color.Black.copy(alpha = if (FDColors.isDark) 0.55f else 0.14f),
+                                ambientColor = Color.Black.copy(alpha = if (FDColors.isDark) 0.4f else 0.08f)
                             ),
                         onClose = { viewModel.setFilterPanelOpen(false) },
                         onToggleEstadoStock = { viewModel.toggleEstadoStockFilter(it) },
@@ -822,6 +1204,8 @@ fun InventarioScreen(
                         onToggleRequiereReceta = { viewModel.updateFilter { copy(requiereReceta = !requiereReceta) } },
                         onToggleSoloRefrigerados = { viewModel.updateFilter { copy(soloRefrigerados = !soloRefrigerados) } },
                         onToggleStockBajoMinimo = { viewModel.updateFilter { copy(stockBajoMinimo = !stockBajoMinimo) } },
+                        onToggleSoloSinPrecio = { viewModel.updateFilter { copy(soloSinPrecio = !soloSinPrecio) } },
+                        onToggleSoloAgotados = { viewModel.updateFilter { copy(soloAgotados = !soloAgotados) } },
                         onClearAll = { viewModel.clearAllFilters() },
                         ubicaciones = opcionesFiltros.ubicaciones,
                         categorias = opcionesFiltros.categorias,
@@ -848,16 +1232,38 @@ fun InventarioScreen(
 
             AnimatedVisibility(
                 visible = isAlertasPanelOpen,
-                enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
-                modifier = Modifier.align(Alignment.CenterEnd)
+                enter = fadeIn(tween(150)) + scaleIn(
+                    tween(180),
+                    initialScale = 0.94f,
+                    transformOrigin = TransformOrigin(1f, 0f)
+                ),
+                exit = fadeOut(tween(120)) + scaleOut(
+                    tween(140),
+                    targetScale = 0.95f,
+                    transformOrigin = TransformOrigin(1f, 0f)
+                ),
+                modifier = Modifier.align(Alignment.TopEnd)
             ) {
-                val panelWidth = (maxWidth * 0.35f).coerceIn(360.dp, 420.dp)
+                val panelWidth = (maxWidth * 0.44f).coerceIn(420.dp, 490.dp)
+                val topAncla = with(densityInventario) {
+                    val c = boundsRef.contenedor
+                    val b = boundsRef.alertas
+                    if (c != null && b != null) ((b.bottom - c.top).toDp() + 8.dp).coerceAtLeast(16.dp)
+                    else 124.dp
+                }
+                val endAncla = with(densityInventario) {
+                    val c = boundsRef.contenedor
+                    val b = boundsRef.alertas
+                    if (c != null && b != null) (c.right - b.right).toDp().coerceIn(12.dp, maxWidth - panelWidth - 12.dp)
+                    else 96.dp
+                }
+                val panelMaxHeight = (maxHeight - topAncla - 16.dp).coerceIn(220.dp, 520.dp)
                 Box(
                     modifier = Modifier
+                        .padding(top = topAncla, end = endAncla)
                         .width(panelWidth)
-                        .fillMaxHeight()
-                        .padding(end = 12.dp, top = 8.dp, bottom = 12.dp)
+                        .wrapContentHeight()
+                        .heightIn(max = panelMaxHeight)
                 ) {
                     AlertasSidePanel(
                         alertas = alertas,
@@ -869,12 +1275,13 @@ fun InventarioScreen(
                         errorVistos = uiState.errorVistos,
                         onReintentarVistos = { viewModel.reintentarVistos() },
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .wrapContentHeight()
                             .shadow(
-                                elevation = 20.dp,
-                                shape = RoundedCornerShape(20.dp),
-                                spotColor = Color.Black.copy(alpha = if (FDColors.isDark) 0.7f else 0.25f),
-                                ambientColor = Color.Black.copy(alpha = if (FDColors.isDark) 0.5f else 0.15f)
+                                elevation = 16.dp,
+                                shape = RoundedCornerShape(18.dp),
+                                spotColor = Color.Black.copy(alpha = if (FDColors.isDark) 0.55f else 0.14f),
+                                ambientColor = Color.Black.copy(alpha = if (FDColors.isDark) 0.4f else 0.08f)
                             ),
                         onClose = { isAlertasPanelOpen = false },
                         onProductClick = { alerta ->
@@ -889,77 +1296,35 @@ fun InventarioScreen(
                         },
                         onAccionAlerta = { alerta -> abrirTareaDeAlerta(alerta) },
                         onMarkAsRead = { viewModel.markAsRead(it.productId, it.tipo.name, it.mensaje, it.subclave) },
+                        onMarcarTodasLasVistas = { viewModel.markAlertsAsRead() },
                         etiquetasPendientes = etiquetasPendientes,
                         onReintentarEtiquetas = { viewModel.cargarEtiquetasPendientes() },
-                        onMarcarEtiquetasImpresas = { viewModel.marcarEtiquetasPendientesImpresas(it) }
+                        onMarcarEtiquetasImpresas = { viewModel.marcarEtiquetasPendientesImpresas(it) },
+                        lotesVencidosCount = if (mostrarConteo) lotesVencidosCount else 0,
+                        onOpenBarrido = {
+                            isAlertasPanelOpen = false
+                            viewModel.setFilterPanelOpen(false)
+                            mostrarBarridoSheet = true
+                        }
                     )
                 }
             }
         }
 
-        // DIÁLOGOS ADMINISTRATIVOS DEL CATÁLOGO (solo dueño/encargado)
-        DialogosMantenimientoInventario(
-            mostrarCatalogo = mostrarMantenimientoCatalogo,
-            onDismissCatalogo = { mostrarMantenimientoCatalogo = false },
-            mostrarReparacionIdentidad = mostrarReparacionIdentidad,
-            onDismissReparacionIdentidad = { mostrarReparacionIdentidad = false },
-            estadoReparacion = estadoReparacionIdentidad,
-            onIniciarReparacion = { viewModel.iniciarReparacionIdentidad() },
-            onAbrirCategorias = {
-                mostrarMantenimientoCatalogo = false
-                mostrarMantenimientoCategorias = true
-            },
-            onAbrirIdentidad = {
-                mostrarMantenimientoCatalogo = false
-                // Cada apertura arranca limpia: el estado vive en el ViewModel.
-                viewModel.reiniciarReparacionIdentidad()
-                mostrarReparacionIdentidad = true
+        // PANEL DETALLES: PANTALLA COMPLETA (overlay)
+        if (selectedProductId != null) {
+            val detailViewModel: ProductDetailViewModel = viewModel()
+            val detailState = detailViewModel.uiState
+            LaunchedEffect(detailState) {
+                if (detailState is ProductDetailState.Success && detailState.isDeleted) {
+                    closeSidePanels()
+                }
             }
-        )
-
-        // PANTALLA COMPLETA: ORGANIZADOR DE CATEGORÍAS (Overlay de pantalla completa, cero diálogo)
-        if (mostrarMantenimientoCategorias) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(FDColors.Background)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {}
-            ) {
-                PantallaMantenimientoCategorias(
-                    onVolver = {
-                        mostrarMantenimientoCategorias = false
-                        // cargarPaginaInicial ya pide la foto completa de la sede:
-                        // pedirla también aquí cancelaba esa lectura y leía doble.
-                        viewModel.cargarPaginaInicial()
-                    },
-                    categorias = catalogoCategorias,
-                    errorCarga = errorCatalogoCategorias,
-                    operacion = operacionCategoria,
-                    // Auto-descubrimiento con la verdad de TODA la sede (no solo la
-                    // página cargada): una categoría escrita en un producto que aún
-                    // no se ha bajado a ver también se registra en el diccionario.
-                    categoriasEnMemoria = remember(productosSede) {
-                        productosSede.map { it.category }.filter { it.isNotBlank() }.distinct()
-                    },
-                    onAbrir = { memorias -> viewModel.abrirMantenimientoCategorias(memorias) },
-                    onCerrar = { viewModel.cerrarMantenimientoCategorias() },
-                    onRenombrar = { origen, nuevoNombre -> viewModel.renombrarCategoria(origen, nuevoNombre) },
-                    onFusionar = { origen, destino -> viewModel.fusionarCategorias(origen, destino) },
-                    onContarProductos = { categoria -> viewModel.contarProductosDeCategoria(categoria) },
-                    onReintentarOperacion = { viewModel.reintentarOperacionCategoria() },
-                    onCerrarOperacion = { viewModel.cerrarOperacionCategoria() }
-                )
-            }
-        }
-
-        // PANEL DETALLES: PANTALLA COMPLETA (overlay)
-        if (selectedProductId != null) {            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(FDColors.Background)
+                    .despejarTecladoViora()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -983,8 +1348,325 @@ fun InventarioScreen(
                 )
             }
         }
+
+        if (mostrarSelectorParecido) {
+            com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.DialogoSelectorParecido(
+                productos = productosSedeState.value,
+                onCerrar = { mostrarSelectorParecido = false },
+                onElegir = { productoId ->
+                    mostrarSelectorParecido = false
+                    onNavigateToDuplicarProducto(productoId)
+                }
+            )
+        }
+
+        if (mostrarImportarLista) {
+            com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.DialogoImportarLista(
+                productos = productosSedeState.value,
+                viewModel = importarListaViewModel,
+                onCerrar = { mostrarImportarLista = false }
+            )
+        }
+
+        if (mostrarAuditorInventario && selectedProductId == null) {
+            BotAuditorInventarioSheet(
+                productos = universoAuditor,
+                reporte = reporteAuditor,
+                onDismiss = {
+                    mostrarAuditorInventario = false
+                },
+                onAbrirProducto = { pid, tab, loteNumero ->
+                    abrirDetallePorId(pid, tab, loteNumero)
+                },
+                onCatalogoActualizado = {
+                    viewModel.refreshInventory()
+                }
+            )
+        }
+
+        if (mostrarImportarCatalogo && puedeMostrarImportarCatalogo) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(FDColors.Background)
+                    .despejarTecladoViora()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+            ) {
+                ImportarCatalogoScreen(
+                    onClose = { mostrarImportarCatalogo = false },
+                    onImported = {
+                        mostrarImportarCatalogo = false
+                        viewModel.refreshInventory()
+                    }
+                )
+            }
+        }
+
+        if (mostrarTrasladosSheet && mostrarTraslados && trasladosViewModel != null && trasladosUiState != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple.fondoAgrupado)
+                    .despejarTecladoViora()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+            ) {
+                com.app.administradorfarmadon.inventario.traslados.ui.TrasladosSheetApple(
+                    uiState = trasladosUiState,
+                    sucursalActualId = currentSucursalId,
+                    sucursalActualNombre = currentSucursalNombre,
+                    sucursales = sucursalesDisponibles,
+                    productosOrigen = productosSedeState.value,
+                    onSeleccionarTab = trasladosViewModel::seleccionarTab,
+                    onSeleccionarDestino = trasladosViewModel::seleccionarDestino,
+                    onBusquedaChange = trasladosViewModel::onBusquedaChange,
+                    onAgregarProducto = trasladosViewModel::agregarProducto,
+                    onCambiarLoteLinea = trasladosViewModel::cambiarLoteLinea,
+                    onCambiarCantidadLinea = trasladosViewModel::cambiarCantidadLinea,
+                    onAgregarOtroLote = trasladosViewModel::agregarOtroLote,
+                    onQuitarLinea = trasladosViewModel::quitarLinea,
+                    onNotaChange = trasladosViewModel::onNotaChange,
+                    onEnviarTraslado = {
+                        trasladosViewModel.enviarTraslado(
+                            farmaciaId = currentFarmaciaId,
+                            sucursalOrigenId = currentSucursalId,
+                            sucursalOrigenNombre = currentSucursalNombre
+                        )
+                    },
+                    onConfirmarRecepcion = { trasladoId ->
+                        trasladosViewModel.confirmarRecepcion(
+                            trasladoId = trasladoId,
+                            farmaciaId = currentFarmaciaId,
+                            sucursalDestinoId = currentSucursalId
+                        )
+                    },
+                    onAnularTraslado = { trasladoId, precargarParaCorregir ->
+                        trasladosViewModel.anularTraslado(
+                            trasladoId = trasladoId,
+                            farmaciaId = currentFarmaciaId,
+                            sucursalOrigenId = currentSucursalId,
+                            productosOrigen = productosSedeState.value,
+                            precargarParaCorregir = precargarParaCorregir
+                        )
+                    },
+                    onCerrar = { mostrarTrasladosSheet = false }
+                )
+            }
+        }
+
+        if (mostrarConteoSheet && mostrarConteo) {
+            val conteoViewModel: com.app.administradorfarmadon.inventario.conteofisico.logica.ConteoFisicoViewModel = viewModel()
+            val conteoUiState by conteoViewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(conteoUiState.aplicando) {
+                conteoAplicando = conteoUiState.aplicando
+            }
+            LaunchedEffect(currentSucursalId) {
+                if (conteoUiState.lineas.isEmpty()) {
+                    conteoViewModel.seleccionarModo(
+                        com.app.administradorfarmadon.inventario.conteofisico.logica.ModoConteoFisico.TODA_LA_SEDE,
+                        productosSedeState.value
+                    )
+                }
+            }
+            DisposableEffect(Unit) {
+                onDispose { conteoAplicando = false }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple.fondoAgrupado)
+                    .despejarTecladoViora()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+            ) {
+                com.app.administradorfarmadon.inventario.conteofisico.ui.ConteoFisicoSheetApple(
+                    uiState = conteoUiState,
+                    sucursalActualNombre = currentSucursalNombre,
+                    productosSede = productosSedeState.value,
+                    onSeleccionarModo = { modo -> conteoViewModel.seleccionarModo(modo, productosSedeState.value) },
+                    onSeleccionarFiltroGrupo = { grupo -> conteoViewModel.seleccionarFiltroGrupo(grupo, productosSedeState.value) },
+                    onBusquedaChange = conteoViewModel::onBusquedaChange,
+                    onEscanearOAgregar = conteoViewModel::escanearOAgregar,
+                    onActualizarContado = conteoViewModel::actualizarContado,
+                    onActualizarVencimiento = conteoViewModel::actualizarVencimiento,
+                    onSeleccionarLote = conteoViewModel::seleccionarLote,
+                    onMarcarCuadra = conteoViewModel::marcarCuadra,
+                    onQuitarLinea = conteoViewModel::quitarLinea,
+                    onMotivoChange = conteoViewModel::onMotivoChange,
+                    onAplicarAjustes = {
+                        conteoViewModel.aplicarAjustes(
+                            farmaciaId = currentFarmaciaId,
+                            sucursalId = currentSucursalId
+                        )
+                    },
+                    onCerrar = { mostrarConteoSheet = false }
+                )
+            }
+        }
+
+        if (mostrarKardexSheet) {
+            val kardexViewModel: com.app.administradorfarmadon.inventario.kardexglobal.logica.KardexGlobalViewModel = viewModel()
+            val kardexUiState by kardexViewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(currentFarmaciaId, currentSucursalId) {
+                kardexViewModel.cargarInicial(
+                    farmaciaId = currentFarmaciaId,
+                    sucursalId = currentSucursalId,
+                    productosSede = productosSedeState.value
+                )
+            }
+            val ctxKardex = androidx.compose.ui.platform.LocalContext.current
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple.fondoAgrupado)
+                    .despejarTecladoViora()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+            ) {
+                com.app.administradorfarmadon.inventario.kardexglobal.ui.KardexGlobalSheetApple(
+                    uiState = kardexUiState,
+                    sucursalActualNombre = currentSucursalNombre,
+                    mostrarTraslados = mostrarTraslados,
+                    onBusquedaChange = kardexViewModel::onBusquedaChange,
+                    onSeleccionarRango = { rango ->
+                        kardexViewModel.seleccionarRango(
+                            rango = rango,
+                            farmaciaId = currentFarmaciaId,
+                            sucursalId = currentSucursalId,
+                            productosSede = productosSedeState.value
+                        )
+                    },
+                    onSeleccionarCategoria = kardexViewModel::seleccionarCategoria,
+                    onCargarMas = kardexViewModel::cargarMas,
+                    onExportarKardex = {
+                        kardexViewModel.exportarKardex(ctxKardex, currentSucursalNombre)
+                    },
+                    onExportarInventario = {
+                        kardexViewModel.exportarInventario(
+                            context = ctxKardex,
+                            sucursalNombre = currentSucursalNombre,
+                            productosSede = productosSedeState.value
+                        )
+                    },
+                    onCerrar = { mostrarKardexSheet = false }
+                )
+            }
+        }
+
+        if (mostrarEtiquetasSheet) {
+            val etiquetasViewModel: com.app.administradorfarmadon.inventario.etiquetasmasivas.logica.EtiquetasMasivasViewModel = viewModel()
+            val etiquetasUiState by etiquetasViewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) {
+                etiquetasViewModel.limpiarMensajes()
+            }
+            val ctxEtiquetas = androidx.compose.ui.platform.LocalContext.current
+            val catalogoEtiquetas = remember(productosSedeState.value) {
+                etiquetasViewModel.construirCatalogo(productosSedeState.value)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple.fondoAgrupado)
+                    .despejarTecladoViora()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+            ) {
+                com.app.administradorfarmadon.inventario.etiquetasmasivas.ui.EtiquetasMasivasSheetApple(
+                    uiState = etiquetasUiState,
+                    sucursalActualNombre = currentSucursalNombre,
+                    productosSede = productosSedeState.value,
+                    catalogoItems = catalogoEtiquetas,
+                    onBusquedaChange = etiquetasViewModel::onBusquedaChange,
+                    onSeleccionarFiltro = etiquetasViewModel::seleccionarFiltro,
+                    onToggleIncluirPrecio = etiquetasViewModel::toggleIncluirPrecio,
+                    onAjustarCopias = etiquetasViewModel::ajustarCopias,
+                    onSeleccionarPendientes = {
+                        etiquetasViewModel.seleccionarConStock(productosSedeState.value)
+                    },
+                    onLimpiarSeleccion = etiquetasViewModel::limpiarSeleccion,
+                    onImprimir = {
+                        etiquetasViewModel.imprimir(ctxEtiquetas, productosSedeState.value)
+                    },
+                    onCerrar = { mostrarEtiquetasSheet = false }
+                )
+            }
+        }
+
+        if (mostrarBarridoSheet && mostrarConteo) {
+            val barridoViewModel: com.app.administradorfarmadon.inventario.barridovencidos.logica.BarridoVencidosViewModel =
+                viewModel()
+            val barridoUiState by barridoViewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(barridoUiState.aplicando) {
+                barridoAplicando = barridoUiState.aplicando
+            }
+            LaunchedEffect(Unit) {
+                barridoViewModel.iniciar(productosSedeState.value)
+            }
+            DisposableEffect(Unit) {
+                onDispose { barridoAplicando = false }
+            }
+            val ctxBarrido = androidx.compose.ui.platform.LocalContext.current
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple.fondoAgrupado)
+                    .despejarTecladoViora()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+            ) {
+                com.app.administradorfarmadon.inventario.barridovencidos.ui.BarridoVencidosSheet(
+                    uiState = barridoUiState,
+                    sucursalNombre = currentSucursalNombre,
+                    simboloMoneda = MonedaHelper.simboloMoneda(),
+                    motivoBloqueo = barridoViewModel.motivoNoConfirmable(barridoUiState),
+                    onToggleLinea = barridoViewModel::alternarLinea,
+                    onSeleccionarVisibles = barridoViewModel::seleccionarVisibles,
+                    onFijarGrupoFiltro = barridoViewModel::fijarGrupoFiltro,
+                    onFijarDestino = barridoViewModel::fijarDestino,
+                    onGuiaChange = barridoViewModel::fijarGuia,
+                    onActaChange = barridoViewModel::fijarActa,
+                    onFijarCompensacion = barridoViewModel::fijarCompensacion,
+                    onFijarMotivoCuarentena = barridoViewModel::fijarMotivoCuarentena,
+                    onConfirmar = {
+                        barridoViewModel.aplicar(currentFarmaciaId, currentSucursalId)
+                    },
+                    onReintentar = barridoViewModel::reintentarPendientes,
+                    onCerrarResultado = barridoViewModel::cerrarResultado,
+                    onExportar = {
+                        barridoViewModel.exportar(ctxBarrido, currentSucursalNombre)
+                    },
+                    onVerLote = { productoId, loteNumero ->
+                        mostrarBarridoSheet = false
+                        abrirDetallePorId(productoId, 0, loteNumero)
+                    },
+                    onCerrar = { mostrarBarridoSheet = false }
+                )
+            }
+        }
+
+    }
     }
 }
+
+/** Referencia mutable sin recomposición para anclas de paneles flotantes. */
+private class BoundsAnclaInventarioRef(
+    var contenedor: Rect? = null,
+    var alertas: Rect? = null,
+    var filtros: Rect? = null
+)
 
 /**
  * Aviso de error a pantalla completa: causa, siguiente paso y botón visible.
@@ -1073,7 +1755,7 @@ private fun FilaCargaPequena(texto: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = FDColors.Primary)
+        CargaApple(size = 14.dp, strokeWidth = 2.dp, color = EstiloApple.acento)
         Text(texto, style = FDType.Caption.copy(color = FDColors.TextSecondary, fontSize = 12.sp))
     }
 }
@@ -1091,16 +1773,14 @@ private fun FilaCargaPequena(texto: String) {
 @Composable
 private fun recordarEstadoListaInventario(totalVisible: Int): LazyListState {
     var indiceGuardado by rememberSaveable { mutableIntStateOf(0) }
-    var desplazamientoGuardado by rememberSaveable { mutableIntStateOf(0) }
     val estado = rememberLazyListState(
-        initialFirstVisibleItemIndex = resolverIndiceInicialLista(indiceGuardado, totalVisible),
-        initialFirstVisibleItemScrollOffset = desplazamientoGuardado
+        initialFirstVisibleItemIndex = resolverIndiceInicialLista(indiceGuardado, totalVisible)
     )
     LaunchedEffect(estado) {
-        snapshotFlow { estado.firstVisibleItemIndex to estado.firstVisibleItemScrollOffset }
-            .collect { (indice, desplazamiento) ->
+        snapshotFlow { estado.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { indice ->
                 indiceGuardado = indice
-                desplazamientoGuardado = desplazamiento
             }
     }
     return estado
@@ -1132,13 +1812,88 @@ private fun LazyListScope.filasProductosInventario(
         key = { it.id },
         contentType = { "product_row" }
     ) { product ->
-        Column(modifier = Modifier.fillMaxWidth()) {
-            ProductRow(
-                product = product, s = s, cols = cols, isCompact = isCompact,
-                isSelected = product.id == selectedProductId,
-                onProductClick = { p -> onAbrir(p) }
-            )
+        ProductRow(
+            product = product,
+            s = s,
+            cols = cols,
+            isCompact = isCompact,
+            isSelected = product.id == selectedProductId,
+            onProductClick = onAbrir
+        )
+    }
+}
+
+@Composable
+private fun TiraContextualInventarioApple(
+    visible: Boolean,
+    colorPunto: Color,
+    mensaje: String,
+    textoAccion: String,
+    onAccion: () -> Unit,
+    textoSecundario: String? = null,
+    onSecundario: (() -> Unit)? = null
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(150)) + fadeOut(tween(150))
+    ) {
+        Surface(
+            color = EstiloApple.fondoTarjeta,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(colorPunto)
+                )
+                Text(
+                    text = mensaje,
+                    color = EstiloApple.textoTitulo,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (textoSecundario != null && onSecundario != null) {
+                    Text(
+                        text = textoSecundario,
+                        color = EstiloApple.textoSecundario,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable(onClick = onSecundario)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+                Text(
+                    text = textoAccion,
+                    color = EstiloApple.acento,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(EstiloApple.acento.copy(alpha = 0.12f))
+                        .clickable(onClick = onAccion)
+                        .padding(horizontal = 13.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }
+
+
 

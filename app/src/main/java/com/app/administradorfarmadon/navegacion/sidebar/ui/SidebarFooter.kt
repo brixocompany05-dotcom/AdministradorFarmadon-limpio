@@ -1,12 +1,18 @@
 package com.app.administradorfarmadon.navegacion.sidebar.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,18 +21,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.ChevronLeft
@@ -77,106 +84,103 @@ fun SidebarFooter(
                 .background(SidebarTheme.Border.copy(alpha = 0.45f))
         )
 
-        if (isCollapsed) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = s.xs, vertical = s.md * 1.25f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                BotonIconoApple(
-                    icono = FeatherIcons.ChevronLeft,
-                    contenido = "Expandir menú",
-                    giro = giroChevron,
-                    onClick = onToggleCollapse
-                )
+        AnimatedContent(
+            targetState = isCollapsed,
+            transitionSpec = {
+                fadeIn(
+                    animationSpec = tween(
+                        durationMillis = 220,
+                        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                    )
+                ).togetherWith(
+                    fadeOut(animationSpec = tween(durationMillis = 120))
+                ) using SizeTransform(clip = false)
+            },
+            label = "footer_colapso"
+        ) { colapsado ->
+            if (colapsado) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BotonPastillaFooterApple(
+                        icono = FeatherIcons.ChevronLeft,
+                        contenido = "Expandir menú",
+                        giro = giroChevron,
+                        onClick = onToggleCollapse,
+                        modifier = Modifier.width(48.dp)
+                    )
 
-                Box(modifier = Modifier.height(s.md))
+                    BotonPastillaFooterApple(
+                        icono = if (isDarkMode) FeatherIcons.Sun else FeatherIcons.Moon,
+                        contenido = "Cambiar tema",
+                        giro = giroTema,
+                        onClick = onToggleTheme,
+                        modifier = Modifier.width(48.dp)
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BotonPastillaFooterApple(
+                        icono = FeatherIcons.ChevronLeft,
+                        contenido = "Colapsar menú",
+                        giro = giroChevron,
+                        onClick = onToggleCollapse,
+                        modifier = Modifier.weight(1f)
+                    )
 
-                BotonIconoApple(
-                    icono = if (isDarkMode) FeatherIcons.Sun else FeatherIcons.Moon,
-                    contenido = "Cambiar tema",
-                    giro = giroTema,
-                    onClick = onToggleTheme
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = s.sm, vertical = s.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
-            ) {
-                BotonIconoApple(
-                    icono = FeatherIcons.ChevronLeft,
-                    contenido = "Colapsar menú",
-                    giro = giroChevron,
-                    onClick = onToggleCollapse
-                )
-
-                BotonIconoApple(
-                    icono = if (isDarkMode) FeatherIcons.Sun else FeatherIcons.Moon,
-                    contenido = "Cambiar tema",
-                    giro = giroTema,
-                    onClick = onToggleTheme
-                )
+                    BotonPastillaFooterApple(
+                        icono = if (isDarkMode) FeatherIcons.Sun else FeatherIcons.Moon,
+                        contenido = "Cambiar tema",
+                        giro = giroTema,
+                        onClick = onToggleTheme,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
 }
 
-/**
- * Botón de glifo pelado, al estilo de las barras de herramientas de iOS.
- *
- * No tiene aro ni borde permanente: solo un círculo muy suave mientras se
- * mantiene presionado, para que la persona sepa dónde tocó sin que el panel
- * se ensucie.
- *
- * @param icono Icono a mostrar.
- * @param contenido Descripción para TalkBack.
- * @param giro Rotación aplicada al icono (grados).
- * @param onClick Acción al tocarlo.
- * @param tamano Lado del área táctil.
- */
 @Composable
-private fun BotonIconoApple(
+private fun BotonPastillaFooterApple(
     icono: ImageVector,
     contenido: String,
-    giro: Float = 0f,
+    giro: Float,
     onClick: () -> Unit,
-    tamano: Dp = 40.dp
+    modifier: Modifier = Modifier
 ) {
-    val interaccion = remember { MutableInteractionSource() }
-    val presionado by interaccion.collectIsPressedAsState()
-
-    val relleno by animateFloatAsState(
-        targetValue = if (presionado) 1f else 0f,
-        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-        label = "boton_presion"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(tamano)
+    Surface(
+        shape = CircleShape,
+        color = EstiloApple.fondoTarjeta,
+        border = BorderStroke(0.5.dp, SidebarTheme.Border.copy(alpha = 0.55f)),
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .height(44.dp)
             .clip(CircleShape)
-            .background(SidebarTheme.RellenoTenue.copy(alpha = SidebarTheme.RellenoTenue.alpha * relleno))
-            .focusProperties { canFocus = false }
-            .clickable(
-                interactionSource = interaccion,
-                indication = null
-            ) { onClick() },
-        contentAlignment = Alignment.Center
+            .bounceClick()
+            .clickable { onClick() }
     ) {
-        Icon(
-            imageVector = icono,
-            contentDescription = contenido,
-            tint = SidebarTheme.TextSecondary,
-            modifier = Modifier
-                .size(17.dp)
-                .rotate(giro)
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icono,
+                contentDescription = contenido,
+                tint = SidebarTheme.TextPrimary.copy(alpha = 0.75f),
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(giro)
+            )
+        }
     }
 }

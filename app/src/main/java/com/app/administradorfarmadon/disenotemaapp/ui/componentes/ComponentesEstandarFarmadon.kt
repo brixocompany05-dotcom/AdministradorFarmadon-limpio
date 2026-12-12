@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.disenotemaapp.ui.componentes
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,7 +36,10 @@ import java.util.Calendar
 import java.util.Locale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.aModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import com.app.administradorfarmadon.compartido.ui.texto.OutlinedCajaTextoAutoAjustable
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
@@ -96,19 +100,12 @@ fun FDCampoTexto(
         }
 
         // Input Box con Medidas Estandarizadas
-        OutlinedTextField(
-            value = valor,
-            onValueChange = onValorCambio,
-            placeholder = {
-                if (placeholder.isNotBlank()) {
-                    Text(
-                        text = placeholder,
-                        fontSize = 13.5.sp,
-                        color = colores.textoTerciario
-                    )
-                }
-            },
-            leadingIcon = iconoInicio?.let {
+        val estadoTexto = rememberTextoSincronizado(valor, onValorCambio)
+        OutlinedCajaTextoAutoAjustable(
+            value = estadoTexto.value,
+            onValueChange = { estadoTexto.onValueChange(it) },
+            placeholder = placeholder,
+            iconoInicio = iconoInicio?.let {
                 {
                     Icon(
                         imageVector = it,
@@ -118,27 +115,30 @@ fun FDCampoTexto(
                     )
                 }
             },
-            trailingIcon = iconoFin,
+            iconoFin = iconoFin,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
             singleLine = true,
-            maxLines = 1,
             enabled = habilitado,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = if (textoError != null) colores.estadoPeligro else colores.bordeEnfoque,
-                unfocusedBorderColor = if (textoError != null) colores.estadoPeligro else colores.inputBorde,
-                focusedContainerColor = colores.inputFondo,
-                unfocusedContainerColor = colores.inputFondo,
-                focusedTextColor = colores.textoPrincipal,
-                unfocusedTextColor = colores.textoPrincipal,
-                focusedPlaceholderColor = colores.inputPlaceholder,
-                unfocusedPlaceholderColor = colores.inputPlaceholder
-            ),
+            textStyle = TokensFarmadon.tipografia.cuerpo.copy(color = colores.textoPrincipal),
+            placeholderStyle = TokensFarmadon.tipografia.cuerpo.copy(fontSize = 13.5.sp),
+            placeholderColor = colores.inputPlaceholder,
+            cursorColor = colores.textoPrincipal,
+            containerColor = colores.inputFondo,
+            focusedBorderColor = if (textoError != null) colores.estadoPeligro else colores.bordeEnfoque,
+            unfocusedBorderColor = if (textoError != null) colores.estadoPeligro else colores.inputBorde,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .visibleSobreTeclado(48.dp)
+            minHeight = 48.dp,
+            modifier = Modifier.fillMaxWidth(),
+            campoModifier = Modifier.vioraKeyboard(
+                idCampo = "fd_campo_${etiqueta.hashCode()}",
+                etiqueta = etiqueta,
+                valorActual = estadoTexto.value.text,
+                modo = keyboardOptions.keyboardType.aModoTecladoViora(),
+                habilitado = habilitado,
+                placeholder = placeholder,
+                alCambiarValor = { estadoTexto.onTextoDirecto(it) }
+            )
         )
 
         // Texto de Error o de Ayuda
@@ -362,14 +362,13 @@ fun FDDialogoContenedor(
         onDismissRequest = { if (!bloqueado) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        AplicarBloqueoTecladoVentana()
+        ContenedorVentanaConTecladoViora {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 // Velo de iOS: la app se intuye detrás, sin taparla de negro.
                 .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.55f else 0.25f))
                 .windowInsetsPadding(WindowInsets.systemBars)
-                .imePadding()
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -471,6 +470,7 @@ fun FDDialogoContenedor(
                     }
                 }
             }
+        }
         }
 }
 

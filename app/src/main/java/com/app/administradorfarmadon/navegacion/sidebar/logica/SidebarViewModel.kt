@@ -141,6 +141,29 @@ class SidebarViewModel @JvmOverloads constructor(
         actualizarSidebar()
     }
 
+    /**
+     * Desmontaje total al cerrar sesión: cancela el timeout y la escucha del
+     * catálogo, vacía el menú y limpia plan/asignación de la cuenta que se
+     * fue. El ViewModel vive a nivel de Activity: sin esto el menú ajeno
+     * sobrevivía hasta el siguiente ingreso.
+     */
+    fun alCerrarSesion() {
+        timeoutJob?.cancel()
+        timeoutJob = null
+        escuchaCatalogoJob?.cancel()
+        escuchaCatalogoJob = null
+        catalogo = emptyList()
+        featuresPlan = emptySet()
+        overridesCliente = emptyMap()
+        permisosUsuario = emptyMap()
+        esDueno = false
+        _items.value = emptyList()
+        _isLoading.value = true
+        _errorCarga.value = null
+        _avisoMenuSinHerramientas.value = false
+        _avisoMenuSinPermisos.value = false
+    }
+
     fun recargar() {
         timeoutJob?.cancel()
         timeoutJob = null

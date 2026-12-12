@@ -21,6 +21,7 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.AlertaVerdadNegoc
 import com.app.administradorfarmadon.analitica_reportes.modelo.ComprasAnalytics
 import com.app.administradorfarmadon.analitica_reportes.modelo.DineroYCajaAnalytics
 import com.app.administradorfarmadon.analitica_reportes.modelo.EstadoResultadoNegocio
+import com.app.administradorfarmadon.analitica_reportes.modelo.InventarioAnalytics
 import com.app.administradorfarmadon.analitica_reportes.modelo.MetricasVentas
 import com.app.administradorfarmadon.analitica_reportes.resumen.ui.componentes.PanelEstadoResultados
 import com.app.administradorfarmadon.analitica_reportes.resumen.ui.componentes.TarjetaResumenEjecutiva
@@ -53,8 +54,9 @@ fun AnaliticaResumenSection(
     dineroYCaja: DineroYCajaAnalytics = DineroYCajaAnalytics(),
     alertasVerdad: List<AlertaVerdadNegocio> = emptyList(),
     compras: ComprasAnalytics = ComprasAnalytics(),
+    inventario: InventarioAnalytics = InventarioAnalytics(),
     periodo: String,
-    sedeNombre: String = "Todas las sedes",
+    sedeNombre: String = "",
     s: MedidaAdaptativa,
     esVacio: Boolean,
     monedaSimbolo: String = "S/",
@@ -117,81 +119,130 @@ fun AnaliticaResumenSection(
         if (esVacio) {
             EstadoVacioSaaS(
                 titulo = "Sin movimientos en este período",
-                subtitulo = "No se registraron ventas, cobros, compras ni aperturas de caja en $periodo para $sedeNombre."
+                subtitulo = if (sedeNombre.isNotBlank()) {
+                    "No se registraron ventas, cobros, compras ni aperturas de caja en $periodo para $sedeNombre."
+                } else {
+                    "No se registraron ventas, cobros, compras ni aperturas de caja en $periodo."
+                }
             )
         } else {
-            // ── 4 TARJETAS EN GRID 2x2 CON AIRE (héroes arriba, secundarias abajo) ──
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // 1. Ganancia Real (héroe destacada)
-                    TarjetaResumenEjecutiva(
-                        titulo = if (estadoResultado.tieneCostosEstimados) "GANANCIA NETA (ESTIMADA)" else "GANANCIA NETA REAL",
-                        monto = "${sim} %.2f".format(Locale.US, estadoResultado.utilidadNeta),
-                        subtitulo = "Margen neto: %.1f%%".format(Locale.US, estadoResultado.margenNeto),
-                        tag = if (estadoResultado.utilidadNeta >= 0.0) "Neto positivo" else "Déficit",
-                        icono = Icons.Default.AttachMoney,
-                        destacado = true,
-                        esNegativo = estadoResultado.utilidadNeta < 0.0,
-                        modifier = Modifier.weight(1f)
-                    )
+            val subCaja = when {
+                dineroYCaja.diferenciaCajaTotal < -0.01 -> "Faltante: -${sim} %.2f".format(Locale.US, abs(dineroYCaja.diferenciaCajaTotal))
+                dineroYCaja.diferenciaCajaTotal > 0.01 -> "Sobrante: +${sim} %.2f".format(Locale.US, dineroYCaja.diferenciaCajaTotal)
+                dineroYCaja.cantidadTurnosCerrados == 0 -> "Sin arqueos cerrados"
+                else -> "Gavetas cuadradas"
+            }
 
-                    // 2. Ventas Totales (héroe)
-                    TarjetaResumenEjecutiva(
-                        titulo = "VENTAS COBRADAS",
-                        monto = "${sim} %.2f".format(Locale.US, metricas.ventasNetas),
-                        subtitulo = "${metricas.cantidadTransacciones} operaciones",
-                        tag = "Ticket ${sim} %.2f".format(Locale.US, metricas.ticketPromedio),
-                        icono = Icons.Default.TrendingUp,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+            val textoOps = if (metricas.cantidadTransacciones == 1) "1 operación" else "${metricas.cantidadTransacciones} operaciones"
+            val textoFacts = if (compras.cantidadFacturasCompra == 1) "1 factura" else "${compras.cantidadFacturasCompra} facturas"
+            val textoTurnos = if (dineroYCaja.cantidadTurnosCerrados == 1) "1 turno" else "${dineroYCaja.cantidadTurnosCerrados} turnos"
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // 3. Compras Realizadas
-                    TarjetaResumenEjecutiva(
-                        titulo = "COMPRAS FACTURADAS",
-                        monto = "${sim} %.2f".format(Locale.US, compras.comprasNetas),
-                        subtitulo = "${compras.cantidadFacturasCompra} facturas",
-                        tag = "Contado ${sim} %.2f".format(Locale.US, compras.comprasContado),
-                        icono = Icons.Default.LocalShipping,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    // 4. Dinero en Caja
-                    val subCaja = when {
-                        dineroYCaja.diferenciaCajaTotal < -0.01 -> "Faltante: -${sim} %.2f".format(Locale.US, abs(dineroYCaja.diferenciaCajaTotal))
-                        dineroYCaja.diferenciaCajaTotal > 0.01 -> "Sobrante: +${sim} %.2f".format(Locale.US, dineroYCaja.diferenciaCajaTotal)
-                        dineroYCaja.cantidadTurnosCerrados == 0 -> "Sin arqueos cerrados aún"
-                        else -> "Gavetas cuadradas"
+            // ── 4 TARJETAS KPI COMPACTAS (4 en fila en tablet, 2x2 en compacto) ──
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth >= 820.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        TarjetaResumenEjecutiva(
+                            titulo = if (estadoResultado.tieneCostosEstimados) "Ganancia (est.)" else "Ganancia neta",
+                            monto = "${sim} %.2f".format(Locale.US, estadoResultado.utilidadNeta),
+                            subtitulo = "Margen %.1f%%".format(Locale.US, estadoResultado.margenNeto),
+                            tag = if (estadoResultado.utilidadNeta >= 0.0) "Positiva" else "Déficit",
+                            icono = Icons.Default.AttachMoney,
+                            destacado = true,
+                            esNegativo = estadoResultado.utilidadNeta < 0.0,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TarjetaResumenEjecutiva(
+                            titulo = "Ventas",
+                            monto = "${sim} %.2f".format(Locale.US, metricas.ventasNetas),
+                            subtitulo = textoOps,
+                            tag = "Ticket ${sim} %.2f".format(Locale.US, metricas.ticketPromedio),
+                            icono = Icons.Default.TrendingUp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TarjetaResumenEjecutiva(
+                            titulo = "Compras",
+                            monto = "${sim} %.2f".format(Locale.US, compras.comprasNetas),
+                            subtitulo = textoFacts,
+                            tag = "Deuda ${sim} %.2f".format(Locale.US, compras.deudaPendienteProveedores),
+                            icono = Icons.Default.LocalShipping,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TarjetaResumenEjecutiva(
+                            titulo = "Caja",
+                            monto = "${sim} %.2f".format(Locale.US, dineroYCaja.cajaEsperadaTotal),
+                            subtitulo = subCaja,
+                            tag = textoTurnos,
+                            icono = Icons.Default.PointOfSale,
+                            esNegativo = dineroYCaja.diferenciaCajaTotal < -0.01,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                    TarjetaResumenEjecutiva(
-                        titulo = "DINERO EN CAJA",
-                        monto = "${sim} %.2f".format(Locale.US, dineroYCaja.cajaEsperadaTotal),
-                        subtitulo = subCaja,
-                        tag = "${dineroYCaja.cantidadTurnosCerrados} turnos",
-                        icono = Icons.Default.PointOfSale,
-                        esNegativo = dineroYCaja.diferenciaCajaTotal < -0.01,
-                        modifier = Modifier.weight(1f)
-                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            TarjetaResumenEjecutiva(
+                                titulo = if (estadoResultado.tieneCostosEstimados) "Ganancia (est.)" else "Ganancia neta",
+                                monto = "${sim} %.2f".format(Locale.US, estadoResultado.utilidadNeta),
+                                subtitulo = "Margen %.1f%%".format(Locale.US, estadoResultado.margenNeto),
+                                tag = if (estadoResultado.utilidadNeta >= 0.0) "Positiva" else "Déficit",
+                                icono = Icons.Default.AttachMoney,
+                                destacado = true,
+                                esNegativo = estadoResultado.utilidadNeta < 0.0,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TarjetaResumenEjecutiva(
+                                titulo = "Ventas",
+                                monto = "${sim} %.2f".format(Locale.US, metricas.ventasNetas),
+                                subtitulo = textoOps,
+                                tag = "Ticket ${sim} %.2f".format(Locale.US, metricas.ticketPromedio),
+                                icono = Icons.Default.TrendingUp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            TarjetaResumenEjecutiva(
+                                titulo = "Compras",
+                                monto = "${sim} %.2f".format(Locale.US, compras.comprasNetas),
+                                subtitulo = textoFacts,
+                                tag = "Deuda ${sim} %.2f".format(Locale.US, compras.deudaPendienteProveedores),
+                                icono = Icons.Default.LocalShipping,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TarjetaResumenEjecutiva(
+                                titulo = "Caja",
+                                monto = "${sim} %.2f".format(Locale.US, dineroYCaja.cajaEsperadaTotal),
+                                subtitulo = subCaja,
+                                tag = textoTurnos,
+                                icono = Icons.Default.PointOfSale,
+                                esNegativo = dineroYCaja.diferenciaCajaTotal < -0.01,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
 
-            // ── BALANCE FINANCIERO DEL PERÍODO (P&L REAL Y CONTROL DE GAVETA) ──
+            // ── PULSO CONECTADO DE LA FARMACIA (Resultados + Operación por módulo) ──
             PanelEstadoResultados(
                 metricas = metricas,
                 estadoResultado = estadoResultado,
                 dineroYCaja = dineroYCaja,
                 compras = compras,
-                monedaSimbolo = monedaSimbolo
+                inventario = inventario,
+                monedaSimbolo = monedaSimbolo,
+                onNavegarSubSeccion = onNavegarSubSeccion
             )
         }
     }

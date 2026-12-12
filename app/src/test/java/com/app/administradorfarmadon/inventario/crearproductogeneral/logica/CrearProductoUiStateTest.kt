@@ -33,8 +33,8 @@ class CrearProductoUiStateTest {
     }
 
     @Test
-    fun soloToggleReceta_tieneDatosSinGuardar() {
-        assertTrue(CrearProductoUiState(requiereReceta = true).tieneDatosSinGuardar)
+    fun soloToggleRecetaSinEscribirNada_noDisparaDescartar() {
+        assertFalse(CrearProductoUiState(requiereReceta = true, esMedicamentoManual = true).tieneDatosSinGuardar)
     }
 
     @Test
@@ -56,7 +56,10 @@ class CrearProductoUiStateTest {
     }
 
     @Test
-    fun `un medicamento sin condicion de venta queda pendiente`() {
+    fun `un medicamento con lo esencial esta listo`() {
+        // La ficha de mostrador no es un trámite de 7 campos: con nombre,
+        // categoría, principio activo y presentación ya nace. La condición de
+        // venta sin elegir tiene su salida segura en la puerta (venta libre).
         val estado = CrearProductoUiState(
             nombre = "Azitromicina",
             categoriaNombre = "Antibióticos",
@@ -71,8 +74,8 @@ class CrearProductoUiStateTest {
             condicionComercial = "GENERICO"
         )
         assertTrue(estado.esMedicamento)
-        assertEquals("Condición de venta", estado.camposPendientes.last())
-        assertFalse(estado.listoParaGuardar)
+        assertTrue(estado.camposPendientes.isEmpty())
+        assertTrue(estado.listoParaGuardar)
     }
 
     @Test

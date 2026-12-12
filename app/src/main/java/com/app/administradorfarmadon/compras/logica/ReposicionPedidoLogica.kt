@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.compras.logica
 
+import com.app.administradorfarmadon.compras.modelo.SeleccionPresentacionCarrito
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import java.util.UUID
@@ -18,60 +19,27 @@ typealias AporteCarrito = com.app.administradorfarmadon.compras.modelo.AporteCar
  */
 
 /**
- * Llaves de búsqueda del carrito de un grupo/proveedor en orden prioritario:
- * 1. id de la ficha (verdad del documento / base de datos)
- * 2. nombre de la ficha (fallback para carritos legados guardados por nombre)
- * 3. clave del grupo (si es diferente a los anteriores, ej. RUC o texto suelto)
+ * Llave canónica del carrito de un grupo/proveedor: SIEMPRE el ID de la ficha.
  *
- * Una sola verdad para que la pantalla, el directorio y las pruebas busquen
- * en el mismo orden y nunca mezclen proveedores con nombres duplicados.
+ * Si no hay ficha, se usa la clave del grupo (por ejemplo, el grupo especial
+ * "Sin Proveedor"). No existe respaldo por nombre: un borrador de proveedor
+ * real siempre se identifica por su ID.
  */
 fun clavesCarritoGrupo(clave: String, ficha: Proveedor?): List<String> {
-    val resultado = mutableListOf<String>()
     val id = ficha?.id?.trim().orEmpty()
-    val nombre = ficha?.nombre?.trim().orEmpty()
     val claveLimpia = clave.trim()
-
-    if (id.isNotBlank()) {
-        resultado.add(id)
-    }
-    if (nombre.isNotBlank() && !resultado.contains(nombre)) {
-        resultado.add(nombre)
-    }
-    if (claveLimpia.isNotBlank() && !resultado.contains(claveLimpia)) {
-        resultado.add(claveLimpia)
-    }
-    return resultado
+    val canonica = id.ifBlank { claveLimpia }
+    return if (canonica.isBlank()) emptyList() else listOf(canonica)
 }
 
 /**
- * Carrito mostrado de una ficha: suma el borrador por id con el legado por
- * nombre SOLO cuando ese nombre identifica una única ficha (partes del mismo
- * borrador). Con homónimos el legado es inatribuible y se mantiene el primer
- * documento encontrado, sin sumar ni atribuir (R1).
+ * Carrito mostrado de una ficha: SOLO el borrador canónico por ID.
+ * No existe respaldo por nombre ni suma de documentos legados.
  */
 fun carritoMostradoDeFicha(
     claves: List<String>,
-    pedidosPorProveedor: Map<String, Map<String, Int>>,
-    ficha: Proveedor?,
-    proveedores: List<Proveedor>
-): Map<String, Int> {
-    val nombreUnicoDeFicha = ficha != null && nombreIdentificaUnicamenteA(
-        idFicha = ficha.id,
-        nombre = ficha.nombre,
-        proveedores = proveedores
-    )
-    if (!nombreUnicoDeFicha) {
-        return claves.firstNotNullOfOrNull { pedidosPorProveedor[it] } ?: emptyMap()
-    }
-    val suma = mutableMapOf<String, Int>()
-    claves.forEach { clave ->
-        pedidosPorProveedor[clave]?.forEach { (productoId, cant) ->
-            if (cant > 0) suma[productoId] = (suma[productoId] ?: 0) + cant
-        }
-    }
-    return suma
-}
+    pedidosPorProveedor: Map<String, Map<String, Int>>
+): Map<String, Int> = claves.firstNotNullOfOrNull { pedidosPorProveedor[it] } ?: emptyMap()
 
 /** Operaciones del carrito de reposición pendientes de confirmación en servidor. */
 sealed interface OpCarrito {
@@ -323,11 +291,15 @@ fun filtrarProductosCatalogo(productos: List<PharmProduct>, busqueda: String): L
 /** Pedido en vivo: solo lo que tiene cantidad, en el orden del catálogo. */
 fun resumirCarritoProveedor(
     productos: List<PharmProduct>,
-    carro: Map<String, Int>
+    carro: Map<String, Int>,
+    presentaciones: Map<String, SeleccionPresentacionCarrito> = emptyMap()
 ): ResumenPedidoCarrito {
     val items = productos.mapNotNull { p ->
         val c = carro[p.id] ?: 0
-        if (c > 0) ItemPedidoCarrito(p, c, c * p.purchasePrice) else null
+        if (c > 0) {
+            val costo = PresentacionCompraHelper.costoUnitario(p, presentaciones[p.id])
+            ItemPedidoCarrito(p, c, c * costo)
+        } else null
     }
     return ResumenPedidoCarrito(
         items = items,

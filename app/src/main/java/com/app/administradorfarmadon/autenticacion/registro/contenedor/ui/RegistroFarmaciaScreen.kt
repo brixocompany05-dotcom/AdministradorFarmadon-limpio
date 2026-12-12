@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import com.app.administradorfarmadon.autenticacion.compartido.ui.AnimacionesM3E
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.logica.RegistroFarmaciaViewModel
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.ui.componentes.BarraSuperiorRegistro
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.ui.componentes.DialogoRestaurarBorrador
@@ -26,10 +27,15 @@ import com.app.administradorfarmadon.autenticacion.registro.contenedor.ui.compon
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.ui.componentes.SeccionPasoUnoRegistro
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.ui.componentes.VeloProgresoRegistro
 import com.app.administradorfarmadon.autenticacion.registro.contenedor.ui.componentes.fondoRegistro
+import com.app.administradorfarmadon.autenticacion.registro.paso1_datos.logica.Paso1Validator
 import com.app.administradorfarmadon.autenticacion.registro.paso1_datos.ui.AddressPickerDialog
 import com.app.administradorfarmadon.autenticacion.registro.paso2_plan.ui.ExitoRegistroScreen
 import com.app.administradorfarmadon.autenticacion.registro.paso2_plan.ui.MinimalProgressLine
 import com.app.administradorfarmadon.autenticacion.registro.paso2_plan.ui.PasoSeleccionPlan
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ALTURA_DOCK_VIORA_DP
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.disenotemaapp.ui.*
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,7 +56,10 @@ fun RegistroFarmaciaScreen(
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     
-    val isImeVisible = WindowInsets.isImeVisible
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val tecladoRegistro = LocalVioraKeyboardController.current
+    val tecladoVioraHabilitado by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
+    val isImeVisible = (tecladoRegistro?.visible == true && tecladoVioraHabilitado) || WindowInsets.isImeVisible
     val dismissThresholdPx = with(density) { 90.dp.toPx() }
     var dragAccumulated by remember { mutableFloatStateOf(0f) }
     var ignoreDragByFocus by remember { mutableStateOf(false) }
@@ -77,6 +86,7 @@ fun RegistroFarmaciaScreen(
                 ) {
                     dragAccumulated += abs(available.y)
                     if (dragAccumulated > dismissThresholdPx) {
+                        tecladoRegistro?.cerrar()
                         focusManager.clearFocus()
                         dragAccumulated = 0f
                     }
@@ -95,17 +105,58 @@ fun RegistroFarmaciaScreen(
 
     var showMapPickerForField by remember { mutableStateOf<String?>(null) }
     var showRestoreDraftDialog by remember { mutableStateOf(false) }
-    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(
+        tecladoVioraHabilitado,
+        state.pasoActual,
+        state.cargando,
+        state.exitoso,
+        showMapPickerForField,
+        showRestoreDraftDialog,
+        state.incidenteActual
+    ) {
+        val hayBloqueo = !tecladoVioraHabilitado ||
+            state.pasoActual != 1 ||
+            state.cargando ||
+            state.exitoso ||
+            showMapPickerForField != null ||
+            showRestoreDraftDialog ||
+            state.incidenteActual != null
+        if (hayBloqueo) {
+            tecladoRegistro?.cerrar()
+        }
+    }
 
     // BackHandler: prioridad -> cerrar incidentes, picker mapa, teclado, paso atrás, salida
     BackHandler(enabled = state.incidenteActual != null) { viewModel.descartarIncidente() }
     BackHandler(enabled = state.incidenteActual == null && showMapPickerForField != null) { showMapPickerForField = null }
     BackHandler(enabled = state.incidenteActual == null && showMapPickerForField == null && showRestoreDraftDialog) { showRestoreDraftDialog = false }
-    BackHandler(enabled = state.incidenteActual == null && showMapPickerForField == null && !showRestoreDraftDialog && isImeVisible) {
+    BackHandler(
+        enabled = state.incidenteActual == null &&
+            showMapPickerForField == null &&
+            !showRestoreDraftDialog &&
+            tecladoRegistro?.sesionActiva != null
+    ) {
+        tecladoRegistro?.cerrar()
+        focusManager.clearFocus(force = true)
+    }
+    BackHandler(
+        enabled = state.incidenteActual == null &&
+            showMapPickerForField == null &&
+            !showRestoreDraftDialog &&
+            tecladoRegistro?.sesionActiva == null &&
+            isImeVisible
+    ) {
         focusManager.clearFocus()
         keyboardController?.hide()
     }
-    BackHandler(enabled = state.incidenteActual == null && showMapPickerForField == null && !showRestoreDraftDialog && !isImeVisible) {
+    BackHandler(
+        enabled = state.incidenteActual == null &&
+            showMapPickerForField == null &&
+            !showRestoreDraftDialog &&
+            tecladoRegistro?.sesionActiva == null &&
+            !isImeVisible
+    ) {
         if (state.pasoActual > 1) viewModel.previousStep() else onBackClick()
     }
     BackHandler(enabled = state.cargando) {
@@ -117,24 +168,16 @@ fun RegistroFarmaciaScreen(
     }
 
     LaunchedEffect(Unit) {
-        // Solo preguntar por el borrador si NO es una corrección
-        if (!state.esCorreccion && viewModel.hayBorrador()) {
-            showRestoreDraftDialog = true
+        // Solo preguntar por el borrador si NO es una corrección (lectura fuera del hilo principal).
+        if (!state.esCorreccion) {
+            val hay = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                viewModel.hayBorrador()
+            }
+            if (hay) {
+                showRestoreDraftDialog = true
+            }
         }
     }
-
-    DialogoRestaurarBorrador(
-        visible = showRestoreDraftDialog,
-        onContinuar = {
-            showRestoreDraftDialog = false
-            viewModel.restaurarDesdeBorrador()
-        },
-        onEmpezarDeCero = {
-            showRestoreDraftDialog = false
-            viewModel.limpiarBorradorYReiniciar()
-        },
-        onCerrar = { showRestoreDraftDialog = false }
-    )
 
     if (showMapPickerForField != null) {
         AddressPickerDialog(
@@ -153,141 +196,181 @@ fun RegistroFarmaciaScreen(
         )
     }
 
-    Scaffold(
-        topBar = {
-            if (!state.exitoso) {
-                BarraSuperiorRegistro(
-                    esCorreccion = state.esCorreccion,
-                    pasoActual = state.pasoActual,
-                    titulo = when {
-                        state.esCorreccion -> "Corrige los datos observados"
-                        state.pasoActual == 1 -> "Datos del negocio"
-                        else -> "Elige tu plan"
-                    },
-                    textoAccion = when {
-                        state.pasoActual == 1 && state.esCorreccion -> "Enviar"
-                        state.pasoActual == 1 -> "Continuar"
-                        else -> "Enviar"
-                    },
-                    onAccion = { viewModel.nextStep() },
-                    cargando = state.cargando,
-                    onBack = {
-                        if (state.pasoActual > 1) viewModel.previousStep()
-                        else onBackClick()
-                    }
-                )
-            }
-        },
-        // El fondo lo pinta el propio Scaffold (gris agrupado de iOS); el
-        // contenedor va transparente para que se vea el halo del degradado.
-        containerColor = Color.Transparent,
-        modifier = Modifier
-            .fillMaxSize()
-            .fondoRegistro(),
-        contentWindowInsets = WindowInsets.systemBars
-    ) { padding ->
-        Box(
+    val paso1Completo = remember(state.paso1, state.esCorreccion) {
+        Paso1Validator.validar(state.paso1, state.esCorreccion).isEmpty()
+    }
+
+    CompositionLocalProvider(LocalVioraKeyboardController provides tecladoRegistro) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+            topBar = {
+                if (!state.exitoso) {
+                    BarraSuperiorRegistro(
+                        esCorreccion = state.esCorreccion,
+                        pasoActual = state.pasoActual,
+                        titulo = when {
+                            state.esCorreccion -> "Corrige los datos observados"
+                            state.pasoActual == 1 -> "Datos del negocio"
+                            else -> "Elige tu plan"
+                        },
+                        textoAccion = when {
+                            state.pasoActual == 1 && state.esCorreccion -> "Enviar"
+                            state.pasoActual == 1 -> "Continuar"
+                            else -> "Enviar"
+                        },
+                        onAccion = {
+                            tecladoRegistro?.cerrar()
+                            focusManager.clearFocus(force = true)
+                            viewModel.nextStep()
+                        },
+                        cargando = state.cargando,
+                        onBack = {
+                            tecladoRegistro?.cerrar()
+                            if (state.pasoActual > 1) viewModel.previousStep()
+                            else onBackClick()
+                        },
+                        accionHabilitada = if (state.pasoActual == 1) {
+                            paso1Completo
+                        } else {
+                            state.paso2.planSeleccionado != null
+                        }
+                    )
+                }
+            },
+            // El fondo lo pinta el propio Scaffold (gris agrupado de iOS); el
+            // contenedor va transparente para que se vea el halo del degradado.
+            containerColor = Color.Transparent,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .consumeWindowInsets(padding)
-                // El teclado se descuenta AQUÍ, a nivel de pantalla: así la
-                // barra de acción sube con el teclado y nunca queda debajo
-                // tapando el último campo del formulario.
-                .imePadding()
-        ) {
-            if (state.exitoso) {
-                ExitoRegistroScreen(
-                    onNavigateToLogin = onNavigateToLogin,
-                    email = state.paso1.email,
-                    s = s,
-                    esCorreccion = state.esCorreccion
-                )
-            } else if (state.precargandoCorreccion) {
-                PrecargandoExpediente(onVolver = onBackClick)
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = s.padScreenH),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                .fondoRegistro(),
+            contentWindowInsets = WindowInsets.systemBars
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    // El teclado se descuenta AQUÍ, a nivel de pantalla: así el
+                    // formulario se reajusta y ningún campo queda cubierto.
+                    .despejarTecladoViora()
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    // El título grande y el avance del asistente viven en la barra
-                    // superior: en iOS el título no flota suelto en la página.
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .widthIn(max = 900.dp)
-                    ) {
-                        AnimatedContent(
-                            targetState = state.pasoActual,
-                            transitionSpec = {
-                                if (targetState > initialState) {
-                                    (slideInHorizontally { it } + fadeIn()).togetherWith(slideOutHorizontally { -it } + fadeOut())
-                                } else {
-                                    (slideInHorizontally { -it } + fadeIn()).togetherWith(slideOutHorizontally { it } + fadeOut())
-                                }
-                            },
-                            label = "WizardStepTransition"
-                        ) { step ->
-                            when (step) {
-                                1 -> SeccionPasoUnoRegistro(
-                                    state = state,
-                                    s = s,
-                                    scrollState = scrollState,
-                                    nestedScrollConnection = nestedScrollConnection,
-                                    isProgrammaticScroll = isProgrammaticScroll,
-                                    onFieldChanged = viewModel::onFieldChanged,
-                                    onPaisSeleccionado = { iso, moneda, simbolo ->
-                                        viewModel.setPaisSeleccionado(iso, moneda, simbolo)
+                    if (state.exitoso) {
+                        ExitoRegistroScreen(
+                            onNavigateToLogin = onNavigateToLogin,
+                            email = state.paso1.email,
+                            s = s,
+                            esCorreccion = state.esCorreccion
+                        )
+                    } else if (state.precargandoCorreccion) {
+                        PrecargandoExpediente(onVolver = onBackClick)
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            // El título grande y el avance del asistente viven en la barra
+                            // superior: aprovechamos todo el ancho cómodo de la tablet sin espacios vacíos.
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            ) {
+                                AnimatedContent(
+                                    targetState = state.pasoActual,
+                                    transitionSpec = {
+                                        val spatial = AnimacionesM3E.defaultSpatial<androidx.compose.ui.unit.IntOffset>()
+                                        val effectsIn = AnimacionesM3E.defaultEffects<Float>()
+                                        val effectsOut = AnimacionesM3E.fastEffects<Float>()
+                                        if (targetState > initialState) {
+                                            (slideInHorizontally(spatial) { it } + fadeIn(effectsIn))
+                                                .togetherWith(slideOutHorizontally(spatial) { -it } + fadeOut(effectsOut))
+                                        } else {
+                                            (slideInHorizontally(spatial) { -it } + fadeIn(effectsIn))
+                                                .togetherWith(slideOutHorizontally(spatial) { it } + fadeOut(effectsOut))
+                                        }
                                     },
-                                    onNextStep = viewModel::nextStep,
-                                    onMapClick = { showMapPickerForField = it },
-                                    onLocationManual = { lat, lng -> viewModel.onLocationManual(lat, lng) },
-                                    onFocus = {
-                                        dragAccumulated = 0f
-                                        ignoreDragByFocus = true
+                                    label = "WizardStepTransition"
+                                ) { step ->
+                                    when (step) {
+                                        1 -> SeccionPasoUnoRegistro(
+                                            state = state,
+                                            s = s,
+                                            scrollState = scrollState,
+                                            nestedScrollConnection = nestedScrollConnection,
+                                            isProgrammaticScroll = isProgrammaticScroll,
+                                            onFieldChanged = viewModel::onFieldChanged,
+                                            onPaisSeleccionado = { iso, moneda, simbolo ->
+                                                viewModel.setPaisSeleccionado(iso, moneda, simbolo)
+                                            },
+                                            onNextStep = viewModel::nextStep,
+                                            onMapClick = { showMapPickerForField = it },
+                                            onLocationManual = { lat, lng -> viewModel.onLocationManual(lat, lng) },
+                                            onFocus = {
+                                                dragAccumulated = 0f
+                                                ignoreDragByFocus = true
+                                            }
+                                        )
+                                        2 -> PasoSeleccionPlan(
+                                            state = state.paso2,
+                                            esCorreccion = state.esCorreccion,
+                                            sugerirCambioPlan = state.sugerirCambioPlan,
+                                            accionSugerida = state.accionSugerida,
+                                            camposACorregir = state.camposACorregir,
+                                            onPlanSelected = viewModel::onPlanSelected,
+                                            onNextStep = viewModel::nextStep,
+                                            onRetryCargaPlanes = viewModel::reintentarCargaPlanes,
+                                            onBackClick = viewModel::previousStep,
+                                            cargando = state.cargando,
+                                            resumenRuc = state.paso1.ruc,
+                                            paisNombre = state.paso1.paisIso,
+                                            s = s
+                                        )
                                     }
-                                )
-                                2 -> PasoSeleccionPlan(
-                                    state = state.paso2,
-                                    esCorreccion = state.esCorreccion,
-                                    sugerirCambioPlan = state.sugerirCambioPlan,
-                                    accionSugerida = state.accionSugerida,
-                                    camposACorregir = state.camposACorregir,
-                                    onPlanSelected = viewModel::onPlanSelected,
-                                    onNextStep = viewModel::nextStep,
-                                    onRetryCargaPlanes = viewModel::reintentarCargaPlanes,
-                                    onBackClick = viewModel::previousStep,
-                                    cargando = state.cargando,
-                                    resumenNombre = state.paso1.nombreFarmacia,
-                                    resumenRuc = state.paso1.ruc,
-                                    resumenEmail = state.paso1.email,
-                                    paisNombre = state.paso1.paisIso,
-                                    s = s
-                                )
+                                }
                             }
                         }
                     }
                 }
 
-                PanelIncidenteRegistro(
-                    incidente = state.incidenteActual,
-                    email = state.paso1.email,
-                    onNavigateToLogin = onNavigateToLogin,
-                    ejecutar = viewModel::ejecutarAccionIncidente,
-                    onDismiss = { viewModel.descartarIncidente() },
-                    s = s
-                )
+                if (!state.exitoso && !state.precargandoCorreccion) {
+                    PanelIncidenteRegistro(
+                        incidente = state.incidenteActual,
+                        email = state.paso1.email,
+                        onNavigateToLogin = onNavigateToLogin,
+                        ejecutar = viewModel::ejecutarAccionIncidente,
+                        onDismiss = { viewModel.descartarIncidente() },
+                        s = s
+                    )
 
-                VeloProgresoRegistro(
-                    cargando = state.cargando && (state.progresoEnvio > 0f || viewModel.enviando),
-                    esCorreccion = state.esCorreccion,
-                    progreso = state.progresoEnvio,
-                    mensajeProgreso = state.mensajeProgreso,
-                    s = s
-                )
+                    VeloProgresoRegistro(
+                        cargando = state.cargando && (state.progresoEnvio > 0f || viewModel.enviando),
+                        esCorreccion = state.esCorreccion,
+                        progreso = state.progresoEnvio,
+                        mensajeProgreso = state.mensajeProgreso,
+                        s = s
+                    )
+                }
             }
+        }
+
+            DialogoRestaurarBorrador(
+                visible = showRestoreDraftDialog && !state.exitoso && !state.precargandoCorreccion,
+                onContinuar = {
+                    showRestoreDraftDialog = false
+                    viewModel.restaurarDesdeBorrador()
+                },
+                onEmpezarDeCero = {
+                    showRestoreDraftDialog = false
+                    viewModel.limpiarBorradorYReiniciar()
+                },
+                onCerrar = { showRestoreDraftDialog = false },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.autenticacion.registro.contenedor.logica
+package com.app.administradorfarmadon.autenticacion.registro.contenedor.logica
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assignment
@@ -21,7 +21,7 @@ internal fun mapearIncidente(
         RegistroIncidenteTipo.CORREO_EXISTENTE -> RegistroIncidenteUi(
             tipo = tipo,
             titulo = "Correo registrado",
-            mensaje = "Este correo ya tiene una cuenta en Farmadon. Inicia sesión con tu contraseña o usa \"¿Olvidaste tu contraseña?\". Si no reconoces esta cuenta, contacta a soporte.",
+            mensaje = "Este correo ya tiene una cuenta en Viora. Inicia sesión con tu contraseña o usa \"¿Olvidaste tu contraseña?\". Si no reconoces esta cuenta, contacta a soporte.",
             icono = Icons.Default.Email,
             accionPrincipal = RegistroIncidenteAccion.IrALogin,
             accionSecundaria = RegistroIncidenteAccion.ContactarSoporte

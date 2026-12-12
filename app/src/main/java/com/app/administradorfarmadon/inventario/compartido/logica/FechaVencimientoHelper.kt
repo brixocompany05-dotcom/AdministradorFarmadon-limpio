@@ -3,6 +3,9 @@ package com.app.administradorfarmadon.inventario.compartido.logica
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.ResolverStyle
 import java.time.temporal.ChronoUnit
 
 enum class EstadoVencimientoLote {
@@ -28,87 +31,96 @@ object FechaVencimientoHelper {
 
     fun formatear(mes: Int, anio: Int): String = String.format("%02d/%d", mes.coerceIn(1, 12), anio)
 
+    /**
+     * Normaliza cualquier fecha escrita a «MM/AAAA» (la forma de la ficha).
+     *
+     * Algoritmo único para todo ingreso de lote y mercadería: recibe la
+     * fecha en cualquier formato conocido y la convierte. Prueba en cascada
+     * los formatos numéricos (día/mes y mes/día, años de 2 y 4 dígitos,
+     * separadores «/», «-» y «.», órdenes AAAA-MM-DD y AAAA/MM/DD), los
+     * meses con nombre en español e inglés, y el serial de fecha de Excel
+     * (días desde 1899-12-30, entero o con fracción de hora). La validación
+     * estricta desambigua sola: «03/15/2028» solo puede ser mes/día porque
+     * el 15 no es mes; si ambos números sirven como mes, manda el día
+     * primero (uso peruano). Una fecha imposible (31/02) no se convierte:
+     * devuelve null para que el flujo lo marque en el campo, sin inventar.
+     *
+     * @return «MM/AAAA», o null si no se entiende como fecha válida.
+     */
     fun normalizar(raw: String): String? {
-        val v = raw.trim()
-        if (v.isBlank()) return null
-        return try {
-            when {
-                v.contains("-") -> {
-                    val parts = v.split("-")
-                    when (parts.size) {
-                        3 -> {
-                            if (parts[0].length == 4) {
-                                val anio = parts[0].toIntOrNull() ?: return null
-                                val mes = parts[1].toIntOrNull() ?: return null
-                                if (mes !in 1..12) return null
-                                formatear(mes, anio)
-                            } else {
-                                val mes = parts[1].toIntOrNull() ?: return null
-                                val anioRaw = parts[2]
-                                val anio = if (anioRaw.length == 2) 2000 + (anioRaw.toIntOrNull()
-                                    ?: return null) else anioRaw.toIntOrNull() ?: return null
-                                if (mes !in 1..12) return null
-                                formatear(mes, anio)
-                            }
-                        }
-
-                        2 -> {
-                            if (parts[0].length == 4) {
-                                val anio = parts[0].toIntOrNull() ?: return null
-                                val mes = parts[1].toIntOrNull() ?: return null
-                                if (mes !in 1..12) return null
-                                formatear(mes, anio)
-                            } else {
-                                val mes = parts[0].toIntOrNull() ?: return null
-                                val anioRaw = parts[1]
-                                val anio = if (anioRaw.length == 2) 2000 + (anioRaw.toIntOrNull()
-                                    ?: return null) else anioRaw.toIntOrNull() ?: return null
-                                if (mes !in 1..12) return null
-                                formatear(mes, anio)
-                            }
-                        }
-
-                        else -> null
-                    }
+        val limpio = raw.trim()
+        if (limpio.isBlank()) return null
+        fun mesAnio(mes: Int, anio: Int): String? =
+            if (mes in 1..12 && anio in 2000..2100) formatear(mes, anio) else null
+        // Sin la hora cuando viene pegada (2028-03-15T00:00:00 o «… 10:30»).
+        val sinHora = when {
+            limpio.contains('T') -> limpio.substringBefore('T').trim()
+            else -> {
+                val partes = limpio.split(' ')
+                if (partes.size == 2 && Regex("""^\d{1,2}:\d{2}.*""").matches(partes[1])) {
+                    partes[0]
+                } else {
+                    limpio
                 }
-
-                v.contains("/") -> {
-                    val parts = v.split("/")
-                    when (parts.size) {
-                        3 -> {
-                            val anioRaw = parts[2]
-                            val anio = if (anioRaw.length == 2) 2000 + (anioRaw.toIntOrNull()
-                                ?: return null) else anioRaw.toIntOrNull() ?: return null
-                            val mesFinal = if (parts[0].toIntOrNull()
-                                    ?.let { it in 1..31 } == true && parts[1].toIntOrNull() in 1..12
-                            ) {
-                                parts[1].toInt()
-                            } else {
-                                parts[0].toInt()
-                            }
-                            if (mesFinal !in 1..12) return null
-                            formatear(mesFinal, anio)
-                        }
-
-                        2 -> {
-                            val mes = parts[0].toIntOrNull() ?: return null
-                            val anioRaw = parts[1]
-                            val anio = if (anioRaw.length == 2) 2000 + (anioRaw.toIntOrNull()
-                                ?: return null) else anioRaw.toIntOrNull() ?: return null
-                            if (mes !in 1..12) return null
-                            formatear(mes, anio)
-                        }
-
-                        else -> null
-                    }
-                }
-
-                else -> null
             }
-        } catch (e: Exception) {
-            android.util.Log.w("FechaVencimiento", "parse vencimiento falló", e)
-            null
         }
+        // Serial de fecha de Excel (con o sin fracción): primero, porque
+        // «46827» también podría leerse como un año raro y no lo es.
+        (sinHora.toDoubleOrNull()?.takeIf { it in 20_000.0..80_000.0 })?.let { serial ->
+            val fecha = LocalDate.of(1899, 12, 30).plusDays(serial.toLong())
+            mesAnio(fecha.monthValue, fecha.year)?.let { return it }
+        }
+        // Fechas completas numéricas: primero año adelante, luego día/mes
+        // (Perú) y por último mes/día (EE. UU.); la estricta descarta la
+        // lectura imposible en vez de adivinarla.
+        val formatosFecha = listOf(
+            "uuuu-M-d", "uuuu/M/d", "uuuu.M.d",
+            "d/M/uuuu", "d-M-uuuu", "d.M.uuuu",
+            "M/d/uuuu", "M-d-uuuu", "M.d.uuuu",
+            "d/M/uu", "d-M-uu", "M/d/uu"
+        )
+        for (patron in formatosFecha) {
+            val formato = DateTimeFormatter.ofPattern(patron)
+                .withResolverStyle(ResolverStyle.STRICT)
+            val fecha = runCatching { LocalDate.parse(sinHora, formato) }
+                .getOrNull() ?: continue
+            mesAnio(fecha.monthValue, fecha.year)?.let { return it }
+        }
+        // Solo mes y año, en cualquier orden o separador.
+        val formatosMesAnio = listOf(
+            "uuuu-M", "uuuu/M", "M/uuuu", "M-uuuu", "M.uuuu", "M/uu"
+        )
+        for (patron in formatosMesAnio) {
+            val formato = DateTimeFormatter.ofPattern(patron)
+                .withResolverStyle(ResolverStyle.STRICT)
+            val mesAnioTxt = runCatching { YearMonth.parse(sinHora, formato) }
+                .getOrNull() ?: continue
+            mesAnio(mesAnioTxt.monthValue, mesAnioTxt.year)?.let { return it }
+        }
+        // Meses con nombre en español o inglés, completos o abreviados.
+        val formatosNombre = listOf(
+            "d 'de' MMMM 'de' uuuu", "MMMM 'de' uuuu",
+            "d-MMMM-uuuu", "d MMMM uuuu", "MMMM uuuu",
+            "d-MMM-uuuu", "d MMM uuuu", "MMM-uuuu", "MMM uuuu"
+        )
+        for (locale in listOf(java.util.Locale("es"), java.util.Locale.ENGLISH)) {
+            for (patron in formatosNombre) {
+                val formato = DateTimeFormatterBuilder()
+                    .parseCaseInsensitive()
+                    .appendPattern(patron)
+                    .toFormatter(locale)
+                    .withResolverStyle(ResolverStyle.STRICT)
+                runCatching { LocalDate.parse(sinHora, formato) }
+                    .getOrNull()?.let { fecha ->
+                        mesAnio(fecha.monthValue, fecha.year)?.let { return it }
+                    }
+                runCatching { YearMonth.parse(sinHora, formato) }
+                    .getOrNull()?.let { mesAnioTxt ->
+                        mesAnio(mesAnioTxt.monthValue, mesAnioTxt.year)?.let { return it }
+                    }
+            }
+        }
+        return null
     }
 
     /**
@@ -246,19 +258,22 @@ object FechaVencimientoHelper {
     fun vencimientoMasCercano(lotesMap: Map<*, *>): String {
         return lotesMap.values.mapNotNull { it as? Map<*, *> }.filter {
                 val cDisp = (it["cantidad"] as? Number)?.toDouble() ?: 0.0
-                cDisp > 0 && (it["vencimiento"] as? String)?.isNotBlank() == true
+                val retirado = it["retiroLoteActivo"] == true
+                cDisp > 0 && !retirado && (it["vencimiento"] as? String)?.isNotBlank() == true
             }.minByOrNull { diasHastaVencer(it["vencimiento"] as? String ?: "") ?: Int.MAX_VALUE }
             ?.get("vencimiento") as? String ?: ""
     }
 
     /**
      * Resumen canónico tras mutar lotes: (stockDisponible, stockTotal, vencimientoMásCercano).
-     * Fuente única: lo usan bloqueo, devolución, canje y anulación — una sola regla,
+     * Fuente única: lo usan bloqueo, devolución, canje, retiro y anulación — una sola regla,
      * imposible que dos caminos calculen distinto el mismo estante.
      */
     fun resumenStockYFefo(lotesMap: Map<*, *>): Triple<Double, Double, String> {
         val stockDisponible = lotesMap.values.sumOf {
-            ((it as? Map<*, *>)?.get("cantidad") as? Number)?.toDouble() ?: 0.0
+            val d = it as? Map<*, *>
+            if (d?.get("retiroLoteActivo") == true) 0.0
+            else ((d?.get("cantidad") as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0)
         }
         val stockTotal = lotesMap.values.sumOf {
             val d = it as? Map<*, *>
@@ -270,7 +285,8 @@ object FechaVencimientoHelper {
             .mapNotNull { it as? Map<*, *> }
             .filter {
                 val cDisp = (it["cantidad"] as? Number)?.toDouble() ?: 0.0
-                cDisp > 0.0 && (it["vencimiento"] as? String)?.isNotBlank() == true
+                val retirado = it["retiroLoteActivo"] == true
+                cDisp > 0.0 && !retirado && (it["vencimiento"] as? String)?.isNotBlank() == true
             }
             .minByOrNull { diasHastaVencer(it["vencimiento"] as? String ?: "") ?: Int.MAX_VALUE }
             ?.get("vencimiento") as? String ?: ""

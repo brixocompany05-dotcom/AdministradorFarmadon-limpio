@@ -26,7 +26,9 @@ fun colorEstadoFacturaVisual(estado: EstadoFacturaVisual): Color {
         EstadoFacturaVisual.PAGADA -> FDColors.Success
         EstadoFacturaVisual.CONTADO_VENCIDO -> FDColors.Error
         EstadoFacturaVisual.VENCIDA -> FDColors.Error
-        EstadoFacturaVisual.ABONO_PARCIAL -> FDColors.Primary
+        EstadoFacturaVisual.ABONO_PARCIAL -> FDColors.Warning
+        EstadoFacturaVisual.AJUSTE_PARCIAL -> FDColors.Warning
+        EstadoFacturaVisual.SIN_TOTAL_FIJO -> FDColors.Warning
         EstadoFacturaVisual.PENDIENTE -> FDColors.Warning
         EstadoFacturaVisual.SIN_MONTO -> FDColors.TextTertiary
     }

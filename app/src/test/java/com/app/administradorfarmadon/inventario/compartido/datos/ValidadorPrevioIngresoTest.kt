@@ -14,7 +14,7 @@ class ValidadorPrevioIngresoTest {
         loteNumero = "L001",
         vencimiento = "05/2028",
         cantidadComprada = 10,
-        cantidadTotal = 10,
+        cantidadTotal = 10.0,
         costoUnitarioReal = 1.5,
         costoTotalReal = 15.0
     )

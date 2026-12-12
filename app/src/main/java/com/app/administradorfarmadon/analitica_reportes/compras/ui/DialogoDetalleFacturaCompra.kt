@@ -1,51 +1,37 @@
 package com.app.administradorfarmadon.analitica_reportes.compras.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes.KpiFacturaMini
-import com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes.TabPagosFacturaCompra
-import com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes.TabProductosFacturaCompra
-import com.app.administradorfarmadon.analitica_reportes.compras.ui.componentes.TabUnderlineItem
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.componentes.FDBotonPrimario
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.compras.ui.componentes.cuentas.rotuloYColorEstadoFactura
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
+import com.app.administradorfarmadon.inventario.compartido.modelo.ItemFacturaCompra
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import java.util.Locale
 
 /**
- * Diálogo Modal de Inspección Profunda de Factura de Compra (Enterprise SaaS).
+ * Constancia profesional de Factura de Compra (Apple HIG 2026).
  *
- * Arquitectura modular y limpia:
- *  1. Cabecera con datos fiscales del comprobante y proveedor emisor.
- *  2. Resumen financiero contable (Total, Base imponible, IGV, Abonado y Saldo).
- *  3. Pestaña de Productos ([TabProductosFacturaCompra]).
- *  4. Pestaña de Pagos y Abonos ([TabPagosFacturaCompra]).
- *
- * @param factura Factura de compra a auditar.
- * @param onDismiss Callback para cerrar el diálogo.
- * @param monedaSimbolo Símbolo monetario canónico del contrato (Freno F3).
+ * Diseño limpio en 2 columnas legible en modo claro y oscuro:
+ * - Izquierda: lista perezosa (`LazyColumn`) con productos, lote, vencimiento y costo.
+ * - Derecha: datos del proveedor, condición, estado, total, abonado y saldo pendiente.
  */
 @Composable
 fun DialogoDetalleFacturaCompra(
@@ -53,244 +39,399 @@ fun DialogoDetalleFacturaCompra(
     onDismiss: () -> Unit,
     monedaSimbolo: String = "S/"
 ) {
-    val s = recordarMedidaAdaptativa()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val density = LocalDensity.current
-    val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
-
-    BackHandler(enabled = true) {
-        if (isKeyboardVisible) {
-            keyboardController?.hide()
-            focusManager.clearFocus(force = true)
-        } else {
-            onDismiss()
-        }
-    }
-
-    var tabSeleccionado by remember { mutableIntStateOf(0) } // 0 = Productos, 1 = Pagos y Abonos
-
-    val esContado = factura.esContado
-    val esPagada = factura.esTotalmentePagada
-    val saldoRestante = factura.saldoPendienteReal
     val sim = monedaSimbolo
-
-    val (textoEstado, colorEstado) = rotuloYColorEstadoFactura(factura)
+    val (textoEstado, _) = rotuloYColorEstadoFactura(factura)
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        AplicarBloqueoTecladoVentana()
-
-        Box(
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = EstiloApple.fondoTarjeta,
+            border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
             modifier = Modifier
-                .fillMaxSize()
-                .background(FDColors.Background.copy(alpha = 0.65f))
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .imePadding()
-                .padding(s.padCard),
-            contentAlignment = Alignment.Center
+                .padding(24.dp)
+                .widthIn(max = 840.dp)
+                .fillMaxWidth()
+                .heightIn(max = 600.dp)
         ) {
-            Surface(
-                color = FDColors.Surface,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.6f)),
+            Column(
                 modifier = Modifier
-                    .widthIn(max = 880.dp)
-                    .fillMaxWidth(0.92f)
-                    .fillMaxHeight(0.92f)
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                // ── 1. CABECERA ──
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // ── 1. CABECERA DEL COMPROBANTE ──
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(FDColors.Primary.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ReceiptLong,
-                                    contentDescription = null,
-                                    tint = FDColors.Primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Column {
-                                val tipoDocStr = factura.tipoDoc.ifBlank { "FACTURA" }.uppercase()
-                                val numDocStr = factura.numeroFactura.ifBlank {
-                                    if (factura.serie.isNotBlank()) "${factura.serie}-${factura.correlativo}" else "Sin N°"
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "$tipoDocStr $numDocStr",
-                                        style = FDType.Heading1.copy(fontSize = 17.sp, fontWeight = FontWeight.Black),
-                                        color = FDColors.TextPrimary
-                                    )
-                                    Surface(
-                                        color = colorEstado.copy(alpha = 0.12f),
-                                        shape = RoundedCornerShape(4.dp),
-                                        border = BorderStroke(1.dp, colorEstado.copy(alpha = 0.35f))
-                                    ) {
-                                        Text(
-                                            text = textoEstado,
-                                            style = FDType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                            color = colorEstado,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = buildString {
-                                        append(factura.proveedorNombre.ifBlank { "Proveedor Sin Especificar" })
-                                        if (factura.rucProveedor.isNotBlank()) append(" · RUC: ${factura.rucProveedor}")
-                                    },
-                                    style = FDType.BodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                    color = FDColors.TextSecondary
-                                )
-                                val fEmision = factura.fechaEmision.ifBlank { "—" }
-                                val fReg = factura.fechaRegistro.ifBlank { "—" }
-                                Text(
-                                    text = "Emisión Papel: $fEmision · Recepción Almacén: $fReg",
-                                    style = FDType.Caption.copy(fontSize = 10.5.sp),
-                                    color = FDColors.TextTertiary
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Cerrar",
-                                tint = FDColors.TextSecondary
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    // ── 2. RESUMEN FINANCIERO / CONTABLE (KPIs en vivo) ──
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        KpiFacturaMini(
-                            titulo = "TOTAL FACTURA",
-                            valor = "${sim} %.2f".format(Locale.US, factura.totalPapel),
-                            color = FDColors.TextPrimary,
-                            modifier = Modifier.weight(1.1f)
-                        )
-                        KpiFacturaMini(
-                            titulo = "BASE IMPONIBLE",
-                            valor = "${sim} %.2f".format(Locale.US, factura.montoBaseCalculado),
-                            color = FDColors.TextSecondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        KpiFacturaMini(
-                            titulo = com.app.administradorfarmadon.facturacion.envio.datos.FacturacionPayloadBuilder.etiquetaImpuesto(
-                                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.impuestoCodigo,
-                                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+                        Text(
+                            text = "${factura.tipoDoc} ${factura.numeroFactura.ifBlank { factura.id.take(8) }}",
+                            style = EstiloApple.tituloGrande.copy(
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
                             ),
-                            valor = "${sim} %.2f".format(Locale.US, factura.montoIgvCalculado),
-                            color = FDColors.TextSecondary,
-                            modifier = Modifier.weight(1f)
+                            color = EstiloApple.textoTitulo,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        KpiFacturaMini(
-                            titulo = "MONTO ABONADO",
-                            valor = "${sim} %.2f".format(Locale.US, factura.totalAbonadoReal),
-                            color = if (factura.totalAbonadoReal > 0.01) FDColors.Success else FDColors.TextSecondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        KpiFacturaMini(
-                            titulo = "SALDO PENDIENTE",
-                            valor = "${sim} %.2f".format(Locale.US, saldoRestante),
-                            color = if (saldoRestante > 0.01) FDColors.Warning else FDColors.Success,
-                            modifier = Modifier.weight(1.1f)
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    // ── 3. PESTAÑAS MODERNAS (*UNDERLINE TABS*) ──
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        TabUnderlineItem(
-                            texto = "PRODUCTOS FACTURADOS",
-                            conteo = factura.items.size,
-                            seleccionado = tabSeleccionado == 0,
-                            onClick = { tabSeleccionado = 0 },
-                            modifier = Modifier.weight(1f)
-                        )
-                        TabUnderlineItem(
-                            texto = "MODALIDAD DE PAGO Y ABONOS",
-                            conteo = factura.abonos.size,
-                            seleccionado = tabSeleccionado == 1,
-                            onClick = { tabSeleccionado = 1 },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    HorizontalDivider(color = FDColors.Border.copy(alpha = 0.4f), thickness = 1.dp)
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // ── 4. CONTENIDO SEGÚN PESTAÑA (SCROLLABLE) ──
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        if (tabSeleccionado == 0) {
-                            TabProductosFacturaCompra(
-                                factura = factura,
-                                monedaSimbolo = sim
-                            )
-                        } else {
-                            TabPagosFacturaCompra(
-                                factura = factura,
-                                monedaSimbolo = sim
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = EstiloApple.fondoPista,
+                            border = BorderStroke(0.8.dp, EstiloApple.bordeTarjeta)
+                        ) {
+                            Text(
+                                text = textoEstado,
+                                style = EstiloApple.cuerpoPequeno.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = EstiloApple.textoSecundario
+                                ),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
                         }
                     }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    // ── 5. PIE DEL DIÁLOGO ──
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(32.dp)
                     ) {
-                        FDBotonPrimario(
-                            texto = "CERRAR DETALLE",
-                            onClick = onDismiss,
-                            modifier = Modifier.height(40.dp).width(160.dp)
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cerrar",
+                            tint = EstiloApple.textoSecundario,
+                            modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+
+                LineaFina()
+
+                // ── 2. CUERPO EN 2 COLUMNAS ──
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                ) {
+                    if (maxWidth >= 600.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            PanelProductosFacturaCompra(
+                                items = factura.items,
+                                sim = sim,
+                                modifier = Modifier
+                                    .weight(1.15f)
+                                    .heightIn(max = 420.dp)
+                            )
+                            PanelResumenFacturaCompra(
+                                factura = factura,
+                                sim = sim,
+                                onDismiss = onDismiss,
+                                modifier = Modifier.weight(0.85f)
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            PanelProductosFacturaCompra(
+                                items = factura.items,
+                                sim = sim,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                            )
+                            PanelResumenFacturaCompra(
+                                factura = factura,
+                                sim = sim,
+                                onDismiss = onDismiss,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PanelProductosFacturaCompra(
+    items: List<ItemFacturaCompra>,
+    sim: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = EstiloApple.fondoPista,
+        border = BorderStroke(0.8.dp, EstiloApple.bordeTarjeta),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Productos (${items.size})",
+                    style = EstiloApple.tituloColumna.copy(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Cant.",
+                    style = EstiloApple.tituloColumna.copy(textAlign = TextAlign.Center),
+                    modifier = Modifier.width(48.dp)
+                )
+                Text(
+                    text = "Total",
+                    style = EstiloApple.tituloColumna.copy(textAlign = TextAlign.End),
+                    modifier = Modifier.width(84.dp)
+                )
+            }
+
+            LineaFina()
+
+            if (items.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Sin productos registrados en esta factura",
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp),
+                        color = EstiloApple.textoMuted
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(items) { idx, item ->
+                        if (idx > 0) LineaFina()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = item.productoNombre.ifBlank { "Producto" },
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = EstiloApple.textoTitulo,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val loteInfo = buildString {
+                                    if (item.loteNumero.isNotBlank()) append("Lote ${item.loteNumero} · ")
+                                    if (item.vencimiento.isNotBlank()) append("Vence ${item.vencimiento} · ")
+                                    append("C.U. $sim ${"%.2f".format(Locale.US, item.costoUnitario)}")
+                                }
+                                Text(
+                                    text = loteInfo,
+                                    style = EstiloApple.cuerpoPequeno.copy(
+                                        fontSize = 11.sp,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = EstiloApple.textoMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "${item.cantidadComprada.toInt()}",
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 13.sp,
+                                    fontFeatureSettings = "tnum",
+                                    textAlign = TextAlign.Center
+                                ),
+                                color = EstiloApple.textoSecundario,
+                                modifier = Modifier.width(48.dp)
+                            )
+                            Text(
+                                text = "$sim ${"%.2f".format(Locale.US, item.costoTotal)}",
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                    textAlign = TextAlign.End
+                                ),
+                                color = EstiloApple.textoTitulo,
+                                modifier = Modifier.width(84.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelResumenFacturaCompra(
+    factura: FacturaCompra,
+    sim: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = EstiloApple.fondoPista,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DatoFactura("Proveedor", factura.proveedorNombre.ifBlank { "Proveedor" })
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DatoFactura(
+                        etiqueta = "Emisión",
+                        valor = factura.fechaEmision.ifBlank { factura.fechaRegistro.ifBlank { "—" } },
+                        modifier = Modifier.weight(1f)
+                    )
+                    DatoFactura(
+                        etiqueta = "Condición",
+                        valor = if (factura.esContado) "Contado" else "Crédito",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilaMontoFactura("Total factura", "$sim ${"%.2f".format(Locale.US, factura.montoTotal)}")
+            if (factura.totalAbonadoReal > 0.0) {
+                FilaMontoFactura("Pagado / abonado", "$sim ${"%.2f".format(Locale.US, factura.totalAbonadoReal)}")
+            }
+            LineaFina()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (factura.saldoPendienteReal > 0.01) "Saldo pendiente" else "Total pagado",
+                    style = EstiloApple.tituloSeccion.copy(fontSize = 15.sp),
+                    color = EstiloApple.textoTitulo
+                )
+                Text(
+                    text = if (factura.saldoPendienteReal > 0.01) {
+                        "$sim ${"%.2f".format(Locale.US, factura.saldoPendienteReal)}"
+                    } else {
+                        "$sim ${"%.2f".format(Locale.US, factura.montoTotal)}"
+                    },
+                    style = EstiloApple.tituloGrande.copy(
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = EstiloApple.textoTitulo
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            BotonPastilla(
+                texto = "Cerrar",
+                onClick = onDismiss,
+                principal = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun DatoFactura(
+    etiqueta: String,
+    valor: String,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = etiqueta,
+            style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+            color = EstiloApple.textoMuted
+        )
+        Text(
+            text = valor,
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
+            color = EstiloApple.textoTitulo,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun FilaMontoFactura(
+    etiqueta: String,
+    valor: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = etiqueta,
+            style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp),
+            color = EstiloApple.textoSecundario
+        )
+        Text(
+            text = valor,
+            style = EstiloApple.cuerpoPequeno.copy(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
+            color = EstiloApple.textoTitulo
+        )
     }
 }

@@ -5,7 +5,9 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.clientes.modelo.ClienteFarmacia
 import com.app.administradorfarmadon.organizacion.datos.CatalogoPaises
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
+import com.app.administradorfarmadon.compartido.escaneo.MotivoEscaneoPos
 import com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig
+import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.ventas.compartido.logica.RedondeoPos
@@ -19,6 +21,10 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.PagoVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import com.app.administradorfarmadon.ventas.compartido.modelo.VentaSuspendida
+import com.app.administradorfarmadon.ventas.nuevaventa.buscador.logica.IngredienteActivoPos
+import com.app.administradorfarmadon.ventas.nuevaventa.buscador.logica.ResultadoEquivalentesPos
+import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.AlertaDuplicidadTerapeuticaPos
+import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.DetectorDuplicidadTerapeuticaPos
 
 sealed interface ResultadoDocUi {
     data class Encontrado(
@@ -80,6 +86,39 @@ data class AlertaItemProducto(
 )
 
 /**
+ * Aviso flotante del escaneo en mostrador.
+ *
+ * No bloquea ni interrumpe el siguiente escaneo: el cajero puede seguir
+ * pasando productos mientras el aviso se retira solo.
+ *
+ * @param motivo Hecho comprobado del escaneo (nunca un error genérico).
+ * @param nombreProducto Nombre del producto cuando se pudo resolver.
+ * @param codigo Código escaneado.
+ * @param timestamp Momento del aviso: un escaneo nuevo reemplaza al anterior.
+ */
+data class AvisoEscaneoPos(
+    val motivo: MotivoEscaneoPos,
+    val nombreProducto: String = "",
+    val codigo: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+/**
+ * Estado del panel de equivalentes y genéricos para un medicamento del buscador o del carrito.
+ *
+ * @param origen Producto cuya fórmula clínica se consulta.
+ * @param itemCarritoAReemplazar Si viene del carrito, al elegir un equivalente reemplaza
+ * este ítem conservando la cantidad deseada; si es null (buscador), agrega el sustituto.
+ */
+data class EstadoPanelEquivalentesPos(
+    val origen: MoldeProductos,
+    val itemCarritoAReemplazar: ItemVenta? = null,
+    val cargando: Boolean = true,
+    val resultado: ResultadoEquivalentesPos? = null,
+    val error: String? = null
+)
+
+/**
  * Estado UI completo para Nueva Venta / POS (R1/R3/R8/R10/R14).
  * Define exclusivamente la representación visual y contratos de validación de la pantalla.
  */
@@ -87,6 +126,8 @@ data class NuevaVentaUiState(
     val carrito: List<ItemVenta> = emptyList(),
     val mapaDisponibilidad: Map<String, DisponibilidadItemCarrito> = emptyMap(),
     val presentacionesPorProducto: Map<String, List<PresentacionProducto>> = emptyMap(),
+    /** Lotes vendibles vivos por producto (orden FEFO): alimentan el selector de lote del carrito. */
+    val lotesPorProducto: Map<String, List<LoteProducto>> = emptyMap(),
     val isOnline: Boolean = NetworkHealthMonitor.isOnline(),
     /**
      * Código ISO de la moneda de la farmacia (PEN, USD, ...). Gobierna los
@@ -108,10 +149,32 @@ data class NuevaVentaUiState(
      */
     val conexionLenta: Boolean = false,
     val alertaItemProducto: AlertaItemProducto? = null,
+    /**
+     * Aviso flotante del último escaneo (sin stock, vencido o no encontrado).
+     * Es informativo: no bloquea la pantalla ni corta el siguiente escaneo.
+     */
+    val avisoEscaneo: AvisoEscaneoPos? = null,
     val itemEliminadoParaDeshacer: ItemVenta? = null,
     val tokenDeshacerItem: Long = 0L,
+    // Foto del carrito antes de Vaciar, para deshacer con un toque (R33).
+    val carritoVaciadoParaDeshacer: List<ItemVenta>? = null,
+    val descuentoVaciadoParaDeshacer: Double = 0.0,
+    val clienteVaciadoParaDeshacer: ClienteDeVenta? = null,
+    val lineasPagoVaciadoParaDeshacer: List<PagoVenta>? = null,
+    val tokenDeshacerVaciar: Long = 0L,
     val cliente: ClienteDeVenta = ClienteDeVenta(),
     val directorioClientes: List<ClienteFarmacia> = emptyList(),
+    val fidelizacionConfig: com.app.administradorfarmadon.clientes.modelo.FidelizacionConfig =
+        com.app.administradorfarmadon.clientes.modelo.FidelizacionConfig(),
+    val canjearPuntosActivos: Boolean = false,
+    // Cuenta corriente (fiado) del cliente en esta sede: solo se carga y se
+    // muestra si el dueño activó el módulo en Configuración (posConfig.fiado).
+    val cuentaSaldoCentimos: Long = 0L,
+    val cuentaLimiteCentimos: Long = 0L,
+    val cuentaPermiteFiado: Boolean = false,
+    val cuentaPlazoDias: Int = 15,
+    val cuentaProximoVencimientoMs: Long = 0L,
+    val cuentaCargando: Boolean = false,
     val descuento: Double = 0.0,
     // Puerta Única: Checklist de Apertura de Sede (R1/R3/R8/R12)
     val checklist: ChecklistAperturaSede = ChecklistAperturaSede(),
@@ -129,10 +192,22 @@ data class NuevaVentaUiState(
     val busquedaTruncada: Boolean = false,
     // R3: la búsqueda terminó y no hubo nada: se muestra "Sin resultados para 'X'".
     val busquedaSinResultados: Boolean = false,
+    val registrandoFaltanteKey: String? = null,
+    val panelEquivalentes: EstadoPanelEquivalentesPos? = null,
+    val formulasClinicasPorProducto: Map<String, String> = emptyMap(),
+    val ingredientesPorProducto: Map<String, List<IngredienteActivoPos>> = emptyMap(),
     // Estado de Caja y Métodos
     val estadoCaja: EstadoCaja = EstadoCaja(),
     val metodosPagoDisponibles: List<InstanciaPago> = emptyList(),
     val lineasPago: List<PagoVenta> = emptyList(),
+    /**
+     * Pulso del día (informativo): comprobantes de hoy y su neto real
+     * (total − devuelto prorrateado − anuladas). Lo alimenta la escucha
+     * en vivo de Ventas del Día; falso hasta que llegue el primer dato.
+     */
+    val pulsoDiaTickets: Int = 0,
+    val pulsoDiaNeto: Double = 0.0,
+    val pulsoDiaListo: Boolean = false,
     // Ventas Suspendidas
     val ventasSuspendidas: List<VentaSuspendida> = emptyList(),
     val mostrarSheetSuspendidas: Boolean = false,
@@ -176,6 +251,10 @@ data class NuevaVentaUiState(
     val errorCaja: String? = null,
     val cajaConsultada: Boolean = false,
     val cajaLecturaVigente: Boolean = false,
+    // Apertura In-Situ de Turno de Caja (R25, R29)
+    val mostrarDialogoApertura: Boolean = false,
+    val abriendoCaja: Boolean = false,
+    val errorAperturaCaja: String? = null,
     val errorMetodosPago: String? = null,
     val metodosPagoLecturaVigente: Boolean = false,
     val errorSuspendidas: String? = null,
@@ -213,10 +292,52 @@ data class NuevaVentaUiState(
 
     val calculoRedondeo: ResultadoRedondeo
         get() {
-            val base = kotlin.math.round((subtotal - descuento).coerceAtLeast(0.0) * 100.0) / 100.0
+            val base = kotlin.math.round((subtotal - descuentoTotalAplicado).coerceAtLeast(0.0) * 100.0) / 100.0
             val aplica = posConfig.caja.redondearEfectivo && tieneEfectivo
             return RedondeoPos.calcular(base, aplica)
         }
+
+    /** Cliente en directorio correspondiente al cliente actual en venta (solo si es real). */
+    val clienteFidelizacionActual: ClienteFarmacia?
+        get() {
+            if (!cliente.esReal) return null
+            val doc = cliente.numeroDocumento.filter { it.isDigit() }
+                .ifBlank { cliente.clienteId.filter { it.isDigit() } }
+            if (doc.isBlank()) return null
+            return directorioClientes.firstOrNull {
+                it.numeroDocumento.filter { c -> c.isDigit() } == doc
+            }
+        }
+
+    val puntosClienteActual: Long
+        get() = clienteFidelizacionActual?.puntos ?: 0L
+
+    val resumenCanjePuntos: com.app.administradorfarmadon.clientes.logica.ResultadoCanjePuntos
+        get() {
+            if (!fidelizacionConfig.activo || !cliente.esReal) {
+                return com.app.administradorfarmadon.clientes.logica.ResultadoCanjePuntos()
+            }
+            val montoTrasManual = kotlin.math.round((subtotal - descuento).coerceAtLeast(0.0) * 100.0) / 100.0
+            return com.app.administradorfarmadon.clientes.logica.FidelizacionReglas.calcularCanjeDisponible(
+                puntosCliente = puntosClienteActual,
+                montoTrasDescuentoManual = montoTrasManual,
+                config = fidelizacionConfig
+            )
+        }
+
+    val puntosACanjear: Long
+        get() = if (canjearPuntosActivos && resumenCanjePuntos.esElegible) resumenCanjePuntos.puntosAUsar else 0L
+
+    val descuentoPorPuntos: Double
+        get() = if (canjearPuntosActivos && resumenCanjePuntos.esElegible) resumenCanjePuntos.descuentoMonto else 0.0
+
+    val descuentoTotalAplicado: Double
+        get() = kotlin.math.round((descuento + descuentoPorPuntos) * 100.0) / 100.0
+
+    val puntosAGanarEstaVenta: Long
+        get() = if (fidelizacionConfig.activo && cliente.esReal) {
+            com.app.administradorfarmadon.clientes.logica.FidelizacionReglas.calcularPuntosGanados(total, fidelizacionConfig)
+        } else 0L
 
     val total: Double
         get() = calculoRedondeo.totalRedondeado
@@ -226,6 +347,16 @@ data class NuevaVentaUiState(
 
     val totalItems: Int
         get() = carrito.sumOf { it.cantidad }
+
+    /**
+     * Alertas clínicas derivadas cuando dos o más productos distintos del carrito
+     * comparten el mismo principio activo (SSOT derivado puro).
+     */
+    val alertasDuplicidadTerapeutica: List<AlertaDuplicidadTerapeuticaPos>
+        get() = DetectorDuplicidadTerapeuticaPos.detectar(
+            carrito = carrito,
+            ingredientesPorProducto = ingredientesPorProducto
+        )
 
     val requiereReceta: Boolean
         get() = carrito.any { it.requiereReceta }
@@ -267,19 +398,69 @@ data class NuevaVentaUiState(
             ) * 100.0
         ) / 100.0
 
-    val excedeVueltoMax: Boolean
-        get() = posConfig.estaVigente && vuelto > (posConfig.caja.vueltoMax + 0.009)
-
     val montoFaltante: Double
         get() = kotlin.math.round((total - sumaPagos).coerceAtLeast(0.0) * 100.0) / 100.0
 
     val todosMetodosActivos: Boolean
         get() = lineasPago.all { linea ->
-            metodosPagoDisponibles.any { inst ->
-                (linea.instanciaId.isNotBlank() && inst.id == linea.instanciaId) ||
-                        (linea.instanciaId.isBlank() && inst.tipoId == linea.tipoId)
+            // El fiado no es una instancia de métodos de pago: manda el
+            // interruptor maestro de la sede (PosFiadoConfig.activo).
+            if (linea.tipoId == com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato.TIPO_PAGO) {
+                posConfig.fiado.activo
+            } else {
+                metodosPagoDisponibles.any { inst ->
+                    (linea.instanciaId.isNotBlank() && inst.id == linea.instanciaId) ||
+                            (linea.instanciaId.isBlank() && inst.tipoId == linea.tipoId)
+                }
             }
         }
+
+    /** Monto de esta venta que iría a la cuenta corriente, en céntimos. */
+    val montoFiadoCarritoCentimos: Long
+        get() = com.app.administradorfarmadon.ventas.compartido.logica.CuentaCorrienteReglas
+            .centimosDesdeMonto(
+                lineasPago.filter {
+                    it.tipoId == com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato.TIPO_PAGO
+                }.sumOf { it.monto }
+            )
+
+    /** Disponible para fiar ahora (saldo + fx), en céntimos. Long.MAX_VALUE = sin tope. */
+    val cuentaDisponibleCentimos: Long
+        get() = com.app.administradorfarmadon.ventas.compartido.logica.CuentaCorrienteReglas.disponibleTrasCargo(
+            cuenta = com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorriente(
+                permiteFiado = cuentaPermiteFiado,
+                limiteCentimos = cuentaLimiteCentimos,
+                saldoCentimos = cuentaSaldoCentimos
+            ),
+            montoCargoCentimos = montoFiadoCarritoCentimos
+        )
+
+    /** La operación intenta fiar por encima del límite del cliente. */
+    val fiadoExcedeLimite: Boolean
+        get() = montoFiadoCarritoCentimos > 0L &&
+            cuentaLimiteCentimos > 0L &&
+            cuentaSaldoCentimos + montoFiadoCarritoCentimos > cuentaLimiteCentimos
+
+    /** ¿La deuda actual del cliente ya venció y sigue pendiente? */
+    val cuentaVencida: Boolean
+        get() = com.app.administradorfarmadon.ventas.compartido.logica.CuentaCorrienteReglas.estaVencida(
+            cuenta = com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorriente(
+                permiteFiado = cuentaPermiteFiado,
+                limiteCentimos = cuentaLimiteCentimos,
+                plazoDias = cuentaPlazoDias,
+                saldoCentimos = cuentaSaldoCentimos,
+                proximoVencimientoMs = cuentaProximoVencimientoMs
+            ),
+            ahoraMs = System.currentTimeMillis()
+        )
+
+    /** Mora bloqueante: la sede lo exige y la deuda está vencida. */
+    val fiadoBloqueadoPorVencida: Boolean
+        get() = posConfig.fiado.bloquearSiVencida && cuentaVencida
+
+    /** ¿El fiado puede ofrecerse a este cliente en esta sede? (regla única de visibilidad) */
+    val fiadoOfrecible: Boolean
+        get() = posConfig.fiado.activo && cliente.esReal && cuentaPermiteFiado && !fiadoBloqueadoPorVencida
 
     val hayItemsAgotados: Boolean
         get() = mapaDisponibilidad.values.any {
@@ -313,12 +494,10 @@ data class NuevaVentaUiState(
                 !cajaLecturaVigente ||
                 !metodosPagoLecturaVigente ||
                 carrito.isEmpty() ||
-                !recetaTodoVerificado ||
                 descuentoInvalido ||
                 descuentoExcedeTope ||
                 sumaPagos < total - 0.009 ||
                 hayExcesoNoEfectivo ||
-                excedeVueltoMax ||
                 lineasPago.isEmpty() ||
                 !todosMetodosActivos ||
                 hayProblemasDisponibilidad

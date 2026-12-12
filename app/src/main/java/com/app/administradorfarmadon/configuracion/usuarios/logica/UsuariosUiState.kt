@@ -23,6 +23,8 @@ data class UsuariosUiState(
 
     val cargando: Boolean = true,
     val guardando: Boolean = false,
+    val solicitandoClaveSoporte: Boolean = false,
+    val solicitudClaveEnviadaEmail: String? = null,
     // Red en vivo (precedente: LoginUiState): el candado de guardado la consulta
     // antes de intentar cualquier escritura, para no crear claves huérfanas.
     val estadoRed: NetworkStatus = NetworkHealthMonitor.status.value,
@@ -45,8 +47,8 @@ data class UsuariosUiState(
     val formPassword: String = "",
     val formRolId: String = "",
     val formRolNombre: String = "",
-    val formSucursalId: String = "todas",
-    val formSucursalNombre: String = "Todas las Sedes",
+    val formSucursalId: String = "",
+    val formSucursalNombre: String = "",
     val formAcceso: Boolean = true,
     val formErrores: Map<String, String> = emptyMap(),
     // Plan multi-sede (R1): "Todas las Sedes" solo existe si maxSucursales > 1.
@@ -59,7 +61,9 @@ data class UsuariosUiState(
     // Verdad honesta: si la lectura del plan fallo, no es lo mismo que "no contrato nada" (R3)
     val errorHerramientas: Boolean = false,
     // Selector por usuario: qué módulos opera este usuario (solo los del plan)
-    val formPermisosModulos: Map<String, Boolean> = emptyMap()
+    val formPermisosModulos: Map<String, Boolean> = emptyMap(),
+    // Permisos especiales de Configuración y dinero (ver PermisosEspeciales)
+    val formPermisosEspeciales: Map<String, Boolean> = emptyMap()
 ) {
     val totalUsuarios: Int get() = usuarios.count { !it.dadoDeBaja }
     val totalDadasDeBaja: Int get() = usuarios.count { it.dadoDeBaja }
@@ -107,8 +111,26 @@ data class UsuariosUiState(
                 formPassword.isNotBlank() ||
                 formRolId != u.rolId ||
                 formSucursalId != u.sucursalId ||
-                formPermisosModulos != u.permisosModulos
+                formPermisosModulos != u.permisosModulos ||
+                formPermisosEspeciales != permisosEspecialesEfectivos(u)
             }
+        }
+
+    /**
+     * Permisos especiales que la ficha representa aunque el mapa esté vacío.
+     *
+     * Las fichas antiguas no tienen el mapa: para ellas rige el preset de su
+     * rol. Así el formulario no se marca como "modificado" solo por mostrar
+     * los permisos que la persona ya tenía.
+     *
+     * @param usuario Ficha abierta.
+     * @return Mapa efectivo de permisos especiales.
+     */
+    private fun permisosEspecialesEfectivos(usuario: UsuarioFarmacia): Map<String, Boolean> =
+        if (usuario.permisosEspeciales.isNotEmpty()) {
+            usuario.permisosEspeciales
+        } else {
+            PresetPermisosRol.permisosEspecialesPara(usuario.rolNombre, usuario.esDueno)
         }
 
     // Herramientas visibles para el selector (solo las del plan, ordenadas)

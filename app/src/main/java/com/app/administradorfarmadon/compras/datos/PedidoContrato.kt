@@ -17,6 +17,10 @@ object PedidoContrato {
         "productoId",
         "productoNombre",
         "presentacion",
+        "presentacionId",
+        "factorContenido",
+        "unidadContenido",
+        "contenidoPresentaciones",
         "categoria",
         "codigo",
         "precioCompra",
@@ -95,11 +99,19 @@ object PedidoContrato {
         cantidad: Int,
         cantidadRecibida: Int = 0,
         cantidadRegalada: Int = 0,
-        totalCostoRecibido: Double = 0.0
+        totalCostoRecibido: Double = 0.0,
+        presentacionId: String = "",
+        factorContenido: Double = 0.0,
+        unidadContenido: String = "",
+        contenidoPresentaciones: Map<String, Double> = emptyMap()
     ): Map<String, Any> = mapOf(
         "productoId" to productoId,
         "productoNombre" to productoNombre,
         "presentacion" to presentacion,
+        "presentacionId" to presentacionId,
+        "factorContenido" to factorContenido,
+        "unidadContenido" to unidadContenido,
+        "contenidoPresentaciones" to contenidoPresentaciones,
         "categoria" to categoria,
         "codigo" to codigo,
         "precioCompra" to precioCompra,
@@ -122,7 +134,11 @@ object PedidoContrato {
         cantidad = item.cantidad,
         cantidadRecibida = item.cantidadRecibida,
         cantidadRegalada = item.cantidadRegalada,
-        totalCostoRecibido = item.totalCostoRecibido
+        totalCostoRecibido = item.totalCostoRecibido,
+        presentacionId = item.presentacionId,
+        factorContenido = item.factorContenido,
+        unidadContenido = item.unidadContenido,
+        contenidoPresentaciones = item.contenidoPresentaciones
     )
 
     /**

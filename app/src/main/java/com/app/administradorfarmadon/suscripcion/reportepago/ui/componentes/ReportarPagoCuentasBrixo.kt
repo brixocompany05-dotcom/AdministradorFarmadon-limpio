@@ -3,7 +3,9 @@ package com.app.administradorfarmadon.suscripcion.reportepago.ui.componentes
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,12 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +38,6 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.DatoFilaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.IconoAjusteApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import com.app.administradorfarmadon.suscripcion.reportepago.modelo.BrixoCanalesPagoInfo
 import com.app.administradorfarmadon.suscripcion.reportepago.modelo.MetodoPagoBrixoItem
@@ -63,7 +57,8 @@ import com.app.administradorfarmadon.suscripcion.reportepago.modelo.MetodoPagoBr
 @Composable
 fun ReportarPagoCuentasBrixo(
     canalesPago: BrixoCanalesPagoInfo,
-    onUsarBanco: (String) -> Unit,
+    bancoSeleccionado: String = "",
+    onSeleccionarBanco: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (canalesPago.metodosActivos.isEmpty()) {
@@ -74,7 +69,8 @@ fun ReportarPagoCuentasBrixo(
     } else {
         CuentasVisorMetodos(
             metodos = canalesPago.metodosActivos,
-            onUsarBanco = onUsarBanco,
+            bancoSeleccionado = bancoSeleccionado,
+            onSeleccionarBanco = onSeleccionarBanco,
             modifier = modifier
         )
     }
@@ -93,41 +89,32 @@ private fun CuentasVacias(
     canalesPago: BrixoCanalesPagoInfo,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .background(EstiloApple.ambar.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
             .padding(14.dp),
-        verticalAlignment = Alignment.Top
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(
-            imageVector = Icons.Default.Info,
-            contentDescription = null,
-            tint = EstiloApple.ambar,
-            modifier = Modifier.size(20.dp)
+        Text(
+            text = "Aún no hay cuentas para tu país",
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = FDColors.TextPrimary
         )
-        Spacer(modifier = Modifier.width(10.dp))
-        Column {
-            Text(
-                text = "Aún no hay cuentas para tu país",
-                style = EstiloApple.cuerpo.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = FDColors.TextPrimary
-            )
-            Text(
-                text = if (canalesPago.whatsappCobranzas.isNotBlank()) {
-                    "BRIXO todavía no publicó las cuentas donde depositar en tu país. " +
-                        "Escríbeles por WhatsApp para que las activen."
-                } else {
-                    "BRIXO todavía no publicó las cuentas donde depositar en tu país. " +
-                        "Contacta a tu asesor para que las activen."
-                },
-                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                color = FDColors.TextSecondary
-            )
-        }
+        Text(
+            text = if (canalesPago.whatsappCobranzas.isNotBlank()) {
+                "BRIXO todavía no publicó las cuentas donde depositar en tu país. " +
+                    "Escríbeles por WhatsApp para que las activen."
+            } else {
+                "BRIXO todavía no publicó las cuentas donde depositar en tu país. " +
+                    "Contacta a tu asesor para que las activen."
+            },
+            style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+            color = FDColors.TextSecondary
+        )
     }
 }
 
@@ -146,25 +133,33 @@ private fun CuentasVacias(
 @Composable
 private fun CuentasVisorMetodos(
     metodos: List<MetodoPagoBrixoItem>,
-    onUsarBanco: (String) -> Unit,
+    bancoSeleccionado: String,
+    onSeleccionarBanco: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var indiceSeleccionado by remember(metodos) { mutableStateOf(0) }
+    var indiceSeleccionado by remember(metodos, bancoSeleccionado) {
+        mutableStateOf(
+            metodos.indexOfFirst { it.bancoNombre.equals(bancoSeleccionado, ignoreCase = true) }
+                .coerceAtLeast(0)
+        )
+    }
     val elegido = metodos.getOrElse(indiceSeleccionado) { metodos.first() }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SelectorMetodosChips(
-            metodos = metodos,
-            indiceSeleccionado = indiceSeleccionado,
-            onElegir = { indiceSeleccionado = it }
-        )
-        DetalleMetodoPago(
-            metodo = elegido,
-            onUsarBanco = onUsarBanco
-        )
+        if (metodos.size > 1) {
+            SelectorMetodosChips(
+                metodos = metodos,
+                indiceSeleccionado = indiceSeleccionado,
+                onElegir = { i ->
+                    indiceSeleccionado = i
+                    onSeleccionarBanco(metodos[i].bancoNombre)
+                }
+            )
+        }
+        DetalleMetodoPago(metodo = elegido)
     }
 }
 
@@ -196,27 +191,25 @@ private fun SelectorMetodosChips(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(
-                        if (elegido) EstiloApple.acento else EstiloApple.fondoPista
+                    .background(if (elegido) EstiloApple.fondoPista else EstiloApple.fondoTarjeta)
+                    .border(
+                        BorderStroke(
+                            0.5.dp,
+                            if (elegido) EstiloApple.acento.copy(alpha = 0.45f) else FDColors.Border
+                        ),
+                        RoundedCornerShape(50)
                     )
                     .clickable { onElegir(i) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.AccountBalance,
-                    contentDescription = null,
-                    tint = if (elegido) Color.White else EstiloApple.grisIcono,
-                    modifier = Modifier.size(14.dp)
-                )
                 Text(
                     text = metodo.bancoNombre.ifBlank { "Cuenta ${i + 1}" },
                     style = EstiloApple.cuerpoPequeno.copy(
                         fontSize = 13.sp,
                         fontWeight = if (elegido) FontWeight.SemiBold else FontWeight.Normal
                     ),
-                    color = if (elegido) Color.White else FDColors.TextSecondary,
+                    color = if (elegido) FDColors.TextPrimary else FDColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -239,47 +232,41 @@ private fun SelectorMetodosChips(
 @Composable
 private fun DetalleMetodoPago(
     metodo: MetodoPagoBrixoItem,
-    onUsarBanco: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        val tipoHumano = metodo.tipoCuenta
+            .replace("_", " ")
+            .lowercase()
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        val subtitulo = tipoHumano
         Row(
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            IconoAjusteApple(
-                icono = Icons.Default.AccountBalance,
-                color = EstiloApple.acento
+            Text(
+                text = metodo.bancoNombre.ifBlank { "Cuenta BRIXO" },
+                style = EstiloApple.cuerpo.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = FDColors.TextPrimary
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
+            if (subtitulo.isNotBlank()) {
                 Text(
-                    text = metodo.bancoNombre.ifBlank { "Cuenta BRIXO" },
-                    style = EstiloApple.cuerpo.copy(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = FDColors.TextPrimary
+                    text = "· $subtitulo",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.5.sp),
+                    color = FDColors.TextSecondary,
+                    maxLines = 1
                 )
-                val subtitulo = listOf(metodo.tipoCuenta, metodo.moneda)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-                if (subtitulo.isNotBlank()) {
-                    Text(
-                        text = subtitulo,
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                        color = FDColors.TextSecondary
-                    )
-                }
             }
         }
-
-        LineaFina()
 
         FilaDatoCopiable(
             etiqueta = "Cuenta",
@@ -296,12 +283,6 @@ private fun DetalleMetodoPago(
                 etiqueta = "Titular",
                 valor = metodo.titular,
                 conCopiar = false
-            )
-        }
-        if (metodo.bancoNombre.isNotBlank()) {
-            BotonUsarEsteBanco(
-                bancoNombre = metodo.bancoNombre,
-                onUsarBanco = onUsarBanco
             )
         }
     }
@@ -341,41 +322,30 @@ private fun FilaDatoCopiable(
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = etiqueta,
-                style = EstiloApple.tituloGrupo.copy(fontSize = 10.sp)
-            )
-            Text(
-                text = if (hayValor) valor else "—",
-                style = EstiloApple.cuerpo.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = if (hayValor) FDColors.TextPrimary else FDColors.TextTertiary
-            )
-        }
+        Text(
+            text = etiqueta,
+            style = EstiloApple.tituloGrupo.copy(fontSize = 9.sp),
+            color = FDColors.TextSecondary,
+            modifier = Modifier.width(48.dp)
+        )
+        Text(
+            text = if (hayValor) valor else "—",
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = if (hayValor) FDColors.TextPrimary else FDColors.TextTertiary,
+            modifier = Modifier.weight(1f)
+        )
         if (conCopiar) {
             if (copiado) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = null,
-                        tint = EstiloApple.verde,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Copiado",
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                        color = EstiloApple.verde
-                    )
-                }
+                Text(
+                    text = "Copiado",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = EstiloApple.verde
+                )
             } else {
                 BotonTexto(
                     texto = "Copiar",
@@ -385,45 +355,9 @@ private fun FilaDatoCopiable(
                         clipboard?.setPrimaryClip(ClipData.newPlainText(etiqueta, limpio))
                         copiado = true
                     },
-                    color = if (puedeCopiar) EstiloApple.acento else FDColors.TextTertiary
+                    color = if (puedeCopiar) FDColors.TextSecondary else FDColors.TextTertiary
                 )
             }
         }
-    }
-}
-
-/**
- * Enlace sutil "Usé este banco" al pie de la ficha del método visto.
- *
- * Llena el selector del formulario con un toque consciente de la persona: es una
- * sugerencia accionable, no una pre-selección (el selector sigue arrancando en
- * blanco y se puede cambiar). Alineado a la derecha para no competir con los datos.
- *
- * @param bancoNombre banco de la ficha, que se declara como usado.
- * @param onUsarBanco recibe el banco confirmado por la persona.
- * @param modifier ajustes de posición y tamaño.
- */
-@Composable
-private fun BotonUsarEsteBanco(
-    bancoNombre: String,
-    onUsarBanco: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        BotonTexto(
-            texto = "Usé este banco",
-            onClick = { onUsarBanco(bancoNombre) }
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-            contentDescription = null,
-            tint = EstiloApple.acento,
-            modifier = Modifier.size(14.dp)
-        )
     }
 }

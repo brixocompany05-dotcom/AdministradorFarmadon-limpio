@@ -8,17 +8,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -57,30 +55,56 @@ fun RielCanalesPagoVertical(
     onSeleccionarTipo: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(EstiloApple.fondoTarjeta, RoundedCornerShape(EstiloApple.radioTarjeta))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    Surface(
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(0.5.dp, FDColors.Border),
+        modifier = modifier.fillMaxWidth()
     ) {
-        Text(
-            text = "Canales de pago",
-            style = EstiloApple.tituloGrupo
-        )
-
-        if (cargando) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = EstiloApple.acento, strokeWidth = 3.dp)
-            }
-        } else {
-            LazyColumn(
-                state = rememberLazyListState(),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-                modifier = Modifier.fillMaxSize()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                items(tipos, key = { it.id }) { tipo ->
-                    Column {
+                Text(
+                    text = "Canales de pago",
+                    style = EstiloApple.tituloGrupo
+                )
+                Text(
+                    text = "${tipos.size} disponibles",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = FDColors.TextSecondary
+                )
+            }
+
+            if (cargando) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 44.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
+                        color = EstiloApple.acento,
+                        strokeWidth = 2.6.dp,
+                        size = 24.dp
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    tipos.forEachIndexed { index, tipo ->
                         FilaTipoRiel(
                             tipo = tipo,
                             totalInstancias = instancias.count { it.tipoId == tipo.id },
@@ -88,7 +112,9 @@ fun RielCanalesPagoVertical(
                             seleccionado = tipo.id == tipoSeleccionadoId,
                             onClick = { onSeleccionarTipo(tipo.id) }
                         )
-                        SeparadorFino()
+                        if (index < tipos.lastIndex) {
+                            SeparadorFino()
+                        }
                     }
                 }
             }

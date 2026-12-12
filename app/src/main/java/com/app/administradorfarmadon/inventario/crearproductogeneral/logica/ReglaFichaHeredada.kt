@@ -1,7 +1,7 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.logica
 
 import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.FichaHeredable
 
 /**
@@ -77,10 +77,18 @@ object ReglaFichaHeredada {
 
         // Envase y unidad se aplican juntos o no se aplican: la app jamás deja
         // el formulario en una combinación que su propio guardado rechaza.
-        val formaIncompatible = formaFinal.isNotBlank() && (
+        val formaIncompatible = formaFinal.isNotBlank() && if (
+            empaqueFinal.isNotBlank() && unidadFinal.isNotBlank()
+        ) {
+            CatalogoFarmaceutico.errorFormaEmpaqueYUnidad(
+                formaFinal,
+                empaqueFinal,
+                unidadFinal
+            ) != null
+        } else {
             CatalogoFarmaceutico.errorFormaYEmpaque(formaFinal, empaqueFinal) != null ||
                 CatalogoFarmaceutico.errorFormaYUnidad(formaFinal, unidadFinal) != null
-            )
+        }
         if (!CatalogoEmpaques.combinaEnvaseYUnidad(empaqueFinal, unidadFinal) || formaIncompatible) {
             if (empaqueFinal != estado.empaque) empaqueFinal = estado.empaque
             if (unidadFinal != estado.unidadMedida) unidadFinal = estado.unidadMedida

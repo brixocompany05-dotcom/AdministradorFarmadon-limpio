@@ -212,10 +212,7 @@ internal fun InspectorGestionLote(
     // mostrando este panel aunque la vista ya volvió a DETALLE.
     var vistaLateralRecordada by remember { mutableStateOf(VistaInspectorLote.COSTO) }
     LaunchedEffect(vista) {
-        if (vista == VistaInspectorLote.COSTO ||
-            vista == VistaInspectorLote.PROVEEDOR ||
-            vista == VistaInspectorLote.ANULAR
-        ) {
+        if (vista != VistaInspectorLote.DETALLE) {
             vistaLateralRecordada = vista
         }
     }
@@ -253,159 +250,6 @@ internal fun InspectorGestionLote(
                 modifier = modifier.fillMaxSize()
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                if (vista == VistaInspectorLote.AJUSTAR || vista == VistaInspectorLote.SALIDA || vista == VistaInspectorLote.CUARENTENA || vista == VistaInspectorLote.RESOLVER_RETENCION || vista == VistaInspectorLote.RETIRO) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        when (vista) {
-                            VistaInspectorLote.AJUSTAR ->
-                                contenidoAjuste?.invoke(lote) { onVistaChange(VistaInspectorLote.DETALLE) }
-                            VistaInspectorLote.SALIDA ->
-                                contenidoSalida?.invoke(lote) { onVistaChange(VistaInspectorLote.DETALLE) }
-                            VistaInspectorLote.CUARENTENA ->
-                                PanelRetenerUnidades(
-                                    producto = p,
-                                    lote = lote,
-                                    procesando = procesandoCuarentena,
-                                    error = errorCuarentena,
-                                    exito = exitoCuarentena,
-                                    onVolver = {
-                                        exitoCuarentena = false
-                                        onVistaChange(VistaInspectorLote.DETALLE)
-                                    },
-                                    onAnimacionExitoTerminada = {
-                                        exitoCuarentena = false
-                                        onVistaChange(VistaInspectorLote.DETALLE)
-                                    },
-                                    onConfirmar = { cantidad, motivo ->
-                                        procesandoCuarentena = true
-                                        errorCuarentena = null
-                                        onCambiarBloqueo(lote, true, cantidad, motivo) { res ->
-                                            procesandoCuarentena = false
-                                            if (res.isSuccess) {
-                                                exitoCuarentena = true
-                                            } else {
-                                                errorCuarentena = res.exceptionOrNull()?.message
-                                                    ?: "No se pudo retener las unidades."
-                                            }
-                                        }
-                                    }
-                                )
-                            VistaInspectorLote.RESOLVER_RETENCION ->
-                                PanelResolverRetencion(
-                                    producto = p,
-                                    lote = lote,
-                                    procesando = procesandoResolucion,
-                                    error = errorResolucion,
-                                    exito = exitoResolucion,
-                                    onCerrar = {
-                                        exitoResolucion = false
-                                        onVistaChange(VistaInspectorLote.DETALLE)
-                                    },
-                                    onAnimacionExitoTerminada = {
-                                        exitoResolucion = false
-                                        onVistaChange(VistaInspectorLote.DETALLE)
-                                    },
-                                    puedeDevolverProveedor = (
-                                        lote.proveedorId.isNotBlank() ||
-                                            (lote.proveedorNombre.isNotBlank() &&
-                                                !lote.proveedorNombre.trim().equals("Sin Proveedor", ignoreCase = true) &&
-                                                !lote.proveedorNombre.trim().equals("Sin especificar", ignoreCase = true))
-                                        ) || ProductoParser.esFacturaFormal(lote.nroFactura),
-                                    onResolver = { opcion, cantidadElegida, guia, notaCredito, motivo, compensacion ->
-                                        procesandoResolucion = true
-                                        errorResolucion = null
-                                        val terminar: (Result<Unit>) -> Unit = { res ->
-                                            procesandoResolucion = false
-                                            if (res.isSuccess) {
-                                                exitoResolucion = true
-                                            } else {
-                                                errorResolucion = res.exceptionOrNull()?.message
-                                                    ?: "No se pudo resolver la retención."
-                                            }
-                                        }
-                                        when (opcion) {
-                                            OpcionResolucionRetencion.LIBERAR -> onCambiarBloqueo(
-                                                lote,
-                                                false,
-                                                cantidadElegida,
-                                                "Liberación tras revisión",
-                                                terminar
-                                            )
-                                            OpcionResolucionRetencion.DEVOLVER_PROVEEDOR -> onDevolverProveedor(
-                                                lote,
-                                                cantidadElegida,
-                                                guia,
-                                                notaCredito,
-                                                motivo,
-                                                compensacion.clave,
-                                                terminar
-                                            )
-                                            OpcionResolucionRetencion.DAR_DE_BAJA -> onDarDeBaja(
-                                                lote,
-                                                cantidadElegida,
-                                                motivo,
-                                                terminar
-                                            )
-                                            OpcionResolucionRetencion.DEVOLVER_LABORATORIO -> onEntregarMuestra(
-                                                lote,
-                                                cantidadElegida,
-                                                ReglasSalidaMuestra.DEVOLUCION_PROVEEDOR,
-                                                "",
-                                                terminar
-                                            )
-                                            OpcionResolucionRetencion.DESCARTAR_MUESTRA -> onEntregarMuestra(
-                                                lote,
-                                                cantidadElegida,
-                                                ReglasSalidaMuestra.DESCARTE,
-                                                "",
-                                                terminar
-                                            )
-                                        }
-                                    }
-                                )
-                            VistaInspectorLote.RETIRO ->
-                                PanelRetirarLote(
-                                    producto = p,
-                                    lote = lote,
-                                    isPrivileged = isPrivileged,
-                                    preview = previewRetiroLote,
-                                    cargandoPreview = cargandoPreviewRetiro,
-                                    errorPreview = errorPreviewRetiro,
-                                    procesando = procesandoRetiroLote,
-                                    error = errorRetiroLote,
-                                    mostrarAlcanceMultisede = mostrarAlcanceMultisede,
-                                    exito = exitoRetiro,
-                                    exitoLiberacion = exitoLiberacionRetiro,
-                                    onVolver = {
-                                        exitoRetiro = false
-                                        exitoLiberacionRetiro = false
-                                        onVistaChange(VistaInspectorLote.DETALLE)
-                                    },
-                                    onAnimacionExitoTerminada = {
-                                        exitoRetiro = false
-                                        exitoLiberacionRetiro = false
-                                        onVistaChange(VistaInspectorLote.DETALLE)
-                                    },
-                                    onReintentarPreview = { onPrevisualizarRetiroLote(lote) },
-                                    onConfirmar = { motivo, fuente ->
-                                        onMarcarRetiroLote(lote, motivo, fuente) { res ->
-                                            if (res.isSuccess) exitoRetiro = true
-                                        }
-                                    },
-                                    onLiberar = { motivo ->
-                                        onLiberarRetiroLote(lote, motivo) { res ->
-                                            if (res.isSuccess) exitoLiberacionRetiro = true
-                                        }
-                                    },
-                                    onIrADevolucionOBaja = {
-                                        exitoRetiro = false
-                                        exitoLiberacionRetiro = false
-                                        onVistaChange(VistaInspectorLote.RESOLVER_RETENCION)
-                                    }
-                                )
-                            VistaInspectorLote.DETALLE -> Unit
-                        }
-                    }
-                } else {
                     Row(modifier = Modifier.fillMaxSize()) {
                     Column(
                         modifier = Modifier.weight(1f).fillMaxHeight()
@@ -423,9 +267,7 @@ internal fun InspectorGestionLote(
                             prioridadEnCurso = prioridadEnCurso,
                             onDefinirPrioridad = definirPrioridadClick,
                             onCerrar = onCerrar,
-                            ocultarEstadoDerecha = vista == VistaInspectorLote.COSTO ||
-                                vista == VistaInspectorLote.PROVEEDOR ||
-                                vista == VistaInspectorLote.ANULAR
+                            ocultarEstadoDerecha = vista != VistaInspectorLote.DETALLE
                         )
 
                         if (errorPrioridad != null) {
@@ -455,9 +297,7 @@ internal fun InspectorGestionLote(
                             horizontalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
                             AnimatedVisibility(
-                                visible = vista != VistaInspectorLote.COSTO &&
-                                    vista != VistaInspectorLote.PROVEEDOR &&
-                                    vista != VistaInspectorLote.ANULAR,
+                                visible = vista == VistaInspectorLote.DETALLE,
                                 enter = expandHorizontally(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
                                     fadeIn(animationSpec = tween(180)),
                                 exit = shrinkHorizontally(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
@@ -578,9 +418,7 @@ internal fun InspectorGestionLote(
                     // Panel lateral acoplado: empuja el contenido al abrir
                     // (ocupa su propio espacio al lado, nunca va por encima).
                     AnimatedVisibility(
-                        visible = vista == VistaInspectorLote.COSTO ||
-                            vista == VistaInspectorLote.PROVEEDOR ||
-                            vista == VistaInspectorLote.ANULAR,
+                        visible = vista != VistaInspectorLote.DETALLE,
                         enter = expandHorizontally(animationSpec = tween(260, easing = FastOutSlowInEasing)) +
                             fadeIn(animationSpec = tween(180)),
                         exit = shrinkHorizontally(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
@@ -602,6 +440,152 @@ internal fun InspectorGestionLote(
                                     .fillMaxWidth(0.94f)
                             ) {
                                 when (vistaLateralRecordada) {
+                                    VistaInspectorLote.AJUSTAR ->
+                                        contenidoAjuste?.invoke(lote) { onVistaChange(VistaInspectorLote.DETALLE) }
+                                    VistaInspectorLote.SALIDA ->
+                                        contenidoSalida?.invoke(lote) { onVistaChange(VistaInspectorLote.DETALLE) }
+                                    VistaInspectorLote.CUARENTENA ->
+                                        PanelRetenerUnidades(
+                                            producto = p,
+                                            lote = lote,
+                                            procesando = procesandoCuarentena,
+                                            error = errorCuarentena,
+                                            exito = exitoCuarentena,
+                                            onVolver = {
+                                                exitoCuarentena = false
+                                                onVistaChange(VistaInspectorLote.DETALLE)
+                                            },
+                                            onAnimacionExitoTerminada = {
+                                                exitoCuarentena = false
+                                                onVistaChange(VistaInspectorLote.DETALLE)
+                                            },
+                                            onConfirmar = { cantidad, motivo ->
+                                                procesandoCuarentena = true
+                                                errorCuarentena = null
+                                                onCambiarBloqueo(lote, true, cantidad, motivo) { res ->
+                                                    procesandoCuarentena = false
+                                                    if (res.isSuccess) {
+                                                        exitoCuarentena = true
+                                                    } else {
+                                                        errorCuarentena = res.exceptionOrNull()?.message
+                                                            ?: "No se pudo retener las unidades."
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    VistaInspectorLote.RESOLVER_RETENCION ->
+                                        PanelResolverRetencion(
+                                            producto = p,
+                                            lote = lote,
+                                            procesando = procesandoResolucion,
+                                            error = errorResolucion,
+                                            exito = exitoResolucion,
+                                            onCerrar = {
+                                                exitoResolucion = false
+                                                onVistaChange(VistaInspectorLote.DETALLE)
+                                            },
+                                            onAnimacionExitoTerminada = {
+                                                exitoResolucion = false
+                                                onVistaChange(VistaInspectorLote.DETALLE)
+                                            },
+                                            puedeDevolverProveedor = (
+                                                lote.proveedorId.isNotBlank() ||
+                                                    (lote.proveedorNombre.isNotBlank() &&
+                                                        !lote.proveedorNombre.trim().equals("Sin Proveedor", ignoreCase = true) &&
+                                                        !lote.proveedorNombre.trim().equals("Sin especificar", ignoreCase = true))
+                                                ) || ProductoParser.esFacturaFormal(lote.nroFactura),
+                                            onResolver = { opcion, cantidadElegida, guia, notaCredito, motivo, compensacion ->
+                                                procesandoResolucion = true
+                                                errorResolucion = null
+                                                val terminar: (Result<Unit>) -> Unit = { res ->
+                                                    procesandoResolucion = false
+                                                    if (res.isSuccess) {
+                                                        exitoResolucion = true
+                                                    } else {
+                                                        errorResolucion = res.exceptionOrNull()?.message
+                                                            ?: "No se pudo resolver la retención."
+                                                    }
+                                                }
+                                                when (opcion) {
+                                                    OpcionResolucionRetencion.LIBERAR -> onCambiarBloqueo(
+                                                        lote,
+                                                        false,
+                                                        cantidadElegida,
+                                                        "Liberación tras revisión",
+                                                        terminar
+                                                    )
+                                                    OpcionResolucionRetencion.DEVOLVER_PROVEEDOR -> onDevolverProveedor(
+                                                        lote,
+                                                        cantidadElegida,
+                                                        guia,
+                                                        notaCredito,
+                                                        motivo,
+                                                        compensacion.clave,
+                                                        terminar
+                                                    )
+                                                    OpcionResolucionRetencion.DAR_DE_BAJA -> onDarDeBaja(
+                                                        lote,
+                                                        cantidadElegida,
+                                                        motivo,
+                                                        terminar
+                                                    )
+                                                    OpcionResolucionRetencion.DEVOLVER_LABORATORIO -> onEntregarMuestra(
+                                                        lote,
+                                                        cantidadElegida,
+                                                        ReglasSalidaMuestra.DEVOLUCION_PROVEEDOR,
+                                                        "",
+                                                        terminar
+                                                    )
+                                                    OpcionResolucionRetencion.DESCARTAR_MUESTRA -> onEntregarMuestra(
+                                                        lote,
+                                                        cantidadElegida,
+                                                        ReglasSalidaMuestra.DESCARTE,
+                                                        "",
+                                                        terminar
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    VistaInspectorLote.RETIRO ->
+                                        PanelRetirarLote(
+                                            producto = p,
+                                            lote = lote,
+                                            isPrivileged = isPrivileged,
+                                            preview = previewRetiroLote,
+                                            cargandoPreview = cargandoPreviewRetiro,
+                                            errorPreview = errorPreviewRetiro,
+                                            procesando = procesandoRetiroLote,
+                                            error = errorRetiroLote,
+                                            mostrarAlcanceMultisede = mostrarAlcanceMultisede,
+                                            exito = exitoRetiro,
+                                            exitoLiberacion = exitoLiberacionRetiro,
+                                            onVolver = {
+                                                exitoRetiro = false
+                                                exitoLiberacionRetiro = false
+                                                onVistaChange(VistaInspectorLote.DETALLE)
+                                            },
+                                            onAnimacionExitoTerminada = {
+                                                exitoRetiro = false
+                                                exitoLiberacionRetiro = false
+                                                onVistaChange(VistaInspectorLote.DETALLE)
+                                            },
+                                            onReintentarPreview = { onPrevisualizarRetiroLote(lote) },
+                                            onConfirmar = { motivo, fuente ->
+                                                onMarcarRetiroLote(lote, motivo, fuente) { res ->
+                                                    if (res.isSuccess) exitoRetiro = true
+                                                }
+                                            },
+                                            onLiberar = { motivo ->
+                                                onLiberarRetiroLote(lote, motivo) { res ->
+                                                    if (res.isSuccess) exitoLiberacionRetiro = true
+                                                }
+                                            },
+                                            onIrADevolucionOBaja = {
+                                                exitoRetiro = false
+                                                exitoLiberacionRetiro = false
+                                                onVistaChange(VistaInspectorLote.RESOLVER_RETENCION)
+                                            }
+                                        )
                                     VistaInspectorLote.COSTO -> PanelCorregirCostoLote(
                                         producto = p,
                                         lote = lote,
@@ -690,7 +674,6 @@ internal fun InspectorGestionLote(
                         }
                     }
                     }
-                }
                 }
             }
         }

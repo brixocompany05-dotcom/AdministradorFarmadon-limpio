@@ -17,6 +17,7 @@ data class UsuarioSesion(
     val rolNombre: String = "",
     val esDueno: Boolean = false,
     val permisosModulos: Map<String, Boolean> = emptyMap(),
+    val permisosEspeciales: Map<String, Boolean> = emptyMap(),
     val clienteId: String = ""
 )
 

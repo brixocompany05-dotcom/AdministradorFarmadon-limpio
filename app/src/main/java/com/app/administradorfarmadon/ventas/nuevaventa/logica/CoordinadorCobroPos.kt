@@ -88,6 +88,22 @@ internal class CoordinadorCobroPos(
         alPersistir()
     }
 
+    fun toggleCanjearPuntos() {
+        val actual = leer()
+        if (actual.estaOcupado() || actual.ventaEnDuda) return
+        val nuevoValor = !actual.canjearPuntosActivos
+        if (nuevoValor && !actual.resumenCanjePuntos.esElegible) return
+        actualizar { current ->
+            ValidadorCobroPos.autoAjustarLineasPago(
+                current.copy(
+                    canjearPuntosActivos = nuevoValor,
+                    error = null
+                )
+            )
+        }
+        alPersistir()
+    }
+
     fun cerrarOverlayCobro() {
         if (leer().procesandoCobro) return
         actualizar { it.copy(mostrarOverlayCobro = false) }
@@ -104,7 +120,11 @@ internal class CoordinadorCobroPos(
             val idsActivas = activas.map { it.id }.toSet()
             val tiposActivos = activas.map { it.tipoId }.toSet()
             val invalida = nuevasLineas.firstOrNull { linea ->
-                if (linea.instanciaId.isNotBlank()) linea.instanciaId !in idsActivas
+                // El fiado no es instancia de métodos de pago: manda el
+                // interruptor maestro de la sede (lo revalida la transacción).
+                if (linea.tipoId == com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato.TIPO_PAGO) {
+                    !leer().posConfig.fiado.activo
+                } else if (linea.instanciaId.isNotBlank()) linea.instanciaId !in idsActivas
                 else linea.tipoId !in tiposActivos
             }
             if (invalida != null) {
@@ -157,7 +177,6 @@ internal class CoordinadorCobroPos(
             try {
                 val res = GestorCobroPos.procesarCobro(
                     ventasRepository = ventasRepository,
-                    clientesRepository = clientesRepository,
                     items = estado.carrito,
                     cliente = estado.cliente,
                     pagos = estado.lineasPago,
@@ -167,11 +186,28 @@ internal class CoordinadorCobroPos(
                     recetaVerificadaEnMs = if (estado.requiereReceta && estado.recetaTodoVerificado) HoraServidor.ahoraMs() else 0L,
                     idempotenciaId = idIdem,
                     cajaSesionId = estado.estadoCaja.sesionId,
-                    directorioClientes = estado.directorioClientes
+                    puntosCanjeadosSolicitados = estado.puntosACanjear,
+                    descuentoPuntosSolicitado = estado.descuentoPorPuntos
                 )
                 val cobro = res.getOrThrow()
                 ventaExitosa = cobro.venta
                 aplicarVentaExitosa(cobro.venta, context, cobro.avisoCliente)
+                // El cliente se registra en el directorio sin retener la respuesta:
+                // la venta ya está guardada y la pantalla ya avanzó al éxito.
+                scope.launch {
+                    val resDir = GestorCobroPos.autoRegistrarClienteEnDirectorio(
+                        clientesRepository,
+                        cobro.venta,
+                        estado.directorioClientes
+                    )
+                    val aviso = resDir.exceptionOrNull()?.message?.let { "Cliente no quedó guardado ($it)." }
+                    if (aviso != null) {
+                        actualizar { actual ->
+                            if (actual.ventaExitosa?.id != cobro.venta.id) actual
+                            else actual.copy(mensajeExito = (actual.mensajeExito ?: "") + " $aviso")
+                        }
+                    }
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -192,7 +228,7 @@ internal class CoordinadorCobroPos(
                     val mismoContrato = ContratoVenta.coincide(
                         itemsActuales = estado.carrito,
                         itemsVenta = ventaRecuperada.items,
-                        descuentoActual = estado.descuento,
+                        descuentoActual = estado.descuentoTotalAplicado,
                         descuentoVenta = ventaRecuperada.descuento,
                         pagosActuales = estado.lineasPago,
                         pagosVenta = ventaRecuperada.pagos,
@@ -289,7 +325,7 @@ internal class CoordinadorCobroPos(
                     val mismoContrato = ContratoVenta.coincide(
                         itemsActuales = estadoActual.carrito,
                         itemsVenta = ventaRecuperada.items,
-                        descuentoActual = estadoActual.descuento,
+                        descuentoActual = estadoActual.descuentoTotalAplicado,
                         descuentoVenta = ventaRecuperada.descuento,
                         pagosActuales = estadoActual.lineasPago,
                         pagosVenta = ventaRecuperada.pagos,
@@ -366,7 +402,7 @@ internal class CoordinadorCobroPos(
                     val mismoContrato = ContratoVenta.coincide(
                         itemsActuales = estadoActual.carrito,
                         itemsVenta = ventaRecuperada.items,
-                        descuentoActual = estadoActual.descuento,
+                        descuentoActual = estadoActual.descuentoTotalAplicado,
                         descuentoVenta = ventaRecuperada.descuento,
                         pagosActuales = estadoActual.lineasPago,
                         pagosVenta = ventaRecuperada.pagos,
@@ -443,6 +479,7 @@ internal class CoordinadorCobroPos(
                 consultandoVentaEnDuda = false,
                 carrito = emptyList(),
                 descuento = 0.0,
+                canjearPuntosActivos = false,
                 lineasPago = emptyList(),
                 idempotenciaIdActual = "",
                 pausaOrigenId = "",
@@ -494,13 +531,26 @@ internal class CoordinadorCobroPos(
             FacturacionEnvioWorker.encolarReintento(context, SessionManager.clienteIdGarantizado)
         }
 
+        val farmaciaPostVenta = SessionManager.clienteIdGarantizado
+        val sucursalPostVenta = SessionManager.sucursalIdEfectiva
+        val productosVendidosIds = ventaCompletada.items.mapNotNull { it.productoId.takeIf { id -> id.isNotBlank() } }.distinct()
+        if (farmaciaPostVenta.isNotBlank() && sucursalPostVenta.isNotBlank() && productosVendidosIds.isNotEmpty()) {
+            scope.launch {
+                com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher
+                    .evaluarProductosPostOperacion(
+                        farmaciaId = farmaciaPostVenta,
+                        sucursalId = sucursalPostVenta,
+                        productIds = productosVendidosIds
+                    )
+            }
+        }
+
         // Boleta Bluetooth en segundo plano: la venta YA quedó guardada.
         // La persona ve "Enviando a la impresora…" y luego la verdad:
         // enviada (verifica el papel) o pendiente (reimprime en Ventas del día).
         // Fallar el papel jamás la pierde ni la duplica (R3). Nada de PDF.
-        // El panel NO se cierra solo: la persona confirma que salió el papel y
-        // toca "Nueva Venta" o "Ver en Ventas del día" (R22: nada se borra sin
-        // ser leído, y un toque accidental no oculta la verdad del papel).
+        // El panel vuelve al mostrador a los 600ms o al primer toque; la impresión
+        // sigue en segundo plano y el papel se reimprime en Ventas del día.
         if (context != null) {
             val ctxApp = context.applicationContext
             val ventaId = ventaCompletada.id

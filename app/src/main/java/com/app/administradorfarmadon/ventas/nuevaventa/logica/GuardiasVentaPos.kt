@@ -8,9 +8,13 @@ import com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoC
  * operación y si el turno permite mutar. Una sola respuesta para no duplicar la regla.
  * La consulta/descarte de una venta en duda también ocupa: evita que un cobro
  * simultáneo imprima dos veces la misma venta (R9/R26).
+ *
+ * La pausa en segundo plano (suspendiendoVenta) NO bloquea el resto del
+ * mostrador: la cajera puede seguir vendiendo mientras la nube confirma la
+ * pausa. Solo el botón de pausa se protege de su doble toque.
  */
 internal fun NuevaVentaUiState.estaOcupado(): Boolean =
-    procesandoCobro || suspendiendoVenta || reanudandoVentaId != null ||
+    procesandoCobro || reanudandoVentaId != null ||
         vaciandoCarrito || consultandoVentaEnDuda
 
 /**

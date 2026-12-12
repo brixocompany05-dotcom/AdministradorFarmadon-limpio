@@ -40,11 +40,64 @@ fun fechaEsValida(texto: String): Boolean {
 }
 
 /**
- * Parsea una fecha escrita (con o sin hora). Si no se puede leer, devuelve 0
- * y registra el fallo en [fallos] (nada se traga en silencio).
+ * Parsea una fecha escrita (con o sin hora) de forma optimizada y libre de asignaciones masivas.
+ * Prioriza análisis numérico directo (R34) y solo usa SimpleDateFormat en caso excepcional.
+ * Si no se puede leer, devuelve 0 y registra el fallo en [fallos] (nada se traga en silencio).
  */
 fun parsearFechaPedido(texto: String, zona: TimeZone, fallos: MutableList<String>? = null): Long {
-    if (texto.isBlank()) return 0L
+    val limpio = texto.trim()
+    if (limpio.isBlank()) return 0L
+
+    // Análisis numérico ultra-rápido sin crear instancias pesadas de SimpleDateFormat (R34)
+    try {
+        val partesEspacio = limpio.split(" ")
+        val parteFecha = partesEspacio[0]
+        val parteHora = if (partesEspacio.size > 1) partesEspacio[1] else null
+
+        val separador = if (parteFecha.contains("/")) "/" else if (parteFecha.contains("-")) "-" else null
+        if (separador != null) {
+            val tokens = parteFecha.split(separador)
+            if (tokens.size == 3) {
+                val p0 = tokens[0].toIntOrNull()
+                val p1 = tokens[1].toIntOrNull()
+                val p2 = tokens[2].toIntOrNull()
+
+                val (anio, mes, dia) = if (p0 != null && p0 >= 1000) {
+                    Triple(p0, p1, p2)
+                } else {
+                    Triple(p2, p1, p0)
+                }
+
+                if (anio != null && mes != null && dia != null && mes in 1..12 && dia in 1..31) {
+                    var hora = 12
+                    var minuto = 0
+                    var segundo = 0
+
+                    if (parteHora != null) {
+                        val subHora = parteHora.split(":")
+                        if (subHora.size >= 2) {
+                            hora = subHora[0].toIntOrNull()?.coerceIn(0, 23) ?: 12
+                            minuto = subHora[1].toIntOrNull()?.coerceIn(0, 59) ?: 0
+                            if (subHora.size >= 3) {
+                                segundo = subHora[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+                            }
+                        }
+                    }
+
+                    val cal = Calendar.getInstance(zona).apply {
+                        isLenient = false
+                        clear()
+                        set(anio, mes - 1, dia, hora, minuto, segundo)
+                    }
+                    return cal.timeInMillis
+                }
+            }
+        }
+    } catch (_: Exception) {
+        // Fallback controlado
+    }
+
+    // Fallback con formatos estándar si la estructura textual tuviese variaciones no contempladas
     val formatos = listOf(
         "dd/MM/yyyy HH:mm:ss",
         "dd/MM/yyyy HH:mm",
@@ -59,37 +112,13 @@ fun parsearFechaPedido(texto: String, zona: TimeZone, fallos: MutableList<String
                 timeZone = zona
                 isLenient = false
             }
-            val d = sdf.parse(texto.trim())
+            val d = sdf.parse(limpio)
             if (d != null) return d.time
         } catch (_: Exception) {
-            // se prueba el siguiente formato
+            // prueba siguiente
         }
     }
-    // Fallback con partes numéricas (sin toInt() a ciegas).
-    try {
-        val limpia = texto.trim().take(10)
-        val partes = if (limpia.contains("/")) limpia.split("/") else limpia.split("-")
-        if (partes.size == 3) {
-            val anio = partes[0].toIntOrNull()
-            val mes = partes[1].toIntOrNull()
-            val dia = partes[2].toIntOrNull()
-            val (a, m, d) = if (anio != null && anio >= 1000) {
-                Triple(anio, mes, dia)
-            } else {
-                Triple(partes[2].toIntOrNull(), partes[1].toIntOrNull(), partes[0].toIntOrNull())
-            }
-            if (a != null && m != null && d != null && m in 1..12 && d in 1..31) {
-                val cal = Calendar.getInstance(zona).apply {
-                    isLenient = false
-                    clear()
-                    set(a, m - 1, d, 12, 0, 0)
-                }
-                return cal.timeInMillis
-            }
-        }
-    } catch (_: Exception) {
-        // cae al fallo
-    }
+
     fallos?.add(texto)
     return 0L
 }
@@ -98,19 +127,33 @@ fun parsearFechaPedido(texto: String, zona: TimeZone, fallos: MutableList<String
  * Fechas que cuentan para el filtro del historial: emisión y recepción.
  * NO la bitácora: una anulación de hoy no debe meter un pedido de hace 8 meses
  * en el mes elegido.
+ *
+ * Optimizado (R34): Si los timestamps numéricos existen, se reutilizan directamente
+ * sin parsear strings innecesariamente.
  */
 fun fechasParaFiltroPedido(pedido: PedidoCompra, zona: TimeZone): List<Long> {
     val timestamps = mutableListOf<Long>()
     if (pedido.fechaEmisionMs > 0L) timestamps.add(pedido.fechaEmisionMs)
+
     pedido.recepciones.forEach { r ->
-        if (r.fechaMs > 0L) timestamps.add(r.fechaMs)
-        val ms = parsearFechaPedido(r.fechaLegible, zona)
-        if (ms > 0L) timestamps.add(ms)
+        if (r.fechaMs > 0L) {
+            timestamps.add(r.fechaMs)
+        } else if (r.fechaLegible.isNotBlank()) {
+            val ms = parsearFechaPedido(r.fechaLegible, zona)
+            if (ms > 0L) timestamps.add(ms)
+        }
     }
-    val msRec = parsearFechaPedido(pedido.fechaRecepcion, zona)
-    if (msRec > 0L) timestamps.add(msRec)
-    val msEmision = parsearFechaPedido(pedido.fechaEmision, zona)
-    if (msEmision > 0L) timestamps.add(msEmision)
+
+    if (pedido.fechaRecepcion.isNotBlank()) {
+        val msRec = parsearFechaPedido(pedido.fechaRecepcion, zona)
+        if (msRec > 0L) timestamps.add(msRec)
+    }
+
+    if (pedido.fechaEmisionMs <= 0L && pedido.fechaEmision.isNotBlank()) {
+        val msEmision = parsearFechaPedido(pedido.fechaEmision, zona)
+        if (msEmision > 0L) timestamps.add(msEmision)
+    }
+
     return timestamps
 }
 
@@ -119,9 +162,12 @@ fun fechasParaFiltroPedido(pedido: PedidoCompra, zona: TimeZone): List<Long> {
  * Para FILTRAR por mes se usa [fechasParaFiltroPedido], no esta.
  */
 fun fechaReferenciaPedido(pedido: PedidoCompra, zona: TimeZone): Long {
+    if (pedido.fechaEmisionMs > 0L && pedido.recepciones.isEmpty() && pedido.bitacora.isEmpty()) {
+        return pedido.fechaEmisionMs
+    }
     val filtro = fechasParaFiltroPedido(pedido, zona)
     val bitacora = pedido.bitacora.map { it.fechaMs }.filter { it > 0L }
-    return (filtro + bitacora).maxOrNull() ?: 0L
+    return (filtro + bitacora).maxOrNull() ?: pedido.fechaEmisionMs.coerceAtLeast(0L)
 }
 
 /** ¿La orden coincide con el filtro de estado del historial? */
@@ -134,6 +180,16 @@ fun coincideEstadoHistorial(estadoPedido: String, filtro: String): Boolean = whe
 }
 
 /**
+ * ¿La orden cae dentro del mes y año elegidos evaluada contra un rango precalculado [inicioMesMs, finMesMs)?
+ * Evita instanciaciones repetidas de Calendar en Compose (R34).
+ */
+fun coincideFechaHistorial(
+    timestamps: List<Long>,
+    inicioMesMs: Long,
+    finMesMs: Long
+): Boolean = timestamps.any { it in inicioMesMs until finMesMs }
+
+/**
  * ¿La orden cae dentro del mes y año elegidos?
  * [timestamps] son los de emisión/recepción (sin bitácora).
  * mes0 sigue Calendar (0 = enero) y se compara en la zona comercial.
@@ -143,9 +199,9 @@ fun coincideFechaHistorial(
     anioSel: Int,
     mesSel: Int,
     zona: TimeZone
-): Boolean = timestamps.any { ts ->
-    val c = Calendar.getInstance(zona).apply { timeInMillis = ts }
-    c.get(Calendar.YEAR) == anioSel && c.get(Calendar.MONTH) == mesSel
+): Boolean {
+    val (inicio, fin) = rangoMesMs(anioSel, mesSel, zona)
+    return coincideFechaHistorial(timestamps, inicio, fin)
 }
 
 /**
@@ -550,14 +606,14 @@ fun clasificarEstadoVisualDetalle(
         "ENTREGA_PARCIAL" -> {
             EstadoVisualDetalleOrden(
                 etiquetaBadge = "ENTREGA PARCIAL",
-                textoExplicativo = "Aún en camino · falta el resto",
+                textoExplicativo = "Falta el resto por recibir",
                 tieneDeuda = totales.tieneDeuda
             )
         }
         "ENVIADO" -> {
             EstadoVisualDetalleOrden(
-                etiquetaBadge = "EN CAMINO",
-                textoExplicativo = "En camino al local",
+                etiquetaBadge = "POR RECIBIR",
+                textoExplicativo = "Pedido enviado al proveedor",
                 tieneDeuda = false
             )
         }
@@ -568,6 +624,141 @@ fun clasificarEstadoVisualDetalle(
                 tieneDeuda = false
             )
         }
+    }
+}
+
+/**
+ * Fila de producto ya recibida (o de orden) lista para mostrarse en el detalle del Historial (R3, R25).
+ *
+ * Separa por `(productoId, loteNumero, vencimiento, presentacion)`: entregas parciales del mismo
+ * producto con lotes distintos permanecen en filas separadas; entregas parciales con el mismo lote
+ * y vencimiento se consolidan sumando unidades e inversión real.
+ */
+data class LineaHistorialProducto(
+    val productoId: String,
+    val productoNombre: String,
+    val presentacionVisible: String,
+    val loteNumero: String,
+    val vencimiento: String,
+    val cantidadComprada: Int,
+    val bonificacionGratis: Int,
+    val precioUnitario: Double,
+    val subtotal: Double
+)
+
+/**
+ * Construye las filas exactas de productos para el detalle de una orden en el Historial (R3, R25).
+ *
+ * - Si existen entregas físicas con ítems detallados y la orden no está cancelada, parte de los
+ *   ítems realmente recibidos agrupados por `(productoId, lote, vencimiento, presentacion)` para
+ *   que cada lote conserve su propia cantidad, vencimiento y precio sin mezclarse ni pisarse.
+ * - Si una entrega aún no detalla ítems (órdenes antiguas) o la orden fue cancelada, usa `pedido.items`.
+ */
+fun lineasProductosHistorial(pedido: PedidoCompra): List<LineaHistorialProducto> {
+    val esCancelado = pedido.estado.equals("CANCELADO", ignoreCase = true)
+    val precioPedidoPorId = pedido.items.associateBy(
+        keySelector = { it.productoId.trim().lowercase() },
+        valueTransform = { it.costoRealUnitarioRecibido ?: it.precioCompra }
+    )
+    val entregasConItems = if (esCancelado) {
+        emptyList()
+    } else {
+        pedido.recepcionesFisicas.flatMap { it.items }
+    }
+
+    if (entregasConItems.isEmpty()) {
+        return pedido.items.map { item ->
+            val cant = if (esCancelado) item.cantidad else item.cantidadRecibida.takeIf { it > 0 } ?: item.cantidad
+            val unit = item.costoRealUnitarioRecibido ?: item.precioCompra
+            val tot = if (esCancelado) 0.0 else if (item.costoDeLoRecibido > 0.0) item.costoDeLoRecibido else item.subtotal
+            LineaHistorialProducto(
+                productoId = item.productoId,
+                productoNombre = item.productoNombre,
+                presentacionVisible = CalculoFinancieroFactura.nombrePresentacionVisible(item.presentacion),
+                loteNumero = "",
+                vencimiento = "",
+                cantidadComprada = cant,
+                bonificacionGratis = item.cantidadRegalada,
+                precioUnitario = CalculoFinancieroFactura.redondear2(unit),
+                subtotal = CalculoFinancieroFactura.redondear2(tot)
+            )
+        }
+    }
+
+    data class ClaveLinea(
+        val prodId: String,
+        val lote: String,
+        val venc: String,
+        val pres: String
+    )
+    data class AcumLinea(
+        val productoId: String,
+        var productoNombre: String,
+        val presentacionVisible: String,
+        val loteNumero: String,
+        val vencimiento: String,
+        var cantComprada: Int = 0,
+        var bonificacion: Int = 0,
+        var costoTotal: Double = 0.0,
+        var fallbackUnit: Double = 0.0
+    )
+
+    val ordenados = LinkedHashMap<ClaveLinea, AcumLinea>()
+    entregasConItems.forEach { rec ->
+        val pId = rec.productoId.trim().lowercase().ifBlank { rec.productoNombre.trim().lowercase() }
+        val loteNorm = rec.loteNumero.trim().uppercase()
+        val vtoNorm = com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+            .normalizar(rec.vencimiento.trim()) ?: rec.vencimiento.trim()
+        val presVis = CalculoFinancieroFactura.nombrePresentacionVisible(rec.presentacion)
+        val clave = ClaveLinea(pId, loteNorm, vtoNorm, presVis.trim().uppercase())
+        val fallbackItem = precioPedidoPorId[rec.productoId.trim().lowercase()] ?: 0.0
+        val unitRecep = when {
+            rec.cantidadComprada > 0 && rec.costoTotalReal > 0.0 -> rec.costoTotalReal / rec.cantidadComprada
+            rec.costoUnitarioReal > 0.0 -> rec.costoUnitarioReal
+            else -> fallbackItem
+        }
+        val totRecep = when {
+            rec.costoTotalReal > 0.0 -> rec.costoTotalReal
+            rec.cantidadComprada > 0 && unitRecep > 0.0 -> rec.cantidadComprada * unitRecep
+            else -> 0.0
+        }
+        val acum = ordenados.getOrPut(clave) {
+            AcumLinea(
+                productoId = rec.productoId,
+                productoNombre = rec.productoNombre,
+                presentacionVisible = presVis,
+                loteNumero = loteNorm,
+                vencimiento = vtoNorm
+            )
+        }
+        if (acum.productoNombre.isBlank() && rec.productoNombre.isNotBlank()) {
+            acum.productoNombre = rec.productoNombre
+        }
+        acum.cantComprada += rec.cantidadComprada
+        acum.bonificacion += rec.bonificacionGratis
+        acum.costoTotal = CalculoFinancieroFactura.redondear2(acum.costoTotal + totRecep)
+        if (acum.fallbackUnit <= 0.0 && unitRecep > 0.0) {
+            acum.fallbackUnit = unitRecep
+        }
+    }
+
+    return ordenados.values.map { acum ->
+        val unitFinal = when {
+            acum.cantComprada > 0 && acum.costoTotal > 0.0 -> acum.costoTotal / acum.cantComprada
+            acum.fallbackUnit > 0.0 -> acum.fallbackUnit
+            else -> 0.0
+        }
+        LineaHistorialProducto(
+            productoId = acum.productoId,
+            productoNombre = acum.productoNombre,
+            presentacionVisible = acum.presentacionVisible,
+            loteNumero = acum.loteNumero,
+            vencimiento = acum.vencimiento,
+            cantidadComprada = acum.cantComprada,
+            bonificacionGratis = acum.bonificacion,
+            precioUnitario = CalculoFinancieroFactura.redondear2(unitFinal),
+            subtotal = CalculoFinancieroFactura.redondear2(acum.costoTotal)
+        )
     }
 }
 

@@ -1,19 +1,39 @@
 package com.app.administradorfarmadon.facturacionelectronica.ui.componentes
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,395 +44,676 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.base_datos.MonedaHelper
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.ImpresionTickets
+import com.app.administradorfarmadon.facturacion.configuracion.logica.TraductorErroresSunat
 import com.app.administradorfarmadon.facturacion.documentos.logica.FacturacionDocumentosUiState
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.AvisoApple
+import com.app.administradorfarmadon.facturacion.envio.datos.FacturacionPayloadBuilder
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstadoVacioApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.FilaValorApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.GrupoFichaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.ventas.compartido.modelo.EmisorComprobante
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.ChevronLeft
+import compose.icons.feathericons.Download
+import compose.icons.feathericons.FileText
+import compose.icons.feathericons.Printer
+import compose.icons.feathericons.Send
+import compose.icons.feathericons.Share2
+import compose.icons.feathericons.Slash
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.round
 
 /**
- * Panel lateral de inspección y detalle legal de un comprobante electrónico seleccionado.
+ * Inspector ejecutivo de un comprobante electrónico bajo estándar 2026+ (Apple HIG + M3E).
  *
- * Muestra el estado ante SUNAT, opciones de descarga de CDR y PDF oficial,
- * desglose de importes con símbolo monetario de contrato (Freno F3), ítems de la
- * venta de origen y la línea de tiempo completa de auditoría e intentos de
- * transmisión, con el aspecto de iOS: tarjetas agrupadas sobre fondo gris.
- *
- * @param doc Documento fiscal a inspeccionar o null si no hay selección activa.
- * @param state Estado global de la bandeja fiscal con información de venta vinculada y transmisiones.
- * @param onEnviar Callback para detonar la transmisión o consulta del estado ante SUNAT.
- * @param onCerrar Callback para cerrar el panel de detalle.
- * @param modifier Modificador del contenedor.
+ * Presenta en una hoja limpia sin tarjetas anidadas:
+ * - Identidad del comprobante, estado con punto mínimo (`7.dp`) y cifras contables (`tnum`).
+ * - Barra de acciones dedicada (`Enviar`, `Imprimir`, `PDF / XML`, `Compartir`, `Anular`).
+ * - Diagnóstico claro si el envío fue observado o reemplazado.
+ * - Vista previa térmica 80 mm en vivo.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PanelDetalleDocumento(
     doc: FacturacionDocumento?,
     state: FacturacionDocumentosUiState,
+    isWide: Boolean = true,
     onEnviar: (FacturacionDocumento) -> Unit,
+    onAnularComprobante: (
+        doc: FacturacionDocumento,
+        motivo: String,
+        emitirNotaCredito: Boolean,
+        onResultado: (Boolean, String) -> Unit
+    ) -> Unit = { _, _, _, _ -> },
     onCerrar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (doc == null) {
-        Box(contentAlignment = Alignment.Center, modifier = modifier.fillMaxSize()) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier.padding(32.dp)
+        ) {
             EstadoVacioApple(
-                icono = Icons.Default.Info,
-                titulo = "Ningún comprobante seleccionado",
-                detalle = "Toca un comprobante de la lista para ver su detalle legal, los importes y la venta de origen."
+                icono = FeatherIcons.FileText,
+                titulo = "Selecciona un comprobante",
+                detalle = "Toca una boleta, factura, nota de crédito o baja en la lista para revisar su detalle contable, descargar PDF/XML o imprimir el ticket."
             )
         }
         return
     }
 
     val context = LocalContext.current
-    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
-    Column(
+    var imprimiendoTicket by remember { mutableStateOf(false) }
+    var mostrarDescargaModal by remember { mutableStateOf(false) }
+    var mostrarCompartirModal by remember { mutableStateOf(false) }
+    var mostrarGuiaAnulacion by remember { mutableStateOf(false) }
+    var errorAnulacionModal by remember(doc.id) { mutableStateOf<String?>(null) }
+
+    val simbolo = doc.monedaSimbolo.ifBlank { "S/" }
+    val venta = state.ventaVinculada
+    val tasaRaw = venta?.impuestoTasa?.takeIf { it >= 0.0 }
+        ?: SessionManager.impuestoTasa.takeIf { it >= 0.0 }
+        ?: 18.0
+    val tasaFiscal = if (tasaRaw > 0.0 && tasaRaw < 1.0) round(tasaRaw * 100.0) / 100.0 else tasaRaw
+    val incluidoFiscal = venta?.impuestoIncluido ?: true
+    val codigoImpuesto = venta?.impuestoCodigo?.ifBlank { SessionManager.impuestoCodigo } ?: "IGV"
+    val etiquetaImpuesto = remember(codigoImpuesto, tasaFiscal) {
+        FacturacionPayloadBuilder.etiquetaImpuesto(codigoImpuesto, tasaFiscal)
+    }
+    val desglose = remember(doc.total, tasaFiscal, incluidoFiscal) {
+        FacturacionPayloadBuilder.calcularDesgloseIgv(doc.total, tasaFiscal, incluidoFiscal)
+    }
+
+    val fechaCorta = remember(doc.fechaMs) {
+        if (doc.fechaMs > 0L) {
+            SimpleDateFormat("dd/MM/yyyy · HH:mm", Locale.US).format(Date(doc.fechaMs))
+        } else "Fecha pendiente"
+    }
+
+    val estaEnviandoEste = state.enviandoDocId == doc.id
+    val operacionEnCurso = state.enviandoDocId != null || state.enviandoLote
+    val puedeEnviar = (doc.estadoEnvio == FacturacionDocumento.ESTADO_PENDIENTE ||
+        doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO) &&
+        !doc.numeroQuemado &&
+        doc.reemplazadoPorDocId.isBlank()
+    val puedeMostrarAnular = doc.estadoEnvio != FacturacionDocumento.ESTADO_ANULADO &&
+        doc.reemplazadoPorDocId.isBlank() &&
+        !doc.tipo.equals("NOTA_CREDITO", ignoreCase = true) &&
+        !doc.tipo.equals("COMUNICACION_BAJA", ignoreCase = true)
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(scroll),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.TopCenter
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = doc.numeroCompleto.ifBlank { "${doc.serie}-${doc.correlativo}" },
-                    style = EstiloApple.tituloSeccion.copy(fontSize = 19.sp),
-                    color = FDColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Tipo: ${doc.tipo}",
-                    style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
-                    color = FDColors.TextSecondary
-                )
-            }
-            IconButton(onClick = onCerrar) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = "Cerrar",
-                    tint = FDColors.TextSecondary
-                )
-            }
-        }
-
-        BadgeEstadoDoc(estado = doc.estadoEnvio, numeroQuemado = doc.numeroQuemado)
-
-        // ── ACCIONES Y AVISOS DE LA MÁQUINA DE ESTADOS SUNAT (F4 / F5-E) ──
-        if (doc.numeroQuemado || doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO) {
-            val motivoReal = doc.motivo.ifBlank { doc.ultimoError }
-            AvisoApple(
-                icono = Icons.Default.Cancel,
-                colorIcono = EstiloApple.rojo,
-                titulo = "Documento rechazado por SUNAT",
-                texto = if (motivoReal.isNotBlank()) {
-                    "Motivo: $motivoReal. Este número no se reutilizará automáticamente."
-                } else {
-                    "Este comprobante no fue aceptado. Revisa el motivo. El número no se reutilizará automáticamente."
-                }
-            )
-        } else if (doc.estadoEnvio == FacturacionDocumento.ESTADO_PENDIENTE) {
-            if (doc.ultimoError.isNotBlank()) {
-                AvisoApple(
-                    icono = Icons.Default.WarningAmber,
-                    colorIcono = EstiloApple.ambar,
-                    titulo = "En cola para reintento",
-                    texto = doc.ultimoError
-                )
-            }
-            BotonPastilla(
-                texto = if (state.enviandoDocId == doc.id) "Enviando a SUNAT…" else "Enviar ahora a SUNAT",
-                onClick = { onEnviar(doc) },
-                icono = Icons.Default.CloudUpload,
-                principal = true,
-                cargando = state.enviandoDocId == doc.id,
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else if (doc.estadoEnvio == FacturacionDocumento.ESTADO_ENVIADO) {
-            AvisoApple(
-                icono = Icons.Default.HourglassTop,
-                colorIcono = EstiloApple.acento,
-                titulo = "Comprobante en trámite ante SUNAT",
-                texto = "Ya fue recibido por la pasarela (ID: ${doc.documentIdProveedor.ifBlank { "Asignado" }}). Se está esperando la respuesta y el CDR oficial."
-            )
-            BotonPastilla(
-                texto = if (state.enviandoDocId == doc.id) "Consultando en SUNAT…" else "Consultar estado en SUNAT",
-                onClick = { onEnviar(doc) },
-                icono = Icons.Default.Refresh,
-                cargando = state.enviandoDocId == doc.id,
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else if (doc.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO) {
-            AvisoApple(
-                icono = Icons.Default.CheckCircle,
-                colorIcono = EstiloApple.verde,
-                titulo = "Comprobante aceptado por SUNAT",
-                texto = if (doc.pdfUrl.isNotBlank() || doc.cdrUrl.isNotBlank()) {
-                    "Puedes descargar la constancia oficial firmado o el CDR (XML) del comprobante."
-                } else {
-                    "La constancia digital todavía no está disponible en el servidor."
-                }
-            )
-            if (doc.pdfUrl.isNotBlank()) {
-                BotonPastilla(
-                    texto = "Descargar PDF oficial firmado",
-                    onClick = {
-                        try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(doc.pdfUrl))
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            android.widget.Toast.makeText(context, "No se pudo abrir el visor de PDF: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    icono = Icons.Default.PictureAsPdf,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (doc.cdrUrl.isNotBlank()) {
-                BotonPastilla(
-                    texto = "Descargar constancia CDR (XML)",
-                    onClick = {
-                        try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(doc.cdrUrl))
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            android.widget.Toast.makeText(context, "No se pudo descargar el CDR: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    icono = Icons.Default.Download,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        // Datos del receptor
-        GrupoFichaApple(titulo = "Datos del receptor") {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                FilaValorApple(
-                    etiqueta = "Razón / nombre",
-                    valor = doc.clienteNombre.ifBlank { "Cliente ocasional" }
-                )
-                FilaValorApple(
-                    etiqueta = "Documento",
-                    valor = "${doc.clienteTipoDoc} ${doc.clienteNumeroDoc.ifBlank { "(sin documento)" }}"
-                )
-            }
-        }
-
-        // Datos fiscales
-        GrupoFichaApple(titulo = "Datos fiscales") {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                FilaValorApple(etiqueta = "Serie", valor = doc.serie)
-                FilaValorApple(etiqueta = "Correlativo", valor = doc.correlativo.toString())
-                val simboloDoc = doc.monedaSimbolo.ifBlank { "S/" }
-                FilaValorApple(
-                    etiqueta = "Monto total",
-                    valor = "$simboloDoc ${String.format(Locale.US, "%.2f", doc.total)}"
-                )
-                if (doc.documentIdProveedor.isNotBlank()) {
-                    FilaValorApple(etiqueta = "ID APISUNAT", valor = doc.documentIdProveedor)
-                }
-                if (doc.responseTimeMs > 0L) {
-                    FilaValorApple(etiqueta = "Tiempo de respuesta", valor = "${doc.responseTimeMs} ms")
-                }
-            }
-        }
-
-        // Venta vinculada
-        if (doc.ventaId.isNotBlank()) {
-            GrupoFichaApple(titulo = "Venta de origen (POS)") {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    if (state.cargandoVentaVinculada) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else if (state.ventaVinculada != null) {
-                        val v = state.ventaVinculada
-                        val simboloVenta = v.simbolo.ifBlank { doc.monedaSimbolo.ifBlank { "S/" } }
-                        FilaValorApple(etiqueta = "Venta", valor = v.id)
-                        FilaValorApple(etiqueta = "Cajero", valor = v.cajeroNombre.ifBlank { "Personal de farmacia" })
-                        FilaValorApple(etiqueta = "Estado fiscal", valor = v.estadoFiscal)
-                        if (v.items.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Ítems vendidos (${v.items.size})",
-                                style = EstiloApple.cuerpoPequeno.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = FDColors.TextTertiary
-                                )
+            // Retroceso limpio únicamente en pantallas compactas
+            if (!isWide) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        onClick = onCerrar,
+                        shape = CircleShape,
+                        color = EstiloApple.fondoTarjeta,
+                        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = FeatherIcons.ChevronLeft,
+                                contentDescription = "Volver a comprobantes",
+                                tint = EstiloApple.textoTitulo,
+                                modifier = Modifier.size(18.dp)
                             )
-                            v.items.forEach { item ->
-                                Text(
-                                    text = "${item.cantidad}× ${item.nombreProducto} · $simboloVenta ${String.format(Locale.US, "%.2f", item.subtotal)}",
-                                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                                    color = FDColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 2.dp)
+                        }
+                    }
+                    Text(
+                        text = "Detalle del comprobante",
+                        style = EstiloApple.tituloSeccion.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EstiloApple.textoTitulo
+                        )
+                    )
+                }
+            }
+
+            // Bloque superior de identidad contable + estado + acciones
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = nombreTipoComprobante(doc.tipo).uppercase(Locale.US),
+                            style = EstiloApple.tituloGrupo.copy(
+                                fontSize = 11.sp,
+                                letterSpacing = 0.5.sp,
+                                color = EstiloApple.textoMuted
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = doc.numeroCompleto.ifBlank { "${doc.serie}-${doc.correlativo}" },
+                            style = EstiloApple.tituloGrande.copy(
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                color = EstiloApple.textoTitulo
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val docClienteTexto = if (doc.clienteNumeroDoc.isNotBlank()) {
+                            " · ${doc.clienteTipoDoc}: ${doc.clienteNumeroDoc}"
+                        } else ""
+                        Text(
+                            text = "$fechaCorta · ${doc.clienteNombre.ifBlank { "Consumidor Final" }}$docClienteTexto",
+                            style = EstiloApple.cuerpoPequeno.copy(
+                                fontSize = 12.5.sp,
+                                fontFeatureSettings = "tnum",
+                                color = EstiloApple.textoSecundario
+                            ),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    EstadoSunatIndicador(doc = doc)
+                }
+
+                // Tira contable de importe (Base · Impuesto · Total)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(EstiloApple.fondoSubbloque)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ColumnaCifraInspector(
+                        etiqueta = "Base gravada",
+                        valor = "$simbolo ${MonedaHelper.formatearNumero(desglose.baseGravada)}",
+                        destacado = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(
+                        thickness = 0.5.dp,
+                        color = EstiloApple.separador.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    ColumnaCifraInspector(
+                        etiqueta = etiquetaImpuesto,
+                        valor = "$simbolo ${MonedaHelper.formatearNumero(desglose.igv)}",
+                        destacado = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(
+                        thickness = 0.5.dp,
+                        color = EstiloApple.separador.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    ColumnaCifraInspector(
+                        etiqueta = "Total",
+                        valor = "$simbolo ${MonedaHelper.formatearNumero(doc.total)}",
+                        destacado = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Barra dedicada de acciones del comprobante
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (puedeEnviar) {
+                        BotonPastilla(
+                            texto = when {
+                                estaEnviandoEste -> "Transmitiendo…"
+                                doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO -> "Reintentar SUNAT"
+                                else -> "Enviar a SUNAT"
+                            },
+                            onClick = { onEnviar(doc) },
+                            icono = FeatherIcons.Send,
+                            principal = true,
+                            cargando = estaEnviandoEste,
+                            habilitado = !operacionEnCurso
+                        )
+                    }
+
+                    BotonAccionInspector(
+                        texto = if (imprimiendoTicket) "Imprimiendo…" else "Imprimir",
+                        icono = FeatherIcons.Printer,
+                        primario = !puedeEnviar,
+                        cargando = imprimiendoTicket,
+                        habilitado = !imprimiendoTicket,
+                        onClick = {
+                            if (venta == null) {
+                                Toast.makeText(
+                                    context,
+                                    "Este documento no tiene detalle de venta física cargado para imprimir ticket.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                return@BotonAccionInspector
+                            }
+                            imprimiendoTicket = true
+                            scope.launch {
+                                val emisorTicket = EmisorComprobante(
+                                    nombreFarmacia = state.emisor?.razonSocial?.ifBlank { SessionManager.farmaciaNombre }
+                                        ?: SessionManager.farmaciaNombre,
+                                    ruc = state.emisor?.ruc?.ifBlank { SessionManager.farmaciaRuc }
+                                        ?: SessionManager.farmaciaRuc,
+                                    direccion = state.emisor?.direccionFiscal.orEmpty(),
+                                    sucursalNombre = state.sucursalActivaNombre
                                 )
+                                val res = withContext(Dispatchers.IO) {
+                                    ImpresionTickets.imprimir(context, venta, emisorTicket)
+                                }
+                                imprimiendoTicket = false
+                                res.onSuccess {
+                                    Toast.makeText(context, "Ticket enviado a la impresora Bluetooth.", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        ImpresionTickets.mensajeSinPrefijo(err),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
                         }
-                    } else {
-                        Text(
-                            text = "No se pudo cargar la venta vinculada.",
-                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                            color = FDColors.TextTertiary
+                    )
+
+                    BotonAccionInspector(
+                        texto = "PDF / XML",
+                        icono = FeatherIcons.Download,
+                        onClick = { mostrarDescargaModal = true }
+                    )
+
+                    BotonAccionInspector(
+                        texto = "Compartir",
+                        icono = FeatherIcons.Share2,
+                        onClick = { mostrarCompartirModal = true }
+                    )
+
+                    if (puedeMostrarAnular) {
+                        BotonAccionInspector(
+                            texto = "Anular",
+                            icono = FeatherIcons.Slash,
+                            peligro = true,
+                            onClick = {
+                                errorAnulacionModal = null
+                                mostrarGuiaAnulacion = true
+                            }
                         )
                     }
                 }
+            }
+
+            // Diagnóstico de reemplazo o error SUNAT (superficie neutra con punto de color)
+            if (doc.reemplazadoPorDocId.isNotBlank()) {
+                BloqueDiagnosticoNeutral(
+                    colorPunto = EstiloApple.grafito,
+                    titulo = "Reemplazado automáticamente por ${doc.reemplazadoPorNumero}",
+                    causa = "SUNAT rechazó este correlativo y el sistema emitió ${doc.reemplazadoPorNumero} para la misma venta sin duplicar cobro ni stock.",
+                    solucion = null,
+                    pie = null
+                )
+            } else {
+                val errorVisible = doc.ultimoError.trim().ifBlank {
+                    if (doc.numeroQuemado || doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO) {
+                        doc.motivo.trim()
+                    } else ""
+                }
+                if (doc.estadoEnvio != FacturacionDocumento.ESTADO_ACEPTADO && errorVisible.isNotBlank()) {
+                    val esRechazo = doc.numeroQuemado || doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO
+                    val diagnostico = remember(errorVisible) {
+                        TraductorErroresSunat.diagnosticar(errorVisible)
+                    }
+                    BloqueDiagnosticoNeutral(
+                        colorPunto = if (esRechazo) EstiloApple.rojo else EstiloApple.ambar,
+                        titulo = diagnostico.titulo,
+                        causa = diagnostico.causa,
+                        solucion = if (esRechazo) {
+                            "SUNAT cerró este número y no permite reenviarlo. Emite un comprobante nuevo desde Ventas si el cliente lo necesita."
+                        } else {
+                            diagnostico.solucion
+                        },
+                        pie = when (doc.reintentos) {
+                            0 -> null
+                            1 -> "1 intento realizado"
+                            else -> "${doc.reintentos} intentos realizados"
+                        }
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = EstiloApple.separador.copy(alpha = 0.45f)
+            )
+
+            // Vista previa del ticket térmico 80mm centrada
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                TarjetaVistaPreviaTicket80mm(
+                    doc = doc,
+                    emisor = state.emisor,
+                    venta = venta,
+                    desglose = desglose,
+                    etiquetaImpuesto = etiquetaImpuesto,
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth()
+                )
             }
         }
+    }
 
-        // ── HISTORIAL Y TIMELINE DEL COMPROBANTE (F5-D) ──
-        GrupoFichaApple(titulo = "Historial del documento") {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                // Evento 1: Venta registrada en POS
-                val fechaVentaStr = if (doc.fechaMs > 0L) {
-                    SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.US).format(Date(doc.fechaMs))
-                } else "Fecha no registrada"
-                val cajeroNombre = state.ventaVinculada?.cajeroNombre?.ifBlank { "Personal de farmacia" } ?: "Personal de farmacia"
+    if (mostrarDescargaModal) {
+        DialogoDescargaDocumentosFiscales(
+            context = context,
+            doc = doc,
+            venta = venta,
+            emisor = state.emisor,
+            desglose = desglose,
+            etiquetaImpuesto = etiquetaImpuesto,
+            nombreSede = state.sucursalActivaNombre,
+            onAbrirUrl = { url ->
+                mostrarDescargaModal = false
+                abrirEnlaceExterno(context, url)
+            },
+            onCerrar = { mostrarDescargaModal = false }
+        )
+    }
 
-                TimelineItem(
-                    icono = Icons.Default.ShoppingCart,
-                    color = EstiloApple.acento,
-                    titulo = "Operación registrada en el POS",
-                    subtitulo = "$fechaVentaStr · Cajero: $cajeroNombre"
-                )
+    if (mostrarCompartirModal) {
+        DialogoCompartirComprobanteApple(
+            context = context,
+            doc = doc,
+            venta = venta,
+            emisor = state.emisor,
+            desglose = desglose,
+            etiquetaImpuesto = etiquetaImpuesto,
+            nombreSede = state.sucursalActivaNombre,
+            simbolo = simbolo,
+            onCerrar = { mostrarCompartirModal = false }
+        )
+    }
 
-                // Evento 2: Stock y Caja (verdad física y contable según tipo de documento)
-                val (tituloStockCaja, subtituloStockCaja) = when (doc.tipo.uppercase()) {
-                    "NOTA_CREDITO" -> Pair(
-                        "Stock reintegrado al inventario",
-                        "Ingreso kardex por devolución y reembolso registrado"
-                    )
-                    "COMUNICACION_BAJA" -> Pair(
-                        "Venta anulada en el sistema",
-                        "Stock y cobro en caja revertidos"
-                    )
-                    else -> Pair(
-                        "Stock descontado del inventario",
-                        "Salida kardex confirmada y cobro registrado en caja"
-                    )
-                }
-
-                TimelineItem(
-                    icono = Icons.Default.Inventory2,
-                    color = EstiloApple.acento,
-                    titulo = tituloStockCaja,
-                    subtitulo = subtituloStockCaja
-                )
-
-                // Evento 3: Intentos de transmisión fiscal a SUNAT
-                if (doc.historialIntentos.isNotEmpty()) {
-                    doc.historialIntentos.forEachIndexed { idx, intento ->
-                        val estado = intento["estado"] as? String ?: "PENDIENTE"
-                        val error = intento["error"] as? String ?: ""
-                        val motivo = intento["motivo"] as? String ?: ""
-                        val duracionMs = (intento["duracionMs"] as? Number)?.toLong() ?: 0L
-                        val fechaIntentoMs = (intento["fechaMs"] as? Number)?.toLong() ?: 0L
-                        val horaStr = if (fechaIntentoMs > 0L) {
-                            SimpleDateFormat("dd/MM HH:mm:ss", Locale.US).format(Date(fechaIntentoMs))
-                        } else "Intento ${idx + 1}"
-
-                        val (colorIntento, labelIntento, iconoIntento) = when (estado) {
-                            FacturacionDocumento.ESTADO_ACEPTADO -> Triple(EstiloApple.verde, "Aceptado por SUNAT", Icons.Default.CheckCircle)
-                            FacturacionDocumento.ESTADO_RECHAZADO -> Triple(EstiloApple.rojo, "Rechazado por SUNAT", Icons.Default.Cancel)
-                            FacturacionDocumento.ESTADO_ENVIADO -> Triple(EstiloApple.ambar, "Enviado (en validación)", Icons.Default.HourglassEmpty)
-                            else -> Triple(EstiloApple.ambar, "En cola para reintento", Icons.Default.Sync)
-                        }
-
-                        val detalleIntento = when {
-                            motivo.isNotBlank() -> motivo
-                            error.isNotBlank() -> error
-                            duracionMs > 0L -> "Respuesta en ${duracionMs} ms"
-                            else -> "Trámite fiscal ejecutado"
-                        }
-
-                        TimelineItem(
-                            icono = iconoIntento,
-                            color = colorIntento,
-                            titulo = "$horaStr · $labelIntento",
-                            subtitulo = if (duracionMs > 0L) "$detalleIntento (${duracionMs} ms)" else detalleIntento
-                        )
+    if (mostrarGuiaAnulacion) {
+        DialogoAnularNotaCreditoFiscal(
+            doc = doc,
+            simbolo = simbolo,
+            procesando = state.anulandoDocId == doc.id,
+            errorOperacion = errorAnulacionModal,
+            onConfirmar = { motivo, emitirNotaCredito ->
+                errorAnulacionModal = null
+                onAnularComprobante(doc, motivo, emitirNotaCredito) { exito, mensaje ->
+                    if (exito) {
+                        mostrarGuiaAnulacion = false
+                        Toast.makeText(context, mensaje, Toast.LENGTH_LONG).show()
+                    } else {
+                        errorAnulacionModal = mensaje
                     }
-                } else if (doc.estadoEnvio == FacturacionDocumento.ESTADO_PENDIENTE) {
-                    TimelineItem(
-                        icono = Icons.Default.HourglassEmpty,
-                        color = EstiloApple.ambar,
-                        titulo = "En cola de envío",
-                        subtitulo = if (doc.ultimoError.isNotBlank()) "Último reporte: ${doc.ultimoError}" else "Se reintentará automáticamente al tener conexión con SUNAT"
-                    )
-                } else if (doc.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO) {
-                    TimelineItem(
-                        icono = Icons.Default.CheckCircle,
-                        color = EstiloApple.verde,
-                        titulo = "Aceptado por SUNAT",
-                        subtitulo = if (doc.responseTimeMs > 0L) "Respuesta en ${doc.responseTimeMs} ms con constancia CDR" else "Constancia CDR generada"
-                    )
+                }
+            },
+            onCerrar = {
+                if (state.anulandoDocId != doc.id) {
+                    errorAnulacionModal = null
+                    mostrarGuiaAnulacion = false
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun ColumnaCifraInspector(
+    etiqueta: String,
+    valor: String,
+    destacado: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = etiqueta,
+            style = EstiloApple.cuerpoPequeno.copy(
+                fontSize = 11.5.sp,
+                color = EstiloApple.textoMuted
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = valor,
+            style = EstiloApple.cifra.copy(
+                fontSize = if (destacado) 17.5.sp else 15.5.sp,
+                fontWeight = if (destacado) FontWeight.Bold else FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+                color = EstiloApple.textoTitulo
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun EstadoSunatIndicador(doc: FacturacionDocumento) {
+    val (colorPunto, texto) = when {
+        doc.reemplazadoPorDocId.isNotBlank() ->
+            EstiloApple.grafito to "Reemplazado · ${doc.reemplazadoPorNumero}"
+        doc.numeroQuemado || doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO ->
+            EstiloApple.rojo to if (doc.numeroQuemado) "Rechazado (núm. cerrado)" else "Requiere atención"
+        doc.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO ->
+            EstiloApple.verde to "Aceptado · CDR 0"
+        doc.estadoEnvio == FacturacionDocumento.ESTADO_ENVIADO ->
+            EstiloApple.acento to "En trámite SUNAT"
+        doc.estadoEnvio == FacturacionDocumento.ESTADO_ANULADO ->
+            EstiloApple.grafito to "Comprobante anulado"
+        else ->
+            EstiloApple.ambar to "En cola SUNAT"
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = EstiloApple.fondoPista
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(colorPunto)
+            )
+            Text(
+                text = texto,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = EstiloApple.textoTitulo
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
 
-/**
- * Componente atómico de línea de tiempo para eventos en el ciclo de vida del comprobante fiscal.
- *
- * @param icono Icono representativo del hito registrado.
- * @param color Color semántico asignado al evento.
- * @param titulo Título principal legible del hito.
- * @param subtitulo Descripción circunstancial o técnica del evento.
- */
 @Composable
-fun TimelineItem(
-    icono: ImageVector,
-    color: Color,
+private fun BloqueDiagnosticoNeutral(
+    colorPunto: Color,
     titulo: String,
-    subtitulo: String
+    causa: String,
+    solucion: String?,
+    pie: String?
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.Top
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(EstiloApple.fondoSubbloque)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(color.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Icon(
-                imageVector = icono,
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(14.dp)
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(colorPunto)
             )
-        }
-        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = titulo,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = FDColors.TextPrimary
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EstiloApple.textoTitulo
+                )
             )
+        }
+        Text(
+            text = causa,
+            style = EstiloApple.cuerpoPequeno.copy(
+                fontSize = 12.5.sp,
+                color = EstiloApple.textoSecundario
+            )
+        )
+        if (!solucion.isNullOrBlank()) {
             Text(
-                text = subtitulo,
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = FDColors.TextSecondary
+                text = "Solución: $solucion",
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = EstiloApple.textoTitulo
+                )
+            )
+        }
+        if (!pie.isNullOrBlank()) {
+            Text(
+                text = pie,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 11.sp,
+                    color = EstiloApple.textoMuted
+                )
             )
         }
     }
+}
+
+@Composable
+private fun BotonAccionInspector(
+    texto: String,
+    icono: ImageVector,
+    primario: Boolean = false,
+    peligro: Boolean = false,
+    cargando: Boolean = false,
+    habilitado: Boolean = true,
+    onClick: () -> Unit
+) {
+    val fondo = when {
+        primario -> EstiloApple.acento
+        else -> EstiloApple.fondoPista
+    }
+    val colorContenido = when {
+        primario -> Color.White
+        peligro -> EstiloApple.rojo
+        else -> EstiloApple.textoTitulo
+    }
+
+    Surface(
+        onClick = { if (habilitado && !cargando) onClick() },
+        shape = CircleShape,
+        color = fondo,
+        modifier = Modifier.height(36.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (cargando) {
+                CargaApple(size = 13.dp, strokeWidth = 2.dp, color = colorContenido)
+            } else {
+                Icon(
+                    imageVector = icono,
+                    contentDescription = null,
+                    tint = colorContenido,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = texto,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorContenido
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+private fun abrirEnlaceExterno(context: Context, url: String) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "No se pudo abrir el enlace: ${e.message}", Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun nombreTipoComprobante(tipo: String): String = when (tipo.uppercase(Locale.US)) {
+    "BOLETA" -> "Boleta de Venta Electrónica"
+    "FACTURA" -> "Factura Electrónica"
+    "NOTA_CREDITO" -> "Nota de Crédito Electrónica"
+    "COMUNICACION_BAJA", "BAJA" -> "Comunicación de Baja"
+    else -> "Comprobante Electrónico"
 }

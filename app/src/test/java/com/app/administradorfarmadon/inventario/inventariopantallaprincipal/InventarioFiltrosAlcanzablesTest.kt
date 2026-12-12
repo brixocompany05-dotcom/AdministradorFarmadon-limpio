@@ -28,6 +28,8 @@ class InventarioFiltrosAlcanzablesTest {
         stockFisico: Double = 10.0,
         minStock: Int = 0,
         precioCompra: Double = 0.0,
+        precioVenta: Double = 10.0,
+        status: String = "Disponible",
         lotes: List<LoteProducto> = emptyList(),
         requiereRefrigeracion: Boolean = false,
         controlReceta: Boolean = false
@@ -42,8 +44,9 @@ class InventarioFiltrosAlcanzablesTest {
         stockFisico = stockFisico,
         minStock = minStock,
         expiryDate = "—",
-        status = "Disponible",
+        status = status,
         purchasePrice = precioCompra,
+        salePrice = precioVenta,
         lotes = lotes,
         requiereRefrigeracion = requiereRefrigeracion,
         controlReceta = controlReceta
@@ -183,5 +186,24 @@ class InventarioFiltrosAlcanzablesTest {
         )
         assertEquals(1, soloReceta.size)
         assertEquals("Antibiotico", soloReceta.first().name)
+    }
+
+    @Test
+    fun `solo sin precio y solo agotados aislan exactamente esos casos`() {
+        val sinPrecio = producto("1", "Nuevo sin precio", precioVenta = 0.0, stock = 8, stockFisico = 8.0)
+        val agotado = producto("2", "Agotado con precio", precioVenta = 15.0, stock = 0, stockFisico = 0.0, status = "Agotado")
+        val stockBajo = producto("3", "Bajo con precio", precioVenta = 12.0, stock = 2, stockFisico = 2.0, minStock = 5)
+
+        val filtradosSinPrecio = InventarioFilterLogic.applyFilters(
+            listOf(sinPrecio, agotado, stockBajo),
+            InventarioFilterState(soloSinPrecio = true)
+        )
+        assertEquals(listOf("Nuevo sin precio"), filtradosSinPrecio.map { it.name })
+
+        val filtradosAgotados = InventarioFilterLogic.applyFilters(
+            listOf(sinPrecio, agotado, stockBajo),
+            InventarioFilterState(soloAgotados = true)
+        )
+        assertEquals(listOf("Agotado con precio"), filtradosAgotados.map { it.name })
     }
 }

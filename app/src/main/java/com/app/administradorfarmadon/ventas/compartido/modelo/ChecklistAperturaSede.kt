@@ -19,7 +19,7 @@ data class ChecklistAperturaSede(
     val cajaPendienteDeCierreAnterior: Boolean = false,
     val fechaCajaPendiente: String = ""
 ) {
-    val totalRequisitos: Int = 4
+    val totalRequisitos: Int = 3
 
     val cajaOperativaHoy: Boolean
         get() = cajaAbierta && !cajaPendienteDeCierreAnterior
@@ -28,20 +28,19 @@ data class ChecklistAperturaSede(
         get() = listOf(
             emisorFiscalCompleto,
             metodosPagoConfigurados,
-            posConfigGuardado,
             cajaOperativaHoy
         ).count { it }
 
     val todoListo: Boolean
         get() = emisorFiscalCompleto &&
                 metodosPagoConfigurados &&
-                posConfigGuardado &&
                 cajaOperativaHoy
 
     fun obtenerItems(): List<ItemChecklistApertura> = listOf(
         ItemChecklistApertura(
             clave = "EMISOR",
             titulo = "Emisor Fiscal SUNAT",
+            etiquetaCorta = "Emisor fiscal",
             completado = emisorFiscalCompleto,
             detalle = if (emisorFiscalCompleto) "RUC $emisorRuc verificado con APISUNAT" else "Falta completar o verificar credenciales APISUNAT",
             rutaNavegacion = "facturacion_emisor",
@@ -50,6 +49,7 @@ data class ChecklistAperturaSede(
         ItemChecklistApertura(
             clave = "METODOS",
             titulo = "Métodos de Pago Activos",
+            etiquetaCorta = "Métodos de pago",
             completado = metodosPagoConfigurados,
             detalle = if (metodosPagoConfigurados) "$cantidadMetodosActivos método(s) activo(s)" else "Sin métodos de pago activos para cobrar",
             rutaNavegacion = "config_metodos_pago",
@@ -58,14 +58,16 @@ data class ChecklistAperturaSede(
         ItemChecklistApertura(
             clave = "POS_CONFIG",
             titulo = "Reglas de Venta y Caja (POS)",
-            completado = posConfigGuardado,
-            detalle = if (posConfigGuardado) posConfigDetalle.ifBlank { "Reglas vigentes guardadas en BD" } else "Borrador sin guardar — Guarda para operar",
+            etiquetaCorta = "Reglas POS",
+            completado = true,
+            detalle = posConfigDetalle.ifBlank { "Valores por defecto; puedes ajustarlos en Configuración" },
             rutaNavegacion = "config_pos",
-            textoAccion = "Guardar Reglas"
+            textoAccion = "Ajustar reglas"
         ),
         ItemChecklistApertura(
             clave = "CAJA",
             titulo = if (cajaPendienteDeCierreAnterior) "Caja pendiente de cierre ($fechaCajaPendiente)" else "Apertura de Caja",
+            etiquetaCorta = if (cajaPendienteDeCierreAnterior) "Cerrar caja pendiente ($fechaCajaPendiente)" else "Abrir caja",
             completado = cajaOperativaHoy,
             detalle = when {
                 cajaPendienteDeCierreAnterior -> "Existe una caja abierta del $fechaCajaPendiente. Debes cerrarla en Cierre de Caja para operar hoy."
@@ -76,6 +78,23 @@ data class ChecklistAperturaSede(
             textoAccion = if (cajaPendienteDeCierreAnterior) "Cerrar Turno Pendiente" else "Abrir Caja"
         )
     )
+
+    companion object {
+        /**
+         * Resume en lenguaje claro los requisitos que faltan antes de cobrar,
+         * evitando números ambiguos ("te falta 2").
+         */
+        fun resumenPendientesBarra(pendientes: List<ItemChecklistApertura>): String {
+            if (pendientes.isEmpty()) return ""
+            val etiquetas = pendientes.map { it.etiquetaCorta.ifBlank { it.titulo } }
+            val listaLegible = when (etiquetas.size) {
+                1 -> etiquetas.first()
+                2 -> "${etiquetas[0]} y ${etiquetas[1]}"
+                else -> etiquetas.dropLast(1).joinToString(", ") + " y ${etiquetas.last()}"
+            }
+            return "Para cobrar falta configurar: $listaLegible"
+        }
+    }
 }
 
 data class ItemChecklistApertura(
@@ -84,5 +103,6 @@ data class ItemChecklistApertura(
     val completado: Boolean,
     val detalle: String,
     val rutaNavegacion: String?,
-    val textoAccion: String?
+    val textoAccion: String?,
+    val etiquetaCorta: String = titulo
 )

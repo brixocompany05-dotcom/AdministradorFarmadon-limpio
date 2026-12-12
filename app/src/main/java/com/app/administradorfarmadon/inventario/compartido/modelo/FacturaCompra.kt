@@ -46,6 +46,39 @@ data class RespuestaPlataAnulacion(
 )
 
 /**
+ * Línea física afectada por una nota de crédito. Una sola nota puede cubrir
+ * varias líneas (productos, lotes o presentaciones distintas) sin duplicar el
+ * documento fiscal.
+ *
+ * [empaque] es SIEMPRE el empaque que el proveedor facturó (ej. "Caja") y es la
+ * unidad con la que se descuenta la disponibilidad. [presentacion] es lo que la
+ * persona eligió devolver (ej. "Blíster"); [cantidad] se cuenta en esa
+ * presentación y [cantidadEnEmpaque] guarda la conversión a la unidad facturada.
+ * Así una nota puede decir "1 Blíster → S/ 2.00" sin perder el control de las
+ * 10 cajas que realmente se compraron (R13, R25).
+ */
+data class LineaAjusteFactura(
+    val productoId: String = "",
+    val productoNombre: String = "",
+    val empaque: String = "",
+    val loteNumero: String = "",
+    /** Cantidad en la presentación elegida (1 blíster), no en el empaque facturado. */
+    val cantidad: Double = 0.0,
+    /** Costo de UNA unidad de la presentación elegida (S/ 2.00 por blíster). */
+    val costoUnitario: Double = 0.0,
+    val monto: Double = 0.0,
+    val cantidadTexto: String = "",
+    /** Presentación elegida para mostrar y contar (ej. "Blíster"). */
+    val presentacion: String = "",
+    /** Cantidad convertida al empaque facturado (1 blíster = 0.1 caja). */
+    val cantidadEnEmpaque: Double = 0.0,
+    /** Contenido de la presentación elegida en [unidadContenido] (10 tabletas). */
+    val contenidoPresentacion: Double = 0.0,
+    /** Unidad del contenido de la presentación elegida ("Tableta", "ml", "g"). */
+    val unidadContenido: String = ""
+)
+
+/**
  * Nota de crédito / ajuste del total de una factura (mercadería facturada que nunca llegó,
  * o que llegó incompleta). Historial append-only: se reduce el total del papel SOLO con
  * un documento real del proveedor (número, motivo, quién, cuándo). Jamás en silencio.
@@ -64,6 +97,10 @@ data class AjusteFactura(
     val productoNombre: String = "",
     val loteNumero: String = "",
     val cantidad: Double = 0.0,
+    /** Texto legible de lo devuelto: “1 tableta”, “2 cajas + 3 tabletas”. */
+    val cantidadTexto: String = "",
+    /** Líneas de una nota multi-producto. Vacío en notas antiguas de una sola línea. */
+    val lineas: List<LineaAjusteFactura> = emptyList(),
     val huella: String = ""
 )
 
@@ -93,7 +130,7 @@ data class FacturaCompra(
     val rucProveedor: String = "",
     val condicionPago: String = "Contado",
     val fechaVencimientoPago: String = "",
-    val estadoPago: String = "PENDIENTE", // "PENDIENTE" | "ABONO PARCIAL" | "PAGADA" | "CUBIERTA POR CRÉDITO" | "CUBIERTA POR NC" | "ANULADA"
+    val estadoPago: String = "PENDIENTE", // "PENDIENTE" | "ABONO PARCIAL" | "AJUSTE PARCIAL" | "PAGADA" | "CUBIERTA POR CRÉDITO" | "CUBIERTA POR NC" | "ANULADA"
     val montoTotal: Double = 0.0,
     val montoAcumulado: Double = 0.0,
     val montoPagado: Double = 0.0,
@@ -136,6 +173,16 @@ data class FacturaCompra(
     /** Una sola verdad: anulada se consulta aquí, jamás comparando strings sueltos. */
     val esAnulada: Boolean
         get() = estadoPago.equals("ANULADA", ignoreCase = true)
+
+    /**
+     * Comprobante sin total fijo: el proveedor no escribió un total de papel y
+     * el importe se arma con lo que realmente entra en cada entrega. El total
+     * se cierra recién cuando la orden queda completa.
+     */
+    val esSinTotalFijo: Boolean
+        get() = montoTotal <= 0.01 &&
+            montoAcumulado > 0.01 &&
+            pedidoId.isNotBlank()
 
     /** El total que dice el PAPEL (inmutable por sí solo; solo baja con nota de crédito documentada). */
     val totalPapel: Double
@@ -224,7 +271,21 @@ data class ItemFacturaCompra(
     val cantidadComprada: Double = 0.0,
     val bonificacionGratis: Double = 0.0,
     val costoTotal: Double = 0.0,
-    val costoUnitario: Double = 0.0
+    val costoUnitario: Double = 0.0,
+    /**
+     * Contenido de UNA unidad del empaque facturado, en [unidadContenido].
+     * Ej.: 1 Caja = 100 tabletas → 100.0. Se congela al recibir la factura para
+     * que una nota de crédito posterior no dependa de cómo esté hoy el producto.
+     * 0.0 = factura antigua sin este dato; la nota solo ofrece el empaque facturado.
+     */
+    val factorContenido: Double = 0.0,
+    /** Unidad del contenido: "Tableta", "ml", "g"... Vacío en facturas antiguas. */
+    val unidadContenido: String = "",
+    /**
+     * Contenido de cada presentación adicional, en [unidadContenido].
+     * Ej.: "Blíster" → 10.0. La presentación facturada se lee de [factorContenido].
+     */
+    val contenidoPresentaciones: Map<String, Double> = emptyMap()
 )
 
 /**

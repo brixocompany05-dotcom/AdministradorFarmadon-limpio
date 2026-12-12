@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.facturacion.documentos.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
@@ -40,70 +41,72 @@ class FacturacionDocumentosRepository(
     )
 
     /**
-     * Consulta atómica agregada en Google Cloud Firestore:
-     * Obtiene los totales reales de comprobantes emitidos en el servidor (sin descargar miles de documentos).
-     * Garantiza la verdad absoluta (R12) de las métricas aunque la vista solo renderice los 50 más recientes.
+     * Calcula las métricas fiscales exclusivamente para la sede activa ([sucursalId]),
+     * usando una única consulta filtrada por `sucursalId` (índice simple automático, R1)
+     * para garantizar aislamiento estricto entre sedes y verdad exacta sin índices compuestos.
      */
-    suspend fun obtenerMetricasFiscales(farmaciaId: String): MetricasFiscales {
-        if (farmaciaId.isBlank()) return MetricasFiscales()
+    suspend fun obtenerMetricasFiscales(
+        farmaciaId: String,
+        sucursalId: String = "principal"
+    ): MetricasFiscales {
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return MetricasFiscales()
         return try {
-            val ref = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
+            val query = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
+                .whereEqualTo("sucursalId", sucursalId)
 
-            // Conteo aggregate en el servidor de Firestore (escalar, ultra rápido y veraz)
-            val total = ref.count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
-            if (total == 0) return MetricasFiscales()
+            val snap = try {
+                query.get(com.google.firebase.firestore.Source.SERVER).await()
+            } catch (_: Exception) {
+                query.get().await()
+            }
 
-            val totalAceptados = ref.whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_ACEPTADO)
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
+            val docs = snap.documents.mapNotNull { parseDocumento(it.id, it.data) }
+                .filter { it.sucursalId == sucursalId }
 
-            val totalPendientes = ref.whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_PENDIENTE)
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
+            if (docs.isEmpty()) return MetricasFiscales()
 
-            val totalEnviados = ref.whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_ENVIADO)
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
-
-            val totalRechazados = ref.whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_RECHAZADO)
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
-
-            val totalAnulados = ref.whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_ANULADO)
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
-
-            val totalBoletas = ref.whereEqualTo("tipo", "BOLETA")
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
-
-            val totalFacturas = ref.whereEqualTo("tipo", "FACTURA")
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
-
-            val totalNotasCredito = ref.whereEqualTo("tipo", "NOTA_CREDITO")
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
-
-            val totalBajas = ref.whereEqualTo("tipo", "COMUNICACION_BAJA")
-                .count().get(com.google.firebase.firestore.AggregateSource.SERVER).await().count.toInt()
-
-            // Suma del monto total facturado de los comprobantes aceptados
+            var totalAceptados = 0
+            var totalPendientes = 0
+            var totalEnviados = 0
+            var totalRechazados = 0
+            var totalAnulados = 0
+            var totalBoletas = 0
+            var totalFacturas = 0
+            var totalNotasCredito = 0
+            var totalBajas = 0
             var montoFacturado = 0.0
-            try {
-                val sumQuery = ref.whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_ACEPTADO)
-                    .aggregate(com.google.firebase.firestore.AggregateField.sum("total"))
-                    .get(com.google.firebase.firestore.AggregateSource.SERVER).await()
-                montoFacturado = (sumQuery.get(com.google.firebase.firestore.AggregateField.sum("total")) as? Number)?.toDouble() ?: 0.0
-            } catch (e: Exception) {
-                Log.w(TAG, "Fallback calculando suma de facturado: ${e.message}")
-                val snap = ref.whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_ACEPTADO).get().await()
-                montoFacturado = snap.documents.filter {
-                    val tipo = it.getString("tipo") ?: ""
-                    tipo != "NOTA_CREDITO" && tipo != "COMUNICACION_BAJA"
-                }.sumOf { (it.get("total") as? Number)?.toDouble() ?: 0.0 }
+
+            docs.forEach { d ->
+                when {
+                    d.reemplazadoPorDocId.isNotBlank() -> { /* Historial reemplazado: no cuenta como pendiente ni atención */ }
+                    d.numeroQuemado || d.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO -> totalRechazados++
+                    d.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO -> totalAceptados++
+                    d.estadoEnvio == FacturacionDocumento.ESTADO_PENDIENTE -> totalPendientes++
+                    d.estadoEnvio == FacturacionDocumento.ESTADO_ENVIADO -> totalEnviados++
+                    d.estadoEnvio == FacturacionDocumento.ESTADO_ANULADO -> totalAnulados++
+                }
+                when (d.tipo.uppercase()) {
+                    "BOLETA" -> totalBoletas++
+                    "FACTURA" -> totalFacturas++
+                    "NOTA_CREDITO" -> totalNotasCredito++
+                    "COMUNICACION_BAJA" -> totalBajas++
+                }
+                if (d.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO &&
+                    !d.tipo.equals("NOTA_CREDITO", ignoreCase = true) &&
+                    !d.tipo.equals("COMUNICACION_BAJA", ignoreCase = true)
+                ) {
+                    montoFacturado += d.total
+                }
             }
 
             val montoRedondeado = kotlin.math.round(montoFacturado * 100.0) / 100.0
-            // Desglose con la tasa vigente de la farmacia (ficha PUBLICADA o legado explícito).
-            val tasaDoc = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+            val tasaRaw = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+            val tasaDoc = if (tasaRaw > 0.0 && tasaRaw < 1.0) kotlin.math.round(tasaRaw * 10000.0) / 100.0 else tasaRaw
             val baseGravada = kotlin.math.round((montoRedondeado / (1.0 + tasaDoc / 100.0)) * 100.0) / 100.0
             val igv = kotlin.math.round((montoRedondeado - baseGravada) * 100.0) / 100.0
 
             MetricasFiscales(
-                totalDocumentos = total,
+                totalDocumentos = docs.size,
                 totalAceptados = totalAceptados,
                 totalPendientes = totalPendientes,
                 totalEnviados = totalEnviados,
@@ -118,38 +121,42 @@ class FacturacionDocumentosRepository(
                 totalBajas = totalBajas
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Error calculando métricas fiscales agregadas: ${e.message}", e)
+            Log.e(TAG, "Error calculando métricas fiscales para sede $sucursalId: ${e.message}", e)
             MetricasFiscales()
         }
     }
 
     /**
-     * Escucha viva paginada de los documentos fiscales emitidos por la farmacia (Regla R8 - Verdad Vigente).
-     * Lee un lote inicial de 50 documentos para que la interfaz cargue al instante y sea 100% fluida,
-     * sin congelamientos ni jaloneo por descargar miles de registros en la memoria del dispositivo.
+     * Escucha viva paginada de los documentos fiscales aislada estrictamente por [sucursalId] (R1, R8).
+     * Ordena en memoria por `fechaMs` descendente para evitar requerir índices compuestos en Firestore.
      */
-    fun observarDocumentos(farmaciaId: String, limite: Long = 50): Flow<List<FacturacionDocumento>> = callbackFlow {
-        if (farmaciaId.isBlank()) {
+    fun observarDocumentos(
+        farmaciaId: String,
+        sucursalId: String = "principal",
+        limite: Long = 50
+    ): Flow<List<FacturacionDocumento>> = callbackFlow {
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) {
             trySend(emptyList())
             awaitClose {}
             return@callbackFlow
         }
 
         val ref = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
-            .orderBy("fechaMs", Query.Direction.DESCENDING)
-            .limit(limite)
+            .whereEqualTo("sucursalId", sucursalId)
 
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
-                Log.e(TAG, "Error escuchando facturacion_documentos: ${error.message}", error)
-                close(error)
+                Log.e(TAG, "Error escuchando facturacion_documentos ($sucursalId): ${error.message}", error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
             if (snapshot != null) {
-                val documentos = snapshot.documents.mapNotNull { doc ->
-                    parseDocumento(doc.id, doc.data)
-                }
+                val documentos = snapshot.documents
+                    .mapNotNull { doc -> parseDocumento(doc.id, doc.data) }
+                    .filter { it.sucursalId == sucursalId }
+                    .sortedByDescending { it.fechaMs }
+                    .take(limite.toInt().coerceAtLeast(1))
                 trySend(documentos)
             } else {
                 trySend(emptyList())
@@ -160,24 +167,57 @@ class FacturacionDocumentosRepository(
     }
 
     /**
-     * Carga el siguiente lote de comprobantes fiscales usando un cursor cronológico en Firestore.
+     * Refresca puntualmente los comprobantes recientes de [sucursalId] desde servidor
+     * (o caché local si no hay red) para sincronizar manualmente la bandeja sin duplicar envíos.
+     */
+    suspend fun obtenerDocumentosRecientes(
+        farmaciaId: String,
+        sucursalId: String = "principal",
+        limite: Long = 50
+    ): List<FacturacionDocumento> {
+        if (farmaciaId.isBlank() || sucursalId.isBlank()) return emptyList()
+        return try {
+            val query = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
+                .whereEqualTo("sucursalId", sucursalId)
+            val snap = try {
+                query.get(com.google.firebase.firestore.Source.SERVER).await()
+            } catch (_: Exception) {
+                query.get().await()
+            }
+            snap.documents
+                .mapNotNull { parseDocumento(it.id, it.data) }
+                .filter { it.sucursalId == sucursalId }
+                .sortedByDescending { it.fechaMs }
+                .take(limite.toInt().coerceAtLeast(1))
+        } catch (e: Exception) {
+            Log.e(TAG, "Error refrescando comprobantes recientes ($sucursalId): ${e.message}", e)
+            emptyList()
+        }
+    }
+
+    /**
+     * Carga el siguiente lote de comprobantes fiscales de [sucursalId] anteriores a [ultimoDocMs].
      */
     suspend fun cargarSiguientePagina(
         farmaciaId: String,
+        sucursalId: String = "principal",
         ultimoDocMs: Long,
         limite: Long = 50
     ): List<FacturacionDocumento> {
-        if (farmaciaId.isBlank() || ultimoDocMs <= 0L) return emptyList()
+        if (farmaciaId.isBlank() || sucursalId.isBlank() || ultimoDocMs <= 0L) return emptyList()
         return try {
             val snap = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
-                .orderBy("fechaMs", Query.Direction.DESCENDING)
-                .startAfter(ultimoDocMs)
-                .limit(limite)
-                .get().await()
+                .whereEqualTo("sucursalId", sucursalId)
+                .get()
+                .await()
 
-            snap.documents.mapNotNull { parseDocumento(it.id, it.data) }
+            snap.documents
+                .mapNotNull { parseDocumento(it.id, it.data) }
+                .filter { it.sucursalId == sucursalId && it.fechaMs in 1 until ultimoDocMs }
+                .sortedByDescending { it.fechaMs }
+                .take(limite.toInt().coerceAtLeast(1))
         } catch (e: Exception) {
-            Log.e(TAG, "Error cargando siguiente página de documentos fiscales: ${e.message}", e)
+            Log.e(TAG, "Error cargando siguiente página fiscal ($sucursalId): ${e.message}", e)
             emptyList()
         }
     }
@@ -276,7 +316,11 @@ class FacturacionDocumentosRepository(
                 ultimoError = data["ultimoError"] as? String ?: "",
                 responseTimeMs = (data["responseTimeMs"] as? Number)?.toLong() ?: 0L,
                 reintentos = (data["reintentos"] as? Number)?.toInt() ?: 0,
-                historialIntentos = @Suppress("UNCHECKED_CAST") (data["historialIntentos"] as? List<Map<String, Any?>> ?: emptyList())
+                historialIntentos = @Suppress("UNCHECKED_CAST") (data["historialIntentos"] as? List<Map<String, Any?>> ?: emptyList()),
+                reemplazaADocId = data["reemplazaADocId"] as? String ?: "",
+                reemplazaANumero = data["reemplazaANumero"] as? String ?: "",
+                reemplazadoPorDocId = data["reemplazadoPorDocId"] as? String ?: "",
+                reemplazadoPorNumero = data["reemplazadoPorNumero"] as? String ?: ""
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error parseando FacturacionDocumento $id: ${e.message}", e)

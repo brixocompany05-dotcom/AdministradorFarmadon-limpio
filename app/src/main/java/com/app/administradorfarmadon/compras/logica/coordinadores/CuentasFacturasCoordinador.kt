@@ -2,8 +2,8 @@ package com.app.administradorfarmadon.compras.logica.coordinadores
 
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compras.casos.AplicarAbonoFactura
+import com.app.administradorfarmadon.compras.casos.AplicarAnulacionAbonoFactura
 import com.app.administradorfarmadon.compras.casos.AplicarAnulacionFactura
-import com.app.administradorfarmadon.compras.casos.AplicarMarcarRevisionFactura
 import com.app.administradorfarmadon.compras.casos.AplicarNotaCreditoFactura
 import com.app.administradorfarmadon.compras.casos.AplicarProrrogaVencimiento
 import com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras
@@ -39,10 +39,10 @@ class CuentasFacturasCoordinador(
     private val generacionContexto: AtomicInteger,
     private val inventarioRepository: InventarioFirestoreRepository,
     private val aplicarAbono: AplicarAbonoFactura,
+    private val aplicarAnulacionAbono: AplicarAnulacionAbonoFactura,
     private val aplicarNotaCredito: AplicarNotaCreditoFactura,
     private val aplicarAnulacion: AplicarAnulacionFactura,
-    private val aplicarProrroga: AplicarProrrogaVencimiento,
-    private val aplicarRevision: AplicarMarcarRevisionFactura
+    private val aplicarProrroga: AplicarProrrogaVencimiento
 ) {
     private var ultimoAbonoIntentoId: String = ""
     private var huellaUltimoAbono: String = ""
@@ -52,8 +52,6 @@ class CuentasFacturasCoordinador(
     private var huellaUltimoAnulacion: String = ""
     private var ultimoProrrogaIntentoId: String = ""
     private var huellaUltimoProrroga: String = ""
-    private var ultimoRevisionIntentoId: String = ""
-    private var huellaUltimaRevision: String = ""
 
     private val esUsuarioAutorizadoPlata: Boolean
         get() = com.app.administradorfarmadon.compartido.logica.PuertaDueno.puedeOperarDinero(SessionManager.rol)
@@ -94,6 +92,12 @@ class CuentasFacturasCoordinador(
      * @param factura Documento comercial sobre el cual se registrará el pago.
      */
     fun abrirDialogoAbono(factura: FacturaCompra) {
+        if (!esUsuarioAutorizadoPlata) {
+            uiState.update {
+                it.copy(mensajeError = "Solo el dueño o administración puede registrar abonos y pagos de facturas.")
+            }
+            return
+        }
         uiState.update {
             it.copy(
                 mostrarDialogoAbono = true,
@@ -297,11 +301,119 @@ class CuentasFacturasCoordinador(
     }
 
     /**
+     * Anula de forma auditada un pago registrado por error (R3, R9, R25).
+     *
+     * El abono original no se borra: queda marcado como anulado con responsable,
+     * fecha y motivo. La factura y la recepción vuelven al saldo real; luego la
+     * persona puede registrar el pago correcto desde el flujo normal.
+     *
+     * @param facturaId Factura que contiene el pago.
+     * @param abonoId Identificador del pago a anular.
+     * @param motivo Explicación auditable de la corrección.
+     */
+    fun anularAbonoFactura(
+        facturaId: String,
+        abonoId: String,
+        motivo: String = ""
+    ) {
+        if (uiState.value.procesandoPago) return
+        if (!esUsuarioAutorizadoPlata) {
+            uiState.update {
+                it.copy(mensajeError = "Solo el dueño o administración puede anular pagos de facturas.")
+            }
+            return
+        }
+        if (facturaId.isBlank() || abonoId.isBlank()) return
+
+        val farmaciaCapturada = SessionManager.clienteIdGarantizado
+        val sucursalCapturada = SessionManager.sucursalIdEfectiva
+        val emailCapturado = SessionManager.email
+        val usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Administración" }
+        val motivoFinal = motivo.trim().ifBlank { "Corrección de pago registrado por error" }
+
+        val cmd = ComandoOperacionCompras.AnularAbonoFactura(
+            operacionId = "anular-abono-$abonoId",
+            farmaciaId = farmaciaCapturada,
+            sucursalId = sucursalCapturada,
+            usuarioEmail = emailCapturado,
+            usuarioNombre = usuarioNombre,
+            facturaId = facturaId,
+            abonoId = abonoId,
+            motivo = motivoFinal
+        )
+
+        uiState.update {
+            it.copy(
+                procesandoPago = true,
+                mensajeError = null,
+                mensajeExito = null,
+                mensajeInfo = null,
+                errorAbono = null
+            )
+        }
+        scope.launch {
+            val res = aplicarAnulacionAbono.ejecutar(cmd)
+
+            if (farmaciaCapturada != SessionManager.clienteIdGarantizado ||
+                sucursalCapturada != SessionManager.sucursalIdEfectiva
+            ) {
+                uiState.update { it.copy(procesandoPago = false) }
+                return@launch
+            }
+
+            when (res) {
+                is ResultadoOperacionFinanciera.Aplicada -> uiState.update {
+                    it.copy(procesandoPago = false, mensajeExito = res.mensaje)
+                }
+                is ResultadoOperacionFinanciera.YaAplicada -> uiState.update {
+                    it.copy(procesandoPago = false, mensajeInfo = res.mensaje)
+                }
+                is ResultadoOperacionFinanciera.Conflicto -> uiState.update {
+                    it.copy(
+                        procesandoPago = false,
+                        mensajeError = "El pago cambió mientras lo anulabas: ${res.motivo}"
+                    )
+                }
+                is ResultadoOperacionFinanciera.ErrorReintentable -> uiState.update {
+                    it.copy(
+                        procesandoPago = false,
+                        mensajeError = "No se confirmó la anulación por conexión. Reintenta; el pago no se duplicará. Detalle: ${res.causa}"
+                    )
+                }
+                is ResultadoOperacionFinanciera.ErrorPermanente -> uiState.update {
+                    it.copy(procesandoPago = false, mensajeError = res.causa)
+                }
+                is ResultadoOperacionFinanciera.Pendiente -> uiState.update {
+                    it.copy(
+                        procesandoPago = false,
+                        mensajeInfo = res.mensaje.ifBlank { "La anulación se encuentra en proceso." }
+                    )
+                }
+                is ResultadoOperacionFinanciera.Desconocido -> uiState.update {
+                    it.copy(
+                        procesandoPago = false,
+                        mensajeError = "Estado incierto de la anulación: ${res.motivo}. Revisa la factura antes de reintentar."
+                    )
+                }
+                is ResultadoOperacionFinanciera.Cancelada -> uiState.update {
+                    it.copy(procesandoPago = false, mensajeInfo = res.motivo)
+                }
+            }
+        }
+    }
+
+    /**
      * Abre el diálogo modal para prorrogar la fecha de vencimiento de pago de una factura a crédito.
      *
      * @param factura Documento comercial cuyo vencimiento será postergado.
      */
     fun abrirDialogoProrroga(factura: FacturaCompra) {
+        if (!esUsuarioAutorizadoPlata) {
+            uiState.update {
+                it.copy(mensajeError = "Solo el dueño o administración puede prorrogar vencimientos.")
+            }
+            return
+        }
         uiState.update {
             it.copy(
                 mostrarDialogoProrroga = true,
@@ -339,6 +451,12 @@ class CuentasFacturasCoordinador(
      */
     fun prorrogarVencimientoFactura(facturaId: String, nuevaFechaVencimiento: String, motivo: String = "") {
         if (uiState.value.procesandoProrroga) return
+        if (!esUsuarioAutorizadoPlata) {
+            uiState.update {
+                it.copy(errorProrroga = "Solo el dueño o administración puede prorrogar vencimientos.")
+            }
+            return
+        }
         val farmaciaCapturada = SessionManager.clienteIdGarantizado
         val sucursalCapturada = SessionManager.sucursalIdEfectiva
         val rolCapturado = SessionManager.rol
@@ -454,125 +572,17 @@ class CuentasFacturasCoordinador(
     }
 
     /**
-     * Marca formalmente una factura como revisada ante discrepancias o conciliación contable (Fase 3).
-     *
-     * @param facturaId ID de la factura de compra que se marca como conciliada.
-     */
-    fun marcarFacturaRevisada(facturaId: String) {
-        if (uiState.value.revisionEnCursoFacturaId != null) return
-        val farmaciaCapturada = SessionManager.clienteIdGarantizado
-        val sucursalCapturada = SessionManager.sucursalIdEfectiva
-        val rolCapturado = SessionManager.rol
-        val emailCapturado = SessionManager.email
-        val nombreCapturado = SessionManager.nombreUsuario
-
-        val huellaActual = ComandoOperacionCompras.MarcarRevisionFactura(
-            operacionId = "",
-            farmaciaId = farmaciaCapturada,
-            sucursalId = sucursalCapturada,
-            usuarioEmail = emailCapturado,
-            usuarioNombre = nombreCapturado,
-            usuarioRol = rolCapturado,
-            facturaId = facturaId
-        ).calcularPayloadHuella()
-
-        val opId = if (ultimoRevisionIntentoId.isNotBlank() && huellaUltimaRevision == huellaActual) {
-            ultimoRevisionIntentoId
-        } else {
-            UUID.randomUUID().toString().also {
-                ultimoRevisionIntentoId = it
-                huellaUltimaRevision = huellaActual
-            }
-        }
-
-        uiState.update { it.copy(revisionEnCursoFacturaId = facturaId, mensajeError = null) }
-        scope.launch {
-            val cmd = ComandoOperacionCompras.MarcarRevisionFactura(
-                operacionId = opId,
-                farmaciaId = farmaciaCapturada,
-                sucursalId = sucursalCapturada,
-                usuarioEmail = emailCapturado,
-                usuarioNombre = nombreCapturado,
-                usuarioRol = rolCapturado,
-                facturaId = facturaId
-            )
-            val res = aplicarRevision.ejecutar(cmd)
-            when (res) {
-                is ResultadoOperacionFinanciera.Aplicada,
-                is ResultadoOperacionFinanciera.YaAplicada -> {
-                    ultimoRevisionIntentoId = ""
-                    huellaUltimaRevision = ""
-                    uiState.update {
-                        it.copy(
-                            revisionEnCursoFacturaId = null,
-                            mensajeExito = "Diferencia marcada como revisada."
-                        )
-                    }
-                }
-                is ResultadoOperacionFinanciera.Conflicto -> {
-                    ultimoRevisionIntentoId = ""
-                    huellaUltimaRevision = ""
-                    uiState.update {
-                        it.copy(
-                            revisionEnCursoFacturaId = null,
-                            mensajeError = "Conflicto al marcar revisión: ${res.motivo}"
-                        )
-                    }
-                }
-                is ResultadoOperacionFinanciera.ErrorReintentable -> {
-                    uiState.update {
-                        it.copy(
-                            revisionEnCursoFacturaId = null,
-                            mensajeError = "Error de conexión al marcar revisión: ${res.causa}. Reintenta."
-                        )
-                    }
-                }
-                is ResultadoOperacionFinanciera.ErrorPermanente -> {
-                    ultimoRevisionIntentoId = ""
-                    huellaUltimaRevision = ""
-                    uiState.update {
-                        it.copy(
-                            revisionEnCursoFacturaId = null,
-                            mensajeError = res.causa
-                        )
-                    }
-                }
-                is ResultadoOperacionFinanciera.Pendiente -> {
-                    uiState.update {
-                        it.copy(
-                            revisionEnCursoFacturaId = null,
-                            mensajeInfo = res.mensaje.ifBlank { "La revisión se encuentra en proceso." }
-                        )
-                    }
-                }
-                is ResultadoOperacionFinanciera.Desconocido -> {
-                    uiState.update {
-                        it.copy(
-                            revisionEnCursoFacturaId = null,
-                            mensajeError = "Estado de revisión no confirmado: ${res.motivo}. Verifica antes de reintentar."
-                        )
-                    }
-                }
-                is ResultadoOperacionFinanciera.Cancelada -> {
-                    ultimoRevisionIntentoId = ""
-                    huellaUltimaRevision = ""
-                    uiState.update {
-                        it.copy(
-                            revisionEnCursoFacturaId = null,
-                            mensajeInfo = "Revisión cancelada: ${res.motivo}"
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    /**
      * Abre el diálogo modal de emisión y registro de nota de crédito para la factura seleccionada.
      *
      * @param factura Documento comercial sobre el cual se aplicará el ajuste por nota de crédito.
      */
     fun abrirDialogoNotaCredito(factura: FacturaCompra) {
+        if (!esUsuarioAutorizadoPlata) {
+            uiState.update {
+                it.copy(mensajeError = "Solo el dueño o administración puede registrar notas de crédito.")
+            }
+            return
+        }
         uiState.update {
             it.copy(
                 mostrarDialogoNotaCredito = true,
@@ -613,7 +623,8 @@ class CuentasFacturasCoordinador(
         productoId: String = "",
         productoNombre: String = "",
         loteNumero: String = "",
-        cantidad: Double = 0.0
+        cantidad: Double = 0.0,
+        lineas: List<ComandoOperacionCompras.LineaNotaCredito> = emptyList()
     ) {
         if (uiState.value.procesandoNotaCredito) return
         if (!esUsuarioAutorizadoPlata) {
@@ -624,7 +635,14 @@ class CuentasFacturasCoordinador(
         }
 
         val huellaActual = ComprasHelper.huellaNotaCredito(
-            facturaId, numeroDocumento, monto, motivo, productoId, loteNumero, cantidad
+            facturaId = facturaId,
+            numeroDocumento = numeroDocumento,
+            monto = monto,
+            motivo = motivo,
+            productoId = productoId,
+            loteNumero = loteNumero,
+            cantidad = cantidad,
+            lineas = lineas
         )
         val idIntento = if (ultimoNotaIntentoId.isNotBlank() && huellaUltimoNota == huellaActual) {
             ultimoNotaIntentoId
@@ -663,6 +681,7 @@ class CuentasFacturasCoordinador(
                 productoNombre = productoNombre,
                 loteNumero = loteNumero,
                 cantidad = cantidad,
+                lineas = lineas,
                 usuarioRol = SessionManager.rol
             )
             val res = aplicarNotaCredito.ejecutar(cmd)
@@ -808,15 +827,20 @@ class CuentasFacturasCoordinador(
                     val productoExiste = lotes != null
                     val loteRes = lotes?.let { FechaVencimientoHelper.resolverLote(it, item.loteNumero) }
                     val loteData = loteRes?.second as? Map<*, *>
-                    val hoy = ((loteData?.get("cantidad") as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0)
-                    val devuelve = kotlin.math.min(item.cantidadTotal, hoy)
+                    val disponible = ((loteData?.get("cantidad") as? Number)?.toDouble() ?: 0.0)
+                        .coerceAtLeast(0.0)
+                    val retenido = ((loteData?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0)
+                        .coerceAtLeast(0.0)
+                    val fisico = disponible + retenido
+                    val devuelve = kotlin.math.min(item.cantidadTotal, fisico)
                     LineaAnulacionVista(
                         productoId = item.productoId,
                         productoNombre = item.productoNombre,
                         loteNumero = item.loteNumero,
                         vencimiento = loteData?.get("vencimiento") as? String ?: item.vencimiento,
                         entro = item.cantidadTotal,
-                        hoy = hoy,
+                        hoy = disponible,
+                        retenido = retenido,
                         devuelve = devuelve,
                         noVuelve = (item.cantidadTotal - devuelve).coerceAtLeast(0.0),
                         loteExiste = loteRes != null,
@@ -879,7 +903,8 @@ class CuentasFacturasCoordinador(
         respuestaPlata: String?,
         metodoDevolucion: String? = null,
         referenciaDevolucion: String? = null,
-        conDevolucion: Boolean = true
+        conDevolucion: Boolean = true,
+        devolverRetenidas: Boolean = false
     ) {
         val factura = uiState.value.facturaParaAnular ?: return
         if (uiState.value.procesandoAnulacion) return
@@ -926,6 +951,7 @@ class CuentasFacturasCoordinador(
             facturaId = factura.id,
             motivo = motivo,
             conDevolucion = conDevolucion,
+            devolverRetenidas = devolverRetenidas,
             respuestaPlata = respuestaPlata ?: "",
             metodoDevolucion = metodoDevolucion.orEmpty(),
             referenciaDevolucion = referenciaDevolucion.orEmpty()
@@ -951,6 +977,7 @@ class CuentasFacturasCoordinador(
                 facturaId = factura.id,
                 motivo = motivo,
                 conDevolucion = conDevolucion,
+                devolverRetenidas = devolverRetenidas,
                 respuestaPlata = respuestaPlata ?: "",
                 metodoDevolucion = metodoDevolucion.orEmpty(),
                 referenciaDevolucion = referenciaDevolucion.orEmpty()
@@ -1040,7 +1067,5 @@ class CuentasFacturasCoordinador(
         huellaUltimoAnulacion = ""
         ultimoProrrogaIntentoId = ""
         huellaUltimoProrroga = ""
-        ultimoRevisionIntentoId = ""
-        huellaUltimaRevision = ""
     }
 }

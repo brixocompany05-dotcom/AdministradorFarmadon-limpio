@@ -141,7 +141,7 @@ class VigilanciaAcceso(
                     )
                     return@addSnapshotListener
                 }
-                if (estado == "suspendido") {
+                if (estado.trim().lowercase() == "suspendido") {
                     onEvento(
                         EstadoVigilanciaAcceso.AccesoRevocado(
                             "La suscripción de la farmacia fue suspendida. " +

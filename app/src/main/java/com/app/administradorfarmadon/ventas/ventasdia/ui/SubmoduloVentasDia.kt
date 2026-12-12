@@ -7,7 +7,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.CircularProgressIndicator
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -16,6 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,6 +27,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.TipoEstadoFarmadon
@@ -35,15 +40,23 @@ import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import com.app.administradorfarmadon.ventas.compartido.ui.POSEmptyState
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.app.administradorfarmadon.ventas.compartido.ui.POSEstadoBar
 import com.app.administradorfarmadon.ventas.compartido.ui.POSSurfacePanel
 import com.app.administradorfarmadon.ventas.compartido.ui.PanelCajaCerrada
-import com.app.administradorfarmadon.ventas.ventasdia.anulacion.ui.DialogoConfirmarAnulacion
+import com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.BotonMenuAccionesComprobante
 import com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.DetalleVaciaState
+import com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.ModoInlineComprobante
 import com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.PanelDetalleVentaDia
+import com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.PantallaCambioMismoProductoApple
+import com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.PantallaCambioProductoDiferenteApple
+import com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.PantallaDecisionDevolucionApple
 import com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.ResumenVentasDiaStrip
 import com.app.administradorfarmadon.ventas.ventasdia.listado.ui.BarraFiltrosVentasDia
 import com.app.administradorfarmadon.ventas.ventasdia.listado.ui.FilaVentaDia
@@ -63,17 +76,27 @@ fun SubmoduloVentasDia(
     simboloMoneda: String = "S/",
     ventaInicial: Venta? = null,
     onVentaConsumida: () -> Unit = {},
-    onDevolver: (Venta) -> Unit = {},
     onBuscarEnDevoluciones: (() -> Unit)? = null,
+    onDevolverEnDevoluciones: (Venta) -> Unit = {},
     onAbrirCaja: () -> Unit = {},
+    esVisible: Boolean = true,
     viewModel: VentasDiaViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    // Devolver o anular mueve dinero y stock: solo supervisor, administrador
+    // o dueño. El cajero ve su día y su cierre, pero no esas acciones.
+    val puedeOperarDinero = PuertaDueno.puedeOperarDinero(SessionManager.rol)
 
-    // La escucha vive en el ViewModel; al entrar solo se reconecta si cambió el día Lima (R8).
-    LaunchedEffect(Unit) {
-        viewModel.reconectarSiCambioDia()
+    // La escucha vive en el ViewModel; visible se revisa cada minuto el día
+    // Lima y el estado del observador: ningún dato visible queda del día
+    // anterior ni de una escucha caída (R8).
+    LaunchedEffect(esVisible) {
+        if (!esVisible) return@LaunchedEffect
+        while (true) {
+            viewModel.reconectarSiCambioDia()
+            delay(60_000L)
+        }
     }
 
     // Consumo inmediato de venta para verla (VER VENTA desde Nueva Venta).
@@ -92,47 +115,40 @@ fun SubmoduloVentasDia(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        val cajaAbierta = uiState.estadoCaja.estado == CajaSesion.ESTADO_ABIERTA
-        if (uiState.cargando && !cajaAbierta) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = FDColors.Primary, strokeWidth = 3.dp)
-            }
-        } else if (!cajaAbierta) {
-            PanelCajaCerrada(
-                titulo = "Turno cerrado",
-                descripcion = "No tienes un turno de caja abierto. Ábrelo para operar en el punto de venta.",
-                textoBoton = "Abrir turno",
-                onAbrirCaja = onAbrirCaja,
-                modifier = Modifier.weight(1f)
-            )
-        } else if (uiState.estadoCaja.esTurnoVencido) {
-            val descTurno = uiState.estadoCaja.descripcionTurnoVencido()
-            val desc = if (descTurno.isNotBlank()) {
-                "Tienes un turno pendiente de cierre $descTurno. Debes resolver el cierre antes de operar en el punto de venta."
+    val cajaAbierta = uiState.estadoCaja.estado == CajaSesion.ESTADO_ABIERTA
+    val bloqueoTurnoCaja = !uiState.cargando && (!cajaAbierta || uiState.estadoCaja.esTurnoVencido)
+    var ventaParaElegirDevolucion by remember { mutableStateOf<Venta?>(null) }
+    var ventaParaCambioMismoProducto by remember { mutableStateOf<Venta?>(null) }
+    var ventaParaCambioDiferente by remember { mutableStateOf<Venta?>(null) }
+    var ventaParaReembolso by remember { mutableStateOf<Venta?>(null) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (uiState.cargando && !cajaAbierta) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CargaApple(color = FDColors.Primary, strokeWidth = 3.dp)
+                }
             } else {
-                "Tienes un turno de caja pendiente de cierre. Debes resolver el cierre antes de operar en el punto de venta."
-            }
-            PanelCajaCerrada(
-                titulo = "Turno vencido",
-                descripcion = desc,
-                textoBoton = "Ir al cierre",
-                icono = Icons.Default.LockClock,
-                onAbrirCaja = onAbrirCaja,
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(
+                            if (bloqueoTurnoCaja) {
+                                Modifier
+                                    .blur(14.dp)
+                                    .alpha(0.25f)
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 // 2. Tira Ejecutiva del Día (Neto, Brutas, Operaciones, Ticket Promedio, Descuentos, Reembolsos)
                 ResumenVentasDiaStrip(
                     neto = uiState.totalVentasNeto,
@@ -166,6 +182,9 @@ fun SubmoduloVentasDia(
                             border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE5E5EA)),
                             modifier = Modifier.fillMaxSize()
                         ) {
+                            // Modo inline (devolver/anular) elevado aquí para que el botón
+                            // atrás y el menú de opciones compartan el mismo estado.
+                            var modoInlineDetalle by remember(venta.id) { mutableStateOf(ModoInlineComprobante.NINGUNO) }
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Row(
                                     modifier = Modifier
@@ -175,7 +194,13 @@ fun SubmoduloVentasDia(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Surface(
-                                        onClick = { viewModel.seleccionarVenta(null) },
+                                        onClick = {
+                                            if (modoInlineDetalle != ModoInlineComprobante.NINGUNO) {
+                                                modoInlineDetalle = ModoInlineComprobante.NINGUNO
+                                            } else {
+                                                viewModel.seleccionarVenta(null)
+                                            }
+                                        },
                                         shape = CircleShape,
                                         color = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7),
                                         modifier = Modifier.size(32.dp)
@@ -194,21 +219,50 @@ fun SubmoduloVentasDia(
                                         fontFamily = InterPremium,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
+                                        color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    BotonMenuAccionesComprobante(
+                                        esDeTurnoCerrado = esTurnoCerrado,
+                                        esTurnoVencido = uiState.estadoCaja.esTurnoVencido,
+                                        estadoVenta = venta.estado,
+                                        anulacionActiva = modoInlineDetalle == ModoInlineComprobante.ANULAR,
+                                        puedeDevolver = puedeOperarDinero && venta.items.any { it.cantidadDevolvible > 0 },
+                                        puedeAnular = puedeOperarDinero,
+                                        onDevolver = { ventaParaElegirDevolucion = venta },
+                                        onAnular = {
+                                            modoInlineDetalle = if (modoInlineDetalle == ModoInlineComprobante.ANULAR) {
+                                                ModoInlineComprobante.NINGUNO
+                                            } else {
+                                                ModoInlineComprobante.ANULAR
+                                            }
+                                        },
+                                        tamanoBoton = 36.dp,
+                                        tamanoIcono = 18.dp
                                     )
                                 }
                                 HorizontalDivider(thickness = 0.5.dp, color = if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE5E5EA))
                                 PanelDetalleVentaDia(
                                     venta = venta,
+                                    modoInline = modoInlineDetalle,
+                                    onModoInline = { modoInlineDetalle = it },
                                     simbolo = simboloMoneda,
                                     esDeTurnoCerrado = esTurnoCerrado,
                                     esTurnoVencido = uiState.estadoCaja.esTurnoVencido,
                                     imprimiendo = uiState.imprimiendoVentaId == venta.id,
+                                    procesandoAnulacion = uiState.procesandoAnulacion,
+                                    errorAnulacion = uiState.error,
                                     devolucionesDeVenta = devsVenta,
+                                    puedeDevolver = puedeOperarDinero && venta.items.any { it.cantidadDevolvible > 0 },
+                                    puedeAnular = puedeOperarDinero,
+                                    onDevolver = { ventaParaElegirDevolucion = venta },
                                     onImprimir = { viewModel.imprimirTicket(context, venta) },
-                                    onDevolver = { onDevolver(venta) },
-                                    onAnular = { viewModel.abrirDialogoAnular(venta) },
-                                    onImprimirConstanciaDevolucion = { dev -> viewModel.imprimirConstanciaDevolucion(context, venta, dev) }
+                                    onConfirmarAnular = { motivo ->
+                                        viewModel.anularVenta(venta.id, motivo)
+                                    },
+                                    onImprimirConstanciaDevolucion = { dev -> viewModel.imprimirConstanciaDevolucion(context, venta, dev) },
+                                    eventoGloboImpresion = uiState.eventoGloboImpresion,
+                                    onConsumirGloboImpresion = { viewModel.consumirGloboImpresion() }
                                 )
                             }
                         }
@@ -218,13 +272,13 @@ fun SubmoduloVentasDia(
                             modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // PANEL IZQUIERDO: LISTADO MASTER (44% en split, o 100% si es móvil sin selección)
+                            // PANEL IZQUIERDO: LISTADO MASTER (42% en split, o 100% si es móvil sin selección)
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
                                 border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE5E5EA)),
                                 modifier = Modifier
-                                    .weight(if (esPantallaEstrecha) 1f else 0.44f)
+                                    .weight(if (esPantallaEstrecha) 1f else 0.42f)
                                     .fillMaxHeight()
                             ) {
                                 Column(
@@ -255,10 +309,10 @@ fun SubmoduloVentasDia(
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                         if (uiState.cargando && uiState.ventas.isEmpty()) {
                                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                CircularProgressIndicator(
+                                                CargaApple(
                                                     color = Color(0xFF0071E3),
                                                     strokeWidth = 2.5.dp,
-                                                    modifier = Modifier.size(32.dp)
+                                                    size = 32.dp
                                                 )
                                             }
                                         } else if (uiState.ventasFiltradas.isEmpty()) {
@@ -299,6 +353,34 @@ fun SubmoduloVentasDia(
                                                     color = if (FDColors.isDark) Color(0xFFA1A1AA) else Color(0xFF6E6E73),
                                                     textAlign = TextAlign.Center
                                                 )
+                                                // R33: resolver sin reescribir nada — un toque limpia los tres filtros
+                                                if (uiState.ventas.isNotEmpty()) {
+                                                    Spacer(Modifier.height(12.dp))
+                                                    Surface(
+                                                        onClick = {
+                                                            viewModel.setFiltroTexto("")
+                                                            viewModel.setFiltroEstado("TODOS")
+                                                            viewModel.setFiltroMetodo("TODOS")
+                                                        },
+                                                        shape = CircleShape,
+                                                        color = Color.Transparent,
+                                                        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFD2D2D7)),
+                                                        modifier = Modifier.height(36.dp)
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "Limpiar filtros",
+                                                                fontFamily = InterPremium,
+                                                                fontSize = 12.5.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = if (FDColors.isDark) Color(0xFFA1A1AA) else Color(0xFF6E6E73)
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         } else {
                                             LazyColumn(
@@ -328,93 +410,97 @@ fun SubmoduloVentasDia(
                                 }
                             }
 
-                            // PANEL DERECHO: DETALLE DEL COMPROBANTE DIGITAL (56% en split iPadOS)
+                            // PANEL DERECHO: BOLETA MODERNA + BOTONES EXTERNOS (58% en split iPadOS)
                             if (!esPantallaEstrecha) {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
-                                    border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE5E5EA)),
-                                    modifier = Modifier
-                                        .weight(0.56f)
-                                        .fillMaxHeight()
-                                ) {
-                                    if (haySeleccion && uiState.ventaSeleccionada != null) {
-                                        val venta = uiState.ventaSeleccionada!!
-                                        val esTurnoCerrado = uiState.ventaPerteneceATurnoCerrado(venta)
-                                        val devsVenta = uiState.devolucionesDia.filter { it.ventaId == venta.id }
+                                if (haySeleccion && uiState.ventaSeleccionada != null) {
+                                    val venta = uiState.ventaSeleccionada!!
+                                    val esTurnoCerrado = uiState.ventaPerteneceATurnoCerrado(venta)
+                                    val devsVenta = uiState.devolucionesDia.filter { it.ventaId == venta.id }
 
-                                        Column(modifier = Modifier.fillMaxSize()) {
-                                            // Cabecera Apple del Comprobante Digital con cápsula y botón cerrar
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "🧾 Comprobante Digital",
-                                                        fontFamily = InterPremium,
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
-                                                    )
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7),
-                                                        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE5E5EA))
-                                                    ) {
-                                                        Text(
-                                                            text = "${venta.tipoComprobante.uppercase()} ${venta.numeroCompleto}".trim(),
-                                                            fontFamily = InterPremium,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F),
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                        )
-                                                    }
-                                                }
+                                    // Modo inline (devolver/anular) elevado aquí para que la X
+                                    // de la cabecera salga primero del modo y no cierre el panel.
+                                    var modoInlineDetalle by remember(venta.id) { mutableStateOf(ModoInlineComprobante.NINGUNO) }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(0.58f)
+                                            .fillMaxHeight()
+                                    ) {
+                                        PanelDetalleVentaDia(
+                                            venta = venta,
+                                            modoInline = modoInlineDetalle,
+                                            onModoInline = { modoInlineDetalle = it },
+                                            simbolo = simboloMoneda,
+                                            esDeTurnoCerrado = esTurnoCerrado,
+                                            esTurnoVencido = uiState.estadoCaja.esTurnoVencido,
+                                            imprimiendo = uiState.imprimiendoVentaId == venta.id,
+                                            procesandoAnulacion = uiState.procesandoAnulacion,
+                                            errorAnulacion = uiState.error,
+                                            devolucionesDeVenta = devsVenta,
+                                            puedeDevolver = puedeOperarDinero && venta.items.any { it.cantidadDevolvible > 0 },
+                                            puedeAnular = puedeOperarDinero,
+                                            onDevolver = { ventaParaElegirDevolucion = venta },
+                                            onImprimir = { viewModel.imprimirTicket(context, venta) },
+                                            onConfirmarAnular = { motivo ->
+                                                viewModel.anularVenta(venta.id, motivo)
+                                            },
+                                            onImprimirConstanciaDevolucion = { dev -> viewModel.imprimirConstanciaDevolucion(context, venta, dev) },
+                                            eventoGloboImpresion = uiState.eventoGloboImpresion,
+                                            onConsumirGloboImpresion = { viewModel.consumirGloboImpresion() },
+                                            accionesCabecera = {
+                                                BotonMenuAccionesComprobante(
+                                                    esDeTurnoCerrado = esTurnoCerrado,
+                                                    esTurnoVencido = uiState.estadoCaja.esTurnoVencido,
+                                                    estadoVenta = venta.estado,
+                                                    anulacionActiva = modoInlineDetalle == ModoInlineComprobante.ANULAR,
+                                                    puedeDevolver = puedeOperarDinero,
+                                                    puedeAnular = puedeOperarDinero,
+                                                    onDevolver = { ventaParaElegirDevolucion = venta },
+                                                    onAnular = {
+                                                        modoInlineDetalle = if (modoInlineDetalle == ModoInlineComprobante.ANULAR) {
+                                                            ModoInlineComprobante.NINGUNO
+                                                        } else {
+                                                            ModoInlineComprobante.ANULAR
+                                                        }
+                                                    },
+                                                    tamanoBoton = 36.dp,
+                                                    tamanoIcono = 18.dp
+                                                )
 
                                                 Surface(
-                                                    onClick = { viewModel.seleccionarVenta(null) },
+                                                    onClick = {
+                                                        // En modo devolver/anular, la X primero sale del modo
+                                                        if (modoInlineDetalle != ModoInlineComprobante.NINGUNO) {
+                                                            modoInlineDetalle = ModoInlineComprobante.NINGUNO
+                                                        } else {
+                                                            viewModel.seleccionarVenta(null)
+                                                        }
+                                                    },
                                                     shape = CircleShape,
                                                     color = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7),
-                                                    modifier = Modifier.size(28.dp)
+                                                    modifier = Modifier.size(36.dp)
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Icon(
                                                             imageVector = Icons.Default.Close,
-                                                            contentDescription = "Cerrar comprobante",
-                                                            modifier = Modifier.size(15.dp),
+                                                            contentDescription = if (modoInlineDetalle != ModoInlineComprobante.NINGUNO) "Salir del modo actual" else "Cerrar comprobante",
+                                                            modifier = Modifier.size(18.dp),
                                                             tint = if (FDColors.isDark) Color(0xFFA1A1AA) else Color(0xFF86868B)
                                                         )
                                                     }
                                                 }
                                             }
-
-                                            HorizontalDivider(
-                                                thickness = 0.5.dp,
-                                                color = if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE5E5EA)
-                                            )
-
-                                            PanelDetalleVentaDia(
-                                                venta = venta,
-                                                simbolo = simboloMoneda,
-                                                esDeTurnoCerrado = esTurnoCerrado,
-                                                esTurnoVencido = uiState.estadoCaja.esTurnoVencido,
-                                                imprimiendo = uiState.imprimiendoVentaId == venta.id,
-                                                devolucionesDeVenta = devsVenta,
-                                                onImprimir = { viewModel.imprimirTicket(context, venta) },
-                                                onDevolver = { onDevolver(venta) },
-                                                onAnular = { viewModel.abrirDialogoAnular(venta) },
-                                                onImprimirConstanciaDevolucion = { dev -> viewModel.imprimirConstanciaDevolucion(context, venta, dev) }
-                                            )
-                                        }
-                                    } else {
+                                        )
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
+                                        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE5E5EA)),
+                                        modifier = Modifier
+                                            .weight(0.58f)
+                                            .fillMaxHeight()
+                                    ) {
                                         // Estado Vacío Elegante estilo Apple cuando no hay selección
                                         DetalleVaciaState()
                                     }
@@ -446,20 +532,177 @@ fun SubmoduloVentasDia(
                 }
             }
         }
-    }
 
-    // Modal de Confirmación de Anulación
-    if (uiState.mostrarDialogoAnular && uiState.ventaAAnular != null) {
-        val esDeTurnoCerrado = uiState.ventaPerteneceATurnoCerrado(uiState.ventaAAnular!!)
-        DialogoConfirmarAnulacion(
-            venta = uiState.ventaAAnular!!,
-            simbolo = simboloMoneda,
-            esDeTurnoCerrado = esDeTurnoCerrado,
-            procesando = uiState.procesandoAnulacion,
-            onDismiss = { viewModel.cerrarDialogoAnular() },
-            onConfirmar = { motivo ->
-                viewModel.anularVenta(uiState.ventaAAnular!!.id, motivo)
+        // ───────────────────────────── MODAL FLOTANTE APPLE IPADOS (BLOQUEO DE TURNO / CAJA) ─────────────────────────────
+        if (bloqueoTurnoCaja) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (FDColors.isDark) Color.Black.copy(alpha = 0.45f) else Color.Transparent)
+                    .clickable(enabled = false) {},
+                contentAlignment = Alignment.Center
+            ) {
+                if (!cajaAbierta) {
+                    PanelCajaCerrada(
+                        titulo = "Caja sin turno activo",
+                        descripcion = "Abre un turno para consultar y gestionar las operaciones del día.",
+                        textoBoton = "Abrir turno de caja",
+                        badgeTexto = "Ventas del Día",
+                        onAbrirCaja = onAbrirCaja
+                    )
+                } else if (uiState.estadoCaja.esTurnoVencido) {
+                    val descTurno = uiState.estadoCaja.descripcionTurnoVencido()
+                    val desc = if (descTurno.isNotBlank()) {
+                        "Existe un turno pendiente de cierre $descTurno. Para proteger el cuadre contable, finaliza el turno antes de consultar operaciones."
+                    } else {
+                        "Existe un turno de caja pendiente de cierre. Para proteger el cuadre contable, finaliza el turno antes de consultar operaciones."
+                    }
+                    PanelCajaCerrada(
+                        titulo = "Turno previo por conciliar",
+                        descripcion = desc,
+                        textoBoton = "Resolver cierre de turno",
+                        estadoCaja = uiState.estadoCaja,
+                        badgeTexto = "Control de Caja",
+                        simboloMoneda = simboloMoneda,
+                        onAbrirCaja = onAbrirCaja
+                    )
+                }
             }
-        )
+        }
+
+        // ───────────────────────────── PANTALLA VISUAL DE DECISIÓN DE DEVOLUCIÓN ─────────────────────────────
+        val ventaElegida = ventaParaElegirDevolucion
+        if (ventaElegida != null) {
+            LaunchedEffect(ventaElegida.id) {
+                viewModel.precargarCatalogoCambioDiferente()
+            }
+            PantallaDecisionDevolucionApple(
+                venta = ventaElegida,
+                simboloMoneda = simboloMoneda,
+                onElegirCambioMismoProducto = {
+                    ventaParaElegirDevolucion = null
+                    viewModel.cargarDisponibilidadCambioMismoProducto(ventaElegida)
+                    ventaParaCambioMismoProducto = ventaElegida
+                },
+                onElegirCambioProductoDiferente = {
+                    ventaParaElegirDevolucion = null
+                    viewModel.precargarCatalogoCambioDiferente()
+                    ventaParaCambioDiferente = ventaElegida
+                },
+                onElegirReembolso = {
+                    ventaParaElegirDevolucion = null
+                    ventaParaReembolso = ventaElegida
+                },
+                onVolver = { ventaParaElegirDevolucion = null }
+            )
+        }
+
+        // ───────────────────────────── CAMBIO 1 A 1 POR EL MISMO PRODUCTO ─────────────────────────────
+        val ventaCambioMismo = ventaParaCambioMismoProducto
+        if (ventaCambioMismo != null) {
+            PantallaCambioMismoProductoApple(
+                venta = ventaCambioMismo,
+                simboloMoneda = simboloMoneda,
+                disponibilidadPorItem = uiState.disponibilidadCambioMismoProducto,
+                cargandoDisponibilidad = uiState.cargandoDisponibilidadCambio,
+                procesando = uiState.procesandoCambioMismoProducto,
+                errorMensaje = uiState.errorCambioMismoProducto,
+                loteSalidaExito = uiState.loteSalidaCambioMismoProducto,
+                onConfirmar = { item, cantidad, condicion, motivo, opId ->
+                    viewModel.confirmarCambioMismoProducto(
+                        ventaId = ventaCambioMismo.id,
+                        item = item,
+                        cantidad = cantidad,
+                        condicion = condicion,
+                        motivo = motivo,
+                        operationId = opId
+                    )
+                },
+                onVolver = {
+                    viewModel.limpiarEstadoCambioMismoProducto()
+                    ventaParaCambioMismoProducto = null
+                    ventaParaElegirDevolucion = ventaCambioMismo
+                },
+                onListo = {
+                    viewModel.limpiarEstadoCambioMismoProducto()
+                    ventaParaCambioMismoProducto = null
+                }
+            )
+        }
+
+        // ───────────────────────────── CAMBIO POR PRODUCTO DIFERENTE ─────────────────────────────
+        val ventaCambioDif = ventaParaCambioDiferente
+        if (ventaCambioDif != null) {
+            PantallaCambioProductoDiferenteApple(
+                venta = ventaCambioDif,
+                simboloMoneda = simboloMoneda,
+                catalogo = uiState.catalogoCambioDiferente,
+                cargandoCatalogo = uiState.cargandoCatalogoCambioDiferente,
+                permitirCambioMenorValor = uiState.permitirCambioMenorValorCambioDiferente,
+                procesando = uiState.procesandoCambioDiferente,
+                errorMensaje = uiState.errorCambioDiferente,
+                diferenciaExito = uiState.diferenciaExitoCambioDiferente,
+                onBuscarCatalogo = { viewModel.buscarCatalogoCambioDiferente(it) },
+                onConfirmar = { itDev, cantDev, cond, mot, prodsNuevos, metDiff, opId ->
+                    viewModel.confirmarCambioProductoDiferente(
+                        ventaId = ventaCambioDif.id,
+                        itemDevuelto = itDev,
+                        cantidadDevuelta = cantDev,
+                        condicionEntrada = cond,
+                        motivo = mot,
+                        productosNuevos = prodsNuevos.map { itemN ->
+                            com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository.ProductoCambioNuevoParam(
+                                productoId = itemN.producto.indice,
+                                presentacionId = itemN.presentacion.presentacionId,
+                                cantidad = itemN.cantidad,
+                                recetaVerificada = itemN.recetaVerificada
+                            )
+                        },
+                        metodoDiferencia = metDiff,
+                        operationId = opId
+                    )
+                },
+                onVolver = {
+                    viewModel.limpiarEstadoCambioDiferente()
+                    ventaParaCambioDiferente = null
+                    ventaParaElegirDevolucion = ventaCambioDif
+                },
+                onListo = {
+                    viewModel.limpiarEstadoCambioDiferente()
+                    ventaParaCambioDiferente = null
+                }
+            )
+        }
+
+        // ───────────────────────────── DEVOLVER DINERO (REEMBOLSO) ─────────────────────────────
+        val ventaReembolso = ventaParaReembolso
+        if (ventaReembolso != null) {
+            com.app.administradorfarmadon.ventas.ventasdia.detalle.ui.PantallaReembolsoApple(
+                venta = ventaReembolso,
+                simboloMoneda = simboloMoneda,
+                procesando = uiState.procesandoReembolso,
+                errorMensaje = uiState.errorReembolso,
+                devolucionExito = uiState.devolucionExitoReembolso,
+                onConfirmar = { itemsDev, motivo, metodo, opId ->
+                    viewModel.confirmarReembolso(
+                        ventaId = ventaReembolso.id,
+                        itemsADevolver = itemsDev,
+                        motivo = motivo,
+                        metodoReembolso = metodo,
+                        operationId = opId
+                    )
+                },
+                onVolver = {
+                    viewModel.limpiarEstadoReembolso()
+                    ventaParaReembolso = null
+                    ventaParaElegirDevolucion = ventaReembolso
+                },
+                onListo = {
+                    viewModel.limpiarEstadoReembolso()
+                    ventaParaReembolso = null
+                }
+            )
+        }
     }
+}
 }

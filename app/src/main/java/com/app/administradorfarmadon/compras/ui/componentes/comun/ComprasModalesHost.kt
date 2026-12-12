@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.app.administradorfarmadon.compras.logica.ComprasUiState
 import com.app.administradorfarmadon.compras.logica.ComprasViewModel
+import com.app.administradorfarmadon.compras.pagos.logica.EtiquetaMetodoPago
 import com.app.administradorfarmadon.compras.ui.componentes.cuentas.DialogoAnularFactura
 import com.app.administradorfarmadon.compras.ui.componentes.cuentas.DialogoNotaCredito
 import com.app.administradorfarmadon.compras.ui.componentes.cuentas.DialogoProrrogarVencimiento
@@ -82,8 +83,18 @@ fun ComprasModalesHost(
                 errorNotaCredito = state.errorNotaCredito,
                 simboloMoneda = simboloMoneda,
                 onDismiss = { viewModel.cerrarDialogoNotaCredito() },
-                onConfirmarNota = { num, monto, motivo, prodId, prodNombre, lote, cant ->
-                    viewModel.registrarNotaCredito(facturaViva.id, num, monto, motivo, prodId, prodNombre, lote, cant)
+                onConfirmarNota = { num, monto, motivo, prodId, prodNombre, lote, cant, lineas ->
+                    viewModel.registrarNotaCredito(
+                        facturaViva.id,
+                        num,
+                        monto,
+                        motivo,
+                        prodId,
+                        prodNombre,
+                        lote,
+                        cant,
+                        lineas
+                    )
                 }
             )
         } else {
@@ -103,6 +114,14 @@ fun ComprasModalesHost(
     state.facturaParaAnularId?.let { id ->
         val fact = state.facturas.find { it.id == id }
         if (fact != null) {
+            // El medio de devolución sale del catálogo real de la sede, no de una
+            // lista fija: si la sede usa Yape, Plin o transferencia, aparece eso.
+            val metodosDevolucion = remember(state.metodosPago) {
+                state.metodosPago
+                    .filter { EtiquetaMetodoPago.esValidaParaProveedor(it) }
+                    .map { EtiquetaMetodoPago.nombreCorto(EtiquetaMetodoPago.deInstancia(it)) }
+                    .distinctBy { it.lowercase() }
+            }
             DialogoAnularFactura(
                 factura = fact,
                 lineas = state.lineasAnulacion,
@@ -112,9 +131,17 @@ fun ComprasModalesHost(
                 errorAnulacion = state.errorAnulacion,
                 saldoYaAcreditado = saldoYaAcreditadoFacturaAnular,
                 simboloMoneda = simboloMoneda,
+                metodosDevolucion = metodosDevolucion,
                 onDismiss = { viewModel.cerrarDialogoAnularFactura() },
-                onConfirmar = { motivo, plata, metodo, referencia, conDevolucion ->
-                    viewModel.confirmarAnulacionFactura(motivo, plata, metodo, referencia, conDevolucion)
+                onConfirmar = { motivo, plata, metodo, referencia, conDevolucion, devolverRetenidas ->
+                    viewModel.confirmarAnulacionFactura(
+                        motivo,
+                        plata,
+                        metodo,
+                        referencia,
+                        conDevolucion,
+                        devolverRetenidas
+                    )
                 },
                 // Camino de salida cuando la compra ya se vendió en parte: se cierra la
                 // anulación y se abre la nota de crédito por lo que sí se devuelve (R22).
@@ -148,16 +175,21 @@ fun ComprasModalesHost(
             if (state.cargandoIndiceRecepcion) {
                 RecepcionMercaderiaCargando()
             } else {
+                // Estricto por ID: con nombres duplicados, el nombre pinta saldo ajeno.
+                val proveedorRecepcion = state.proveedores.firstOrNull {
+                    it.id.isNotBlank() && it.id == pedido.proveedorId
+                }
                 RecepcionMercaderiaPanel(
                     pedido = pedido,
                     facturaExistente = state.facturaRecepcionExistente,
                     procesando = state.procesandoRecepcion,
                     indiceLotes = state.indiceLotesOrden,
                     presenciaAjena = presenciaAjena,
-                    // Estricto por ID: con nombres duplicados, el nombre pinta saldo ajeno.
-                    saldoAFavorDisponible = state.proveedores.firstOrNull {
-                        it.id.isNotBlank() && it.id == pedido.proveedorId
-                    }?.saldoAFavor ?: 0.0,
+                    saldoAFavorDisponible = proveedorRecepcion?.saldoAFavor ?: 0.0,
+                    // El detalle nace del mismo historial del proveedor: cada
+                    // nota con su origen, fecha y responsable.
+                    creditosSaldoAFavor =
+                        proveedorRecepcion?.calcularCreditosDisponibles().orEmpty(),
                     metodosPago = state.metodosPago,
                     facturasExistentes = state.facturas,
                     catalogoProductos = state.todosLosProductos,

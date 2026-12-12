@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.autenticacion.expediente.ui
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +37,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.autenticacion.expediente.datos.ResultadoExpediente
 import com.app.administradorfarmadon.autenticacion.expediente.logica.ConsultarExpedienteViewModel
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ProveedorTecladoVioraSiFalta
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import com.app.administradorfarmadon.compartido.ui.texto.OutlinedCajaTextoAutoAjustable
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.visibleSobreTeclado
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
@@ -56,13 +65,21 @@ fun ConsultarExpedienteScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
+    val emailFocusRequester = remember { FocusRequester() }
     val isImeVisible = WindowInsets.isImeVisible
 
-    BackHandler(enabled = isImeVisible) {
+    AplicarBloqueoTecladoVentana()
+
+    ProveedorTecladoVioraSiFalta(modifier = Modifier.fillMaxSize()) {
+    val vioraExpediente = LocalVioraKeyboardController.current
+    val tecladoExpedienteVisible = vioraExpediente?.visible == true || isImeVisible
+
+    BackHandler(enabled = tecladoExpedienteVisible) {
+        vioraExpediente?.cerrar()
         focusManager.clearFocus()
         keyboardController?.hide()
     }
-    BackHandler(enabled = !isImeVisible) { onBack() }
+    BackHandler(enabled = !tecladoExpedienteVisible) { onBack() }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(280)
@@ -105,6 +122,7 @@ fun ConsultarExpedienteScreen(
             .fillMaxSize()
             .padding(padding)
             .consumeWindowInsets(padding)
+            .despejarTecladoViora()
     ) {
         IconButton(
             onClick = onBack,
@@ -117,7 +135,6 @@ fun ConsultarExpedienteScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .imePadding()
                 .padding(horizontal = s.padScreenH)
                 .padding(top = 36.dp, bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -141,7 +158,7 @@ fun ConsultarExpedienteScreen(
                 textAlign = TextAlign.Center
             )
             Text(
-                "Solo tu documento. Sin correo, sin fricción.",
+                "Tu documento y el correo de tu cuenta, para proteger tu expediente.",
                 style = TokensFarmadon.tipografia.cuerpo,
                 color = FDColors.TextTertiary,
                 textAlign = TextAlign.Center,
@@ -172,48 +189,101 @@ fun ConsultarExpedienteScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = FDColors.Primary, strokeWidth = 2.dp)
+                                com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
+                                    size = 16.dp,
+                                    color = FDColors.Primary,
+                                    strokeWidth = 2.dp
+                                )
                                 Text("Buscando tu expediente en la central…", style = FDType.BodySmall, color = FDColors.TextPrimary)
                             }
                         }
                     }
                     Text("DOCUMENTO", style = FDType.Label.copy(letterSpacing = 1.5.sp), color = FDColors.TextTertiary)
 
-                    val bringIntoView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                    OutlinedTextField(
-                        value = state.ruc,
-                        onValueChange = { viewModel.onRucChanged(it) },
-                        placeholder = { Text("Tu RUC o DNI (sin puntos ni guiones)", color = TokensFarmadon.colores.inputPlaceholder, style = TokensFarmadon.tipografia.cuerpoPequeno) },
-                        leadingIcon = { Icon(Icons.Default.Badge, null, tint = TokensFarmadon.colores.textoTerciario) },
-                        singleLine = true,
+                    val rucSincronizado = rememberTextoSincronizado(state.ruc) { viewModel.onRucChanged(it) }
+                    OutlinedCajaTextoAutoAjustable(
+                        value = rucSincronizado.value,
+                        onValueChange = { rucSincronizado.onValueChange(it) },
+                        placeholder = "Tu RUC o DNI (sin puntos ni guiones)",
+                        iconoInicio = { Icon(Icons.Default.Badge, null, tint = TokensFarmadon.colores.textoTerciario) },
+                        textStyle = TokensFarmadon.tipografia.cuerpo.copy(color = TokensFarmadon.colores.textoPrincipal),
+                        placeholderStyle = TokensFarmadon.tipografia.cuerpoPequeno,
+                        placeholderColor = TokensFarmadon.colores.inputPlaceholder,
+                        cursorColor = TokensFarmadon.colores.textoPrincipal,
+                        containerColor = TokensFarmadon.colores.inputFondo,
+                        focusedBorderColor = TokensFarmadon.colores.bordeEnfoque,
+                        unfocusedBorderColor = TokensFarmadon.colores.inputBorde.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(14.dp),
+                        minHeight = s.inputMinH,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Next
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onNext = {
+                                if (state.ruc.length >= 8) emailFocusRequester.requestFocus()
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .visibleSobreTeclado(s.inputMinH + 20.dp),
+                        campoModifier = Modifier
+                            .focusRequester(focusRequester)
+                            .vioraKeyboard(
+                                idCampo = "exp_ruc",
+                                etiqueta = "RUC o DNI",
+                                valorActual = rucSincronizado.value.text,
+                                modo = ModoTecladoViora.NUMERICO_ENTERO,
+                                placeholder = "Tu RUC o DNI",
+                                alCambiarValor = { rucSincronizado.onTextoDirecto(it) },
+                                alSiguiente = { emailFocusRequester.requestFocus() }
+                            )
+                    )
+
+                    Text("CORREO DE TU CUENTA", style = FDType.Label.copy(letterSpacing = 1.5.sp), color = FDColors.TextTertiary)
+
+                    val emailSincronizado = rememberTextoSincronizado(state.email) { viewModel.onEmailChanged(it) }
+                    OutlinedCajaTextoAutoAjustable(
+                        value = emailSincronizado.value,
+                        onValueChange = { emailSincronizado.onValueChange(it) },
+                        placeholder = "El correo con el que registraste la farmacia",
+                        iconoInicio = { Icon(Icons.Default.Email, null, tint = TokensFarmadon.colores.textoTerciario) },
+                        textStyle = TokensFarmadon.tipografia.cuerpo.copy(color = TokensFarmadon.colores.textoPrincipal),
+                        placeholderStyle = TokensFarmadon.tipografia.cuerpoPequeno,
+                        placeholderColor = TokensFarmadon.colores.inputPlaceholder,
+                        cursorColor = TokensFarmadon.colores.textoPrincipal,
+                        containerColor = TokensFarmadon.colores.inputFondo,
+                        focusedBorderColor = TokensFarmadon.colores.bordeEnfoque,
+                        unfocusedBorderColor = TokensFarmadon.colores.inputBorde.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(14.dp),
+                        minHeight = s.inputMinH,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                             onDone = {
                                 keyboardController?.hide()
-                                if (state.ruc.length >= 8) viewModel.consultar()
+                                viewModel.consultar()
                             }
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = s.inputMinH)
-                            .focusRequester(focusRequester)
-                            .bringIntoViewRequester(bringIntoView)
-                            .onFocusChanged { 
-                                if(it.isFocused) scope.launch { bringIntoView.bringIntoView() } 
-                            },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = TokensFarmadon.colores.textoPrincipal,
-                            unfocusedTextColor = TokensFarmadon.colores.textoPrincipal,
-                            focusedContainerColor = TokensFarmadon.colores.inputFondoFoco,
-                            unfocusedContainerColor = TokensFarmadon.colores.inputFondo,
-                            focusedBorderColor = TokensFarmadon.colores.bordeEnfoque,
-                            unfocusedBorderColor = TokensFarmadon.colores.inputBorde.copy(alpha = 0.5f),
-                            cursorColor = TokensFarmadon.colores.textoPrincipal
-                        ),
-                        shape = RoundedCornerShape(14.dp)
+                            .visibleSobreTeclado(s.inputMinH + 20.dp),
+                        campoModifier = Modifier
+                            .focusRequester(emailFocusRequester)
+                            .vioraKeyboard(
+                                idCampo = "exp_email",
+                                etiqueta = "Correo de tu cuenta",
+                                valorActual = emailSincronizado.value.text,
+                                modo = ModoTecladoViora.CREDENCIALES,
+                                placeholder = "Correo registrado",
+                                alCambiarValor = { emailSincronizado.onTextoDirecto(it) },
+                                alListo = {
+                                    vioraExpediente?.cerrar()
+                                    viewModel.consultar()
+                                }
+                            )
                     )
 
                     if (state.errorValidacion != null) {
@@ -226,7 +296,7 @@ fun ConsultarExpedienteScreen(
                             viewModel.consultar()
                         },
                         modifier = Modifier.fillMaxWidth().height(s.inputMinH).bounceClick(),
-                        enabled = !state.cargando && state.ruc.length >= 8,
+                        enabled = !state.cargando && state.ruc.length >= 8 && state.email.contains("@"),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FDColors.Primary, 
@@ -235,7 +305,11 @@ fun ConsultarExpedienteScreen(
                             disabledContentColor = FDColors.TextDisabled
                         )
                     ) {
-                        if (state.cargando) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = FDColors.PrimaryText, strokeWidth = 2.dp)
+                        if (state.cargando) com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
+                            size = 20.dp,
+                            color = FDColors.PrimaryText,
+                            strokeWidth = 2.dp
+                        )
                         else Text("CONSULTAR", style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp))
                     }
 
@@ -246,6 +320,7 @@ fun ConsultarExpedienteScreen(
             }
             Spacer(modifier = Modifier.height(32.dp))
         }
+    }
     }
     }
 }

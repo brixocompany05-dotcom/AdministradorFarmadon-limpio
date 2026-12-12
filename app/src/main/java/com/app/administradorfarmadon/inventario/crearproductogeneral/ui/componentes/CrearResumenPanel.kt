@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.PanelVerificacionGuardado
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CrearProductoUiState
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.EstadoGuardadoProducto
 
@@ -36,6 +37,7 @@ import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.Esta
  * @param onPrecioChange Aviso cuando cambia el texto del precio.
  * @param onGuardarPrecio Aviso para guardar el precio inicial.
  * @param onCargarStockInicial Aviso para abrir la entrada de stock inicial sin factura.
+ * @param onVerFicha Aviso para abrir la ficha del producto ya guardado.
  * @param esOrigenRecepcion true si el alta nació de una factura de recepción.
  * @param modifier Modificador del panel.
  */
@@ -50,6 +52,7 @@ fun CrearResumenPanel(
     onPrecioChange: (String) -> Unit = {},
     onGuardarPrecio: () -> Unit = {},
     onCargarStockInicial: (String) -> Unit = {},
+    onVerFicha: (String) -> Unit = {},
     esOrigenRecepcion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -70,9 +73,9 @@ fun CrearResumenPanel(
                 targetState = state.estadoGuardado,
                 transitionSpec = {
                     (
-                        fadeIn(animationSpec = tween(260)) +
-                            slideInVertically(animationSpec = tween(300)) { alto -> alto / 14 }
-                        ) togetherWith fadeOut(animationSpec = tween(160))
+                        fadeIn(animationSpec = tween(150)) +
+                            slideInVertically(animationSpec = tween(150)) { alto -> alto / 14 }
+                        ) togetherWith fadeOut(animationSpec = tween(100))
                 },
                 label = "EstadoGuardadoTransicion"
             ) { estado ->
@@ -95,22 +98,11 @@ fun CrearResumenPanel(
                             productoNombre = state.productoGuardadoNombre.ifBlank { state.nombre },
                             presentacionDetalle = state.presentacionGuardadaDetalle,
                             yaExistia = state.productoYaExistia,
-                            codigoBarras = state.codigoBarras,
-                            categoriaNombre = state.categoriaNombre,
+                            cambiosNoGuardados = state.cambiosNoGuardados,
+                            codigoBarras = if (state.productoYaExistia) "" else state.codigoBarras,
+                            categoriaNombre = if (state.productoYaExistia) "" else state.categoriaNombre,
                             onRegistrarOtro = onRegistrarOtro,
                             onSalir = onSalir,
-                            precioTexto = state.precioVentaTexto,
-                            precioGuardado = state.precioGuardado,
-                            precioFijado = state.precioFijado,
-                            guardandoPrecio = state.guardandoPrecio,
-                            mensajeErrorPrecio = state.mensajeErrorPrecio,
-                            onPrecioChange = onPrecioChange,
-                            onGuardarPrecio = onGuardarPrecio,
-                            onCargarStock = {
-                                state.productoGuardadoId
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let(onCargarStockInicial)
-                            },
                             esOrigenRecepcion = esOrigenRecepcion
                         )
                     }

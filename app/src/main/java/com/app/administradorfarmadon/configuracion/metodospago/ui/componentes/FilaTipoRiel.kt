@@ -17,12 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,13 +72,15 @@ fun FilaTipoRiel(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .padding(horizontal = 4.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(fondo)
+            .heightIn(min = 52.dp)
             .clickable(
                 interactionSource = interaction,
                 indication = null
             ) { onClick() }
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconoAjusteApple(
@@ -87,8 +94,8 @@ fun FilaTipoRiel(
             Text(
                 text = tipo.nombre,
                 style = EstiloApple.cuerpo.copy(
-                    fontSize = 15.sp,
-                    fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Normal
+                    fontSize = 14.5.sp,
+                    fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Medium
                 ),
                 color = if (seleccionado) EstiloApple.acento else FDColors.TextPrimary,
                 maxLines = 1,
@@ -96,17 +103,17 @@ fun FilaTipoRiel(
             )
 
             val textoEstado = if (tipo.unica) {
-                if (activasInstancias > 0) "Habilitado en mostrador" else "Desactivado"
+                if (activasInstancias > 0) "Activo en caja" else "Inactivo"
             } else if (totalInstancias > 0) {
-                "$totalInstancias cuenta(s) registrada(s)"
+                if (activasInstancias > 0) "Configurado" else "Guardado (inactivo)"
             } else {
-                "Sin datos configurados"
+                "Sin configurar"
             }
 
             Text(
                 text = textoEstado,
-                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                color = if (tipo.unica && activasInstancias > 0) EstiloApple.verde else FDColors.TextSecondary,
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                color = if (activasInstancias > 0) EstiloApple.verde else FDColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -115,12 +122,20 @@ fun FilaTipoRiel(
         if (activasInstancias > 0 || totalInstancias > 0) {
             Box(
                 modifier = Modifier
-                    .size(10.dp)
+                    .size(8.dp)
                     .background(
                         if (activasInstancias > 0) EstiloApple.verde else EstiloApple.grisIcono,
                         CircleShape
                     )
             )
+            Spacer(modifier = Modifier.width(6.dp))
         }
+
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = if (seleccionado) EstiloApple.acento else EstiloApple.grisIcono.copy(alpha = 0.65f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }

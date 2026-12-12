@@ -1,10 +1,17 @@
 package com.app.administradorfarmadon.compras.ui.componentes.cuentas
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,23 +22,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.ChevronLeft
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,23 +48,26 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compartido.logica.ZonaComercial
 import com.app.administradorfarmadon.compras.logica.FiltroEstadoFactura
+import com.app.administradorfarmadon.compras.logica.FiltroProveedorFactura
 import com.app.administradorfarmadon.compras.logica.calcularResumenFinanciero
+import com.app.administradorfarmadon.compras.logica.extraerOpcionesProveedorFacturas
 import com.app.administradorfarmadon.compras.logica.filtrarFacturasPorBusqueda
 import com.app.administradorfarmadon.compras.logica.filtrarFacturasPorEstado
-import com.app.administradorfarmadon.compras.logica.listarPendientesConciliacion
-import com.app.administradorfarmadon.compras.logica.parsearFechaFlexible
+import com.app.administradorfarmadon.compras.logica.filtrarFacturasPorProveedor
 import com.app.administradorfarmadon.compras.logica.perteneceAlMes
-import com.app.administradorfarmadon.compras.modelo.PedidoCompra
+import com.app.administradorfarmadon.compras.logica.rangoMesMs
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.modelo.DocumentoConError
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import java.util.Calendar
 
 /** Ancho mínimo para convivir directorio y detalle de factura en dos columnas. */
@@ -82,21 +94,23 @@ fun PestanaCuentasPorPagar(
     onAbrirDialogoNotaCredito: (FacturaCompra) -> Unit = {},
     onAbrirDialogoProrroga: (FacturaCompra) -> Unit = {},
     onAbrirDialogoAnular: (FacturaCompra) -> Unit = {},
+    onAnularAbono: (facturaId: String, abonoId: String) -> Unit = { _, _ -> },
     listaState: LazyListState = rememberLazyListState(),
     documentosConError: List<DocumentoConError> = emptyList(),
     cargando: Boolean = false,
     errorEscucha: String? = null,
     onReintentar: () -> Unit = {},
-    pedidos: List<PedidoCompra> = emptyList(),
-    puedeVerPendientes: Boolean = false,
-    revisionEnCursoFacturaId: String? = null,
-    onMarcarRevisada: (String) -> Unit = {},
     /** Búsqueda puntual por N° exacto fuera de la ventana reciente (de a poco). */
     facturasBusquedaExacta: List<FacturaCompra> = emptyList(),
     buscandoFacturaExacta: Boolean = false,
     errorBusquedaFacturaExacta: String? = null,
     onBuscarFacturaExacta: (String) -> Unit = {},
     onLimpiarBusquedaFacturaExacta: () -> Unit = {},
+    /** Proveedor desde cuyo historial se abrió la factura; null cuando se entró por Facturas. */
+    proveedorOrigenNombre: String? = null,
+    /** Regresa a la ficha del proveedor y a su pestaña Historial sin perder el contexto. */
+    onVolverAProveedor: () -> Unit = {},
+    autorizadoPlata: Boolean = true,
     simboloMoneda: String = ""
 ) {
     val s = recordarMedidaAdaptativa()
@@ -106,10 +120,10 @@ fun PestanaCuentasPorPagar(
     val mesActual = hoy.get(Calendar.MONTH)
 
     // Como en Historial, se abre en el mes en curso y solo se navega por mes.
-    var anioSeleccionado by remember(generacionContexto) { mutableIntStateOf(anioActual) }
-    var mesSeleccionado by remember(generacionContexto) { mutableIntStateOf(mesActual) }
-    var busquedaComprobante by remember(generacionContexto) { mutableStateOf("") }
-    var conciliacionAbierta by remember(generacionContexto) { mutableStateOf(false) }
+    var anioSeleccionado by rememberSaveable(generacionContexto) { mutableIntStateOf(anioActual) }
+    var mesSeleccionado by rememberSaveable(generacionContexto) { mutableIntStateOf(mesActual) }
+    var busquedaComprobante by rememberSaveable(generacionContexto) { mutableStateOf("") }
+    var filtroProveedor by rememberSaveable(generacionContexto) { mutableStateOf(FiltroProveedorFactura.TODOS) }
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -117,15 +131,24 @@ fun PestanaCuentasPorPagar(
     val isTecladoVisible = WindowInsets.ime.getBottom(density) > 0
 
     val facturasDelPeriodo = remember(facturas, anioSeleccionado, mesSeleccionado) {
-        facturas.filter { perteneceAlMes(it, anioSeleccionado, mesSeleccionado) }
+        val (inicioMs, finMs) = rangoMesMs(anioSeleccionado, mesSeleccionado, zona)
+        facturas.filter { perteneceAlMes(it, inicioMs, finMs, zona) }
     }
 
-    val resumenFinanciero = remember(facturasDelPeriodo) {
-        calcularResumenFinanciero(facturasDelPeriodo)
+    val opcionesProveedor = remember(facturasDelPeriodo) {
+        extraerOpcionesProveedorFacturas(facturasDelPeriodo)
     }
 
-    val facturasFiltradas = remember(facturasDelPeriodo, filtroEstado) {
-        filtrarFacturasPorEstado(facturasDelPeriodo, filtroEstado)
+    val facturasPorProveedor = remember(facturasDelPeriodo, filtroProveedor) {
+        filtrarFacturasPorProveedor(facturasDelPeriodo, filtroProveedor)
+    }
+
+    val resumenFinanciero = remember(facturasPorProveedor) {
+        calcularResumenFinanciero(facturasPorProveedor)
+    }
+
+    val facturasFiltradas = remember(facturasPorProveedor, filtroEstado) {
+        filtrarFacturasPorEstado(facturasPorProveedor, filtroEstado)
     }
 
     val facturasMostradas = remember(facturasFiltradas, busquedaComprobante) {
@@ -148,27 +171,19 @@ fun PestanaCuentasPorPagar(
         }
     }
 
-    // Pendientes de conciliar: join en memoria con pedidos ya cargados.
-    // Cubre solo lo cargado; una factura vieja sin pedido en memoria no lista.
-    val pendientesConciliacion = remember(facturas, pedidos, puedeVerPendientes) {
-        if (puedeVerPendientes) listarPendientesConciliacion(facturas, pedidos) else emptyList()
-    }
-
-    // Al cambiar de mes, estado o búsqueda, la lista vuelve arriba.
-    LaunchedEffect(anioSeleccionado, mesSeleccionado, filtroEstado, busquedaComprobante) {
+    // Al cambiar de mes, estado, proveedor o búsqueda, la lista vuelve arriba.
+    LaunchedEffect(anioSeleccionado, mesSeleccionado, filtroEstado, filtroProveedor, busquedaComprobante) {
         listaState.scrollToItem(0)
     }
 
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = s.padScreenH, vertical = s.padScreenV)
+        modifier = Modifier.fillMaxSize()
     ) {
-        val dosColumnas = maxWidth >= ANCHO_MINIMO_DOS_COLUMNAS_FACTURAS
+        val esPantallaAmplia = maxWidth >= ANCHO_MINIMO_DOS_COLUMNAS_FACTURAS
         val detalleAbierto = facturaSeleccionada != null
 
         BackHandler(
-            enabled = isTecladoVisible || busquedaComprobante.isNotBlank() || (!dosColumnas && detalleAbierto)
+            enabled = isTecladoVisible || busquedaComprobante.isNotBlank() || detalleAbierto
         ) {
             when {
                 isTecladoVisible -> {
@@ -176,192 +191,187 @@ fun PestanaCuentasPorPagar(
                     focusManager.clearFocus(force = true)
                 }
                 busquedaComprobante.isNotBlank() -> busquedaComprobante = ""
+                !proveedorOrigenNombre.isNullOrBlank() && detalleAbierto -> onVolverAProveedor()
                 else -> onSeleccionarFactura("")
             }
         }
 
-        val directorio: @Composable (Modifier) -> Unit = { modifier ->
-            Column(
-                modifier = modifier
-                    .fillMaxHeight()
-                    .background(EstiloApple.fondoTarjeta, RoundedCornerShape(14.dp))
-                    .border(0.5.dp, if (FDColors.isDark) FDColors.BorderStrong else FDColors.Border, RoundedCornerShape(14.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (puedeVerPendientes && pendientesConciliacion.isNotEmpty()) {
-                    BannerConciliacion(
-                        pendientes = pendientesConciliacion,
-                        abierta = conciliacionAbierta,
-                        onToggle = { conciliacionAbierta = !conciliacionAbierta },
-                        simboloMoneda = simboloMoneda,
-                        revisionEnCursoFacturaId = revisionEnCursoFacturaId,
-                        onVerFactura = { id ->
-                            // Llevar el mes de la factura a la vista; si su fecha no
-                            // se puede leer, el detalle se mantiene con el aviso de
-                            // "fuera del filtro" en vez de cerrarse.
-                            val fecha = facturas.find { it.id == id }
-                                ?.let { parsearFechaFlexible(it.fechaRegistro) }
-                            if (fecha != null) {
-                                val cal = Calendar.getInstance(zona).apply { time = fecha }
-                                anioSeleccionado = cal.get(Calendar.YEAR)
-                                mesSeleccionado = cal.get(Calendar.MONTH)
-                            }
-                            onCambiarFiltroEstado(FiltroEstadoFactura.TODAS)
-                            busquedaComprobante = ""
-                            onSeleccionarFactura(id)
-                        },
-                        onMarcarRevisada = onMarcarRevisada
-                    )
-                }
-                if (buscandoFacturaExacta) {
-                    Text(
-                        text = "Buscando en el historial…",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                        color = EstiloApple.textoMuted
-                    )
-                } else if (errorBusquedaFacturaExacta != null) {
-                    Text(
-                        text = "No se pudo buscar: $errorBusquedaFacturaExacta",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                        color = EstiloApple.rojo
-                    )
-                }
-                PanelDirectorioFacturas(
-                    facturasMostradas = facturasVisibles,
-                    facturaSeleccionadaId = facturaSeleccionada?.id,
-                    resumenFinanciero = resumenFinanciero,
-                    anioSeleccionado = anioSeleccionado,
-                    mesSeleccionado = mesSeleccionado,
-                    onCambiarMes = { anio, mes ->
-                        anioSeleccionado = anio
-                        mesSeleccionado = mes
-                    },
-                    filtroEstado = filtroEstado,
-                    onFiltroEstadoChange = onCambiarFiltroEstado,
-                    busqueda = busquedaComprobante,
-                    onBusquedaChange = { busquedaComprobante = it },
-                    onSeleccionarFactura = onSeleccionarFactura,
-                    simboloMoneda = simboloMoneda,
-                    totalFacturasPeriodo = facturasDelPeriodo.size,
-                    totalFacturasHistorico = facturas.size,
-                    documentosConError = documentosConError,
-                    listaState = listaState,
-                    cargando = cargando,
-                    errorEscucha = errorEscucha,
-                    onReintentar = onReintentar,
-                    modifier = Modifier.weight(1f)
+        // ── 1. Libro contable a ancho completo (3 KPIs + tabla unificada) ──
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (buscandoFacturaExacta) {
+                Text(
+                    text = "Buscando en el historial…",
+                    style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
+                    color = EstiloApple.textoMuted,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                )
+            } else if (errorBusquedaFacturaExacta != null) {
+                Text(
+                    text = "No se pudo buscar: $errorBusquedaFacturaExacta",
+                    style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
+                    color = EstiloApple.rojo,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
                 )
             }
+            PanelDirectorioFacturas(
+                facturasMostradas = facturasVisibles,
+                facturaSeleccionadaId = facturaSeleccionada?.id,
+                resumenFinanciero = resumenFinanciero,
+                anioSeleccionado = anioSeleccionado,
+                mesSeleccionado = mesSeleccionado,
+                onCambiarMes = { anio, mes ->
+                    anioSeleccionado = anio
+                    mesSeleccionado = mes
+                },
+                filtroEstado = filtroEstado,
+                onFiltroEstadoChange = onCambiarFiltroEstado,
+                filtroProveedor = filtroProveedor,
+                opcionesProveedor = opcionesProveedor,
+                onFiltroProveedorChange = { filtroProveedor = it },
+                busqueda = busquedaComprobante,
+                onBusquedaChange = { busquedaComprobante = it },
+                onSeleccionarFactura = onSeleccionarFactura,
+                simboloMoneda = simboloMoneda,
+                totalFacturasPeriodo = facturasDelPeriodo.size,
+                totalFacturasHistorico = facturas.size,
+                documentosConError = documentosConError,
+                listaState = listaState,
+                cargando = cargando,
+                errorEscucha = errorEscucha,
+                onReintentar = onReintentar,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
         }
 
-        val detalle: @Composable (Modifier, Boolean) -> Unit = { modifier, mostrarVolver ->
+        // ── 2. Backdrop translúcido del Slide-Over Inspector ──
+        AnimatedVisibility(
+            visible = detalleAbierto,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.14f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (!proveedorOrigenNombre.isNullOrBlank()) {
+                            onVolverAProveedor()
+                        } else {
+                            onSeleccionarFactura("")
+                        }
+                    }
+            )
+        }
+
+        // ── 3. Hoja inspectora flotante estilo Apple (proporcionada al contenido, sin estirarse) ──
+        AnimatedVisibility(
+            visible = detalleAbierto,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(if (esPantallaAmplia) Alignment.CenterEnd else Alignment.Center)
+                .padding(if (esPantallaAmplia) 16.dp else 8.dp)
+        ) {
             val idSeleccionado = facturaSeleccionada?.id
             val fueraDeFiltro = !idSeleccionado.isNullOrBlank() &&
                 facturasMostradas.none { it.id == idSeleccionado }
-            Column(modifier = modifier.fillMaxHeight()) {
-                if (fueraDeFiltro) {
-                    Surface(
-                        color = EstiloApple.ambar.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                    ) {
-                        Text(
-                            text = "Esta factura quedó fuera del filtro actual. Se mantiene el detalle para no perder el contexto.",
-                            style = EstiloApple.auxiliar.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                            color = FDColors.TextPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                        )
-                    }
-                }
-                PanelDetalleFactura(
-                    factura = facturaSeleccionada,
-                    simboloMoneda = simboloMoneda,
-                    procesandoPago = procesandoPago,
-                    procesandoNotaCredito = procesandoNotaCredito,
-                    onAbrirDialogoAbono = onAbrirDialogoAbono,
-                    onAbrirDialogoProrroga = onAbrirDialogoProrroga,
-                    onAbrirDialogoNotaCredito = onAbrirDialogoNotaCredito,
-                    onAbrirDialogoAnular = onAbrirDialogoAnular,
-                    mostrarVolver = mostrarVolver,
-                    onVolver = { onSeleccionarFactura("") },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
 
-        if (dosColumnas) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(s.gapMedium)
-            ) {
-                directorio(Modifier.weight(0.78f))
-                detalle(Modifier.weight(1f), false)
-            }
-        } else if (!detalleAbierto) {
-            directorio(Modifier.fillMaxSize())
-        } else {
-            detalle(Modifier.fillMaxSize(), true)
-        }
-    }
-}
-
-/**
- * Banner de conciliación: cerrado ocupa una línea; abierto muestra los
- * pendientes con scroll propio para no empujar el directorio fuera de pantalla.
- */
-@Composable
-private fun BannerConciliacion(
-    pendientes: List<com.app.administradorfarmadon.compras.logica.PendienteConciliacion>,
-    abierta: Boolean,
-    onToggle: () -> Unit,
-    simboloMoneda: String,
-    revisionEnCursoFacturaId: String?,
-    onVerFactura: (String) -> Unit,
-    onMarcarRevisada: (String) -> Unit
-) {
-    Surface(
-        color = EstiloApple.ambar.copy(alpha = 0.10f),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .heightIn(max = 240.dp)
-                .verticalScroll(rememberScrollState())
-        ) {
-            Row(
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = EstiloApple.fondoTarjeta,
+                border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                shadowElevation = if (FDColors.isDark) 0.dp else 18.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggle)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .then(
+                        if (esPantallaAmplia) Modifier.width(540.dp)
+                        else Modifier.fillMaxWidth()
+                    )
+                    .wrapContentHeight()
+                    .heightIn(max = (maxHeight - 32.dp).coerceAtLeast(320.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
             ) {
-                Text(
-                    text = "${pendientes.size} pendiente(s) de conciliar",
-                    style = EstiloApple.cuerpo.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                    color = FDColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    imageVector = if (abierta) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (abierta) "Cerrar pendientes" else "Ver pendientes",
-                    tint = EstiloApple.ambar
-                )
-            }
-            if (abierta) {
-                BloquePendientesConciliacion(
-                    pendientes = pendientes,
-                    simboloMoneda = simboloMoneda,
-                    revisionEnCursoFacturaId = revisionEnCursoFacturaId,
-                    onVerFactura = onVerFactura,
-                    onMarcarRevisada = onMarcarRevisada,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (fueraDeFiltro) {
+                        Surface(
+                            color = EstiloApple.ambar.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Esta factura quedó fuera del filtro actual.",
+                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                                color = FDColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    if (!proveedorOrigenNombre.isNullOrBlank()) {
+                        Surface(
+                            onClick = onVolverAProveedor,
+                            color = EstiloApple.fondoPista,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = FeatherIcons.ChevronLeft,
+                                    contentDescription = null,
+                                    tint = FDColors.TextSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Volver a $proveedorOrigenNombre · Historial",
+                                    style = EstiloApple.cuerpo.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = FDColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    PanelDetalleFactura(
+                        factura = facturaSeleccionada,
+                        simboloMoneda = simboloMoneda,
+                        procesandoPago = procesandoPago,
+                        procesandoNotaCredito = procesandoNotaCredito,
+                        autorizadoPlata = autorizadoPlata,
+                        onAbrirDialogoAbono = onAbrirDialogoAbono,
+                        onAbrirDialogoProrroga = onAbrirDialogoProrroga,
+                        onAbrirDialogoNotaCredito = onAbrirDialogoNotaCredito,
+                        onAbrirDialogoAnular = onAbrirDialogoAnular,
+                        onAnularAbono = onAnularAbono,
+                        mostrarVolver = false,
+                        onVolver = {
+                            if (!proveedorOrigenNombre.isNullOrBlank()) {
+                                onVolverAProveedor()
+                            } else {
+                                onSeleccionarFactura("")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
 }
+

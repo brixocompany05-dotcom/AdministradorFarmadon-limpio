@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral
 
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CrearContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.CrearContrato
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -22,7 +22,8 @@ class CrearContratoTest {
         contenidoUnidad: String = "Tab",
         concentracion: String = "500mg",
         unidadBase: String = "Tab",
-        condicionComercial: String = "GENERICO"
+        condicionComercial: String = "GENERICO",
+        importacion: CrearContrato.ConfiguracionImportacion? = null
     ) = CrearContrato.paqueteCreacion(
         productoId = "p1",
         clienteId = "f1",
@@ -57,7 +58,8 @@ class CrearContratoTest {
         actorEmail = "a@f.pe",
         usuarioNombre = "Ana",
         usuarioEmail = "a@f.pe",
-        ahoraMs = 1L
+        ahoraMs = 1L,
+        importacion = importacion
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -114,7 +116,7 @@ class CrearContratoTest {
         val pres = presentacionDe(paquete())
         assertEquals(100.0, pres["cantidad"])
         assertEquals("Tab", pres["unidadMedida"])
-        assertEquals("Caja x 100", pres["nombre"])
+        assertEquals("Caja x 100 Tab", pres["nombre"])
     }
 
     /**
@@ -134,7 +136,7 @@ class CrearContratoTest {
         val pres = presentacionDe(p)
         assertEquals(1500.0, pres["cantidad"])
         assertEquals("ml", pres["unidadMedida"])
-        assertEquals("Frasco x 1.5", pres["nombre"])
+        assertEquals("Frasco x 1.5 L", pres["nombre"])
         assertEquals("ml", p.ficha["unidadBase"])
     }
 
@@ -144,7 +146,7 @@ class CrearContratoTest {
         val pres = presentacionDe(paquete(contenido = "500", contenidoUnidad = "mg", unidadBase = "g"))
         assertEquals(0.5, pres["cantidad"])
         assertEquals("g", pres["unidadMedida"])
-        assertEquals("Caja x 500", pres["nombre"])
+        assertEquals("Caja x 500 mg", pres["nombre"])
     }
 
     @Test
@@ -152,7 +154,7 @@ class CrearContratoTest {
         val pres = presentacionDe(paquete(empaque = "Frasco", contenido = "1", contenidoUnidad = "L"))
         assertEquals(1000.0, pres["cantidad"])
         assertEquals("ml", pres["unidadMedida"])
-        assertEquals("Frasco", pres["nombre"])
+        assertEquals("Frasco (L)", pres["nombre"])
     }
 
     @Test
@@ -163,5 +165,58 @@ class CrearContratoTest {
         assertThrows(IllegalArgumentException::class.java) {
             CrearContrato.presentacionNacimiento("Caja", "0", "Tab")
         }
+    }
+
+    @Test
+    fun `importacion copia presentaciones y precios pero nace sin stock ni lotes`() {
+        val importacion = CrearContrato.ConfiguracionImportacion(
+            sedeOrigenId = "s-origen",
+            sedeOrigenNombre = "Sede Principal",
+            productoOrigenId = "p-origen",
+            presentacionPrincipalId = "pres-caja",
+            presentaciones = listOf(
+                mapOf(
+                    "presentacionId" to "pres-caja",
+                    "nombre" to "Caja x 100 Tab",
+                    "empaque" to "Caja",
+                    "cantidad" to 100.0,
+                    "unidadMedida" to "Tab",
+                    "codigoBarras" to "111",
+                    "precioventa" to 25.0
+                ),
+                mapOf(
+                    "presentacionId" to "pres-unidad",
+                    "nombre" to "Unidad",
+                    "empaque" to "Unidad",
+                    "cantidad" to 1.0,
+                    "unidadMedida" to "Tab",
+                    "codigoBarras" to "222",
+                    "precioventa" to 0.5
+                )
+            ),
+            precioVenta = 25.0,
+            stockMinimoBase = 5.0,
+            codigosSecundarios = listOf("333"),
+            diasAlertaVencimiento = 45,
+            fefoAutomatico = false,
+            unidadVisualInventario = "Caja"
+        )
+
+        val p = paquete(importacion = importacion)
+
+        assertEquals("pres-caja", p.ficha["presentacionPrincipalId"])
+        assertEquals(25.0, p.ficha["precioVenta"])
+        assertEquals(0.0, p.ficha["stock"])
+        assertEquals(0.0, p.ficha["stockTotal"])
+        assertEquals(5.0, p.ficha["stockMinimoBase"])
+        assertEquals(45, p.ficha["diasAlertaVencimiento"])
+        assertEquals(false, p.ficha["fefoAutomatico"])
+        assertEquals(listOf("333"), p.ficha["codigosSecundarios"])
+        assertEquals(2, (p.ficha["presentaciones"] as List<*>).size)
+        assertEquals("IMPORTACION_PRODUCTO", p.auditoria["evento"])
+        assertEquals("s-origen", p.auditoria["sedeOrigenId"])
+        assertEquals("IMPORTACION_CATALOGO", p.kardex["origen"])
+        assertEquals(0.0, p.kardex["cantidad"])
+        assertFalse("La importación no debe arrastrar lotes", p.ficha.containsKey("lotes"))
     }
 }

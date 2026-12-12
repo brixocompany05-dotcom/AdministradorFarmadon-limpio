@@ -1,22 +1,19 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,13 +25,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.logica.CrearContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.JerarquiaEmpaques
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.*
 import java.util.Locale
@@ -59,6 +61,9 @@ import java.util.Locale
  * @param editable true si el usuario cuenta con permisos de edición.
  * @param empaquesDisponibles Lista de opciones para el selector de empaques.
  * @param unidadesDisponibles Lista de opciones para el selector de unidades.
+ * @param contextoForma Forma clínica que explica el filtro ("Tableta", "Jarabe").
+ * @param selectorAbierto Selector que está abierto ("empaque", "unidad" o null).
+ * @param onSelectorAbiertoChange Aviso al abrir o cerrar un selector.
  * @param onUpdate Notifica cambios en los campos del formulario hacia el estado padre.
  */
 @Composable
@@ -67,192 +72,362 @@ internal fun TarjetaEditorFormulario(
     isBase: Boolean = false,
     empaqueBase: String,
     unitMaster: String,
-    contenidoMaestroTexto: String = "",
+    @Suppress("UNUSED_PARAMETER") contenidoMaestroTexto: String = "",
     editable: Boolean,
     empaquesDisponibles: List<String>,
     unidadesDisponibles: List<String>,
-    onUpdate: (nombre: String, empaque: String, cantidad: Double, unidadMedida: String, precioventa: Double) -> Unit) {
-    var empaqueState by remember(pres.presentacionId) { mutableStateOf(pres.empaque.ifBlank { empaqueBase }) }
+    contextoForma: String = "",
+    selectorAbierto: String? = null,
+    onSelectorAbiertoChange: (String?) -> Unit = {},
+    onUpdate: (
+        nombre: String,
+        empaque: String,
+        cantidad: Double,
+        unidadMedida: String,
+        precioventa: Double,
+        presentacionPadreId: String,
+        esSoloConteo: Boolean
+    ) -> Unit) {
+    var empaqueState by remember(pres.presentacionId) {
+        mutableStateOf(if (isBase) pres.empaque.ifBlank { empaqueBase } else pres.empaque)
+    }
+    var padreState by remember(pres.presentacionId, pres.presentacionPadreId) {
+        mutableStateOf(if (isBase) "" else pres.presentacionPadreId)
+    }
     var nombreState by remember(pres.presentacionId) { mutableStateOf(pres.nombre) }
     // El contenido se muestra como se lee ("1500", no "1500.0"): el texto que se
     // ve es el mismo que se vuelve a escribir, sin multiplicar por diez al teclear.
     var cantStr by remember(pres.presentacionId) {
         mutableStateOf(if (pres.cantidad > 0) formatearCantidadPresentacion(pres.cantidad) else "")
     }
-    var unidadState by remember(pres.presentacionId) { mutableStateOf(pres.unidadMedida.ifBlank { unitMaster }) }
+    // La unidad dispensada es identidad física del producto (R13): si la ficha
+    // aún no la registró (presentación nueva), se precarga la unidad maestra
+    // confirmada en vez de obligar a elegirla de nuevo (R33, dato real con origen).
+    var unidadState by remember(pres.presentacionId) {
+        mutableStateOf(pres.unidadMedida.ifBlank { unitMaster })
+    }
     var precioStr by remember(pres.presentacionId) {
         mutableStateOf(if (pres.precioventa > 0) String.format(Locale.US, "%.2f", pres.precioventa) else "")
     }
 
     val cNum = cantStr.toDoubleOrNull() ?: 0.0
     val pNum = precioStr.toDoubleOrNull() ?: 0.0
+    val actualizarPrecio: (String) -> Unit = { texto ->
+        val limpio = filtrarPrecioMoneda(texto)
+        precioStr = limpio
+        onUpdate(
+            nombreState,
+            empaqueState,
+            cNum,
+            unidadState,
+            limpio.toDoubleOrNull() ?: 0.0,
+            padreState,
+            false
+        )
+    }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxWidth()
     ) {
         if (isBase) {
-            TarjetaEspecificacionMaestra(
-                empaque = empaqueState,
-                contenido = contenidoMaestroTexto.ifBlank {
-                    "${formatearCantidadPresentacion(cNum)} ${unidadState.ifBlank { unitMaster }}".trim()
-                },
-                unidad = unidadState.ifBlank { unitMaster }
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TituloGrupoTarjeta("Envase y contenido")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SelectorEmpaqueCampoApple(
-                        etiqueta = "Envase de expendio",
-                        empaqueSeleccionado = empaqueState,
-                        onEmpaqueSeleccionado = { nuevoEmp, uniSugerida ->
-                            empaqueState = nuevoEmp
-                            val nuevaUnidad = if (unidadState.isBlank() || unidadState == unitMaster) uniSugerida else unidadState
-                            unidadState = nuevaUnidad
-                            val autoNombre = if (nombreState.isBlank() || nombreState.startsWith("Fracción") || (empaqueState.isNotBlank() && nombreState.startsWith(empaqueState))) {
-                                if (cNum > 0) "$nuevoEmp x ${formatearCantidadPresentacion(cNum)}" else nuevoEmp
-                            } else nombreState
-                            nombreState = autoNombre
-                            onUpdate(nombreState, empaqueState, cNum, unidadState, pNum)
-                        },
-                        habilitado = editable,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CampoConEtiqueta(
-                        etiqueta = "Contenido físico",
-                        valor = cantStr,
-                        onValorChange = {
-                            val limpio = filtrarCantidadFisica(it)
-                            cantStr = limpio
-                            val c = limpio.toDoubleOrNull() ?: 0.0
-                            val autoNombre = if (nombreState.isBlank() || nombreState.startsWith("Fracción") || (empaqueState.isNotBlank() && nombreState.startsWith(empaqueState))) {
-                                if (c > 0) "$empaqueState x ${formatearCantidadPresentacion(c)}" else empaqueState
-                            } else nombreState
-                            nombreState = autoNombre
-                            onUpdate(nombreState, empaqueState, c, unidadState, pNum)
-                        },
-                        marcador = "Ej: 10",
-                        teclado = KeyboardType.Decimal,
-                        habilitado = editable,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SelectorUnidadCampoApple(
-                        etiqueta = "Unidad de medida",
-                        unidadSeleccionada = unidadState,
-                        empaqueActual = empaqueState,
-                        onUnidadSeleccionada = { nuevaUnidad ->
-                            unidadState = nuevaUnidad
-                            onUpdate(nombreState, empaqueState, cNum, unidadState, pNum)
-                        },
-                        habilitado = editable,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CampoConEtiqueta(
-                        etiqueta = "Nombre comercial",
-                        valor = nombreState,
-                        onValorChange = {
-                            nombreState = it
-                            onUpdate(nombreState, empaqueState, cNum, unidadState, pNum)
-                        },
-                        marcador = "Ej: Blíster x 10",
-                        habilitado = editable,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            TituloGrupoTarjeta("Precio de venta al público")
-            CampoInsetApple(
-                valor = precioStr,
-                onValorChange = {
-                    // El precio se escribe con dos decimales exactos: lo que se ve en
-                    // el campo es EXACTAMENTE lo que se guarda (antes se podía
-                    // escribir 12.999 y el servidor grababa 13.00 sin avisar).
-                    val limpio = filtrarPrecioMoneda(it)
-                    precioStr = limpio
-                    onUpdate(nombreState, empaqueState, cNum, unidadState, limpio.toDoubleOrNull() ?: 0.0)
-                },
-                placeholder = "0.00",
-                prefijo = MonedaHelper.simboloMoneda(),
-                teclado = KeyboardType.Decimal,
-                habilitado = editable,
-                estiloTexto = EstiloApple.cuerpo.copy(
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp
-                ),
-                alto = 58.dp
-            )
-            NotaGrupo("Es el precio que verá el cliente en el mostrador.")
-        }
-    }
-}
-
-/**
- * Ficha de solo lectura del envase maestro: qué es y por qué no se cambia.
- *
- * @param empaque Envase maestro registrado.
- * @param contenido Contenido físico del envase.
- * @param unidad Unidad de medida que se dispensa.
- */
-@Composable
-private fun TarjetaEspecificacionMaestra(
-    empaque: String,
-    contenido: String,
-    unidad: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = null,
-                    tint = EstiloApple.grisIcono,
-                    modifier = Modifier.size(15.dp)
-                )
                 Text(
-                    text = "Especificación maestra del envase",
-                    style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold),
-                    color = FDColors.TextPrimary,
+                    text = "Precio al público",
+                    style = EstiloApple.cuerpo.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
+                    color = FDColors.TextPrimary
+                )
+                CampoInsetApple(
+                    valor = precioStr,
+                    onValorChange = actualizarPrecio,
+                    placeholder = "—",
+                    prefijo = MonedaHelper.simboloMoneda(),
+                    teclado = KeyboardType.Decimal,
+                    habilitado = editable,
+                    estiloTexto = EstiloApple.tituloSeccion.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                        textAlign = TextAlign.End
+                    ),
+                    estiloPrefijo = EstiloApple.cuerpo.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = FDColors.TextSecondary
+                    ),
+                    fondo = EstiloApple.fondoPista,
+                    alto = 38.dp,
+                    modifier = Modifier.widthIn(min = 96.dp, max = 128.dp),
+                    contenidoFinal = {
+                        if (editable) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Editar precio",
+                                tint = FDColors.TextTertiary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                )
+            }
+        } else {
+            // 1. Envase (selector limpio estilo iOS sin botón [x])
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Envase",
+                    style = EstiloApple.cuerpo.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    color = FDColors.TextPrimary
+                )
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = editable) {
+                                onSelectorAbiertoChange(if (selectorAbierto == "empaque") null else "empaque")
+                            }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = empaqueState.ifBlank { "Elegir" },
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 13.sp,
+                                fontWeight = if (empaqueState.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (empaqueState.isNotBlank()) EstiloApple.acento else FDColors.TextTertiary
+                            )
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.UnfoldMore,
+                            contentDescription = null,
+                            tint = EstiloApple.grisIcono,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    if (editable) {
+                        SelectorEmpaquePopoverApple(
+                            abierto = selectorAbierto == "empaque",
+                            onCerrar = { onSelectorAbiertoChange(null) },
+                            empaqueSeleccionado = empaqueState,
+                            empaquesDisponibles = empaquesDisponibles,
+                            unidadesDisponibles = unidadesDisponibles,
+                            contextoForma = contextoForma,
+                            onSeleccionar = { nuevoEmp, uniSugerida ->
+                                val unidadPermitida = unidadState.isNotBlank() &&
+                                    CatalogoEmpaques.combinaEnvaseYUnidad(nuevoEmp, unidadState) &&
+                                    (unidadesDisponibles.isEmpty() ||
+                                        unidadesDisponibles.any { it.equals(unidadState, ignoreCase = true) })
+                                val nuevaUnidad = if (unidadPermitida) unidadState else uniSugerida
+                                empaqueState = nuevoEmp
+                                unidadState = nuevaUnidad
+                                val autoNombre = if (
+                                    nombreState.isBlank() ||
+                                    nombreState.startsWith("Fracción") ||
+                                    (empaqueState.isNotBlank() && nombreState.startsWith(empaqueState))
+                                ) {
+                                    if (cNum > 0) CrearContrato.nombrePresentacion(nuevoEmp, cNum, nuevaUnidad) else ""
+                                } else nombreState
+                                nombreState = autoNombre
+                                onUpdate(nombreState, empaqueState, cNum, unidadState, pNum, padreState, false)
+                                onSelectorAbiertoChange(null)
+                            }
+                        )
+                    }
+                }
+            }
+
+            LineaFina()
+
+            // 2. Contenido numérico + unidad estilo iOS
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Contenido",
+                    style = EstiloApple.cuerpo.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    color = FDColors.TextPrimary
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CampoInsetApple(
+                        valor = cantStr,
+                        onValorChange = { nuevo ->
+                            val limpio = filtrarCantidadFisica(nuevo)
+                            cantStr = limpio
+                            val c = limpio.toDoubleOrNull() ?: 0.0
+                            val autoNombre = if (
+                                nombreState.isBlank() ||
+                                nombreState.startsWith("Fracción") ||
+                                (empaqueState.isNotBlank() && nombreState.startsWith(empaqueState))
+                            ) {
+                                if (c > 0) CrearContrato.nombrePresentacion(empaqueState, c, unidadState) else ""
+                            } else nombreState
+                            nombreState = autoNombre
+                            onUpdate(nombreState, empaqueState, c, unidadState, pNum, padreState, false)
+                        },
+                        placeholder = "0",
+                        teclado = KeyboardType.Decimal,
+                        habilitado = editable,
+                        estiloTexto = EstiloApple.cuerpo.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                            textAlign = TextAlign.End
+                        ),
+                        alto = 32.dp,
+                        modifier = Modifier.width(68.dp)
+                    )
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = editable) {
+                                    onSelectorAbiertoChange(if (selectorAbierto == "unidad") null else "unidad")
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = unidadState.ifBlank { "Unidad" },
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = if (unidadState.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (unidadState.isNotBlank()) EstiloApple.acento else FDColors.TextTertiary
+                                )
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.UnfoldMore,
+                                contentDescription = null,
+                                tint = EstiloApple.grisIcono,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        if (editable) {
+                            SelectorUnidadPopoverApple(
+                                abierto = selectorAbierto == "unidad",
+                                onCerrar = { onSelectorAbiertoChange(null) },
+                                unidadSeleccionada = unidadState,
+                                empaqueActual = empaqueState,
+                                unidadesDisponibles = unidadesDisponibles,
+                                onSeleccionar = { nuevaUnidad ->
+                                    unidadState = nuevaUnidad
+                                    val autoNombre = if (
+                                        nombreState.isBlank() ||
+                                        nombreState.startsWith("Fracción") ||
+                                        (empaqueState.isNotBlank() && nombreState.startsWith(empaqueState))
+                                    ) {
+                                        if (cNum > 0) CrearContrato.nombrePresentacion(empaqueState, cNum, nuevaUnidad) else ""
+                                    } else nombreState
+                                    nombreState = autoNombre
+                                    onUpdate(nombreState, empaqueState, cNum, unidadState, pNum, padreState, false)
+                                    onSelectorAbiertoChange(null)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            LineaFina()
+
+            // 3. Nombre comercial en línea
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Nombre",
+                    style = EstiloApple.cuerpo.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    color = FDColors.TextPrimary
+                )
+                CampoInsetApple(
+                    valor = nombreState,
+                    onValorChange = {
+                        nombreState = it
+                        onUpdate(nombreState, empaqueState, cNum, unidadState, pNum, padreState, false)
+                    },
+                    placeholder = "Ej: Blíster x 10",
+                    habilitado = editable,
+                    estiloTexto = EstiloApple.cuerpo.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.End
+                    ),
+                    fondo = Color.Transparent,
+                    alto = 34.dp,
                     modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "Fijo por ficha maestra",
-                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                    color = FDColors.TextTertiary
                 )
             }
 
             LineaFina()
 
-            FilaDatoFijo("Envase maestro", if (empaque.isNotBlank()) "${obtenerIconoEmpaque(empaque)} $empaque" else empaque)
-            LineaFina()
-            FilaDatoFijo("Contenido físico", contenido)
-            LineaFina()
-            FilaDatoFijo("Unidad dispensada", if (unidad.isNotBlank()) "${obtenerIconoUnidad(unidad)} $unidad" else unidad)
+            // 4. Precio de venta en mostrador (siempre obligatorio en Precios)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Precio de venta",
+                    style = EstiloApple.cuerpo.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    color = FDColors.TextPrimary
+                )
+                CampoInsetApple(
+                    valor = precioStr,
+                    onValorChange = actualizarPrecio,
+                    placeholder = "—",
+                    prefijo = MonedaHelper.simboloMoneda(),
+                    teclado = KeyboardType.Decimal,
+                    habilitado = editable,
+                    estiloTexto = EstiloApple.tituloSeccion.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                        textAlign = TextAlign.End
+                    ),
+                    estiloPrefijo = EstiloApple.cuerpo.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = FDColors.TextSecondary
+                    ),
+                    fondo = Color.Transparent,
+                    alto = 36.dp,
+                    modifier = Modifier.widthIn(min = 120.dp, max = 180.dp),
+                    contenidoFinal = {
+                        if (editable) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Editar precio",
+                                tint = FDColors.TextTertiary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                )
+            }
         }
     }
 }
@@ -297,80 +472,6 @@ private fun filtrarCantidadFisica(texto: String): String {
     return when {
         partes.size == 1 -> enteros
         else -> "$enteros.$decimales"
-    }
-}
-
-/**
- * Fila etiqueta → valor de un dato que no se puede editar.
- *
- * @param etiqueta Nombre del dato.
- * @param valor Valor mostrado.
- */
-@Composable
-private fun FilaDatoFijo(
-    etiqueta: String,
-    valor: String,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = etiqueta,
-            style = EstiloApple.cuerpoPequeno,
-            color = FDColors.TextSecondary,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = valor,
-            style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold),
-            color = FDColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/**
- * Campo de texto con etiqueta, usando el "inset" de iOS.
- *
- * @param etiqueta Nombre del campo.
- * @param valor Texto actual.
- * @param onValorChange Aviso con el texto nuevo.
- * @param marcador Texto de ayuda cuando está vacío.
- * @param teclado Tipo de teclado.
- * @param habilitado false si el campo es de solo lectura.
- * @param modifier Modificador del contenedor.
- */
-@Composable
-private fun CampoConEtiqueta(
-    etiqueta: String,
-    valor: String,
-    onValorChange: (String) -> Unit,
-    marcador: String,
-    modifier: Modifier = Modifier,
-    teclado: KeyboardType = KeyboardType.Text,
-    habilitado: Boolean = true
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = etiqueta,
-            style = EstiloApple.auxiliar.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-            color = FDColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        CampoInsetApple(
-            valor = valor,
-            onValorChange = onValorChange,
-            placeholder = marcador,
-            teclado = teclado,
-            habilitado = habilitado
-        )
     }
 }
 

@@ -42,11 +42,8 @@ fun PanelQuiebresStock(
     val sim = monedaSimbolo
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(
-            0.5.dp,
-            if (inventario.cantidadQuiebresStock > 0) EstiloApple.rojo.copy(alpha = 0.35f) else FDColors.Border
-        ),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
         modifier = modifier
     ) {
         Column(
@@ -62,16 +59,17 @@ fun PanelQuiebresStock(
             ) {
                 TituloPanelAnalytics(
                     modifier = Modifier.weight(1f),
-                    texto = "Riesgo de quiebre de stock",
+                    texto = "Por reponer",
                     icono = Icons.Default.TrendingDown,
-                    colorIcono = if (inventario.cantidadQuiebresStock > 0) EstiloApple.rojo else EstiloApple.verde
+                    colorIcono = EstiloApple.textoSecundario
                 )
                 Text(
                     text = "${inventario.detalleQuiebres.size}",
                     style = EstiloApple.cuerpoPequeno.copy(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (inventario.cantidadQuiebresStock > 0) EstiloApple.rojo else EstiloApple.verde
+                        fontFeatureSettings = "tnum",
+                        color = if (inventario.cantidadQuiebresStock > 0) EstiloApple.rojo else EstiloApple.textoMuted
                     )
                 )
             }
@@ -79,37 +77,48 @@ fun PanelQuiebresStock(
             // Resumen contable de reposición: Reponer lo que falta vs Mínimo completo
             Surface(
                 color = FDColors.InputBackground.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "Para reponer lo que falta:",
-                            style = FDType.Caption.copy(fontSize = 9.sp),
+                            "Para reponer lo que falta",
+                            style = FDType.Caption.copy(fontSize = 11.5.sp),
                             color = FDColors.TextSecondary
                         )
                         Text(
                             "${sim} %.2f".format(Locale.US, inventario.capitalRiesgoQuiebre),
-                            style = FDType.BodySmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
+                            style = FDType.BodySmall.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = if (inventario.capitalRiesgoQuiebre > 0.0) FDColors.Error else FDColors.TextPrimary
                         )
                     }
-                    Column(horizontalAlignment = Alignment.End) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            "Si pides el mínimo completo:",
-                            style = FDType.Caption.copy(fontSize = 9.sp),
+                            "Si pides el mínimo completo",
+                            style = FDType.Caption.copy(fontSize = 11.5.sp),
                             color = FDColors.TextSecondary
                         )
                         Text(
                             "${sim} %.2f".format(Locale.US, inventario.capitalPedidoMinimoCompleto),
-                            style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            style = FDType.BodySmall.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = FDColors.TextPrimary
                         )
                     }
@@ -119,24 +128,28 @@ fun PanelQuiebresStock(
             HorizontalDivider(color = FDColors.Border.copy(alpha = 0.3f))
 
             if (inventario.detalleQuiebres.isEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Inventario saludable: sin quiebres de stock", style = FDType.Caption, color = FDColors.Success)
+                Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Stock cubierto · sin productos por reponer",
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp),
+                        color = EstiloApple.textoMuted
+                    )
                 }
             } else {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     inventario.detalleQuiebres.take(MAXIMO_FILAS_ANALITICA).forEach { item ->
                         Surface(
                             color = FDColors.Error.copy(alpha = 0.03f),
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(0.5.dp, FDColors.Error.copy(alpha = 0.25f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 // Fila 1: Nombre y Empaque
                                 Row(
@@ -146,7 +159,7 @@ fun PanelQuiebresStock(
                                 ) {
                                     Text(
                                         item.nombre,
-                                        style = FDType.BodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                        style = FDType.BodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
                                         color = FDColors.TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -155,14 +168,14 @@ fun PanelQuiebresStock(
                                     if (item.empaque.isNotBlank()) {
                                         Surface(
                                             color = FDColors.Surface,
-                                            shape = RoundedCornerShape(3.dp),
-                                            border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.3f))
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.35f))
                                         ) {
                                             Text(
                                                 item.empaque,
-                                                style = FDType.Caption.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Medium),
+                                                style = FDType.Caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
                                                 color = FDColors.TextSecondary,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
@@ -176,23 +189,31 @@ fun PanelQuiebresStock(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            "Stock: %.0f · Mín: %.0f".format(Locale.US, item.stockActual, item.stockMinimo),
-                                            style = FDType.Caption.copy(fontSize = 9.5.sp),
+                                            "Stock %.0f · Mín %.0f".format(Locale.US, item.stockActual, item.stockMinimo),
+                                            style = FDType.Caption.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
                                             color = FDColors.TextSecondary
                                         )
                                         Text(
-                                            "➜ Faltan: %.0f %s".format(Locale.US, item.unidadesFaltantes, unidadPluralStr),
-                                            style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                            "· Faltan %.0f %s".format(Locale.US, item.unidadesFaltantes, unidadPluralStr),
+                                            style = FDType.Caption.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
                                             color = FDColors.Error
                                         )
                                     }
                                     Text(
                                         "Costo: $monedaSimbolo %.2f c/u".format(Locale.US, item.costoUnitarioCompra),
-                                        style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                        style = FDType.Caption.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
                                         color = FDColors.TextSecondary
                                     )
                                 }
@@ -208,7 +229,7 @@ fun PanelQuiebresStock(
                                     }
                                     Text(
                                         text = "Ref. compra: $textoOrigen",
-                                        style = FDType.Caption.copy(fontSize = 8.5.sp),
+                                        style = FDType.Caption.copy(fontSize = 11.5.sp),
                                         color = FDColors.TextTertiary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -218,12 +239,12 @@ fun PanelQuiebresStock(
                                 // Fila 4: Comparativa clara Nivelar vs Lote Completo
                                 Surface(
                                     color = FDColors.Surface,
-                                    shape = RoundedCornerShape(4.dp),
+                                    shape = RoundedCornerShape(8.dp),
                                     border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.25f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -232,13 +253,17 @@ fun PanelQuiebresStock(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                "Comprar faltante (%.0f %s):".format(Locale.US, item.unidadesFaltantes, unidadPluralStr),
-                                                style = FDType.Caption.copy(fontSize = 9.sp),
+                                                "Faltante (%.0f %s):".format(Locale.US, item.unidadesFaltantes, unidadPluralStr),
+                                                style = FDType.Caption.copy(fontSize = 11.5.sp),
                                                 color = FDColors.TextSecondary
                                             )
                                             Text(
                                                 "${sim} %.2f".format(Locale.US, item.costoReposicionFaltante),
-                                                style = FDType.Caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                                style = FDType.Caption.copy(
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
                                                 color = FDColors.Error
                                             )
                                         }
@@ -247,13 +272,17 @@ fun PanelQuiebresStock(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                "Mínimo completo (%.0f %s):".format(Locale.US, item.stockMinimo, unidadPluralStr),
-                                                style = FDType.Caption.copy(fontSize = 8.5.sp),
+                                                "Mínimo (%.0f %s):".format(Locale.US, item.stockMinimo, unidadPluralStr),
+                                                style = FDType.Caption.copy(fontSize = 11.5.sp),
                                                 color = FDColors.TextTertiary
                                             )
                                             Text(
                                                 "${sim} %.2f".format(Locale.US, item.costoPedidoMinimoCompleto),
-                                                style = FDType.Caption.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                                style = FDType.Caption.copy(
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
                                                 color = FDColors.TextSecondary
                                             )
                                         }

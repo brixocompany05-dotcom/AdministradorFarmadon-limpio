@@ -51,7 +51,11 @@ class CanjeIdempotenciaTest {
             val res = repo.clasificarFallaCanje(error)
 
             assertTrue("Se esperaba Desconocido para $error", res is ResultadoOperacionFinanciera.Desconocido)
-            assertTrue((res as ResultadoOperacionFinanciera.Desconocido).motivo.contains("Reintentar"))
+            val motivo = (res as ResultadoOperacionFinanciera.Desconocido).motivo
+            assertTrue(
+                "El aviso debe dar un siguiente paso para $error: $motivo",
+                motivo.contains("intent", ignoreCase = true)
+            )
         }
     }
 

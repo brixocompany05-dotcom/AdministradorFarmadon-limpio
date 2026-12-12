@@ -60,7 +60,8 @@ fun UsuarioItemCard(
     estaSeleccionado: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    esUsuarioActual: Boolean = false
+    esUsuarioActual: Boolean = false,
+    mostrarSede: Boolean = false
 ) {
     val interaction = remember { MutableInteractionSource() }
     val presionado by interaction.collectIsPressedAsState()
@@ -75,8 +76,6 @@ fun UsuarioItemCard(
     )
 
     val esActivo = usuario.acceso && usuario.estado == "ACTIVO"
-    val esIntocable = usuario.esDueno
-    val iniciales = inicialesDe(usuario.nombre)
 
     Row(
         modifier = modifier
@@ -90,35 +89,6 @@ fun UsuarioItemCard(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(contentAlignment = Alignment.BottomEnd) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .background(EstiloApple.fondoPista, RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = iniciales,
-                    style = EstiloApple.cuerpo.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = FDColors.TextSecondary
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(11.dp)
-                    .background(
-                        if (esActivo) EstiloApple.verde else EstiloApple.rojo,
-                        CircleShape
-                    )
-                    .border(1.5.dp, EstiloApple.fondoTarjeta, CircleShape)
-            )
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -155,36 +125,27 @@ fun UsuarioItemCard(
                     texto = usuario.rolNombre,
                     color = EstiloApple.grafito
                 )
-                Text(
-                    text = usuario.sucursalNombre,
-                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                    color = FDColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (mostrarSede || usuario.sucursalId == "todas") {
+                    Text(
+                        text = usuario.sucursalNombre,
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                        color = FDColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        Icon(
-            imageVector = if (esIntocable) Icons.Default.Lock else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = if (esIntocable) "Cuenta del dueño: intocable" else null,
-            tint = if (esIntocable) EstiloApple.grisIcono else EstiloApple.grisGrupo,
-            modifier = Modifier.size(18.dp)
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(
+                    if (esActivo) EstiloApple.verde else EstiloApple.rojo,
+                    CircleShape
+                )
         )
-    }
-}
-
-/**
- * Iniciales de una persona: la primera letra del nombre y, si hay, la del
- * segundo. Función pura para que la fila nunca invente un avatar.
- */
-private fun inicialesDe(nombre: String): String {
-    val partes = nombre.trim().split(" ").filter { it.isNotBlank() }
-    return when {
-        partes.size >= 2 -> "${partes[0].take(1)}${partes[1].take(1)}".uppercase()
-        partes.isNotEmpty() -> partes[0].take(2).uppercase()
-        else -> "US"
     }
 }

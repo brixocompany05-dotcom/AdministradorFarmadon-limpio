@@ -143,6 +143,10 @@ object FacturacionContrato {
         "ultimoError",
         "responseTimeMs",
         "historialIntentos",
+        "reemplazaADocId",
+        "reemplazaANumero",
+        "reemplazadoPorDocId",
+        "reemplazadoPorNumero",
         "creadoEl",
         "actualizadoEl"
     )
@@ -238,7 +242,9 @@ object FacturacionContrato {
         motivo: String = "",
         moduloOrigen: String = "POS",
         numeroCompleto: String = "",
-        clienteTipoDoc: String = "NINGUNO"
+        clienteTipoDoc: String = "NINGUNO",
+        reemplazaADocId: String = "",
+        reemplazaANumero: String = ""
     ): Map<String, Any?> {
         val numComp = if (numeroCompleto.isNotBlank()) {
             numeroCompleto
@@ -252,7 +258,7 @@ object FacturacionContrato {
             formatearFechaLegible(fechaMs)
         }
 
-        return mapOf(
+        val mapa = mutableMapOf<String, Any?>(
             "id" to id,
             "tipoDocumento" to tipoDocumento,
             "tipo" to tipoDocumento, // Compatibilidad con consultas históricas
@@ -278,6 +284,9 @@ object FacturacionContrato {
             "moduloOrigen" to moduloOrigen,
             "creadoEl" to FieldValue.serverTimestamp()
         )
+        if (reemplazaADocId.isNotBlank()) mapa["reemplazaADocId"] = reemplazaADocId
+        if (reemplazaANumero.isNotBlank()) mapa["reemplazaANumero"] = reemplazaANumero
+        return mapa.toMap()
     }
 
     /**
@@ -352,6 +361,20 @@ object FacturacionContrato {
         mapa["historialIntentos"] = FieldValue.arrayUnion(entradaIntento)
         return mapa.toMap()
     }
+
+    /**
+     * Marca un comprobante rechazado/quemado como reemplazado automáticamente por otro correlativo.
+     */
+    fun actualizacionDocumentoReemplazado(
+        reemplazadoPorDocId: String,
+        reemplazadoPorNumero: String
+    ): Map<String, Any?> = mapOf(
+        "estadoEnvio" to ESTADO_RECHAZADO,
+        "numeroQuemado" to true,
+        "reemplazadoPorDocId" to reemplazadoPorDocId,
+        "reemplazadoPorNumero" to reemplazadoPorNumero,
+        "actualizadoEl" to FieldValue.serverTimestamp()
+    )
 
     /**
      * Construye el mapa inmutable para actualizar una Comunicación de Baja o anulación fiscal

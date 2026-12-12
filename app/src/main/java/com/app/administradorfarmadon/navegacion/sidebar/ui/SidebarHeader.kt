@@ -15,17 +15,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -35,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,7 +57,6 @@ import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
  * @param planPermiteMultiSede Si el plan activo permite más de una sede.
  * @param sucursales Sedes para el selector de cabecera.
  * @param isCollapsed Si el menú está contraído (solo iconos).
- * @param onToggleCollapse Avisa que se tocó el monograma para expandir el panel.
  * @param onCambiarSucursal Avisa la sede elegida (código, nombre).
  * @param modifier Modificador externo opcional.
  */
@@ -76,50 +70,19 @@ fun SidebarHeader(
     planPermiteMultiSede: Boolean = true,
     sucursales: List<Sucursal> = emptyList(),
     isCollapsed: Boolean = false,
-    onToggleCollapse: () -> Unit = {},
+    collapseProgress: Float = if (isCollapsed) 1f else 0f,
+    collapseProgressState: androidx.compose.runtime.State<Float>? = null,
     onCambiarSucursal: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val s = recordarMedidaAdaptativa()
-    val infiniteTransition = rememberInfiniteTransition(label = "header_skeleton")
-    val alphaEsqueleto by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 0.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alpha"
-    )
 
-    val sedesActivas = remember(sucursales) { sucursales.filter { it.activa } }
-
-    val tamanoMonograma = 36.dp
-    val anchoCompacto = SidebarMetrics.anchoCompacto(s.scaleFactor)
-
-    // El monograma se desliza hasta el centro: el panel se pliega y la marca
-    // viaja con él, sin saltos.
-    val desplazamientoMonograma by animateDpAsState(
-        targetValue = if (isCollapsed) {
-            (anchoCompacto - SidebarMetrics.insetPastilla * 2 - tamanoMonograma) / 2f
-        } else {
-            0.dp
-        },
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "header_monograma_x"
-    )
-
-    val nombreAlpha by animateFloatAsState(
-        targetValue = if (isCollapsed) 0f else 1f,
-        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-        label = "header_nombre_alpha"
-    )
-
-    val nombreDesplazamiento by animateDpAsState(
-        targetValue = if (isCollapsed) (-12).dp else 0.dp,
-        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-        label = "header_nombre_x"
-    )
+    val sedesParaSelector = remember(sucursales) {
+        sucursales.sortedWith(
+            compareByDescending<Sucursal> { it.esPrincipal }
+                .thenBy { it.nombre.trim().lowercase() }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -133,46 +96,47 @@ fun SidebarHeader(
         horizontalAlignment = if (isCollapsed) Alignment.CenterHorizontally else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(s.sm * 1.25f)
     ) {
-        // ── Marca ──
-        Row(
+        // ── Nombre de la farmacia ──
+        // Sin avatar ni monograma: solo el nombre, como pidió la persona.
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (isCollapsed) Arrangement.Center else Arrangement.Start
+            horizontalAlignment = if (isCollapsed) Alignment.CenterHorizontally else Alignment.Start
         ) {
-            MonogramaFarmacia(
-                inicial = nombreFarmacia.take(1).uppercase().ifBlank { "F" },
-                tamano = tamanoMonograma,
-                desplazamiento = 0.dp,
-                onClick = if (isCollapsed) onToggleCollapse else null
-            )
-
-            Spacer(modifier = Modifier.width(s.sm * 1.5f))
-
-            Column(modifier = Modifier.weight(1f)) {
-                if (isLoading || nombreFarmacia.isBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .width((132f * s.scaleFactor).dp)
-                            .height(s.md + s.sm)
-                            .clip(RoundedCornerShape(s.xs))
-                            .background(SidebarTheme.Border.copy(alpha = alphaEsqueleto))
-                    )
-                } else {
-                    Text(
-                        text = nombreFarmacia,
-                        style = FDType.Heading2.copy(
-                            color = SidebarTheme.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.5.sp,
-                            lineHeight = 19.sp
-                        ),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .offset(x = nombreDesplazamiento)
-                            .graphicsLayer { this.alpha = nombreAlpha }
-                    )
-                }
+            if (isLoading || nombreFarmacia.isBlank()) {
+                val infiniteTransition = rememberInfiniteTransition(label = "header_skeleton")
+                val alphaEsqueleto by infiniteTransition.animateFloat(
+                    initialValue = 0.3f,
+                    targetValue = 0.6f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1000, easing = LinearEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "alpha"
+                )
+                Box(
+                    modifier = Modifier
+                        .width((132f * s.scaleFactor).dp)
+                        .height(s.md + s.sm)
+                        .clip(RoundedCornerShape(s.xs))
+                        .background(SidebarTheme.Border.copy(alpha = alphaEsqueleto))
+                )
+            } else {
+                Text(
+                    text = nombreFarmacia,
+                    style = FDType.Heading2.copy(
+                        color = SidebarTheme.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp,
+                        lineHeight = 19.sp
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer {
+                        val p = (collapseProgressState?.value ?: collapseProgress).coerceIn(0f, 1f)
+                        alpha = (1f - p * 1.7f).coerceIn(0f, 1f)
+                        translationX = (-10).dp.toPx() * p
+                    }
+                )
             }
         }
 
@@ -188,10 +152,14 @@ fun SidebarHeader(
                 // (principal distinguida y el resto numerado); con una sola,
                 // solo muestra el dato, sin chevron ni caja gris.
                 SelectorSedeApple(
-                    sedes = sedesActivas,
+                    sedes = sedesParaSelector,
                     sedeActualId = sucursalIdActual,
                     sedeActualNombre = sucursalNombre,
-                    puedeCambiar = esItinerante && planPermiteMultiSede && sedesActivas.size > 1,
+                    puedeCambiar = esItinerante &&
+                        com.app.administradorfarmadon.compartido.logica.PuertaMultisede.hayOtrasSedesOperativas(
+                            planPermiteMultiSede = planPermiteMultiSede,
+                            cantidadSedesActivas = sedesParaSelector.count { it.activa }
+                        ),
                     onSeleccionar = { sede -> onCambiarSucursal(sede.id, sede.nombre) }
                 )
             }
@@ -199,45 +167,3 @@ fun SidebarHeader(
     }
 }
 
-/**
- * Monograma de la farmacia: la inicial en una placa redondeada.
- *
- * @param inicial Letra mostrada.
- * @param tamano Lado de la placa.
- * @param desplazamiento Cuánto se separa del borde (para centrarlo al plregar).
- * @param onClick Acción al tocarlo (solo tiene sentido contraído).
- */
-@Composable
-private fun MonogramaFarmacia(
-    inicial: String,
-    tamano: androidx.compose.ui.unit.Dp,
-    desplazamiento: androidx.compose.ui.unit.Dp,
-    onClick: (() -> Unit)? = null
-) {
-    val forma = RoundedCornerShape(11.dp)
-    Box(
-        modifier = Modifier
-            .offset(x = desplazamiento)
-            .size(tamano)
-            .clip(forma)
-            .background(SidebarTheme.RellenoTenue)
-            .focusProperties { canFocus = false }
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable { onClick() }
-                } else {
-                    Modifier
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = inicial,
-            style = FDType.Heading2.copy(
-                color = SidebarTheme.acento,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp
-            )
-        )
-    }
-}

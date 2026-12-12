@@ -26,10 +26,10 @@ fun PrecargandoExpediente(onVolver: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            CircularProgressIndicator(
+            com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
                 color = TokensFarmadon.colores.textoPrincipal,
                 strokeWidth = 2.5.dp,
-                modifier = Modifier.size(36.dp)
+                size = 32.dp
             )
             Text(
                 "Cargando expediente observado...",

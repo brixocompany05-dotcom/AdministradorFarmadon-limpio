@@ -143,11 +143,6 @@ internal fun PanelCambiarProveedorLote(
                         ),
                         color = EstiloApple.textoTitulo
                     )
-                    Text(
-                        text = "Al elegir otro, el nuevo proveedor queda registrado en este lote y en el Kardex.",
-                        style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                        color = EstiloApple.textoSecundario
-                    )
                 }
                 if (errorLocal != null) {
                     Text(

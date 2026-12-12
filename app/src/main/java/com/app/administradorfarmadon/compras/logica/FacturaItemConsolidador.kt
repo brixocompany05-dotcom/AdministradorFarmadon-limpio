@@ -17,11 +17,18 @@ object FacturaItemConsolidador {
 
         fun claveItemFactura(m: Map<String, Any>): String {
             val pId = (m["productoId"] as? String).orEmpty().trim()
-            val lote = (m["loteNumero"] as? String).orEmpty().trim().uppercase()
-            val vtoRaw = (m["vencimiento"] as? String).orEmpty().trim()
+            val lote = ((m["loteNumero"] as? String) ?: (m["lote"] as? String))
+                .orEmpty().trim().uppercase()
+            val vtoRaw = ((m["vencimiento"] as? String) ?: (m["fechaVencimiento"] as? String))
+                .orEmpty().trim()
             val vtoNorm = if (vtoRaw.isBlank()) "" else (FechaVencimientoHelper.normalizar(vtoRaw)
                 ?: throw IllegalArgumentException("La fecha de vencimiento \"$vtoRaw\" del lote $lote no es válida.\nUsa el formato mes/año, por ejemplo 05/2028."))
-            return "$pId|$lote|$vtoNorm"
+            // La presentación forma parte de la identidad: una caja y un blíster
+            // del mismo lote no son la misma línea ni se pueden sumar a ciegas.
+            val empaqueRaw = ((m["empaque"] as? String) ?: (m["presentacion"] as? String)).orEmpty()
+            val empaque = CalculoFinancieroFactura.nombrePresentacionVisible(empaqueRaw)
+                .trim().uppercase()
+            return "$pId|$lote|$vtoNorm|$empaque"
         }
 
         for (nuevo in itemsNuevos) {

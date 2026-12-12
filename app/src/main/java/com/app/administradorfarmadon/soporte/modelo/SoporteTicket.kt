@@ -134,13 +134,22 @@ data class MensajeSoporte(
     val archivoNombre: String = "",
     val archivoTamanoBytes: Long = 0L,
     val archivoMime: String = "",
+    val archivoUrl: String = "",
     val errorCodigo: String = "",
     /** Evento estructurado (TAKE/RELEASE/CLOSE/DIAGNOSTIC) + actor, para voz por lado. */
     val evento: String = "",
     val actorId: String = "",
     val fechaMs: Long = 0L,
+    /** Secuencia local monotónica FIFO para desempatar mensajes enviados en el mismo instante u offline. */
+    val secuenciaLocal: Long = 0L,
     val leido: Boolean = false,
-    val estadoLectura: String = "LEIDO" // "ENVIADO", "ENTREGADO", "LEIDO", "ERROR"
+    val estadoLectura: String = "ENTREGADO", // "EN_COLA", "ENVIANDO", "ENTREGADO", "LEIDO", "ERROR"
+    val replyToMessageId: String = "",
+    val replyToAutorNombre: String = "",
+    val replyToTexto: String = "",
+    val replyToEmisor: String = "",
+    val accionRuta: String = "",
+    val accionEtiqueta: String = ""
 ) {
     val esDeFarmacia: Boolean get() = emisor.equals("FARMACIA", ignoreCase = true)
     val esSistema: Boolean get() = emisor.equals("SISTEMA", ignoreCase = true) ||
@@ -148,7 +157,24 @@ data class MensajeSoporte(
         tipo == SoporteTipoMensaje.STATUS_CHANGE ||
         tipo == SoporteTipoMensaje.ACTION_EVENT
     val tieneError: Boolean get() = estadoLectura.equals("ERROR", ignoreCase = true)
+    val tieneCita: Boolean get() = replyToTexto.isNotBlank()
 }
+
+/** Cita activa seleccionada en el compositor para responder a un mensaje específico. */
+data class CitaRespuestaSoporte(
+    val messageId: String,
+    val autorNombre: String,
+    val texto: String,
+    val emisor: String
+)
+
+/** Posición exacta de scroll guardada por ticket para restaurarla al volver sin saltos. */
+data class PosicionChatGuardada(
+    val itemIndex: Int = 0,
+    val itemScrollOffset: Int = 0,
+    val anchorKey: String? = null,
+    val estabaAlFinal: Boolean = true
+)
 
 /**
  * Modelo de Ticket de Soporte e Incidencia (Enterprise SaaS 2026).
@@ -197,6 +223,10 @@ data class SoporteTicket(
     val respondidoPor: String = "",
     val fechaMs: Long = 0L,
     val actualizadoMs: Long = 0L,
+    /** Presencia real en tiempo real del equipo BRIXO (solo datos reales de Firestore, nunca inventada). */
+    val agenteEnLinea: Boolean = false,
+    val agenteUltimaActividadMs: Long = 0L,
+    val agenteEscribiendoMs: Long = 0L,
     val mensajes: List<MensajeSoporte> = emptyList()
 ) {
     val estadoNormalizado: String get() = SoporteEstado.normalizar(estado)
@@ -206,9 +236,9 @@ data class SoporteTicket(
     /** Regla absoluta de cierre: CLOSED/RESUELTO = solo lectura, sin escribir ni adjuntar. */
     val puedeEscribir: Boolean get() = !estaResuelto
     val asignacionNormalizada: String get() = SoporteAsignacion.normalizar(assignmentState)
-    /** true solo cuando hay un agente 1:1 atendiéndola ahora mismo. */
+    /** true solo cuando hay un agente 1:1 atendiéndola ahora mismo y el caso sigue activo. */
     val tieneAgenteAsignado: Boolean get() =
-        asignacionNormalizada == SoporteAsignacion.ASSIGNED && responsableAgenteId.isNotBlank()
+        !estaResuelto && asignacionNormalizada == SoporteAsignacion.ASSIGNED && responsableAgenteId.isNotBlank()
     /**
      * Texto honesto y corto del estado: la misma palabra en la bandeja y en
      * el encabezado del caso (un solo dueño del dato).
@@ -223,6 +253,14 @@ data class SoporteTicket(
         tieneAgenteAsignado -> "En atención"
         else -> "En cola"
     }
+
+    /** Verdadero solo si BRIXO reportó presencia real reciente (<= 2 min) o estado activo en línea. */
+    fun estaAgenteEnLineaAhora(ahoraMs: Long): Boolean =
+        !estaResuelto && (agenteEnLinea || (agenteUltimaActividadMs > 0L && (ahoraMs - agenteUltimaActividadMs) in 0..120_000L))
+
+    /** Verdadero solo si el agente está escribiendo en vivo en este momento (ventana real <= 9 s). */
+    fun estaAgenteEscribiendoAhora(ahoraMs: Long): Boolean =
+        !estaResuelto && (agenteEscribiendoMs > 0L && (ahoraMs - agenteEscribiendoMs) in 0..9_000L)
 
     /**
      * Retorna únicamente los mensajes REALES ordenados cronológicamente sin duplicados.
@@ -264,12 +302,18 @@ data class SoporteTicket(
         }
 
         // Deduplicación estricta por ID (incluye clientMessageId) y orden
-        // determinista por fecha de servidor + id. Nunca depende del reloj local.
+        // determinista por fecha + secuencia FIFO + id.
         return listaResultante
             .distinctBy { it.clientMessageId.ifBlank { it.id } }
-            .sortedWith(compareBy({ it.fechaMs }, { it.id }))
+            .sortedWith(comparadorMensajesSoporte)
     }
 }
+
+private val comparadorMensajesSoporte: Comparator<MensajeSoporte> = compareBy(
+    { it.fechaMs },
+    { if (it.secuenciaLocal > 0L) it.secuenciaLocal else Long.MAX_VALUE },
+    { it.clientMessageId.ifBlank { it.id } }
+)
 
 /**
  * Canales oficiales publicados por la central (100% reales).
@@ -300,20 +344,72 @@ fun combinarHistorialSoporte(
     if (optimistas.isEmpty()) {
         return (baseFiltrada + vivos)
             .distinctBy { it.clientMessageId.ifBlank { it.id } }
-            .sortedWith(compareBy({ it.fechaMs }, { it.id }))
+            .sortedWith(comparadorMensajesSoporte)
     }
     val confirmadas = (baseFiltrada + vivos)
         .map { it.clientMessageId.ifBlank { it.id } }.toSet()
     val pendientes = optimistas.filterNot { it.clientMessageId.ifBlank { it.id } in confirmadas }
     return (baseFiltrada + vivos + pendientes)
         .distinctBy { it.clientMessageId.ifBlank { it.id } }
-        .sortedWith(compareBy({ it.fechaMs }, { it.id }))
+        .sortedWith(comparadorMensajesSoporte)
 }
 
 /** Anti doble-toque puro: mismo texto dos veces en menos de 1.5 s se ignora. */
 fun debeIgnorarDobleEnvio(ultimoTexto: String?, ultimoMs: Long, nuevoTexto: String, ahoraMs: Long): Boolean {
     if (ultimoTexto == null) return false
     return nuevoTexto.trim() == ultimoTexto.trim() && (ahoraMs - ultimoMs) < 1500L
+}
+
+/**
+ * Única fuente de verdad del subtítulo de cabecera en Farmadon (pantalla completa y burbuja):
+ * jamás muestra "Esperando especialista" cuando ya hay agente asignado, ni presume "En línea"
+ * si todavía nadie tomó el caso.
+ */
+fun textoCabeceraAgente(
+    ticket: SoporteTicket,
+    agenteEnLinea: Boolean,
+    agenteEscribiendo: Boolean,
+    incluirSede: Boolean = false
+): String = buildString {
+    val agente = ticket.responsableAgenteNombre.trim()
+    when {
+        ticket.estaCerradoDefinitivo && agente.isNotBlank() -> append("Cerrado · Atendió $agente")
+        ticket.estaCerradoDefinitivo -> append("Solicitud cerrada")
+        ticket.estaResuelto && agente.isNotBlank() -> append("Resuelto · Atendió $agente")
+        ticket.estaResuelto -> append("Solicitud resuelta")
+        ticket.tieneAgenteAsignado && agente.isNotBlank() -> append("Atiende: $agente")
+        ticket.tieneAgenteAsignado -> append("En atención")
+        ticket.asignacionNormalizada == SoporteAsignacion.RELEASED -> append("Buscando otro especialista")
+        else -> append("Esperando especialista")
+    }
+    if (incluirSede) {
+        append(" · ")
+        append(ticket.sucursalNombre.ifBlank { "Sede principal" })
+    }
+    if (!ticket.estaResuelto && ticket.tieneAgenteAsignado) {
+        when {
+            agenteEscribiendo -> append(" · Escribiendo…")
+            agenteEnLinea -> append(" · En línea")
+        }
+    }
+}
+
+/**
+ * Corrige al vuelo mensajes de sistema históricos que llegaron sin nombre de agente
+ * (p. ej. " ha tomado tu solicitud...") usando el nombre responsable del ticket si existe.
+ */
+fun textoEventoSistemaVisible(
+    mensaje: MensajeSoporte,
+    responsableNombre: String
+): String {
+    val limpio = mensaje.texto.trimStart()
+    val quien = responsableNombre.trim().ifBlank { "Especialista BRIXO" }
+    return when {
+        limpio.startsWith("ha tomado tu solicitud", ignoreCase = true) -> "$quien $limpio"
+        limpio.startsWith("ya no continuará atendiendo", ignoreCase = true) -> "$quien $limpio"
+        limpio.startsWith("transfirió tu solicitud", ignoreCase = true) -> "$quien $limpio"
+        else -> mensaje.texto
+    }
 }
 
 data class CanalesSoporteOficial(
@@ -324,4 +420,5 @@ data class CanalesSoporteOficial(
 ) {
     val tieneWhatsapp: Boolean get() = whatsapp.trim().isNotBlank()
     val tieneEmail: Boolean get() = email.trim().isNotBlank()
+    val tieneTelefono: Boolean get() = telefonoCentral.trim().isNotBlank()
 }

@@ -33,6 +33,46 @@ object PuertaMultisede {
     }
 
     /**
+     * Regla única y pura para saber si existen **otras sedes operativas** visibles en la app.
+     * Exige DOS condiciones a la vez:
+     * 1. Que el plan contratado permita más de una sede ([planPermiteMultiSede]).
+     * 2. Que la farmacia tenga más de 1 sede activa ([cantidadSedesActivas] > 1).
+     */
+    fun hayOtrasSedesOperativas(
+        planPermiteMultiSede: Boolean,
+        cantidadSedesActivas: Int
+    ): Boolean = planPermiteMultiSede && cantidadSedesActivas > 1
+
+    /**
+     * Cuenta las sucursales activas del negocio en Firestore.
+     * Un documento sin campo `activa` explícito se considera activo por compatibilidad con altas previas.
+     */
+    suspend fun contarSedesActivas(
+        db: FirebaseFirestore = FarmadonFirestore.db,
+        farmaciaId: String = SessionManager.clienteIdGarantizado
+    ): Int {
+        if (farmaciaId.isBlank()) return 0
+        return try {
+            val snap = FarmadonPaths.sucursales(db, farmaciaId).get().await()
+            snap.documents.count { it.getBoolean("activa") != false }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    /**
+     * Versión suspendida de [hayOtrasSedesOperativas]: valida en servidor que el plan permita
+     * multisede Y que existan al menos 2 sucursales activas en el negocio.
+     */
+    suspend fun hayOtrasSedesOperativas(
+        db: FirebaseFirestore = FarmadonFirestore.db,
+        farmaciaId: String = SessionManager.clienteIdGarantizado
+    ): Boolean {
+        if (!planPermiteMultiSede(db, farmaciaId)) return false
+        return contarSedesActivas(db, farmaciaId) > 1
+    }
+
+    /**
      * ¿Puede esta sesión ver/operar más allá de su sede?
      * Fail-closed: cualquier duda (sin ficha, sin red, sin plan) = solo su sede.
      */
@@ -51,6 +91,19 @@ object PuertaMultisede {
         } catch (_: Exception) {
             false
         }
+    }
+
+    /**
+     * Como [puedeOperarMultisede], pero además exige que existan al menos 2 sedes activas
+     * reales en el negocio para no mostrar selectores ni replicación entre sedes cuando solo hay 1.
+     */
+    suspend fun puedeOperarConVariasSedes(
+        db: FirebaseFirestore = FarmadonFirestore.db,
+        uid: String = FirebaseAuth.getInstance().currentUser?.uid.orEmpty(),
+        farmaciaId: String = SessionManager.clienteIdGarantizado
+    ): Boolean {
+        if (!puedeOperarMultisede(db, uid, farmaciaId)) return false
+        return contarSedesActivas(db, farmaciaId) > 1
     }
 
     /** Sede propia según ficha viva (vacío = sin prueba, fail-closed). */

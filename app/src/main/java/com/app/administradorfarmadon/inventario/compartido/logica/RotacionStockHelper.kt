@@ -83,17 +83,32 @@ object RotacionStockHelper {
      * @param ahoraMs Instante de corte (reloj del servidor).
      * @return Unidades físicas consumidas en la ventana (0.0 si no hay datos).
      */
-    fun sumarConsumoVentana(mapaConsumo: Map<*, *>?, ahoraMs: Long): Double {
-        if (mapaConsumo.isNullOrEmpty()) return 0.0
+    fun sumarConsumoVentana(mapaConsumo: Map<*, *>?, ahoraMs: Long): Double =
+        normalizarMapaConsumo(mapaConsumo, ahoraMs).values.sum().coerceAtLeast(0.0)
+
+    /**
+     * Deja solo las claves vigentes y los valores positivos del mapa.
+     *
+     * Es la única normalización del consumo: la usan la lectura de la tabla,
+     * la suma de la venta, el descuento por devolución y la reparación del
+     * barrido. Así no quedan tres formas distintas de interpretar el mapa.
+     *
+     * @param mapaConsumo Mapa guardado en la ficha.
+     * @param ahoraMs Corte de la ventana.
+     * @return Mapa normalizado, en orden de lectura.
+     */
+    fun normalizarMapaConsumo(mapaConsumo: Map<*, *>?, ahoraMs: Long): Map<String, Double> {
+        if (mapaConsumo.isNullOrEmpty()) return emptyMap()
         val (inicio, hoy) = rangoVentana(ahoraMs)
-        var total = 0.0
+        val nuevo = LinkedHashMap<String, Double>()
         mapaConsumo.forEach { (clave, valor) ->
             val llave = clave?.toString()?.trim().orEmpty()
             if (llave in inicio..hoy) {
-                total += (valor as? Number)?.toDouble() ?: 0.0
+                val cantidad = (valor as? Number)?.toDouble() ?: 0.0
+                if (cantidad > 0.0) nuevo[llave] = cantidad
             }
         }
-        return total.coerceAtLeast(0.0)
+        return nuevo
     }
 
     /**
@@ -113,16 +128,46 @@ object RotacionStockHelper {
         cantidadFisica: Double
     ): Map<String, Double>? {
         if (!cantidadFisica.isFinite() || cantidadFisica <= TOLERANCIA) return null
-        val (inicio, hoyKey) = rangoVentana(ahoraMs)
-        val nuevo = LinkedHashMap<String, Double>()
-        mapaConsumo?.forEach { (clave, valor) ->
-            val llave = clave?.toString()?.trim().orEmpty()
-            if (llave in inicio..hoyKey) {
-                val cantidad = (valor as? Number)?.toDouble() ?: 0.0
-                if (cantidad > 0.0) nuevo[llave] = cantidad
-            }
-        }
+        val hoyKey = claveDia(ahoraMs)
+        val nuevo = normalizarMapaConsumo(mapaConsumo, ahoraMs).toMutableMap()
         nuevo[hoyKey] = (nuevo[hoyKey] ?: 0.0) + cantidadFisica
+        return nuevo
+    }
+
+    /**
+     * Descuenta una devolución o anulación del consumo del día en que se vendió.
+     *
+     * La venta sumó su consumo físico al mapa. Si el cliente devuelve total o
+     * parcialmente esa venta, el consumo neto debe bajar en la misma medida;
+     * de lo contrario la tabla seguiría creyendo que hubo demanda que ya no
+     * existe y sugeriría reponer de más.
+     *
+     * Solo ajusta si el día original todavía está dentro de la ventana vigente.
+     * Una devolución de una venta vieja no cambia la demanda actual.
+     *
+     * @param mapaConsumo Mapa vigente en la ficha.
+     * @param fechaVentaMs Momento original de la venta.
+     * @param ahoraMs Instante actual (corte de la ventana).
+     * @param cantidadFisica Unidades físicas devueltas o anuladas.
+     * @return Mapa podado y ajustado, o null si no corresponde escribir.
+     */
+    fun descontarConsumo(
+        mapaConsumo: Map<*, *>?,
+        fechaVentaMs: Long,
+        ahoraMs: Long,
+        cantidadFisica: Double
+    ): Map<String, Double>? {
+        if (!cantidadFisica.isFinite() || cantidadFisica <= TOLERANCIA) return null
+        if (fechaVentaMs <= 0L) return null
+
+        val (inicio, hoy) = rangoVentana(ahoraMs)
+        val claveVenta = claveDia(fechaVentaMs)
+        if (claveVenta !in inicio..hoy) return null
+
+        val nuevo = normalizarMapaConsumo(mapaConsumo, ahoraMs).toMutableMap()
+        val actual = nuevo[claveVenta] ?: 0.0
+        val restante = (actual - cantidadFisica).coerceAtLeast(0.0)
+        if (restante <= TOLERANCIA) nuevo.remove(claveVenta) else nuevo[claveVenta] = restante
         return nuevo
     }
 

@@ -26,17 +26,10 @@ class GestorDetalleVentaDia(
             ?: return Result.failure(Exception("No se pudieron obtener los datos de la farmacia para imprimir: ${emisorRes.exceptionOrNull()?.message}"))
 
         val sucursalId = SessionManager.sucursalIdEfectiva.ifBlank { "principal" }
-        var ticketConfig = PosTicketConfig()
-        var avisoConfig: String? = null
-        try {
-            val cfg = withContext(Dispatchers.IO) { posConfigRepository.obtener(sucursalId) }
-            if (cfg.estaVigente) {
-                ticketConfig = cfg.ticket
-            } else {
-                avisoConfig = "Se imprimió 1 copia por defecto (sin reglas de sede vigentes)."
-            }
-        } catch (e: Exception) {
-            avisoConfig = "Se imprimió 1 copia por defecto (${e.message})."
+        val ticketConfig = try {
+            withContext(Dispatchers.IO) { posConfigRepository.obtener(sucursalId) }.ticket
+        } catch (_: Exception) {
+            PosTicketConfig()
         }
 
         val resImpresion = withContext(Dispatchers.IO) {
@@ -50,7 +43,7 @@ class GestorDetalleVentaDia(
             )
         }
 
-        return resImpresion.map { avisoConfig }
+        return resImpresion.map { null }
     }
 
     suspend fun imprimirConstanciaDevolucion(
@@ -68,17 +61,10 @@ class GestorDetalleVentaDia(
             ?: return Result.failure(Exception("No se pudieron obtener los datos de la farmacia para imprimir: ${emisorRes.exceptionOrNull()?.message}"))
 
         val sucursalId = SessionManager.sucursalIdEfectiva.ifBlank { "principal" }
-        var ticketConfig = PosTicketConfig()
-        var avisoConfig: String? = null
-        try {
-            val cfg = withContext(Dispatchers.IO) { posConfigRepository.obtener(sucursalId) }
-            if (cfg.estaVigente) {
-                ticketConfig = cfg.ticket
-            } else {
-                avisoConfig = "Se imprimió 1 copia por defecto (sin reglas de sede vigentes)."
-            }
-        } catch (e: Exception) {
-            avisoConfig = "Se imprimió 1 copia por defecto (${e.message})."
+        val ticketConfig = try {
+            withContext(Dispatchers.IO) { posConfigRepository.obtener(sucursalId) }.ticket
+        } catch (_: Exception) {
+            PosTicketConfig()
         }
 
         val resImpresion = withContext(Dispatchers.IO) {
@@ -93,6 +79,6 @@ class GestorDetalleVentaDia(
             )
         }
 
-        return resImpresion.map { avisoConfig }
+        return resImpresion.map { null }
     }
 }

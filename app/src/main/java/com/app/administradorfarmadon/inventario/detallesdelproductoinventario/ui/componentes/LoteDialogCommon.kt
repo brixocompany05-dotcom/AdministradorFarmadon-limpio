@@ -2,15 +2,19 @@
 
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AssignmentReturn
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
@@ -19,18 +23,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.visibleSobreTeclado
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
@@ -47,42 +61,49 @@ internal fun EnterpriseSegmentedControl(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     enabled: Boolean = true,
-    activeColor: Color = FDColors.Primary
+    activeColor: Color = EstiloApple.segmentoActivo
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = FDColors.Surface,
-        border = BorderStroke(1.dp, FDColors.Border),
+        shape = RoundedCornerShape(12.dp),
+        color = EstiloApple.fondoPista,
+        shadowElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(42.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             options.forEachIndexed { index, title ->
                 val isSelected = selectedIndex == index
-                Box(
+                val usaCapsulaApple = activeColor == EstiloApple.segmentoActivo || activeColor == FDColors.Primary
+                val fondoActivo = if (usaCapsulaApple) EstiloApple.segmentoActivo else activeColor
+                val textoActivo = if (usaCapsulaApple) EstiloApple.textoTitulo else FDColors.PrimaryText
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (isSelected) fondoActivo else Color.Transparent,
+                    shadowElevation = if (isSelected) 1.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isSelected) activeColor else Color.Transparent)
-                        .clickable(enabled = enabled && !isSelected) { onSelect(index) },
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(enabled = enabled && !isSelected) { onSelect(index) }
                 ) {
-                    Text(
-                        text = title,
-                        style = FDType.Label.copy(
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) FDColors.PrimaryText else FDColors.TextSecondary
-                        ),
-                        maxLines = 1
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = title,
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) textoActivo else EstiloApple.textoSecundario
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -90,7 +111,6 @@ internal fun EnterpriseSegmentedControl(
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 internal fun EnterpriseInputField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -101,67 +121,148 @@ internal fun EnterpriseInputField(
     errorMessage: String? = null,
     singleLine: Boolean = true,
     minLines: Int = 1,
+    focusRequester: FocusRequester = remember { FocusRequester() },
+    accionTeclado: ImeAction = ImeAction.Next,
+    alSiguiente: (() -> Unit)? = null,
+    alListo: (() -> Unit)? = null,
+    mostrarLimpiar: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        enabled = enabled,
-        modifier = modifier.fillMaxWidth().then(if (singleLine) Modifier.height(56.dp) else Modifier),
-        singleLine = singleLine,
-        minLines = minLines,
-        textStyle = FDType.Body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = FDColors.TextPrimary),
-        cursorBrush = SolidColor(FDColors.Primary),
-        interactionSource = interactionSource
-    ) { innerTextField ->
-        OutlinedTextFieldDefaults.DecorationBox(
-            value = value,
-            innerTextField = innerTextField,
-            enabled = enabled,
-            singleLine = singleLine,
-            visualTransformation = VisualTransformation.None,
-            interactionSource = interactionSource,
-            label = {
-                Text(
-                    label.uppercase(),
-                    style = FDType.Label.copy(fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp)
-                )
-            },
-            placeholder = {
-                Text(placeholder, style = FDType.Body.copy(fontSize = 13.5.sp, color = FDColors.TextTertiary))
-            },
-            supportingText = if (isError && errorMessage != null) {
-                { Text(errorMessage, color = FDColors.Error, style = FDType.Caption.copy(fontSize = 10.5.sp)) }
-            } else null,
-            isError = isError,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = FDColors.Primary,
-                unfocusedBorderColor = FDColors.BorderStrong,
-                errorBorderColor = FDColors.Error,
-                focusedLabelColor = FDColors.Primary,
-                unfocusedLabelColor = FDColors.TextSecondary,
-                errorLabelColor = FDColors.Error,
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent
+    val controllerViora = LocalVioraKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val estadoTexto = rememberTextoSincronizado(value, onValueChange)
+    val textoVisible = estadoTexto.value.text
+    var enfocado by remember { mutableStateOf(false) }
+
+    val modoViora = when {
+        label.contains("cantidad", ignoreCase = true) -> ModoTecladoViora.NUMERICO_ENTERO
+        label.contains("monto", ignoreCase = true) ||
+            label.contains("costo", ignoreCase = true) ||
+            label.contains("importe", ignoreCase = true) -> ModoTecladoViora.NUMERICO_DECIMAL
+        label.contains("lote", ignoreCase = true) ||
+            label.contains("guía", ignoreCase = true) ||
+            label.contains("guia", ignoreCase = true) ||
+            label.contains("nota de", ignoreCase = true) -> ModoTecladoViora.CODIGO_DOCUMENTO
+        else -> ModoTecladoViora.ALFANUMERICO
+    }
+
+    val cerrarTeclado = {
+        controllerViora?.cerrar()
+        focusManager.clearFocus(force = true)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .visibleSobreTeclado(if (singleLine) 76.dp else 104.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = label,
+            style = EstiloApple.auxiliar.copy(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium
             ),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-            container = {
-                OutlinedTextFieldDefaults.ContainerBox(
-                    enabled = enabled,
-                    isError = isError,
-                    interactionSource = interactionSource,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedBorderColor = FDColors.Primary,
-                        unfocusedBorderColor = FDColors.BorderStrong,
-                        errorBorderColor = FDColors.Error
-                    ),
-                    shape = RoundedCornerShape(8.dp)
-                )
-            }
+            color = if (isError) EstiloApple.rojo else FDColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
+
+        Surface(
+            color = EstiloApple.fondoCampo,
+            shape = RoundedCornerShape(EstiloApple.radioCampo),
+            border = when {
+                isError -> BorderStroke(1.2.dp, EstiloApple.rojo)
+                enfocado && enabled -> BorderStroke(1.5.dp, EstiloApple.acento)
+                else -> null
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (singleLine) Modifier.heightIn(min = 48.dp) else Modifier.heightIn(min = 76.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = if (singleLine) 12.dp else 10.dp),
+                verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart
+                ) {
+                    if (textoVisible.isEmpty() && placeholder.isNotEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = EstiloApple.cuerpo.copy(fontSize = 14.sp),
+                            color = FDColors.TextTertiary,
+                            maxLines = if (singleLine) 1 else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextFieldAutoAjustable(
+                        value = estadoTexto.value,
+                        onValueChange = { estadoTexto.onValueChange(it) },
+                        enabled = enabled,
+                        singleLine = singleLine,
+                        minLines = minLines,
+                        textStyle = EstiloApple.cuerpo.copy(
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (enabled) FDColors.TextPrimary else FDColors.TextTertiary
+                        ),
+                        cursorBrush = SolidColor(EstiloApple.acento),
+                        keyboardOptions = KeyboardOptions(imeAction = accionTeclado),
+                        keyboardActions = KeyboardActions(
+                            onNext = { alSiguiente?.invoke() },
+                            onDone = { alListo?.invoke() ?: cerrarTeclado() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { enfocado = it.isFocused }
+                            .vioraKeyboard(
+                                idCampo = "lote_modal_${label.hashCode()}",
+                                etiqueta = label,
+                                valorActual = textoVisible,
+                                modo = modoViora,
+                                habilitado = enabled,
+                                placeholder = placeholder,
+                                alSiguiente = alSiguiente,
+                                alListo = alListo ?: if (accionTeclado == ImeAction.Done && alSiguiente == null) cerrarTeclado else null,
+                                cerrarAlListo = accionTeclado == ImeAction.Done && alSiguiente == null,
+                                alCambiarValor = { estadoTexto.onTextoDirecto(it) }
+                            )
+                    )
+                }
+
+                if (mostrarLimpiar && enabled && textoVisible.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(EstiloApple.fondoPista)
+                            .clickable { estadoTexto.onTextoDirecto("") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Limpiar $label",
+                            tint = FDColors.TextTertiary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isError && errorMessage != null) {
+            Text(
+                text = errorMessage,
+                color = EstiloApple.rojo,
+                style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp)
+            )
+        }
     }
 }
 
@@ -258,7 +359,8 @@ internal fun EnterpriseModalShell(
     ) {
         // Regla "Bloquear Teclado": este diálogo tampoco abre el teclado si está activada.
         AplicarBloqueoTecladoVentana()
-        Box(
+        ContenedorVentanaConTecladoViora {
+            Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(FDColors.Scrim.copy(alpha = 0.7f))
@@ -278,7 +380,6 @@ internal fun EnterpriseModalShell(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .imePadding()
                         .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -332,6 +433,7 @@ internal fun EnterpriseModalShell(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .height(IntrinsicSize.Min),
                         horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
@@ -381,6 +483,7 @@ internal fun EnterpriseModalShell(
                     }
                 }
             }
+        }
         }
     }
 }

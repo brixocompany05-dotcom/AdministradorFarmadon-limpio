@@ -12,10 +12,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,11 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
@@ -66,45 +62,24 @@ fun EsqueletoApple(
     forma: Shape = RoundedCornerShape(8.dp)
 ) {
     val transicion = rememberInfiniteTransition(label = "esqueletoApple")
-    val avance by transicion.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
+    val alpha by transicion.animateFloat(
+        initialValue = 0.055f,
+        targetValue = 0.11f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "barridoEsqueleto"
+        label = "pulsoEsqueleto"
     )
-    val base = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)
-    val brillo = Color.White.copy(alpha = if (FDColors.isDark) 0.06f else 0.5f)
-    val densidad = LocalDensity.current
+    val base = if (FDColors.isDark) Color.White else Color.Black
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .clip(forma)
-            .background(base)
-    ) {
-        val ancho = with(densidad) { maxWidth.toPx() }
-            .takeIf { it.isFinite() && it > 0f } ?: 240f
-        val alto = with(densidad) { maxHeight.toPx() }
-            .takeIf { it.isFinite() && it > 0f } ?: 14f
-        val inicio = -ancho + (ancho * 2f * avance)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            base.copy(alpha = 0f),
-                            brillo,
-                            base.copy(alpha = 0f)
-                        ),
-                        start = Offset(inicio, 0f),
-                        end = Offset(inicio + ancho * 0.65f, alto)
-                    )
-                )
-        )
-    }
+            .drawBehind {
+                drawRect(color = base.copy(alpha = alpha))
+            }
+    )
 }
 
 /**

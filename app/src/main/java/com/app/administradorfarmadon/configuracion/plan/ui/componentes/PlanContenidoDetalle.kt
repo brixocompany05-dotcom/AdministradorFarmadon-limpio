@@ -2,11 +2,9 @@ package com.app.administradorfarmadon.configuracion.plan.ui.componentes
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -55,20 +53,25 @@ fun PlanContenidoDetalle(
 ) {
     Surface(
         modifier = modifier
-            .fillMaxHeight()
             .onGloballyPositioned {
                 val topY = it.positionInRoot().y - rootY + s.padCard.value * 2.5f
                 onPosicionDetalle(topY)
             },
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        shape = RoundedCornerShape(18.dp),
         color = EstiloApple.fondoTarjeta,
         border = BorderStroke(0.5.dp, FDColors.Border)
     ) {
         if (uiState.cargando) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 56.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
                     color = EstiloApple.acento,
-                    modifier = Modifier.size(28.dp)
+                    size = 26.dp,
+                    strokeWidth = 2.6.dp
                 )
             }
         } else {

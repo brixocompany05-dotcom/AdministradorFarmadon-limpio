@@ -1,9 +1,16 @@
 package com.app.administradorfarmadon.inventario.compartido.logica
 
+import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoProducto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * Pruebas del validador de la ficha farmacéutica con el contrato del dueño:
+ * el medicamento nace con lo esencial (su principio activo) y los demás
+ * datos clínicos son opcionales; lo que la persona escribe se valida de
+ * verdad, lo que queda vacío no bloquea el alta.
+ */
 class ValidadorFichaFarmaceuticaTest {
 
     @Test
@@ -13,27 +20,37 @@ class ValidadorFichaFarmaceuticaTest {
             principioActivo = "",
             concentracion = "",
             concentracionUnidad = "",
-            formaFarmaceutica = "",
             condicionComercial = "",
-            clasificacionControl = "VENTA_LIBRE",
-            registroSanitario = "RS-12345",
-            laboratorio = ""
+            registroSanitario = "RS-12345"
         )
         assertTrue(errores.isEmpty())
     }
 
     @Test
-    fun `medicamento valido sin errores`() {
+    fun `medicamento completo sin errores`() {
         val errores = ValidadorFichaFarmaceutica.validar(
             esMedicamento = true,
             principioActivo = "Paracetamol",
             concentracion = "500",
             concentracionUnidad = "mg",
-            formaFarmaceutica = "TABLETA",
             condicionComercial = "GENERICO",
-            clasificacionControl = "VENTA_LIBRE",
-            registroSanitario = "N-12345",
-            laboratorio = "Genfar"
+            registroSanitario = "N-12345"
+        )
+        assertTrue(errores.isEmpty())
+    }
+
+    @Test
+    fun `medicamento minimo con solo principio activo pasa`() {
+        // La ficha de mostrador no es un trámite de 7 campos: sin dosis,
+        // laboratorio ni registro también nace; se completan cuando la
+        // persona los tenga a mano.
+        val errores = ValidadorFichaFarmaceutica.validar(
+            esMedicamento = true,
+            principioActivo = "Paracetamol",
+            concentracion = "",
+            concentracionUnidad = "",
+            condicionComercial = "",
+            registroSanitario = ""
         )
         assertTrue(errores.isEmpty())
     }
@@ -45,11 +62,8 @@ class ValidadorFichaFarmaceuticaTest {
             principioActivo = "",
             concentracion = "500",
             concentracionUnidad = "mg",
-            formaFarmaceutica = "TABLETA",
             condicionComercial = "GENERICO",
-            clasificacionControl = "VENTA_LIBRE",
-            registroSanitario = "N-12345",
-            laboratorio = "Genfar"
+            registroSanitario = "N-12345"
         )
         assertEquals(1, errores.size)
         assertEquals(CampoFichaFarmaceutica.PRINCIPIO_ACTIVO, errores.first().campo)
@@ -62,84 +76,104 @@ class ValidadorFichaFarmaceuticaTest {
             principioActivo = "Paracetamol",
             concentracion = "0",
             concentracionUnidad = "mg",
-            formaFarmaceutica = "TABLETA",
             condicionComercial = "GENERICO",
-            clasificacionControl = "VENTA_LIBRE",
-            registroSanitario = "N-12345",
-            laboratorio = "Genfar"
+            registroSanitario = "N-12345"
         )
         assertEquals(1, errores.size)
         assertEquals(CampoFichaFarmaceutica.CONCENTRACION, errores.first().campo)
     }
 
     @Test
-    fun `medicamento con forma farmaceutica vacia retorna error`() {
+    fun `medicamento con concentracion sin unidad retorna error`() {
+        // Si la persona escribió una dosis, va completa: el valor solo no alcanza.
         val errores = ValidadorFichaFarmaceutica.validar(
             esMedicamento = true,
             principioActivo = "Paracetamol",
             concentracion = "500",
-            concentracionUnidad = "mg",
-            formaFarmaceutica = "",
-            condicionComercial = "GENERICO",
-            clasificacionControl = "VENTA_LIBRE",
-            registroSanitario = "N-12345",
-            laboratorio = "Genfar"
+            concentracionUnidad = "",
+            condicionComercial = "",
+            registroSanitario = ""
         )
         assertEquals(1, errores.size)
-        assertEquals(CampoFichaFarmaceutica.FORMA_FARMACEUTICA, errores.first().campo)
+        assertEquals(CampoFichaFarmaceutica.CONCENTRACION, errores.first().campo)
     }
 
     @Test
-    fun `medicamento con condicion comercial vacia retorna error`() {
+    fun `condicion comercial escrita y desconocida retorna error`() {
         val errores = ValidadorFichaFarmaceutica.validar(
             esMedicamento = true,
             principioActivo = "Paracetamol",
-            concentracion = "500",
-            concentracionUnidad = "mg",
-            formaFarmaceutica = "TABLETA",
-            condicionComercial = "",
-            clasificacionControl = "VENTA_LIBRE",
-            registroSanitario = "N-12345",
-            laboratorio = "Genfar"
+            concentracion = "",
+            concentracionUnidad = "",
+            condicionComercial = "BANANA",
+            registroSanitario = ""
         )
         assertEquals(1, errores.size)
         assertEquals(CampoFichaFarmaceutica.CONDICION_COMERCIAL, errores.first().campo)
     }
 
     @Test
-    fun `medicamento sin registro sanitario ni laboratorio retorna ambos errores`() {
+    fun `registro sanitario excediendo 60 caracteres retorna error`() {
+        val registroLargo = "A".repeat(61)
+        val errores = ValidadorFichaFarmaceutica.validar(
+            esMedicamento = true,
+            principioActivo = "Paracetamol",
+            concentracion = "",
+            concentracionUnidad = "",
+            condicionComercial = "",
+            registroSanitario = registroLargo
+        )
+        assertEquals(1, errores.size)
+        assertEquals(CampoFichaFarmaceutica.REGISTRO_SANITARIO, errores.first().campo)
+    }
+
+    @Test
+    fun `medicamento con varios principios activos validos pasa`() {
+        val errores = ValidadorFichaFarmaceutica.validar(
+            esMedicamento = true,
+            principioActivo = "Amoxicilina",
+            concentracion = "875",
+            concentracionUnidad = "mg",
+            condicionComercial = "",
+            registroSanitario = "",
+            principiosAdicionales = listOf(
+                PrincipioActivoProducto(nombre = "Ácido Clavulánico", concentracion = "125 mg")
+            )
+        )
+        assertTrue(errores.isEmpty())
+    }
+
+    @Test
+    fun `principio adicional con dosis sin unidad retorna error`() {
+        val errores = ValidadorFichaFarmaceutica.validar(
+            esMedicamento = true,
+            principioActivo = "Amoxicilina",
+            concentracion = "875",
+            concentracionUnidad = "mg",
+            condicionComercial = "",
+            registroSanitario = "",
+            principiosAdicionales = listOf(
+                PrincipioActivoProducto(nombre = "Ácido Clavulánico", concentracion = "125")
+            )
+        )
+        assertEquals(1, errores.size)
+        assertEquals(CampoFichaFarmaceutica.PRINCIPIOS_ADICIONALES, errores.first().campo)
+    }
+
+    @Test
+    fun `principio adicional repetido retorna error`() {
         val errores = ValidadorFichaFarmaceutica.validar(
             esMedicamento = true,
             principioActivo = "Paracetamol",
             concentracion = "500",
             concentracionUnidad = "mg",
-            formaFarmaceutica = "TABLETA",
-            condicionComercial = "GENERICO",
-            clasificacionControl = "VENTA_LIBRE",
-            registroSanitario = "",
-            laboratorio = ""
-        )
-        assertEquals(
-            setOf(CampoFichaFarmaceutica.REGISTRO_SANITARIO, CampoFichaFarmaceutica.LABORATORIO),
-            errores.map { it.campo }.toSet()
-        )
-    }
-
-    @Test
-    fun `registro sanitario excediendo 60 caracteres retorna error`() {
-        val registroLargo = "A".repeat(61)
-        val errores = ValidadorFichaFarmaceutica.validar(
-            esMedicamento = false,
-            principioActivo = "",
-            concentracion = "",
-            concentracionUnidad = "",
-            formaFarmaceutica = "",
             condicionComercial = "",
-            clasificacionControl = "VENTA_LIBRE",
-            registroSanitario = registroLargo,
-            laboratorio = ""
+            registroSanitario = "",
+            principiosAdicionales = listOf(
+                PrincipioActivoProducto(nombre = "Paracetamol", concentracion = "250 mg")
+            )
         )
         assertEquals(1, errores.size)
-        assertEquals(CampoFichaFarmaceutica.REGISTRO_SANITARIO, errores.first().campo)
+        assertEquals(CampoFichaFarmaceutica.PRINCIPIOS_ADICIONALES, errores.first().campo)
     }
 }

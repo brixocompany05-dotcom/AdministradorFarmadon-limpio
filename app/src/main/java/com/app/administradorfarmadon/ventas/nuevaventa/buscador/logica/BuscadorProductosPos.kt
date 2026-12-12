@@ -11,6 +11,8 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.dato
 object BuscadorProductosPos {
 
     private const val TAG = "BuscadorProductosPos"
+    private val REGEX_LIMPIAR_CODIGO = Regex("[^a-zA-Z0-9_-]")
+    private val REGEX_FRACCION = Regex("-(B|U)\\d+$", RegexOption.IGNORE_CASE)
 
     /**
      * Antirebote para escáner físico de mostrador (< 500 ms).
@@ -43,32 +45,33 @@ object BuscadorProductosPos {
      * - Fracciones de venta (-B2, -U10, etc.).
      */
     fun esCoincidenciaExactaCodigo(prod: MoldeProductos, texto: String): Boolean {
-        val codLimpio = texto.trim().replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase()
+        val codLimpio = texto.trim().replace(REGEX_LIMPIAR_CODIGO, "").uppercase()
         if (codLimpio.isBlank()) return false
 
-        val codProdLimpio = prod.codigo.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase()
+        val codProdLimpio = prod.codigo.replace(REGEX_LIMPIAR_CODIGO, "").uppercase()
         if (codProdLimpio == codLimpio) return true
 
         if (prod.codigosSecundarios.any {
-                it.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase() == codLimpio
+                it.replace(REGEX_LIMPIAR_CODIGO, "").uppercase() == codLimpio
             }) return true
 
         if (prod.presentaciones.any { pres ->
-                (pres.codigoBarras.isNotBlank() && pres.codigoBarras.replace(
-                    Regex("[^a-zA-Z0-9_-]"),
-                    ""
-                ).uppercase() == codLimpio) ||
+                !pres.esSoloConteo &&
+                    ((pres.codigoBarras.isNotBlank() && pres.codigoBarras.replace(
+                        REGEX_LIMPIAR_CODIGO,
+                        ""
+                    ).uppercase() == codLimpio) ||
                         pres.codigosAnteriores.any {
-                            it.replace(Regex("[^a-zA-Z0-9_-]"), "").uppercase() == codLimpio
-                        }
+                            it.replace(REGEX_LIMPIAR_CODIGO, "").uppercase() == codLimpio
+                        })
             }) return true
 
-        val matchFraccion = Regex("-(B|U)\\d+$", RegexOption.IGNORE_CASE).find(codLimpio)
+        val matchFraccion = REGEX_FRACCION.find(codLimpio)
         if (matchFraccion != null) {
             val baseCodigo = codLimpio.substring(0, matchFraccion.range.first)
             if (baseCodigo == codProdLimpio || prod.codigosSecundarios.any {
                     it.replace(
-                        Regex("[^a-zA-Z0-9_-]"),
+                        REGEX_LIMPIAR_CODIGO,
                         ""
                     ).uppercase() == baseCodigo
                 }) {
@@ -79,15 +82,43 @@ object BuscadorProductosPos {
     }
 
     /**
+     * Busca el molde cuyo código coincide EXACTAMENTE con el código escaneado.
+     *
+     * Trabaja contra una colección en memoria (la foto viva del inventario o el
+     * resultado de una consulta): sin red, sin debounce. Es el camino rápido
+     * del escaneo directo en el mostrador.
+     *
+     * @param moldes Moldes vivos a revisar.
+     * @param codigo Código escaneado.
+     * @return El molde que tiene ese código, o null si nadie lo tiene.
+     */
+    fun moldePorCodigoBarras(moldes: Collection<MoldeProductos>, codigo: String): MoldeProductos? {
+        val limpio = codigo.trim()
+        if (limpio.isBlank()) return null
+        return moldes.asSequence()
+            .filter { molde -> esCoincidenciaExactaCodigo(molde, limpio) }
+            .distinctBy { it.indice }
+            .firstOrNull()
+    }
+
+    /**
      * Ejecuta la búsqueda completa en el repositorio de inventario con tope de seguridad de 300 resultados.
+     */
+    /**
+     * Ejecuta la búsqueda completa en el repositorio de inventario con tope de seguridad de 300 resultados.
+     *
+     * @param onProgreso aviso opcional tras cada página (lista acumulada en orden de llegada,
+     * página final o no). Permite dibujar la primera página sin esperar a acumular todo el tope;
+     * el resultado devuelto sigue siendo el autoritativo (tope y marca de parcial).
      */
     suspend fun buscarTodoLoQueCoincida(
         inventarioRepository: InventarioFirestoreRepository,
         farmaciaId: String,
         sucursalId: String,
         texto: String,
-        limite: Int = 300
+        limite: Int = 300,
+        onProgreso: ((List<MoldeProductos>, Boolean) -> Unit)? = null
     ): InventarioFirestoreRepository.ResultadoBusquedaCompleta {
-        return inventarioRepository.buscarTodoLoQueCoincida(farmaciaId, sucursalId, texto, limite)
+        return inventarioRepository.buscarTodoLoQueCoincida(farmaciaId, sucursalId, texto, limite, onProgreso = onProgreso)
     }
 }

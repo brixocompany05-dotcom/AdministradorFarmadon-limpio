@@ -1,9 +1,9 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral
 
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.EstadoFilaVerificacion
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FaseVerificacion
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.filasResultado
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.filasVerificacion
+import com.app.administradorfarmadon.inventario.compartido.logica.EstadoFilaVerificacion
+import com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion
+import com.app.administradorfarmadon.inventario.compartido.logica.filasResultado
+import com.app.administradorfarmadon.inventario.compartido.logica.filasVerificacion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

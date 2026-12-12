@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.configuracion.metodospago.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
@@ -44,13 +45,14 @@ class MetodosPagoRepository(
         }
         val reg = SucursalesPaths.sucursales(db, f).addSnapshotListener { snap, err ->
             if (err != null) {
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             val lista = snap?.documents?.mapNotNull { doc ->
                 SucursalCatalogo(
                     id = doc.id,
-                    nombre = doc.getString("nombre") ?: "Sede sin nombre"
+                    nombre = doc.getString("nombre") ?: "Sede sin nombre",
+                    activa = doc.getBoolean("activa") != false
                 )
             } ?: emptyList()
             trySend(lista)
@@ -61,7 +63,7 @@ class MetodosPagoRepository(
     fun observarMetodosPago(sucursalId: String): Flow<List<InstanciaPago>> = callbackFlow {
         val reg = refMetodos(sucursalId).addSnapshotListener { snap, err ->
             if (err != null) {
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             @Suppress("UNCHECKED_CAST")
@@ -136,8 +138,9 @@ class MetodosPagoRepository(
     }
 }
 
-/** Resumen de una sucursal para el selector de configuración de pagos. */
+/** Resumen de una sucursal para el selector de configuración de pagos y reglas POS. */
 data class SucursalCatalogo(
     val id: String,
-    val nombre: String
+    val nombre: String,
+    val activa: Boolean = true
 )

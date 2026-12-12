@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -28,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.TarjetaGrupo
 
 /**
@@ -96,23 +93,16 @@ fun TarjetaSesionApple(
             }
 
             if (rol.isNotBlank() || moneda.isNotBlank()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (rol.isNotBlank()) {
-                        InsigniaCapsula(
-                            texto = rol.uppercase(),
-                            color = EstiloApple.acento,
-                            icono = Icons.Default.Badge
-                        )
-                    }
-                    if (moneda.isNotBlank()) {
-                        InsigniaCapsula(
-                            texto = moneda.uppercase(),
-                            color = EstiloApple.grafito,
-                            icono = Icons.Default.Payments
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = listOfNotNull(
+                        rol.takeIf { it.isNotBlank() }?.uppercase(),
+                        moneda.takeIf { it.isNotBlank() }?.uppercase()
+                    ).joinToString(" · "),
+                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                    color = FDColors.TextSecondary,
+                    maxLines = 1
+                )
             }
         }
     }
@@ -129,7 +119,7 @@ private fun AvatarSesionApple(nombre: String) {
         modifier = Modifier
             .size(54.dp)
             .clip(CircleShape)
-            .background(EstiloApple.acento),
+            .background(EstiloApple.fondoPista),
         contentAlignment = Alignment.Center
     ) {
         if (iniciales.isNotBlank()) {
@@ -138,7 +128,7 @@ private fun AvatarSesionApple(nombre: String) {
                 style = EstiloApple.cuerpo.copy(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = EstiloApple.textoTitulo
                 )
             )
         } else {

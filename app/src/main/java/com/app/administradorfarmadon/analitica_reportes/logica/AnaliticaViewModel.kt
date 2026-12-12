@@ -37,7 +37,7 @@ class AnaliticaViewModel @JvmOverloads constructor(
     // Profesional retail: se abre en 7 días (tendencia real al primer vistazo).
     // La última elección vive mientras exista esta pantalla: volver no resetea.
     // Solo el cambio de sede/contexto recarga (mismo período, otros datos).
-    private val _periodoSeleccionado = MutableStateFlow(PeriodoAnalitica.ULTIMOS_7_DIAS)
+    private val _periodoSeleccionado = MutableStateFlow(PeriodoAnalitica.ESTE_MES)
     val periodoSeleccionado: StateFlow<PeriodoAnalitica> = _periodoSeleccionado.asStateFlow()
 
     // Fechas personalizadas en ms
@@ -85,7 +85,7 @@ class AnaliticaViewModel @JvmOverloads constructor(
     init {
         observarCambiosDeSucursal()
         resolverPermisoVerSedes()
-        cargarPeriodo(PeriodoAnalitica.ULTIMOS_7_DIAS)
+        cargarPeriodo(PeriodoAnalitica.ESTE_MES)
     }
 
     /**
@@ -99,7 +99,12 @@ class AnaliticaViewModel @JvmOverloads constructor(
             try {
                 val farmaciaId = SessionManager.clienteIdGarantizado
                 if (farmaciaId.isBlank()) return@launch
-                _puedeVerMultisede.value = repository.planPermiteMultiSede(farmaciaId)
+                val planPermite = repository.planPermiteMultiSede(farmaciaId)
+                val sedes = _sucursalesDisponibles.value.ifEmpty {
+                    repository.obtenerSucursales(farmaciaId).also { _sucursalesDisponibles.value = it }
+                }
+                _puedeVerMultisede.value = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                    .hayOtrasSedesOperativas(planPermite, sedes.size)
             } catch (_: Exception) {
                 _puedeVerMultisede.value = false
             }
@@ -318,6 +323,12 @@ class AnaliticaViewModel @JvmOverloads constructor(
             )
         }
         if (jobId != 0L && jobId != cargaJobId) return
+        // El detalle abierto se refresca con la venta fresca de esta misma
+        // emisión: si cambió (anulación, devolución), el modal nunca queda viejo.
+        val selVigente = _ventaSeleccionada.value
+        if (selVigente != null) {
+            _ventaSeleccionada.value = ventas.firstOrNull { it.id == selVigente.id } ?: selVigente
+        }
         _uiState.value = exito
     }
 

@@ -48,7 +48,9 @@ object SelectorAlertas {
     data class PagoAprobadoEntrada(
         val reportadoPorEmail: String = "",
         val documentoId: String,
-        val marcaTiempoMs: Long
+        val marcaTiempoMs: Long,
+        /** Alta manual del panel: no es un pago subido por la farmacia. */
+        val esAltaInicial: Boolean = false
     )
 
     /** Todo lo que el supervisor necesita para decidir, ya libre de Firebase. */
@@ -150,16 +152,29 @@ object SelectorAlertas {
                 aprobado.reportadoPorEmail,
                 entrada.emailActual)
         ) {
+            // El alta manual del panel no es un pago: no se felicita por una
+            // constancia que nadie subió. Se da la bienvenida a la farmacia.
+            val esAlta = aprobado.esAltaInicial
             candidatas.add(
                 AlertaSuscripcionItem(
-                    id = "PAGO_OK_${aprobado.documentoId}_${aprobado.marcaTiempoMs}",
+                    id = if (esAlta) {
+                        "ALTA_OK_${aprobado.documentoId}_${aprobado.marcaTiempoMs}"
+                    } else {
+                        "PAGO_OK_${aprobado.documentoId}_${aprobado.marcaTiempoMs}"
+                    },
                     referenciaId = aprobado.documentoId,
                     tipo = TipoAlertaSuscripcion.PAGO_EXITOSO,
-                    titulo = "¡Tu pago fue aprobado!",
-                    mensaje = "BRIXO validó tu constancia. Tu suscripción sigue vigente. ¡Gracias!",
+                    titulo = if (esAlta) "¡Tu farmacia fue aprobada!" else "¡Tu pago fue aprobado!",
+                    mensaje = if (esAlta) {
+                        "BRIXO activó tu farmacia con el plan contratado. Ya puedes operar."
+                    } else {
+                        "BRIXO validó tu constancia. Tu suscripción sigue vigente. ¡Gracias!"
+                    },
                     fechaReferencia = "",
-                    esPersistente = true,
-                    autoHideSegundos = 0,
+                    // La bienvenida al alta se va sola: informa, no persigue.
+                    // Un pago real sí espera confirmación.
+                    esPersistente = !esAlta,
+                    autoHideSegundos = if (esAlta) 7 else 0,
                     esSoloAdminODueno = false
                 )
             )
@@ -211,11 +226,11 @@ object SelectorAlertas {
                         titulo = "Tu plan vence el $fFinHumana",
                         mensaje = "Recuerda coordinar tu renovación con anticipación. La ventana para subir tu voucher abre los últimos ${CalculadorSuscripcion.DIAS_VENTANA_PAGO} días o al vencer.",
                         fechaReferencia = fFinHumana,
-                        // Persistente a propósito: no se borra solo. Desaparece cuando la persona
-                        // toca "Entendido"; ahí recién queda marcado como visto de ESTE mes. Al
-                        // renovar, la fecha de vencimiento cambia, el id cambia y vuelve a avisar.
-                        esPersistente = true,
-                        autoHideSegundos = 0,
+                        // Flotante y con cierre automático: informa el vencimiento
+                        // sin quedarse tapando el trabajo. También se puede cerrar
+                        // a mano o deslizando; al renovar, el id cambia y vuelve.
+                        esPersistente = false,
+                        autoHideSegundos = 8,
                         // Lo ve CUALQUIERA (regla de experiencia del dueño): no se limita al dueño,
                         // porque el personal en caja también debe estar al tanto del vencimiento.
                         esSoloAdminODueno = false

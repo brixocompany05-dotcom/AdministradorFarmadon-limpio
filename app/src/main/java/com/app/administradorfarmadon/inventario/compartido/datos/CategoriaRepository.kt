@@ -6,7 +6,7 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.EstadoCatalogo
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -75,10 +75,12 @@ class CategoriaRepository(
             val limpio = CatalogoEmpaques.limpiarCategoria(nombreLimpio)
             require(limpio.isNotBlank()) { "Elige la categoría del producto (es obligatoria)." }
             val ref = FarmadonPaths.categorias(db, farmaciaId)
+            val visitadas = mutableSetOf<String>()
             // Camino exacto: la ficha trae el id de la categoría que ya eligió.
             // Se lee su nombre vivo dentro del candado para no guardar un
             // nombre viejo si otra persona la renombró.
             if (idSugerido.isNotBlank()) {
+                visitadas += idSugerido
                 val snapId = tx.get(ref.document(idSugerido))
                 if (snapId.exists()) {
                     val canonico = snapId.getString("nombre")?.trim().orEmpty().ifBlank { limpio }
@@ -87,6 +89,10 @@ class CategoriaRepository(
                 Log.w(TAG, "La categoría sugerida '$idSugerido' ya no existe; se resuelve por llave.")
             }
             for (llave in CatalogoEmpaques.llavesCandidatas(limpio)) {
+                // Una misma categoría no se lee dos veces en la transacción:
+                // si otra terminal la escribe entre las dos lecturas, Firestore
+                // aborta con "Document version changed between two reads".
+                if (!visitadas.add(llave)) continue
                 val snap = tx.get(ref.document(llave))
                 if (snap.exists()) {
                     val canonico = snap.getString("nombre")?.trim().orEmpty().ifBlank { limpio }

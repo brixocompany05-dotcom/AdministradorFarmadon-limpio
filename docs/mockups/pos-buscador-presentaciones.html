@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Farmadon · POS — Buscador con presentaciones agrupadas</title>
+<style>
+  :root {
+    --lienzo: #EDEEF2;
+    --fondo: #F5F5F7;
+    --tarjeta: #FFFFFF;
+    --superficie: #EBEBF0;
+    --texto: #1C1C1E;
+    --secundario: #6E6E73;
+    --muted: #9A9AA0;
+    --borde: rgba(0, 0, 0, 0.07);
+    --acento: #1D6BF3;
+    --acento-suave: #EAF1FE;
+    --verde: #1E9E5A;
+    --verde-suave: #E8F6EE;
+    --ambar: #C77E12;
+    --ambar-suave: #FBF3E4;
+    --elastica: cubic-bezier(0.34, 1.4, 0.64, 1);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+    background: linear-gradient(160deg, #E3E5EA 0%, #EDEEF2 60%);
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: var(--texto);
+  }
+  .origen { transform-origin: top center; }
+
+  /* ── Marco tablet ── */
+  .tablet {
+    width: 1280px;
+    height: 800px;
+    background: #0E0E10;
+    border-radius: 26px;
+    padding: 12px;
+    box-shadow: 0 30px 80px rgba(20, 24, 40, 0.35), 0 4px 16px rgba(20, 24, 40, 0.18);
+    display: flex;
+    flex-direction: column;
+  }
+  .pantalla {
+    flex: 1;
+    background: var(--fondo);
+    border-radius: 16px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .barra-estado {
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 22px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--texto);
+    background: var(--fondo);
+  }
+  .barra-estado .der { display: flex; gap: 7px; align-items: center; }
+  .gesto { height: 18px; background: var(--fondo); display: grid; place-items: center; }
+  .gesto span { width: 130px; height: 4px; border-radius: 9999px; background: rgba(0,0,0,0.25); }
+
+  /* ── App ── */
+  .app { flex: 1; display: flex; min-height: 0; }
+  .rail {
+    width: 64px;
+    background: var(--tarjeta);
+    border-right: 1px solid var(--borde);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 14px 0;
+    gap: 6px;
+  }
+  .rail button {
+    width: 44px; height: 44px;
+    border: none; background: transparent; border-radius: 14px;
+    display: grid; place-items: center; cursor: pointer;
+    color: var(--secundario);
+    transition: background 220ms var(--elastica), color 220ms;
+  }
+  .rail button.activa { background: var(--acento-suave); color: var(--acento); }
+
+  .pos { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .pos-cabecera {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 22px 6px;
+  }
+  .pos-cabecera h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.2px; }
+  .pos-cabecera .meta { font-size: 12px; color: var(--secundario); font-weight: 500; }
+
+  .paneles { flex: 1; display: flex; gap: 14px; padding: 8px 22px 16px; min-height: 0; }
+
+  /* ── Buscador ── */
+  .buscador { flex: 1.55; display: flex; flex-direction: column; min-width: 0; }
+  .campo {
+    height: 46px;
+    background: var(--tarjeta);
+    border: 1px solid var(--borde);
+    border-radius: 9999px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 18px;
+    color: var(--muted);
+    font-size: 13.5px;
+    box-shadow: 0 1px 3px rgba(16,24,40,0.04);
+  }
+  .campo .chip-escaner {
+    margin-left: auto;
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.3px;
+    color: var(--verde); background: var(--verde-suave);
+    padding: 4px 10px; border-radius: 9999px;
+  }
+  .segmentado {
+    margin: 12px 0 10px;
+    display: inline-flex;
+    background: var(--superficie);
+    border-radius: 9999px;
+    padding: 3px;
+    align-self: flex-start;
+  }
+  .segmentado button {
+    border: none; background: transparent;
+    padding: 7px 18px; border-radius: 9999px;
+    font-size: 12.5px; font-weight: 600; color: var(--secundario);
+    cursor: pointer;
+    transition: all 240ms var(--elastica);
+  }
+  .segmentado button.activa {
+    background: var(--tarjeta);
+    color: var(--texto);
+    box-shadow: 0 1px 4px rgba(16,24,40,0.10);
+  }
+  .rotulo-modo { font-size: 11.5px; color: var(--muted); margin: 0 2px 8px; min-height: 15px; }
+
+  .resultados { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+
+  .fila {
+    background: var(--tarjeta);
+    border: 1px solid var(--borde);
+    border-radius: 20px;
+    padding: 12px 14px;
+    display: flex; align-items: center; gap: 12px;
+    box-shadow: 0 1px 3px rgba(16,24,40,0.04);
+    transition: box-shadow 220ms var(--elastica), transform 220ms var(--elastica);
+  }
+  .fila.clicable { cursor: pointer; }
+  .fila.clicable:active { transform: scale(0.985); }
+  .icono-producto {
+    width: 42px; height: 42px; border-radius: 13px;
+    background: var(--acento-suave); color: var(--acento);
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  .datos { flex: 1; min-width: 0; }
+  .datos .nombre { font-size: 14px; font-weight: 600; letter-spacing: -0.1px; }
+  .datos .detalle { font-size: 12px; color: var(--secundario); margin-top: 2px; }
+  .datos .stock { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--secundario); margin-top: 4px; font-weight: 500; }
+  .punto { width: 7px; height: 7px; border-radius: 9999px; }
+  .punto.ok { background: var(--verde); }
+  .punto.bajo { background: var(--ambar); }
+  .precio { font-size: 14.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .btn-agregar {
+    border: none; cursor: pointer;
+    background: var(--acento); color: #fff;
+    font-size: 12.5px; font-weight: 700;
+    min-height: 44px; padding: 0 18px; border-radius: 9999px;
+    display: inline-flex; align-items: center; gap: 6px;
+    transition: transform 240ms var(--elastica), background 200ms;
+  }
+  .btn-agregar:active { transform: scale(0.93); }
+  .btn-agregar.hecho { background: var(--verde); }
+
+  /* Grupo expandible — el radio crece al abrir (shape morphing M3E sutil) */
+  .grupo {
+    background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 20px;
+    box-shadow: 0 1px 3px rgba(16,24,40,0.04); overflow: hidden;
+    transition: border-radius 300ms var(--elastica);
+  }
+  .grupo.abierto { border-radius: 24px; }
+  .grupo-cabecera {
+    width: 100%; border: none; background: transparent; cursor: pointer;
+    display: flex; align-items: center; gap: 12px; padding: 12px 14px; text-align: left;
+    font-family: inherit; color: var(--texto);
+    transition: background 200ms;
+  }
+  .grupo-cabecera:active { background: rgba(0,0,0,0.025); }
+  .insignia {
+    font-size: 10.5px; font-weight: 700; color: var(--acento);
+    background: var(--acento-suave); padding: 4px 10px; border-radius: 9999px;
+    margin-left: 8px; white-space: nowrap;
+  }
+  .chevron { margin-left: auto; color: var(--muted); transition: transform 280ms var(--elastica); flex-shrink: 0; }
+  .grupo.abierto .chevron { transform: rotate(180deg); }
+  .hijas { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 300ms var(--elastica); }
+  .grupo.abierto .hijas { grid-template-rows: 1fr; }
+  .hijas > div { overflow: hidden; }
+  /* Entrada GPU de las hijas: solo opacity/transform (compositadas, R34) */
+  .hijas > div > .hija, .hijas > div > div { opacity: 0; transform: translateY(-6px); transition: opacity 260ms ease, transform 320ms var(--elastica); }
+  .grupo.abierto .hijas > div > .hija, .grupo.abierto .hijas > div > div { opacity: 1; transform: none; }
+  .hija {
+    display: flex; align-items: center; gap: 12px;
+    margin: 0 14px 8px 20px;
+    padding: 10px 12px;
+    background: var(--fondo);
+    border: 1px solid var(--borde);
+    border-radius: 15px;
+  }
+  .hija:first-child { margin-top: 0; }
+  .hija .guia { width: 3px; align-self: stretch; border-radius: 9999px; background: var(--acento); opacity: 0.35; }
+
+  /* ── Carrito ── */
+  .carrito { flex: 1; max-width: 390px; display: flex; flex-direction: column; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 22px; padding: 16px; box-shadow: 0 1px 3px rgba(16,24,40,0.04); }
+  .carrito h2 { font-size: 14px; font-weight: 700; }
+  .carrito .sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .carrito-lista { flex: 1; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .vacio { color: var(--muted); font-size: 12.5px; text-align: center; margin-top: 40px; line-height: 1.5; }
+  .item-carrito { background: var(--fondo); border: 1px solid var(--borde); border-radius: 14px; padding: 10px 12px; }
+  .item-carrito .linea1 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .item-carrito .n { font-size: 12.5px; font-weight: 600; }
+  .item-carrito .p { font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .item-carrito .linea2 { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+  .item-carrito .pres { font-size: 11px; color: var(--secundario); }
+  .stepper { display: flex; align-items: center; gap: 10px; }
+  .stepper button { width: 28px; height: 28px; border-radius: 9999px; border: 1px solid var(--borde); background: var(--tarjeta); cursor: pointer; display: grid; place-items: center; color: var(--secundario); transition: transform 200ms var(--elastica); }
+  .stepper button:active { transform: scale(0.88); }
+  .stepper .q { font-size: 13px; font-weight: 700; min-width: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+  .totales { border-top: 1px solid var(--borde); margin-top: 10px; padding-top: 12px; }
+  .totales .fila-t { display: flex; justify-content: space-between; font-size: 13px; color: var(--secundario); margin-bottom: 6px; }
+  .totales .fila-t.total { font-size: 17px; font-weight: 800; color: var(--texto); font-variant-numeric: tabular-nums; }
+  .btn-cobrar {
+    width: 100%; height: 48px; border: none; border-radius: 9999px;
+    background: var(--acento); color: #fff; font-size: 14.5px; font-weight: 700;
+    cursor: pointer; margin-top: 8px; font-family: inherit;
+    transition: transform 240ms var(--elastica), opacity 200ms;
+  }
+  .btn-cobrar:disabled { opacity: 0.4; cursor: default; }
+  .btn-cobrar:not(:disabled):active { transform: scale(0.97); }
+</style>
+</head>
+<body>
+<div class="origen" id="origen">
+  <div class="tablet">
+    <div class="pantalla">
+      <div class="barra-estado">
+        <span>5:15 p.m.</span>
+        <span class="der">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+          <svg width="18" height="14" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="21" height="12" rx="3.5"/><rect x="3.5" y="3.5" width="13" height="7" rx="1.5" fill="currentColor" stroke="none"/><path d="M24.5 5v4" stroke-linecap="round"/></svg>
+        </span>
+      </div>
+      <div class="app">
+        <nav class="rail">
+          <button title="Ventas"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2.5 3h2l2.6 12.4a2 2 0 0 0 2 1.6h9.2a2 2 0 0 0 2-1.6L22 7H6"/></svg></button>
+          <button title="Inventario"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8.5 12 3 3 8.5v7L12 21l9-5.5v-7Z"/><path d="M3 8.5 12 14l9-5.5"/><path d="M12 14v7"/></svg></button>
+          <button title="Compras"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6h13v11h-13z"/><path d="M14.5 10h4l3 3.5V17h-7"/><circle cx="6" cy="19.5" r="1.8"/><circle cx="17.5" cy="19.5" r="1.8"/></svg></button>
+          <button title="Reportes"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6"/></svg></button>
+          <button title="Clientes"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></button>
+          <button class="activa" title="POS"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 20V10M18 20V4M6 20v-4"/></svg></button>
+          <button title="Ajustes" style="margin-top:auto"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
+        </nav>
+        <section class="pos">
+          <div class="pos-cabecera">
+            <h1>Punto de venta</h1>
+            <span class="meta">Caja 1 · Maritza R. · Turno cuadrado</span>
+          </div>
+          <div class="paneles">
+            <section class="buscador">
+              <div class="campo">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                Buscar producto o escanear código…
+                <span class="chip-escaner">ESCÁNER LISTO</span>
+              </div>
+              <div class="segmentado">
+                <button id="btnAntes" onclick="cambiarModo('antes')">Antes</button>
+                <button id="btnDespues" class="activa" onclick="cambiarModo('despues')">Propuesto</button>
+              </div>
+              <p class="rotulo-modo" id="rotuloModo"></p>
+              <div class="resultados" id="resultados"></div>
+            </section>
+            <aside class="carrito">
+              <h2>Carrito</h2>
+              <p class="sub" id="resumenCarrito">Sin productos todavía</p>
+              <div class="carrito-lista" id="carritoLista">
+                <p class="vacio">Toca «Agregar» en un producto<br>para empezar la venta.</p>
+              </div>
+              <div class="totales">
+                <div class="fila-t"><span>Items</span><span id="tItems">0</span></div>
+                <div class="fila-t total"><span>Total</span><span id="tTotal">S/ 0.00</span></div>
+              </div>
+              <button class="btn-cobrar" id="btnCobrar" disabled>Selecciona el método de cobro</button>
+            </aside>
+          </div>
+        </section>
+      </div>
+      <div class="gesto"><span></span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const productos = [
+    { id: 'paracetamol', nombre: 'Paracetamol 500 mg', cat: 'Analgésico', presentaciones: [
+      { id: 'p1', nombre: 'Caja x 100 Tab', precio: 3.50, stock: 12, unidad: 'cajas' }
+    ]},
+    { id: 'amoxi', nombre: 'Amoxicilina 500 mg', cat: 'Antibióticos', presentaciones: [
+      { id: 'a1', nombre: 'Caja x 30 Tab', precio: 12.00, stock: 2, unidad: 'cajas' },
+      { id: 'a2', nombre: 'Blíster x 10 Tab', precio: 5.00, stock: 4, unidad: 'blísteres' }
+    ]},
+    { id: 'ibuprofeno', nombre: 'Ibuprofeno 400 mg', cat: 'Antiinflamatorio', presentaciones: [
+      { id: 'i1', nombre: 'Frasco x 100 Tab', precio: 8.00, stock: 6, unidad: 'frascos' }
+    ]},
+    { id: 'losartan', nombre: 'Losartán 50 mg', cat: 'Antihipertensivo', presentaciones: [
+      { id: 'l1', nombre: 'Caja x 30 Tab', precio: 10.00, stock: 5, unidad: 'cajas' },
+      { id: 'l2', nombre: 'Blíster x 10 Tab', precio: 3.50, stock: 8, unidad: 'blísteres' }
+    ]}
+  ];
+
+  let modo = 'despues';
+  const carrito = new Map();
+
+  const iconoPildora = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="4" transform="rotate(-35 12 12)"/><path d="M8.5 8.5l7 7"/></svg>`;
+  const iconoPlus = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
+  const iconoMenos = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg>`;
+  const chevron = `<svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
+  const soles = v => `S/ ${v.toFixed(2)}`;
+
+  function stockHtml(p) {
+    const bajo = p.stock <= 2;
+    return `<div class="stock"><span class="punto ${bajo ? 'bajo' : 'ok'}"></span>${p.stock} ${p.unidad} en farmacia</div>`;
+  }
+
+  function btnAgregarHtml(clave, pres, compacto) {
+    return `<button class="btn-agregar" ${compacto ? 'style="padding:0 14px"' : ''} onclick="agregar('${clave}','${pres.id}',this)">${iconoPlus} Agregar</button>`;
+  }
+
+  function render() {
+    const cont = document.getElementById('resultados');
+    const rotulo = document.getElementById('rotuloModo');
+    document.getElementById('btnAntes').classList.toggle('activa', modo === 'antes');
+    document.getElementById('btnDespues').classList.toggle('activa', modo === 'despues');
+
+    if (modo === 'antes') {
+      rotulo.textContent = 'Hoy: una fila suelta por presentación — el nombre se repite y toca escanear con la vista en cada venta.';
+      cont.innerHTML = productos.flatMap(prod => prod.presentaciones.map(pres => `
+        <div class="fila">
+          <div class="icono-producto">${iconoPildora}</div>
+          <div class="datos">
+            <div class="nombre">${prod.nombre}</div>
+            <div class="detalle">${pres.nombre} · ${prod.cat}</div>
+            ${stockHtml(pres)}
+          </div>
+          <span class="precio">${soles(pres.precio)}</span>
+          ${btnAgregarHtml(prod.id, pres)}
+        </div>`)).join('');
+    } else {
+      rotulo.textContent = 'Propuesto: una fila por producto — tócala para desplegar sus presentaciones. Con una sola, se agrega directo. El escáner no cambia.';
+      cont.innerHTML = productos.map(prod => {
+        if (prod.presentaciones.length === 1) {
+          const pres = prod.presentaciones[0];
+          return `
+          <div class="fila">
+            <div class="icono-producto">${iconoPildora}</div>
+            <div class="datos">
+              <div class="nombre">${prod.nombre}</div>
+              <div class="detalle">${pres.nombre} · ${prod.cat}</div>
+              ${stockHtml(pres)}
+            </div>
+            <span class="precio">${soles(pres.precio)}</span>
+            ${btnAgregarHtml(prod.id, pres)}
+          </div>`;
+        }
+        const precios = prod.presentaciones.map(p => p.precio);
+        const min = Math.min(...precios), max = Math.max(...precios);
+        const rango = min === max ? soles(min) : `${soles(min)} – ${soles(max)}`;
+        const hijas = prod.presentaciones.map(pres => `
+          <div class="hija">
+            <div class="guia"></div>
+            <div class="datos">
+              <div class="nombre" style="font-size:13px">${pres.nombre}</div>
+              ${stockHtml(pres)}
+            </div>
+            <span class="precio" style="font-size:13.5px">${soles(pres.precio)}</span>
+            ${btnAgregarHtml(prod.id, pres, true)}
+          </div>`).join('');
+        return `
+        <div class="grupo" id="grupo_${prod.id}">
+          <button class="grupo-cabecera" onclick="alternarGrupo('${prod.id}')">
+            <div class="icono-producto">${iconoPildora}</div>
+            <div class="datos">
+              <div class="nombre">${prod.nombre} <span class="insignia">${prod.presentaciones.length} presentaciones</span></div>
+              <div class="detalle">${prod.cat} · ${rango}</div>
+            </div>
+            ${chevron}
+          </button>
+          <div class="hijas"><div>${hijas}</div></div>
+        </div>`;
+      }).join('');
+      const amoxi = document.getElementById('grupo_amoxi');
+      if (amoxi) amoxi.classList.add('abierto');
+    }
+  }
+
+  function alternarGrupo(id) {
+    document.getElementById('grupo_' + id).classList.toggle('abierto');
+  }
+
+  function agregar(prodId, presId, btn) {
+    const prod = productos.find(p => p.id === prodId);
+    const pres = prod.presentaciones.find(x => x.id === presId);
+    const clave = prodId + '/' + presId;
+    const actual = carrito.get(clave);
+    carrito.set(clave, { producto: prod.nombre, pres: pres.nombre, precio: pres.precio, cantidad: (actual?.cantidad || 0) + 1 });
+    renderCarrito();
+    if (btn) {
+      const original = btn.innerHTML;
+      btn.classList.add('hecho');
+      btn.innerHTML = '✓ Agregado';
+      setTimeout(() => { btn.classList.remove('hecho'); btn.innerHTML = original; }, 900);
+    }
+  }
+
+  function cambiarCantidad(clave, delta) {
+    const item = carrito.get(clave);
+    if (!item) return;
+    const nueva = item.cantidad + delta;
+    if (nueva <= 0) carrito.delete(clave); else carrito.set(clave, { ...item, cantidad: nueva });
+    renderCarrito();
+  }
+
+  function renderCarrito() {
+    const lista = document.getElementById('carritoLista');
+    const items = [...carrito.entries()];
+    if (items.length === 0) {
+      lista.innerHTML = '<p class="vacio">Toca «Agregar» en un producto<br>para empezar la venta.</p>';
+    } else {
+      lista.innerHTML = items.map(([clave, it]) => `
+        <div class="item-carrito">
+          <div class="linea1"><span class="n">${it.producto}</span><span class="p">${soles(it.precio * it.cantidad)}</span></div>
+          <div class="linea2">
+            <span class="pres">${it.pres}</span>
+            <span class="stepper">
+              <button onclick="cambiarCantidad('${clave}',-1)">${iconoMenos}</button>
+              <span class="q">${it.cantidad}</span>
+              <button onclick="cambiarCantidad('${clave}',1)">${iconoPlus}</button>
+            </span>
+          </div>
+        </div>`).join('');
+    }
+    const totalItems = items.reduce((s, [, it]) => s + it.cantidad, 0);
+    const total = items.reduce((s, [, it]) => s + it.precio * it.cantidad, 0);
+    document.getElementById('tItems').textContent = totalItems;
+    document.getElementById('tTotal').textContent = soles(total);
+    const btn = document.getElementById('btnCobrar');
+    btn.disabled = total === 0;
+    btn.textContent = total === 0 ? 'Selecciona el método de cobro' : `Cobrar ${soles(total)}`;
+    document.getElementById('resumenCarrito').textContent = total === 0 ? 'Sin productos todavía' : `${totalItems} item${totalItems === 1 ? '' : 's'} en el carrito`;
+  }
+
+  function cambiarModo(m) { modo = m; render(); }
+
+  function escalar() {
+    const s = Math.min(1, (window.innerWidth - 40) / 1304, (window.innerHeight - 40) / 824);
+    document.getElementById('origen').style.transform = `scale(${s})`;
+    document.getElementById('origen').style.height = 824 * s + 'px';
+  }
+  window.addEventListener('resize', escalar);
+
+  render();
+  renderCarrito();
+  escalar();
+</script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.compras.ui.componentes.proveedores
 
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -129,7 +130,7 @@ fun DialogoCambiarProveedor(
 
     val esMismoProveedor = proveedorSeleccionado != null && (
         if (provActualEntidad != null) proveedorSeleccionado!!.id == provActualEntidad.id
-        else perteneceAProveedor(producto, proveedorSeleccionado!!, proveedores)
+        else perteneceAProveedor(producto, proveedorSeleccionado!!)
     )
 
     val defCant = remember(producto.id) { maxOf(1, producto.minStock - producto.stock) }
@@ -143,6 +144,7 @@ fun DialogoCambiarProveedor(
             dismissOnClickOutside = !guardando
         )
     ) {
+        AplicarBloqueoTecladoVentana()
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -165,23 +167,15 @@ fun DialogoCambiarProveedor(
                         .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
-                    // ── 1. CABECERA APPLE PRO ──
+                    // ── 1. CABECERA COMPACTA CON CÁPSULA DE PRODUCTO ──
                     CabeceraDialogoCambiarProveedorApple(
+                        producto = producto,
                         tieneProveedorActual = tieneProveedorActual,
                         guardando = guardando,
                         onDismiss = onDismiss
                     )
 
-                    ReglaDocumentoApple(sangria = 0.dp)
-
-                    // ── 2. TARJETA DE IDENTIDAD DEL MEDICAMENTO ──
-                    TarjetaProductoApple(
-                        producto = producto,
-                        tieneProveedorActual = tieneProveedorActual,
-                        proveedorActualNombre = proveedorActualNombre
-                    )
-
-                    // ── 3. BUSCADOR EN VIVO DE DROGUERÍAS ──
+                    // ── 2. BUSCADOR EN VIVO DE DROGUERÍAS ──
                     BuscadorApple(
                         texto = busquedaProveedor,
                         onTextoCambiado = { busquedaProveedor = it },
@@ -189,30 +183,15 @@ fun DialogoCambiarProveedor(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // ── 4. RÓTULO DE SELECCIÓN ──
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    if (avisoSeleccionVencida) {
                         Text(
-                            text = "Selecciona el nuevo proveedor",
-                            style = EstiloApple.tituloSeccion.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = FDColors.TextSecondary
+                            text = "El elegido ya no está activo",
+                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                            color = EstiloApple.ambar
                         )
-                        if (avisoSeleccionVencida) {
-                            Text(
-                                text = "El elegido ya no está activo",
-                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                                color = EstiloApple.ambar
-                            )
-                        }
                     }
 
-                    // ── 5. LISTA DE PROVEEDORES EN TARJETA INSET GROUPED ──
+                    // ── 3. LISTA DE PROVEEDORES ──
                     CardListaProveedoresApple(
                         proveedoresFiltrados = proveedoresFiltrados,
                         proveedorSeleccionadoId = proveedorSeleccionado?.id,
@@ -229,7 +208,7 @@ fun DialogoCambiarProveedor(
                             .weight(1f)
                     )
 
-                    // ── 6. STEPPER: SUMAR AL PEDIDO DE HOY ──
+                    // ── 4. STEPPER: SUMAR AL PEDIDO ──
                     SelectorCantidadAPedirApple(
                         cantidadAPedir = cantidadAPedir,
                         empaque = producto.empaque,
@@ -237,27 +216,24 @@ fun DialogoCambiarProveedor(
                         onSumar = { cantidadAPedir++ }
                     )
 
-                    // ── 7. GARANTÍA DE AUDITORÍA Y AVISO DE ERROR ──
+                    // ── 5. GARANTÍA SUTIL Y AVISO DE ERROR ──
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(EstiloApple.verde.copy(alpha = 0.08f))
-                            .border(BorderStroke(0.5.dp, EstiloApple.verde.copy(alpha = 0.25f)), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.VerifiedUser,
                             contentDescription = null,
-                            tint = EstiloApple.verde,
-                            modifier = Modifier.size(15.dp)
+                            tint = FDColors.TextTertiary,
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "Garantía de Auditoría: No altera facturas anteriores, lotes ni Kardex.",
+                            text = "No altera facturas anteriores ni Kardex",
                             style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                            color = FDColors.TextSecondary
+                            color = FDColors.TextTertiary
                         )
                     }
 
@@ -298,10 +274,11 @@ fun DialogoCambiarProveedor(
 }
 
 /**
- * Cabecera modal con monograma de intercambio, título en Title Case y botón de cierre discreto.
+ * Cabecera modal compacta: título + cápsula del producto en una sola línea + botón de cierre.
  */
 @Composable
 private fun CabeceraDialogoCambiarProveedorApple(
+    producto: PharmProduct,
     tieneProveedorActual: Boolean,
     guardando: Boolean,
     onDismiss: () -> Unit
@@ -313,39 +290,46 @@ private fun CabeceraDialogoCambiarProveedorApple(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f)
         ) {
-            Box(
+            Text(
+                text = if (tieneProveedorActual) "Cambiar proveedor" else "Vincular proveedor",
+                style = EstiloApple.tituloSeccion.copy(
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = FDColors.TextPrimary,
+                maxLines = 1
+            )
+
+            val resumenProd = listOfNotNull(
+                producto.name,
+                producto.empaque.takeIf { it.isNotBlank() },
+                "${producto.stock}u"
+            ).joinToString(" · ")
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(EstiloApple.acento.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
+                    .clip(RoundedCornerShape(50))
+                    .background(EstiloApple.fondoPista)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.SwapHoriz,
+                    imageVector = Icons.Default.Medication,
                     contentDescription = null,
                     tint = EstiloApple.acento,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(14.dp)
                 )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = if (tieneProveedorActual) "Cambiar Proveedor" else "Vincular a Proveedor",
-                    style = EstiloApple.tituloSeccion.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
+                    text = resumenProd,
+                    style = EstiloApple.auxiliar.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     ),
                     color = FDColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Define qué droguería abastecerá este producto habitualmente",
-                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                    color = FDColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -367,67 +351,6 @@ private fun CabeceraDialogoCambiarProveedorApple(
                 modifier = Modifier.size(16.dp)
             )
         }
-    }
-}
-
-/**
- * Tarjeta Inset Grouped del producto: nombre, empaque, stock actual y estado del proveedor vigente.
- */
-@Composable
-private fun TarjetaProductoApple(
-    producto: PharmProduct,
-    tieneProveedorActual: Boolean,
-    proveedorActualNombre: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(EstiloApple.fondoAgrupado)
-            .border(BorderStroke(0.5.dp, EstiloApple.bordeSubbloque), RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(EstiloApple.acento.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Medication,
-                contentDescription = null,
-                tint = EstiloApple.acento,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = producto.name,
-                style = EstiloApple.cuerpo.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                color = FDColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            val detalles = listOfNotNull(
-                producto.empaque.takeIf { it.isNotBlank() },
-                "Stock: ${producto.stock}u"
-            ).joinToString(" · ")
-            Text(
-                text = detalles,
-                style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                color = FDColors.TextSecondary
-            )
-        }
-
-        InsigniaCapsula(
-            texto = if (tieneProveedorActual) proveedorActualNombre else "Sin proveedor",
-            color = if (tieneProveedorActual) EstiloApple.acento else EstiloApple.ambar
-        )
     }
 }
 
@@ -482,7 +405,7 @@ private fun CardListaProveedoresApple(
                     val esElActual = if (provActualId != null) {
                         prov.id == provActualId
                     } else {
-                        perteneceAProveedor(producto, prov, todosLosProveedores)
+                        perteneceAProveedor(producto, prov)
                     }
                     FilaProveedorSeleccionableApple(
                         proveedor = prov,
@@ -638,7 +561,7 @@ private fun SelectorCantidadAPedirApple(
 
             Column {
                 Text(
-                    text = "Sumar al pedido de compras",
+                    text = "Sumar al pedido",
                     style = EstiloApple.cuerpo.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
@@ -647,7 +570,7 @@ private fun SelectorCantidadAPedirApple(
                 )
                 Text(
                     text = if (cantidadAPedir > 0) {
-                        "Se sumará al borrador del proveedor"
+                        "Se agregará al borrador del proveedor seleccionado"
                     } else {
                         "Solo vincular sin generar compra"
                     },

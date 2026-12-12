@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.metodospago.datos.SucursalCatalogo
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
@@ -54,17 +55,18 @@ fun HeaderMetodosPago(
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(EstiloApple.fondoPista)
+                    .background(EstiloApple.fondoTarjeta)
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center
             ) {
@@ -82,7 +84,7 @@ fun HeaderMetodosPago(
                 Text(
                     text = "Métodos de cobro y pago",
                     style = EstiloApple.cuerpo.copy(
-                        fontSize = 24.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.4).sp
                     ),
@@ -91,10 +93,10 @@ fun HeaderMetodosPago(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Cuentas bancarias, billeteras digitales y canales de cobro de tu farmacia",
+                    text = "Canales y cuentas oficiales para cobrar en mostrador",
                     style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                     color = FDColors.TextSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -105,6 +107,8 @@ fun HeaderMetodosPago(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            BotonGuiaDirecta(tutorialId = "metodos_pago")
+
             SelectorSucursal(
                 sucursales = sucursales,
                 sucursalConfiguradaId = sucursalConfiguradaId,
@@ -126,7 +130,7 @@ fun HeaderMetodosPago(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = "$totalActivas activos",
+                    text = if (totalActivas == 1) "1 activo" else "$totalActivas activos",
                     style = EstiloApple.cuerpoPequeno.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold

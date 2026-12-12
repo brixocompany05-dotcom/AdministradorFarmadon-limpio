@@ -51,6 +51,8 @@ class PlanFacturacionViewModel @JvmOverloads constructor(
     // Escucha viva del acuse de la guía del ciclo actual. Se cancela y reinicia cuando el
     // ciclo cambia (al renovar), así la guía renace como notificación nueva.
     private var guiaJob: Job? = null
+    /** El colector principal (combine de 5 flujos) vive aquí para poder cancelarlo al salir. */
+    private var tiempoRealJob: Job? = null
     private var clienteIdActual: String = ""
     private var acuseActual: String = ""
 
@@ -58,8 +60,23 @@ class PlanFacturacionViewModel @JvmOverloads constructor(
         iniciarEscuchaTiempoReal()
     }
 
+    /**
+     * Desmontaje total al cerrar sesión: cancela la escucha de la guía y
+     * devuelve el estado a su valor inicial, sin datos del plan ajeno.
+     */
+    fun alCerrarSesion() {
+        tiempoRealJob?.cancel()
+        tiempoRealJob = null
+        guiaJob?.cancel()
+        guiaJob = null
+        clienteIdActual = ""
+        acuseActual = ""
+        _uiState.value = PlanFacturacionUiState()
+    }
+
     fun iniciarEscuchaTiempoReal() {
-        viewModelScope.launch {
+        tiempoRealJob?.cancel()
+        tiempoRealJob = viewModelScope.launch {
             _uiState.update { it.copy(cargando = true, error = null) }
             try {
                 val clienteId = repository.resolverClienteId()
@@ -200,6 +217,7 @@ class PlanFacturacionViewModel @JvmOverloads constructor(
 
     override fun onCleared() {
         super.onCleared()
+        tiempoRealJob?.cancel()
         guiaJob?.cancel()
     }
 }

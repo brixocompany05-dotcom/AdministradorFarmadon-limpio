@@ -180,11 +180,6 @@ internal fun PanelCorregirCostoLote(
                             ),
                             color = EstiloApple.textoTitulo
                         )
-                        Text(
-                            text = "Queda en el Kardex",
-                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                            color = EstiloApple.textoSecundario
-                        )
                     }
 
                     Box(
@@ -308,11 +303,6 @@ internal fun PanelCorregirCostoLote(
                 FilaCostoResumen(
                     etiqueta = "Valor del lote",
                     valor = MonedaHelper.formatearSimple(costoDestino * totalUnidades)
-                )
-                Text(
-                    text = "El costo anterior queda en el Kardex con tu motivo.",
-                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                    color = EstiloApple.textoSecundario
                 )
             }
         }

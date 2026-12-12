@@ -6,7 +6,7 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadCategoria
 import com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.EstadoCatalogo
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query

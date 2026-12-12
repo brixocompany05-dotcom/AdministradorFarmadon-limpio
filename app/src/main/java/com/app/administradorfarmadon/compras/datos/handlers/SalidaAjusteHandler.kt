@@ -200,6 +200,12 @@ internal object SalidaAjusteHandler {
 
                 // Paquete de stock único: misma cuenta que los demás caminos.
                 val updatesProducto = StockLotesContrato.paqueteStock(currentLotes)
+                val stockAnteriorKardex = productSnap.getDouble("stockTotal")
+                    ?: productSnap.getDouble("stock")
+                    ?: 0.0
+                val stockResultanteKardex = (updatesProducto["stockTotal"] as? Number)?.toDouble()
+                    ?: (updatesProducto["stock"] as? Number)?.toDouble()
+                    ?: 0.0
 
                 if (esCeroTotal) {
                     val principalActual = productSnap.getString("lotePrioritarioId") ?: ""
@@ -265,7 +271,9 @@ internal object SalidaAjusteHandler {
                     usuarioEmail = cmd.usuarioEmail,
                     usuarioNombre = cmd.usuarioNombre,
                     motivo = cmd.motivo.trim(),
-                    ahoraMs = ahoraMs
+                    ahoraMs = ahoraMs,
+                    stockAnterior = stockAnteriorKardex,
+                    stockResultante = stockResultanteKardex
                 )
                 tx.set(movRef, movimientoData)
 

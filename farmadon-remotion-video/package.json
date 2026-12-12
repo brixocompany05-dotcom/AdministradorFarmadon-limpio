@@ -1,0 +1,23 @@
+{
+  "name": "farmadon-remotion-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Video promocional de Farmadon creado con Remotion",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts FarmadonPromo out/FarmadonPromo.mp4",
+    "render-square": "remotion render src/index.ts FarmadonSquare out/FarmadonSquare.mp4",
+    "still": "remotion still src/index.ts FarmadonPromo out/preview.png --frame=345"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.549"
+  },
+  "devDependencies": {
+    "@remotion/cli": "^4.0.549",
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.1",
+    "typescript": "^5.9.0"
+  }
+}

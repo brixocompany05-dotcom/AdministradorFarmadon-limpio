@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.compras.logica
 
+import com.app.administradorfarmadon.compartido.demanda.modelo.DemandaPerdidaItem
 import com.app.administradorfarmadon.compras.modelo.*
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
 import com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto
@@ -94,6 +95,8 @@ data class ComprasUiState(
     val buscandoFacturaExacta: Boolean = false,
     val errorBusquedaFacturaExacta: String? = null,
     val pedidosPorProveedor: Map<String, Map<String, Int>> = emptyMap(),
+    /** Presentación elegida por producto y proveedor; el stock siempre vive en unidad física. */
+    val presentacionesCarrito: Map<String, Map<String, SeleccionPresentacionCarrito>> = emptyMap(),
     /** Quién aportó cada unidad del carrito (producto → usuario → cantidad). */
     val contribuidoresCarrito: Map<String, Map<String, Map<String, AporteCarrito>>> = emptyMap(),
     val simboloMoneda: String = "",
@@ -117,10 +120,12 @@ data class ComprasUiState(
     /** Sede capturada al abrir la pantalla de recepción (blindaje R1 / 1F). */
     val sucursalRecepcionActiva: String = "",
     val farmaciaRecepcionActiva: String = "",
-    val productoPendienteConfirmar: PharmProduct? = null,
-    val cantidadExtraPropuesta: Int = 0,
     val proveedorSeleccionadoId: String? = null,
     val facturaSeleccionadaId: String? = null,
+    /** Proveedor desde cuyo historial se abrió la factura; sostiene el regreso exacto (R18, R32). */
+    val facturaOrigenProveedorId: String? = null,
+    /** Pestaña one-shot que la ficha del proveedor debe abrir al regresar (p. ej. HISTORIAL). */
+    val subpestanaProveedorSolicitada: String? = null,
     val filtroEstadoFactura: String = "TODAS",
     val busquedaQuery: String = "",
     val cargando: Boolean = true,
@@ -154,8 +159,6 @@ data class ComprasUiState(
     val procesandoProrroga: Boolean = false,
     /** Error REAL al prorrogar vencimiento; desacoplado del bus genérico mensajeError (R19). */
     val errorProrroga: String? = null,
-    // ── REVISIÓN DE CONCILIACIÓN (Fase 3): id en curso o null (apaga su ✓).
-    val revisionEnCursoFacturaId: String? = null,
     // ── NOTA DE CRÉDITO / AJUSTE DE FACTURA (el papel se reduce con documento) ──
     val mostrarDialogoNotaCredito: Boolean = false,
     val facturaParaNotaCreditoId: String? = null,
@@ -181,7 +184,12 @@ data class ComprasUiState(
     /** Error modal de envío (M1): reintento con ticket ya procesado y borrador con unidades pendientes. */
     val dialogoErrorEnvio: String? = null,
     /** Proveedores con operaciones de carrito pendientes en cola o en vuelo (Fase 4). */
-    val proveedoresConTrabajoPendiente: Set<String> = emptySet()
+    val proveedoresConTrabajoPendiente: Set<String> = emptySet(),
+    /** Demanda perdida anotada desde POS pendiente de revisión en Reposición (R1, R7). */
+    val demandaPerdidaPendiente: List<DemandaPerdidaItem> = emptyList(),
+    val demandaPerdidaError: String? = null,
+    val procesandoDemandaId: String? = null,
+    val demandaPendienteCreacion: DemandaPerdidaItem? = null
 ) {
     val totalProductosCatalogo: Int get() = todosLosProductos.size
     val totalProveedores: Int get() = proveedores.size
@@ -247,13 +255,13 @@ data class ComprasUiState(
     }
 
     val facturasPendientes: List<FacturaCompra>
-        get() = facturas.filter { !it.esAnulada && !it.esTotalmentePagada }
+        get() = facturas.filter { !it.esAnulada && (!it.esTotalmentePagada || it.esSinTotalFijo) }
 
     val facturasVencidas: List<FacturaCompra>
         get() = facturasPendientes.filter { esFacturaVencida(it) }
 
     val facturasPagadas: List<FacturaCompra>
-        get() = facturas.filter { it.esTotalmentePagada }
+        get() = facturas.filter { it.esTotalmentePagada && !it.esSinTotalFijo }
 
     val facturaSeleccionada: FacturaCompra?
         get() = if (facturaSeleccionadaId.isNullOrBlank()) null else facturas.find { it.id == facturaSeleccionadaId }

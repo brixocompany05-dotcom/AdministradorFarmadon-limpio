@@ -1,24 +1,25 @@
 package com.app.administradorfarmadon.navegacion.sidebar.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -37,8 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
-import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 
 /**
  * Una opción del menú lateral, al estilo de iOS.
@@ -65,81 +64,120 @@ fun SidebarItem(
     icon: ImageVector,
     selected: Boolean,
     isCollapsed: Boolean = false,
+    collapseProgress: Float = if (isCollapsed) 1f else 0f,
+    collapseProgressState: androidx.compose.runtime.State<Float>? = null,
+    accentColor: Color = SidebarTheme.acento,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val s = recordarMedidaAdaptativa()
-
-    val tamanoIcono = s.iconMedium
     val inset = SidebarMetrics.insetPastilla
-    val paddingPastilla = s.sm * 1.25f
-
     val interaccion = remember { MutableInteractionSource() }
     val presionado by interaccion.collectIsPressedAsState()
 
-    val colorIcono = if (selected) SidebarTheme.acento else SidebarTheme.InactiveIcon
-    val colorTexto = if (selected) SidebarTheme.acento else SidebarTheme.TextSecondary
-    val relleno = if (selected) SidebarTheme.pastillaActiva else Color.Transparent
+    val animColorSpec = tween<Color>(
+        durationMillis = 200,
+        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    )
+    val colorIcono by animateColorAsState(
+        targetValue = if (selected) SidebarTheme.acento else SidebarTheme.TextPrimary.copy(alpha = 0.62f),
+        animationSpec = animColorSpec,
+        label = "colorIconoSidebar"
+    )
+    val colorTexto by animateColorAsState(
+        targetValue = if (selected) SidebarTheme.acento else SidebarTheme.TextPrimary.copy(alpha = 0.88f),
+        animationSpec = animColorSpec,
+        label = "colorTextoSidebar"
+    )
+    val relleno by animateColorAsState(
+        targetValue = if (selected) SidebarTheme.pastillaActiva else Color.Transparent,
+        animationSpec = animColorSpec,
+        label = "rellenoSidebar"
+    )
+
+    val radioItem by animateDpAsState(
+        targetValue = if (selected) 14.dp else 24.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "radioSidebarItem"
+    )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = if (isCollapsed) 0.dp else inset, vertical = 1.dp)
-            .height(s.inputMinH)
+            .padding(horizontal = inset, vertical = 2.dp)
+            .heightIn(min = 44.dp)
+            .bounceClick()
             .clickable(
                 interactionSource = interaccion,
                 indication = null
             ) { onClick() },
-        contentAlignment = if (isCollapsed) Alignment.Center else Alignment.CenterStart
+        contentAlignment = Alignment.CenterStart
     ) {
-        if (isCollapsed) {
-            // Modo Iconos Compacto Apple (Pastilla simétrica de 40×40dp centrada matemáticamente en el rail)
-            Box(
+        // Un solo Row continuo sin recomposiciones por frame: todo el movimiento
+        // de icono y desvanecimiento de texto ocurre en GPU (graphicsLayer).
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(radioItem))
+                .background(relleno)
+                .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 9.dp)
+                .graphicsLayer { alpha = if (presionado) 0.65f else 1f },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = colorIcono,
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(relleno)
-                    .graphicsLayer { alpha = if (presionado) 0.55f else 1f },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = colorIcono,
-                    modifier = Modifier.size(tamanoIcono)
-                )
-            }
-        } else {
-            // Modo Expandido con Texto
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(relleno)
-                    .padding(horizontal = paddingPastilla, vertical = s.xs * 1.25f)
-                    .graphicsLayer { alpha = if (presionado) 0.55f else 1f },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = colorIcono,
-                    modifier = Modifier.size(tamanoIcono)
-                )
+                    .size(23.dp)
+                    .graphicsLayer {
+                        val p = (collapseProgressState?.value ?: collapseProgress).coerceIn(0f, 1f)
+                        translationX = 1.dp.toPx() * p
+                    }
+            )
 
-                Text(
-                    text = label,
-                    style = TextStyle(
-                        fontFamily = InterPremium,
-                        color = colorTexto,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        fontSize = 13.5.sp,
-                        letterSpacing = (-0.2).sp
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = s.sm * 1.4f)
-                )
+            Text(
+                text = label,
+                style = TextStyle(
+                    fontFamily = InterPremium,
+                    color = colorTexto,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 14.5.sp,
+                    lineHeight = 20.sp,
+                    letterSpacing = (-0.2).sp
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(start = 12.dp)
+                    .graphicsLayer {
+                        val p = (collapseProgressState?.value ?: collapseProgress).coerceIn(0f, 1f)
+                        alpha = (1f - p * 1.9f).coerceIn(0f, 1f)
+                    }
+            )
+
+            if (badgeCount > 0) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (badgeCount > 9) "9+" else badgeCount.toString(),
+                        style = TextStyle(
+                            fontFamily = InterPremium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                    )
+                }
             }
         }
     }

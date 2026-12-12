@@ -1,395 +1,391 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.configuracion
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.*
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
+import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.InterruptorApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SelectorSegmentadoApple
+import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.SugerenciaConfiguracionProducto
+import kotlin.math.abs
 
-private val CHIPS_STOCK = listOf(0.0, 5.0, 10.0, 15.0, 20.0, 50.0)
-private val CHIPS_DIAS = listOf(30, 60, 90, 120)
+private val ATAJOS_STOCK_MINIMO = listOf(1.0, 3.0, 5.0, 10.0, 20.0)
+private val OPCIONES_DIAS_VENCIMIENTO = listOf(30, 60, 90, 120)
 
 /**
- * Sección 2: Control de Stock y Reabastecimiento (Apple Inset Grouped).
+ * Tarjeta 1 (columna izquierda 52%): Alertas de stock y vencimiento.
  *
- * Unifica el stock mínimo, la anticipación de vencimiento y la rotación FEFO en
- * un solo bloque con Steppers y Segmented Controls nativos de Apple.
+ * Unifica en una sola tarjeta limpia el ajuste automático, la tira de resumen,
+ * el stepper táctil de stock mínimo con popover rápido de atajos y el selector
+ * segmentado de aviso antes de vencer (30 / 60 / 90 / 120 días).
  */
 @Composable
 internal fun SeccionControlStockApple(
     stockMinimo: Double,
     stockTotal: Double,
+    producto: MoldeProductos,
     unidad: String,
     diasVencimiento: Int,
-    fefoAutomatico: Boolean,
-    lotes: Map<String, LoteProducto>,
+    sugerencia: SugerenciaConfiguracionProducto?,
+    cargandoSugerencia: Boolean,
+    errorSugerencia: String?,
+    autoActivo: Boolean,
+    onCambiarAuto: (Boolean) -> Unit,
+    onAplicarSugerencia: () -> Unit,
     onStockMinimoChange: (Double) -> Unit,
+    onAjustarStockMinimo: (Double) -> Unit,
     onDiasVencimientoChange: (Int) -> Unit,
-    onFefoChange: (Boolean) -> Unit,
     isGuardando: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val unidadSingular = unidad.trim().ifBlank { "Unidad" }
-    val unidadPlural = when {
-        unidadSingular.equals("Unidad", ignoreCase = true) -> "Unidades"
-        unidadSingular.endsWith("s", ignoreCase = true) -> unidadSingular
-        else -> "${unidadSingular}s"
-    }
+    val unidadSingular = unidad.trim().ifBlank { "Unidad" }.lowercase()
+    val unidadPlural = FormatoCantidadInventario.pluralizarUnidad(unidadSingular).lowercase()
 
-    var mostrarAtajosStock by remember { mutableStateOf(false) }
+    var mostrarPopoverAtajos by remember { mutableStateOf(false) }
 
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = "CONTROL DE STOCK Y REABASTECIMIENTO",
-            style = EstiloApple.tituloGrupo.copy(fontSize = 11.5.sp, letterSpacing = 0.5.sp),
-            color = EstiloApple.grisGrupo,
-            modifier = Modifier.padding(start = 12.dp)
-        )
+    val minimoSugerido = sugerencia?.stockMinimoBase
+    val diasSugeridos = sugerencia?.diasAlertaVencimiento
+    val hayCambioSugerencia = (minimoSugerido != null && abs(minimoSugerido - stockMinimo) > 0.001) ||
+        (diasSugeridos != null && diasSugeridos != diasVencimiento)
 
-        Surface(
-            color = EstiloApple.fondoTarjeta,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
-            modifier = Modifier.fillMaxWidth()
+    val muestraBaja = sugerencia != null &&
+        ((sugerencia.ventasNetas30Dias in 0..2) || sugerencia.muestrasReposicion < 2)
+
+    Surface(
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 4.dp,
+                shape = RoundedCornerShape(22.dp),
+                ambientColor = EstiloApple.sombraPanel,
+                spotColor = EstiloApple.sombraPanel
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Alertas de stock y vencimiento",
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = FDColors.TextSecondary
+            )
 
-                // ── FILA 1: STOCK MÍNIMO CON STEPPER APPLE ──
-                Row(
+            // ── FILA 1: STOCK MÍNIMO CON STEPPER 44x44 Y POPOVER RÁPIDO ──
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(EstiloApple.fondoPista),
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Squircle azul Apple
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(EstiloApple.acento.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.BarChart,
-                            contentDescription = null,
-                            tint = EstiloApple.acento,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Equalizer,
+                        contentDescription = null,
+                        tint = FDColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Stock mínimo de alerta",
-                                style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp),
-                                color = FDColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            // Diagnóstico sutil en pastilla
-                            val colorDiag = when {
-                                stockTotal <= 0 -> EstiloApple.rojo
-                                stockMinimo > 0 && stockTotal <= stockMinimo -> EstiloApple.ambar
-                                stockMinimo > 0 -> EstiloApple.verde
-                                else -> FDColors.TextTertiary
-                            }
-                            val textoDiag = when {
-                                stockTotal <= 0 -> "Agotado"
-                                stockMinimo > 0 && stockTotal <= stockMinimo -> "Crítico (${formatearCant(stockTotal)})"
-                                stockMinimo > 0 -> "Saludable (${formatearCant(stockTotal)})"
-                                else -> "Sin alerta"
-                            }
-                            Surface(
-                                color = colorDiag.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = textoDiag,
-                                    style = EstiloApple.auxiliar.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                    color = colorDiag,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Stock mínimo",
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = FDColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (stockMinimo > 0.0) "Toca el número para atajos" else "Sin alerta de escasez",
+                        style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                        color = FDColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-                        Text(
-                            text = if (stockMinimo > 0) "Avisa cuando las existencias bajen de ${formatearCant(stockMinimo)} $unidadPlural"
-                            else "Sin alerta configurada · no avisa escasez",
-                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    // Stepper táctil Apple
+                Box {
                     Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(EstiloApple.fondoPista)
+                            .border(1.dp, EstiloApple.bordeTarjeta, RoundedCornerShape(50))
+                            .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        StepperApple(
-                            valor = stockMinimo,
-                            unidad = unidadPlural,
-                            onRestar = { onStockMinimoChange((stockMinimo - 1.0).coerceAtLeast(0.0)) },
-                            onSumar = { onStockMinimoChange(stockMinimo + 1.0) },
-                            onClicTexto = { mostrarAtajosStock = !mostrarAtajosStock }
-                        )
-                    }
-                }
+                        val puedeRestar = stockMinimo > 0.0
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .shadow(if (puedeRestar) 1.dp else 0.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(
+                                    if (puedeRestar) EstiloApple.fondoTarjeta
+                                    else EstiloApple.fondoTarjeta.copy(alpha = 0.5f)
+                                )
+                                .clickable(enabled = puedeRestar) { onAjustarStockMinimo(-1.0) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Remove,
+                                contentDescription = "Disminuir stock mínimo",
+                                tint = if (puedeRestar) FDColors.TextPrimary else FDColors.TextTertiary.copy(alpha = 0.4f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
 
-                // Fila expandible con atajos rápidos de stock
-                AnimatedVisibility(
-                    visible = mostrarAtajosStock,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(EstiloApple.fondoPista.copy(alpha = 0.5f))
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Atajos rápidos:",
-                            style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
-                            color = FDColors.TextTertiary
-                        )
-                        CHIPS_STOCK.forEach { chip ->
-                            val activo = kotlin.math.abs(stockMinimo - chip) < 0.001
-                            val etiqueta = if (chip == 0.0) "Sin alerta" else "${chip.toInt()} $unidadPlural"
-                            PillSeleccion(
-                                etiqueta = etiqueta,
-                                conteo = null,
-                                seleccionado = activo,
-                                onClick = {
-                                    onStockMinimoChange(chip)
-                                    mostrarAtajosStock = false
-                                }
+                        Box(
+                            modifier = Modifier
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(50))
+                                .clickable { mostrarPopoverAtajos = !mostrarPopoverAtajos }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (stockMinimo <= 0.001) {
+                                    "Sin alerta"
+                                } else {
+                                    formatearStockStepper(stockMinimo, unidadSingular, unidadPlural)
+                                },
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = FDColors.TextPrimary,
+                                maxLines = 1
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .shadow(1.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(EstiloApple.fondoTarjeta)
+                                .clickable { onAjustarStockMinimo(1.0) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Aumentar stock mínimo",
+                                tint = EstiloApple.acento,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+
+                    if (mostrarPopoverAtajos) {
+                        Popup(
+                            alignment = Alignment.TopEnd,
+                            offset = IntOffset(0, 120),
+                            onDismissRequest = { mostrarPopoverAtajos = false },
+                            properties = PopupProperties(
+                                focusable = true,
+                                dismissOnBackPress = true,
+                                dismissOnClickOutside = true
+                            )
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = EstiloApple.fondoTarjeta,
+                                border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                                shadowElevation = 12.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ATAJOS_STOCK_MINIMO.forEach { valor ->
+                                        val activo = abs(stockMinimo - valor) < 0.001
+                                        Box(
+                                            modifier = Modifier
+                                                .height(36.dp)
+                                                .clip(RoundedCornerShape(if (activo) 12.dp else 50.dp))
+                                                .background(
+                                                    if (activo) EstiloApple.acento else EstiloApple.fondoPista
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (activo) Color.Transparent else EstiloApple.bordeTarjeta,
+                                                    RoundedCornerShape(if (activo) 12.dp else 50.dp)
+                                                )
+                                                .clickable {
+                                                    onStockMinimoChange(valor)
+                                                    mostrarPopoverAtajos = false
+                                                }
+                                                .padding(horizontal = 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = valor.toInt().toString(),
+                                                style = EstiloApple.cuerpoPequeno.copy(
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = if (activo) Color.White else FDColors.TextPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
 
-                HorizontalDivider(
-                    color = EstiloApple.separador.copy(alpha = 0.35f),
-                    thickness = 0.5.dp,
-                    modifier = Modifier.padding(start = 58.dp)
-                )
+            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.35f), thickness = 1.dp)
 
-                // ── FILA 2: ANTICIPACIÓN DE VENCIMIENTO CON CONTROL SEGMENTADO ──
+            // ── FILA 3: AVISO ANTES DE VENCER (SEGMENTADO DE 4 OPCIONES) ──
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Squircle naranja Apple
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(EstiloApple.ambar.copy(alpha = 0.12f)),
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(EstiloApple.fondoPista),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Event,
                             contentDescription = null,
-                            tint = EstiloApple.ambar,
-                            modifier = Modifier.size(18.dp)
+                            tint = FDColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Anticipación de vencimiento",
-                            style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp),
+                            text = "Aviso antes de vencer",
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
                             color = FDColors.TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Días de anticipación para tramitar canje con proveedor",
-                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                            text = "Días previos para alerta de canje",
+                            style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
                             color = FDColors.TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    // Segmented Control Apple para días
-                    val segmentosDias = CHIPS_DIAS.map { dias ->
-                        SegmentoApple(
-                            clave = dias.toString(),
-                            etiqueta = "${dias}d"
-                        )
-                    }
-
-                    SegmentoAppleControl(
-                        segmentos = segmentosDias,
-                        seleccionado = diasVencimiento.toString(),
-                        onSeleccion = { clave -> clave.toIntOrNull()?.let { onDiasVencimientoChange(it) } },
-                        compacta = true,
-                        altoMinSegmento = 28.dp
-                    )
                 }
 
-                HorizontalDivider(
-                    color = EstiloApple.separador.copy(alpha = 0.35f),
-                    thickness = 0.5.dp,
-                    modifier = Modifier.padding(start = 58.dp)
+                SelectorSegmentadoApple(
+                    opciones = OPCIONES_DIAS_VENCIMIENTO.map { it to "$it d" },
+                    seleccionado = diasVencimiento,
+                    onSeleccionar = onDiasVencimientoChange,
+                    modifier = Modifier.fillMaxWidth()
                 )
-
-                // ── FILA 3: CONSUMO FEFO AUTOMÁTICO ──
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // Squircle turquesa Apple
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(EstiloApple.turquesa.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DateRange,
-                            contentDescription = null,
-                            tint = EstiloApple.turquesa,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = "Consumo FEFO automático",
-                            style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp),
-                            color = FDColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (fefoAutomatico) "Encendido · el lote que vence antes se despacha primero"
-                            else "Apagado · consumo por lote manual",
-                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    InterruptorApple(
-                        activo = fefoAutomatico,
-                        onToggle = { onFefoChange(!fefoAutomatico) }
-                    )
-                }
             }
         }
     }
 }
 
-/**
- * Stepper táctil nativo estilo Apple iOS.
- */
 @Composable
-private fun StepperApple(
-    valor: Double,
-    unidad: String,
-    onRestar: () -> Unit,
-    onSumar: () -> Unit,
-    onClicTexto: () -> Unit
+private fun ChipEstadoSutil(
+    texto: String,
+    colorTexto: Color,
+    colorFondo: Color
 ) {
-    val valorStr = if (valor % 1.0 == 0.0) valor.toInt().toString() else String.format(java.util.Locale.US, "%.1f", valor)
-
-    Row(
+    Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(EstiloApple.fondoPista)
-            .padding(2.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .height(24.dp)
+            .clip(RoundedCornerShape(50))
+            .background(colorFondo)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .clickable(enabled = valor > 0.0) { onRestar() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Remove,
-                contentDescription = "Restar",
-                tint = if (valor > 0.0) EstiloApple.acento else FDColors.TextTertiary.copy(alpha = 0.4f),
-                modifier = Modifier.size(14.dp)
-            )
-        }
-
         Text(
-            text = "$valorStr $unidad",
-            style = EstiloApple.cuerpo.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-            color = if (valor > 0.0) FDColors.TextPrimary else FDColors.TextSecondary,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier
-                .clickable { onClicTexto() }
-                .padding(horizontal = 8.dp)
+            text = texto,
+            style = EstiloApple.cuerpoPequeno.copy(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = colorTexto,
+            maxLines = 1
         )
-
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .clickable { onSumar() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "Sumar",
-                tint = EstiloApple.acento,
-                modifier = Modifier.size(14.dp)
-            )
-        }
     }
 }
 
-private fun formatearCant(valor: Double): String {
-    return if (valor % 1.0 == 0.0) valor.toInt().toString()
-    else String.format(java.util.Locale.US, "%.2f", valor).trimEnd('0').trimEnd('.')
+private fun formatearStockStepper(
+    valor: Double,
+    singular: String,
+    plural: String
+): String {
+    val num = if (valor % 1.0 == 0.0) valor.toInt().toString()
+    else String.format(java.util.Locale.US, "%.1f", valor)
+    val unidad = if (abs(valor - 1.0) < 0.001) singular else plural
+    return "$num $unidad"
 }

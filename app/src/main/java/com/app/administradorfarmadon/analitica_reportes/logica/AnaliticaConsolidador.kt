@@ -68,6 +68,7 @@ object AnaliticaConsolidador {
             else runCatching { repository.obtenerEstadoCajaPuntual(farmaciaId, sucursalId) }
         }
         val fiscalesDef = async { runCatching { repository.obtenerFacturacionDocumentos(farmaciaId, sucursalId, inicioMs, finMs) } }
+        val fiadoDef = async { runCatching { repository.obtenerCuentasConDeuda(farmaciaId, sucursalId) } }
 
         // 4. Módulo Inventario (sede efectiva). Si falla CUALQUIERA de sus dos
         // lecturas, el módulo queda vacío declarado (igual que antes, sin medias verdades).
@@ -147,7 +148,7 @@ object AnaliticaConsolidador {
         )
 
         val hayActividadCaja = sesionesPeriodo.isNotEmpty() || movsCajaPeriodo.isNotEmpty() || (esPeriodoHoy && estadoCajaPuntual.estado == CajaSesion.ESTADO_ABIERTA)
-        val esVacio = ventas.isEmpty() && devoluciones.isEmpty() && !hayActividadCaja
+        val esVacioBase = ventas.isEmpty() && devoluciones.isEmpty() && !hayActividadCaja
 
         var docsLegibles = true
         val docsFiscales = fiscalesDef.await().getOrElse { e ->
@@ -155,6 +156,27 @@ object AnaliticaConsolidador {
             fuentesFallidas[FuenteDatos.FACTURACION] = e.message ?: "No se pudo sincronizar la facturación electrónica"
             emptyList()
         }
+
+        // Control de fiado: abonos del período (movimientos ya leídos) + deuda viva.
+        // Si la lectura de cuentas falla, el saldo NO se disfraza de cero (R8).
+        val cuentasFiado = fiadoDef.await()
+        val saldoFiadoLegible = cuentasFiado.isSuccess
+        if (saldoFiadoLegible) {
+            fuentesOK.add(FuenteDatos.FIADO)
+        } else {
+            fuentesFallidas[FuenteDatos.FIADO] =
+                cuentasFiado.exceptionOrNull()?.message ?: "No se pudo sincronizar el fiado"
+        }
+        val fiadoUi = AnaliticaCalculadora.calcularFiado(
+            metricas = metricas,
+            movimientosCajaPeriodo = movsCajaPeriodo,
+            cuentasConDeuda = cuentasFiado.getOrDefault(emptyList()),
+            ahoraMs = HoraServidor.ahoraMs(),
+            saldoActualLegible = saldoFiadoLegible,
+            abonosLegibles = cajaLegible
+        )
+        // Una deuda viva basta para que el tablero no se declare vacío.
+        val esVacio = esVacioBase && !fiadoUi.hayDatosFiado
 
         val conciliacionFiscal = if (docsLegibles) {
             AnaliticaCalculadora.construirConciliacionFiscal(ventas, devoluciones, docsFiscales)
@@ -176,6 +198,27 @@ object AnaliticaConsolidador {
         )
         val insightsUi = AnaliticaCalculadora.calcularInsights(inventario, rentabilidad, conciliacionFiscal, conciliacionCaja)
 
+        val ventasLimpias = ventas
+            .distinctBy { it.id.ifBlank { "${it.numeroCompleto}_${it.fechaHoraMs}" } }
+            .sortedByDescending { it.fechaHoraMs }
+
+        val sesionEnCurso = if (estadoCajaPuntual.estado == CajaSesion.ESTADO_ABIERTA && estadoCajaPuntual.aperturaMs > 0L) {
+            CajaSesion.sintetizarTurnoEnCurso(estadoCajaPuntual)
+        } else null
+
+        val sesionesLimpias = sesionesPeriodo
+            .filter { it.id != "actual" }
+            .distinctBy { it.id.ifBlank { "${it.aperturaMs}_${it.abiertoPorId}" } }
+            .map { s ->
+                if (sesionEnCurso != null && s.id.isNotBlank() && s.id == sesionEnCurso.id) sesionEnCurso else s
+            }
+            .let { lista ->
+                if (esPeriodoHoy && sesionEnCurso != null && lista.none { it.id == sesionEnCurso.id }) {
+                    listOf(sesionEnCurso) + lista
+                } else lista
+            }
+            .sortedByDescending { it.aperturaMs }
+
         AnaliticaUiState.Exito(
             metricas = metricas,
             estadoCaja = estadoCajaPuntual,
@@ -183,7 +226,7 @@ object AnaliticaConsolidador {
             inventario = inventario,
             compras = compras,
             clientes = clientes,
-            listaVentas = ventas,
+            listaVentas = ventasLimpias,
             listaDevoluciones = devoluciones,
             listaMovimientosCaja = movsCajaPeriodo,
             metodosConfigurados = metodosConfig,
@@ -194,9 +237,10 @@ object AnaliticaConsolidador {
             fuentesFallidas = fuentesFallidas,
             periodoEtiqueta = periodoEtiqueta,
             sedeEtiqueta = sedeNombreUnica,
-            historialSesionesCaja = sesionesPeriodo,
+            historialSesionesCaja = sesionesLimpias,
             estadoResultado = estadoResultado,
             dineroYCaja = dineroYCaja,
+            fiado = fiadoUi,
             alertasVerdad = alertasVerdad,
             conciliacionFiscal = conciliacionFiscal,
             conciliacionCaja = conciliacionCaja,

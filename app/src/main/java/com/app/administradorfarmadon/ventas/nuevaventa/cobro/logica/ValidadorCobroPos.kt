@@ -5,6 +5,7 @@ import com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO
 import com.app.administradorfarmadon.configuracion.pos.modelo.PosDocumentoConfig
 import com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja
 import com.app.administradorfarmadon.ventas.compartido.logica.esDeJornadaAnterior
+import com.app.administradorfarmadon.ventas.compartido.logica.CuentaCorrienteReglas
 import com.app.administradorfarmadon.ventas.compartido.modelo.PagoVenta
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaUiState
 import java.util.Locale
@@ -140,9 +141,6 @@ object ValidadorCobroPos {
             )
         }
 
-        if (!estado.recetaTodoVerificado) {
-            faltas.add("Marcar las recetas en su fila")
-        }
         if (estado.metodosPagoDisponibles.isEmpty()) {
             faltas.add("Activar un método de pago en Configuración")
         }
@@ -150,7 +148,7 @@ object ValidadorCobroPos {
         // no se confirma hasta que ella toque con qué pagó el cliente.
         val sinMetodoElegido = validarPago &&
             estado.carrito.isNotEmpty() &&
-            estado.lineasPago.isEmpty() &&
+            estado.lineasPago.none { it.monto > 0.009 } &&
             estado.metodosPagoDisponibles.size > 1
         if (sinMetodoElegido) {
             faltas.add("Selecciona el método de cobro")
@@ -159,15 +157,7 @@ object ValidadorCobroPos {
             faltas.add("Ajustar el descuento (el total quedó en cero)")
         }
         if (estado.descuentoExcedeTope) {
-            val cfg = estado.posConfig.descuento
-            val simDesc = try {
-                SessionManager.monedaSimbolo.ifBlank { "S/" }
-            } catch (_: Exception) { "S/" }
-            faltas.add(
-                "Bajar el descuento al tope (${
-                    String.format(Locale.US, "%.0f", cfg.maxPct)
-                }% / $simDesc ${String.format(Locale.US, "%.2f", cfg.maxMonto)})"
-            )
+            faltas.add("Bajar el descuento al tope de la sede")
         }
         if (validarPago && !sinMetodoElegido && estado.sumaPagos < estado.total - 0.009) {
             val simFalta = try {
@@ -186,15 +176,23 @@ object ValidadorCobroPos {
         if (estado.hayExcesoNoEfectivo) {
             faltas.add("Yape/Plin/Tarjeta no pueden pasar el total")
         }
-        if (estado.excedeVueltoMax) {
-            val simVuelto = try {
-                SessionManager.monedaSimbolo.ifBlank { "S/" }
-            } catch (_: Exception) { "S/" }
-            faltas.add(
-                "El vuelto supera el máximo $simVuelto ${
-                    String.format(Locale.US, "%.2f", estado.posConfig.caja.vueltoMax)
-                }: pide monto exacto"
-            )
+        // Fiado: manda el interruptor maestro de la sede y el cupo del
+        // cliente (la transacción revalida todo contra Firestore al cobrar).
+        if (estado.montoFiadoCarritoCentimos > 0L) {
+            when {
+                !estado.posConfig.fiado.activo -> faltas.add("El fiado no está activado en esta sede")
+                estado.cuentaCargando -> faltas.add("Verificando la cuenta del cliente…")
+                estado.fiadoBloqueadoPorVencida -> faltas.add("Primero abona la deuda vencida del cliente")
+                !estado.cuentaPermiteFiado -> faltas.add("Este cliente no tiene fiado habilitado")
+                estado.fiadoExcedeLimite -> {
+                    val simF = try { SessionManager.monedaSimbolo.ifBlank { "S/" } } catch (_: Exception) { "S/" }
+                    faltas.add(
+                        "El fiado supera el límite del cliente (disponible $simF ${
+                            String.format(Locale.US, "%.2f", CuentaCorrienteReglas.montoDesdeCentimos(estado.cuentaDisponibleCentimos))
+                        })"
+                    )
+                }
+            }
         }
         return faltas
     }

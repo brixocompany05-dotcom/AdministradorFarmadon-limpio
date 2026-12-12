@@ -66,7 +66,7 @@ object DisponibilidadStockPos {
 
                 if (maxDisponible <= 0) {
                     val sugerencias = prod.presentaciones
-                        .filter { it.presentacionId != item.presentacionId }
+                        .filter { it.presentacionId != item.presentacionId && !it.esSoloConteo }
                         .mapNotNull { otraPres ->
                             val stockOtra = calcularStockMaximoPresentacion(prod, otraPres.presentacionId)
                             if (stockOtra > 0 && otraPres.precioventa > 0.0) {
@@ -122,6 +122,10 @@ object DisponibilidadStockPos {
                 eliminados.add("${molde.nombre} (${item.presentacionNombre}): esa presentación ya no existe")
                 continue
             }
+            if (presViva.esSoloConteo) {
+                eliminados.add("${molde.nombre} (${presViva.nombre}): ahora solo sirve para contar el estante y no se vende")
+                continue
+            }
             if (presViva.precioventa <= 0.0) {
                 eliminados.add("${molde.nombre} (${presViva.nombre}): no tiene precio de venta; avisa al administrador")
                 continue
@@ -172,9 +176,18 @@ object DisponibilidadStockPos {
      */
     fun topeDescuentoPermitido(subtotal: Double, posConfig: PosConfig): Double {
         if (subtotal <= 0.0) return 0.0
-        val porPct = subtotal * posConfig.descuento.maxPct / 100.0
+        val porPct = if (posConfig.descuento.maxPct > 0.0) {
+            subtotal * posConfig.descuento.maxPct / 100.0
+        } else {
+            Double.MAX_VALUE
+        }
+        val porMonto = if (posConfig.descuento.maxMonto > 0.0) {
+            posConfig.descuento.maxMonto
+        } else {
+            Double.MAX_VALUE
+        }
         return kotlin.math.round(
-            minOf(posConfig.descuento.maxMonto, porPct, (subtotal - 0.01).coerceAtLeast(0.0)) * 100.0
+            minOf(porPct, porMonto, (subtotal - 0.01).coerceAtLeast(0.0)) * 100.0
         ) / 100.0
     }
 }

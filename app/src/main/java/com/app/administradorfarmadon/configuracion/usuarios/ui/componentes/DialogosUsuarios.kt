@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.configuracion.usuarios.ui.componentes
+package com.app.administradorfarmadon.configuracion.usuarios.ui.componentes
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column

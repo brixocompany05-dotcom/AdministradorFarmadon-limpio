@@ -14,6 +14,9 @@ data class LoteInfo(
     var lotePrioritarioPorRol: String = "",
     var fefoAutomatico: Boolean = true,
     var diasAlertaVencimiento: Int = AlertaVencimiento.DIAS_AVISO_DEFECTO,
+    var configuracionAutomatica: Boolean = true,
+    var configuracionAutoAplicadaMs: Long = 0L,
+    var proximaRevisionAutomaticaMs: Long = 0L,
     var ubicacionId: String = "",
     var ubicacion: String = "",
     var ubicacionSecundaria: String = "",
@@ -31,7 +34,8 @@ data class LoteInfo(
     var etiquetaPendientePresentacionId: String = "",
     var etiquetaPendientePrecio: Double = 0.0,
     var etiquetasPendientesLista: List<EtiquetaPendienteItem> = emptyList(),
-    var etiquetasImpresasPreviamente: Boolean = false
+    var etiquetasImpresasPreviamente: Boolean = false,
+    var etiquetasImpresasPorPresentacion: Map<String, Int> = emptyMap()
 )
 
 fun MoldeProductos.toLoteInfo(): LoteInfo = LoteInfo(
@@ -41,6 +45,9 @@ fun MoldeProductos.toLoteInfo(): LoteInfo = LoteInfo(
     lotePrioritarioPorRol = lotePrioritarioPorRol,
     fefoAutomatico = fefoAutomatico,
     diasAlertaVencimiento = diasAlertaVencimiento,
+    configuracionAutomatica = configuracionAutomatica,
+    configuracionAutoAplicadaMs = configuracionAutoAplicadaMs,
+    proximaRevisionAutomaticaMs = proximaRevisionAutomaticaMs,
     ubicacionId = ubicacionId,
     ubicacion = ubicacion,
     ubicacionSecundaria = ubicacionSecundaria,
@@ -58,5 +65,6 @@ fun MoldeProductos.toLoteInfo(): LoteInfo = LoteInfo(
     etiquetaPendientePresentacionId = etiquetaPendientePresentacionId,
     etiquetaPendientePrecio = etiquetaPendientePrecio,
     etiquetasPendientesLista = etiquetasPendientesLista,
-    etiquetasImpresasPreviamente = etiquetasImpresasPreviamente
+    etiquetasImpresasPreviamente = etiquetasImpresasPreviamente,
+    etiquetasImpresasPorPresentacion = etiquetasImpresasPorPresentacion
 )

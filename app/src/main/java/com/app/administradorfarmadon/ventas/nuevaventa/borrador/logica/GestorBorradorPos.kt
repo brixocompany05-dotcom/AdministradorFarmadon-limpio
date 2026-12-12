@@ -40,6 +40,14 @@ sealed interface ResultadoRecuperacionBorrador {
         val motivo: String
     ) : ResultadoRecuperacionBorrador
 
+    /**
+     * El borrador era de una jornada anterior. No se arrastra al turno nuevo:
+     * se descarta solo y se anuncia en pantalla (nada se borra en silencio).
+     */
+    data class BorradorDescartadoPorOtroDia(
+        val motivo: String
+    ) : ResultadoRecuperacionBorrador
+
     data class Exito(
         val items: List<ItemVenta>,
         val cliente: ClienteDeVenta,
@@ -64,6 +72,9 @@ object GestorBorradorPos {
      * Guarda el borrador del carrito actual si el turno es operativo y hay productos;
      * de lo contrario, limpia el borrador existente.
      *
+     * @param sincrono true para confirmar la escritura en disco (pausa y
+     *   reanudación lo necesitan); false para el guardado automático por toque,
+     *   que no traba la pantalla.
      * @return true solo si el carrito quedó realmente escrito en esta tablet
      *   o si el borrador quedó realmente limpio; false si no se pudo guardar
      *   ni limpiar (el carrito anterior podría revivir al reiniciar).
@@ -72,7 +83,8 @@ object GestorBorradorPos {
         farmaciaId: String,
         sucursalId: String,
         cajeroId: String,
-        state: NuevaVentaUiState
+        state: NuevaVentaUiState,
+        sincrono: Boolean = true
     ): Boolean {
         if (farmaciaId.isBlank() || sucursalId.isBlank() || cajeroId.isBlank()) return false
 
@@ -100,7 +112,8 @@ object GestorBorradorPos {
                     confirmoReceta = state.recetaTodoVerificado,
                     timestamp = System.currentTimeMillis(),
                     pausaOrigenId = state.pausaOrigenId
-                )
+                ),
+                sincrono = sincrono
             )
         } else {
             limpiarBorrador(farmaciaId, sucursalId, cajeroId)
@@ -160,15 +173,16 @@ object GestorBorradorPos {
         val esTurnoNoOperativo = !ReglaBloqueoTurnoCaja.esOperativo(estadoCaja, cajeroId)
         val esBorradorDeOtroDia = esDiaAnterior(borrador.timestamp)
 
-        // No se borra en silencio: un borrador pendiente se conserva hasta que se
-        // recupere o se descarte explícitamente (Punto 1). La regla para un
-        // borrador de otro día se consulta con el dueño, no se borra aquí.
+        // Regla de POS: la jornada anterior no se arrastra. Un borrador de
+        // otro día se descarta en el momento, se anuncia en pantalla y el
+        // turno empieza limpio. Nada se borra en silencio.
         if (esTurnoNoOperativo) {
             return ResultadoRecuperacionBorrador.SinBorrador
         }
         if (esBorradorDeOtroDia) {
-            return ResultadoRecuperacionBorrador.Descartado(
-                "Borrador de una jornada anterior conservado; confirma con el dueño si se descarta."
+            limpiarBorrador(farmaciaId, sucursalId, cajeroId)
+            return ResultadoRecuperacionBorrador.BorradorDescartadoPorOtroDia(
+                "El turno empieza limpio: se descartó un carrito sin cobrar de una jornada anterior."
             )
         }
 

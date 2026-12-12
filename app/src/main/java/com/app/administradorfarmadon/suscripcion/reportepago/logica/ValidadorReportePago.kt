@@ -61,11 +61,6 @@ object ValidadorReportePago {
             return ValidacionReporteResult.Invalido("Selecciona el banco que usaste.")
         }
 
-        val estaObservada = solicitudActual?.estaObservada == true
-        if (estaObservada && notaAclaratoria.trim().isBlank()) {
-            return ValidacionReporteResult.Invalido("Ingresa una explicación o nota aclaratoria para BRIXO.")
-        }
-
         if (monto <= 0.0) {
             return ValidacionReporteResult.Invalido("No pudimos determinar el monto de tu plan. Revisa tu conexión a internet.")
         }
@@ -80,6 +75,9 @@ object ValidadorReportePago {
         }
         if (EstadoSolicitudPago.esSubsanada(estadoEnCurso)) {
             return ValidacionReporteResult.Invalido("Tu constancia corregida está en revisión. Espera la respuesta antes de enviar otra.")
+        }
+        if (EstadoSolicitudPago.esObservada(estadoEnCurso) && notaAclaratoria.trim().isBlank()) {
+            return ValidacionReporteResult.Invalido("Ingresa una explicación o nota aclaratoria para BRIXO.")
         }
 
         // El mismo número de operación de una constancia YA APROBADA no se vuelve a reportar:

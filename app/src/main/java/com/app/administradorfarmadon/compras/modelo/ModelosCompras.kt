@@ -20,6 +20,14 @@ data class ItemPedidoCompra(
     val productoId: String = "",
     val productoNombre: String = "",
     val presentacion: String = "Und",
+    /** Id estable de la presentación elegida (vacío en órdenes antiguas). */
+    val presentacionId: String = "",
+    /** Contenido de UNA unidad de [presentacion], en [unidadContenido]. */
+    val factorContenido: Double = 0.0,
+    /** Unidad del contenido: "Tableta", "ml", "g"... */
+    val unidadContenido: String = "",
+    /** Foto de todas las presentaciones al momento de pedir: nombre → contenido. */
+    val contenidoPresentaciones: Map<String, Double> = emptyMap(),
     val categoria: String = "",
     val codigo: String = "",
     val precioCompra: Double = 0.0,
@@ -86,7 +94,8 @@ data class PedidoProveedor(
     val proveedorNombre: String,
     val proveedorRuc: String = "",
     val proveedorTelefono: String = "",
-    val items: List<ItemPedidoCompra>
+    val items: List<ItemPedidoCompra>,
+    val sumarAOrdenExistente: Boolean = false
 ) {
     val itemsValidos: List<ItemPedidoCompra> get() = items.filter { it.cantidad > 0 }
     val totalProductos: Int get() = itemsValidos.size
@@ -149,15 +158,33 @@ data class ItemRecepcionEntrega(
     val productoId: String = "",
     val productoNombre: String = "",
     val presentacion: String = "Und",
+    /** Id de la presentación recibida; vacío en recepciones antiguas. */
+    val presentacionId: String = "",
+    /** Presentación con la que se PIDIÓ, para dejar visible el cambio en el acta. */
+    val presentacionPedida: String = "",
+    /** Contenido de una unidad de la presentación pedida, en [unidadContenido]. */
+    val factorPedido: Double = 0.0,
+    /** true cuando el proveedor trajo una presentación distinta a la pedida. */
+    val presentacionCambiada: Boolean = false,
+    /** Unidades de la presentación PEDIDA que cubre lo recibido; 0 si no cubre una completa. */
+    val cantidadPedidoEquivalente: Int = 0,
     val loteNumero: String = "",
     val vencimiento: String = "",
+    /** Código de barras capturado con la pistola y amarrado a este ítem y su lote. */
+    val codigoBarras: String = "",
     val cantidadComprada: Int = 0,
     val bonificacionGratis: Int = 0,
-    val cantidadTotal: Int = 0,
+    /** Unidades físicas del estante (puede ser fracción: 2 blísters de una caja ×100 = 0.2). */
+    val cantidadTotal: Double = 0.0,
     val costoUnitarioReal: Double = 0.0,
     val costoTotalReal: Double = 0.0,
     val esAdicional: Boolean = false,
-    val factorContenido: Double = 1.0
+    /** Contenido de una unidad de [presentacion] en [unidadContenido]. */
+    val factorContenido: Double = 1.0,
+    /** Unidad del contenido: "Tableta", "ml", "g"... */
+    val unidadContenido: String = "",
+    /** Contenido de cada presentación adicional, en [unidadContenido]. */
+    val contenidoPresentaciones: Map<String, Double> = emptyMap()
 )
 
 /**
@@ -447,7 +474,29 @@ data class AporteCarrito(
  */
 data class CarritoReposicionSnapshot(
     val totales: Map<String, Map<String, Int>> = emptyMap(),
-    val contribuidores: Map<String, Map<String, Map<String, AporteCarrito>>> = emptyMap()
+    val contribuidores: Map<String, Map<String, Map<String, AporteCarrito>>> = emptyMap(),
+    val presentaciones: Map<String, Map<String, SeleccionPresentacionCarrito>> = emptyMap()
+)
+
+/**
+ * Presentación elegida para una línea del carrito compartido.
+ *
+ * Es una decisión de COMPRA: dice en qué empaque se pide y cuánto contenido
+ * trae. El stock y el lote siguen guardándose en la unidad física del estante;
+ * esta selección solo explica el empaque de la línea y su equivalencia.
+ *
+ * @param presentacionId Id estable de la presentación (puede venir vacío en fichas antiguas).
+ * @param nombre Nombre visible del empaque, ej. "Blíster".
+ * @param factorContenido Contenido de una unidad de esta presentación (ej. 10 tabletas).
+ * @param unidadContenido Unidad de ese contenido (ej. "Tableta").
+ * @param contenidoPresentaciones Foto de todas las presentaciones al elegir.
+ */
+data class SeleccionPresentacionCarrito(
+    val presentacionId: String = "",
+    val nombre: String = "",
+    val factorContenido: Double = 0.0,
+    val unidadContenido: String = "",
+    val contenidoPresentaciones: Map<String, Double> = emptyMap()
 )
 
 /**
@@ -469,6 +518,8 @@ data class LineaAnulacionVista(
     val vencimiento: String = "",
     val entro: Double = 0.0,
     val hoy: Double = 0.0,
+    /** Unidades físicamente presentes pero bloqueadas/retenidas. */
+    val retenido: Double = 0.0,
     val devuelve: Double = 0.0,
     val noVuelve: Double = 0.0,
     val loteExiste: Boolean = true,
@@ -575,24 +626,10 @@ fun esEstadoPermitidoParaAnulacionConPedido(estadoPedido: String): Boolean {
 }
 
 /**
- * Resuelve la clave de agregación de un borrador de carrito sin pisar borradores legados con mismo nombre.
+ * La clave de agregación de un borrador de carrito es SIEMPRE el `proveedorId`.
+ * No existe respaldo por nombre: el grupo especial "Sin Proveedor" conserva su
+ * clave propia y los proveedores reales siempre viajan con ID.
  */
-fun resolverClaveBorrador(
-    provId: String?,
-    provNombre: String?,
-    docId: String,
-    docsPorFallbackNombre: MutableMap<String, String>
-): String {
-    if (!provId.isNullOrBlank()) return provId
-    val nombre = provNombre?.takeIf { it.isNotBlank() } ?: docId
-    val docPrevio = docsPorFallbackNombre[nombre]
-    return if (docPrevio != null && docPrevio != docId) {
-        "${nombre}#${docId}"
-    } else {
-        docsPorFallbackNombre[nombre] = docId
-        nombre
-    }
-}
 
 /**
  * Estado del pedido tras una DEVOLUCIÓN (anulación con retorno de stock).

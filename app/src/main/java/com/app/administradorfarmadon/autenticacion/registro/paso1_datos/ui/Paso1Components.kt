@@ -1,5 +1,10 @@
 package com.app.administradorfarmadon.autenticacion.registro.paso1_datos.ui
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.aModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.visibleSobreTeclado
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,9 +12,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
@@ -173,27 +180,22 @@ fun RegistroTextField(
     warningMessage: String? = null,
     isProgrammaticScroll: MutableState<Boolean>? = null
 ) {
-    val bringIntoViewRequester = remember { BringIntoViewRequester() }
-    val density = LocalDensity.current
-    val ime = WindowInsets.ime
-    var fieldSize by remember { mutableStateOf(IntSize.Zero) }
-
     var isFocused by remember { mutableStateOf(false) }
-    LaunchedEffect(isFocused) {
-        if (isFocused) {
-            snapshotFlow { ime.getBottom(density) }
-                .distinctUntilChanged()
-                .collectLatest { bottomInset ->
-                    if (bottomInset > 0) {
-                        isProgrammaticScroll?.value = true
-                        val offset = with(density) { 24.dp.toPx() }
-                        bringIntoViewRequester.bringIntoView(
-                            Rect(0f, 0f, fieldSize.width.toFloat(), fieldSize.height.toFloat() + offset)
-                        )
-                        isProgrammaticScroll?.value = false
-                    }
-                }
+    val controllerViora = LocalVioraKeyboardController.current
+    val idVioraCampo = remember(label, placeholder) { "reg_campo_${label.hashCode()}_${(placeholder ?: "").hashCode()}" }
+    // Cursor visible siempre al final del texto cuando toca el campo:
+    // con teclado Apple lateral el cursor es la única señal de escritura.
+    // En correo, el cursor queda ANTES del @ (la parte escribible es el usuario).
+    var cursorPos by remember { mutableStateOf(0) }
+    LaunchedEffect(value) {
+        if (keyboardType == KeyboardType.Email && value.contains("@")) {
+            cursorPos = value.indexOf("@")
+        } else {
+            cursorPos = value.length
         }
+    }
+    LaunchedEffect(isFocused) {
+        if (isFocused) cursorPos = value.length
     }
 
     var passwordVisible by remember { mutableStateOf(false) }
@@ -221,9 +223,7 @@ fun RegistroTextField(
     }
 
     Column(
-        modifier = modifier
-            .bringIntoViewRequester(bringIntoViewRequester)
-            .onGloballyPositioned { fieldSize = it.size },
+        modifier = modifier.visibleSobreTeclado(if (error != null || warningMessage != null) 88.dp else 72.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
@@ -271,7 +271,11 @@ fun RegistroTextField(
                             shape = RoundedCornerShape(EstiloApple.radioCampo)
                         )
                     } else {
-                        Modifier
+                        Modifier.border(
+                            width = 1.dp,
+                            color = EstiloApple.bordeTarjeta,
+                            shape = RoundedCornerShape(EstiloApple.radioCampo)
+                        )
                     }
                 )
                 .padding(horizontal = 12.dp, vertical = 12.dp),
@@ -291,19 +295,42 @@ fun RegistroTextField(
                     Text(
                         text = placeholder,
                         color = FDColors.TextTertiary,
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp)
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                 }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
+                val estadoTexto = rememberTextoSincronizado(value, onValueChange)
+                BasicTextFieldAutoAjustable(
+                    value = estadoTexto.value,
+                    onValueChange = {
+                        estadoTexto.onValueChange(it)
+                        cursorPos = it.selection.start.coerceIn(0, it.text.length)
+                        controllerViora?.actualizarCursor(idVioraCampo, cursorPos, it.text)
+                    },
                     readOnly = readOnly,
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                        .vioraKeyboard(
+                            idCampo = idVioraCampo,
+                            etiqueta = label,
+                            valorActual = value,
+                            modo = keyboardType.aModoTecladoViora(),
+                            habilitado = !readOnly,
+                            placeholder = placeholder.orEmpty(),
+                            cursorInicial = cursorPos,
+                            alCambiarValor = { estadoTexto.onTextoDirecto(it) },
+                            alListo = onImeAction
+                        )
                         .onFocusChanged { focusState ->
                             isFocused = focusState.isFocused
                             if (focusState.isFocused) {
+                                cursorPos = if (keyboardType == KeyboardType.Email && value.contains("@")) {
+                                    value.indexOf("@")
+                                } else {
+                                    value.length
+                                }
                                 onFocus?.invoke()
                             }
                         },

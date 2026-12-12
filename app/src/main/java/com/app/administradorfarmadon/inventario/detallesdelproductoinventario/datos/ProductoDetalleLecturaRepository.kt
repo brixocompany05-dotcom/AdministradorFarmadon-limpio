@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
@@ -14,6 +15,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -39,6 +41,13 @@ class ProductoDetalleLecturaRepository(
 ) {
     companion object {
         private const val TAG = "ProductoDetalleLecturaRepository"
+
+        /**
+         * Etiquetas que la nota de crédito escribe cuando registra la
+         * condición física real de lo devuelto. Se usan solo para recuperar la
+         * condición de devoluciones antiguas que no guardaron el campo.
+         */
+        private val CONDICIONES_FISICAS = listOf("Apto (sellado)", "Abierto/usado", "Dañado", "Vencido")
 
         /**
          * Tope de seguridad de la ventana por fecha (Analítica y Mermas).
@@ -113,7 +122,7 @@ class ProductoDetalleLecturaRepository(
                     return@addSnapshotListener
                 }
                 Log.e(TAG, "Error al escuchar detalle en Firestore: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -195,7 +204,7 @@ class ProductoDetalleLecturaRepository(
 
                     // Cualquier otra causa: se propaga el error real (R28).
                     DesenlaceErrorKardex.CERRAR -> {
-                        close(error)
+                        cerrarPorErrorEscucha(error)
                         return@addSnapshotListener
                     }
                 }
@@ -240,11 +249,25 @@ class ProductoDetalleLecturaRepository(
         var listener: ListenerRegistration? = null
         var fallbackListener: ListenerRegistration? = null
 
-        val ventana = FarmadonPaths.movimientos(db, clienteId, sucursalId)
+        // Se consulta por producto y se filtra la ventana en memoria. La
+        // combinación igualdad + rango + orden exige un índice compuesto que
+        // puede no existir en una farmacia recién creada; sin este camino la
+        // Analítica de Demanda quedaba inaccesible aunque el Kardex sí tenía
+        // los movimientos. Con igualdad sola el índice de un campo alcanza.
+        val base = FarmadonPaths.movimientos(db, clienteId, sucursalId)
             .whereEqualTo("productoId", productId)
-            .whereGreaterThanOrEqualTo("fechaMs", desdeMs)
 
-        listener = ventana
+        fun publicarVentana(documents: List<DocumentSnapshot>?, filtrarEnMemoria: Boolean) {
+            val lista = parsearDocumentosMovimientos(documents, productId).let { movimientos ->
+                if (filtrarEnMemoria) movimientos.filter { it.fechaMs >= desdeMs } else movimientos
+            }
+            trySend(lista)
+        }
+
+        // Primer camino: la consulta por fecha, que es la correcta y la que
+        // garantiza un mes completo aunque el producto tenga muchas filas.
+        listener = base
+            .whereGreaterThanOrEqualTo("fechaMs", desdeMs)
             .orderBy("fechaMs", Query.Direction.DESCENDING)
             .limit(tope)
             .addSnapshotListener { snapshot, error ->
@@ -254,40 +277,83 @@ class ProductoDetalleLecturaRepository(
 
                         DesenlaceErrorKardex.REINTENTAR_SIN_ORDEN -> {
                             listener?.remove()
-                            val respaldo = FarmadonPaths.movimientos(db, clienteId, sucursalId)
-                                .whereEqualTo("productoId", productId)
-                                .whereGreaterThanOrEqualTo("fechaMs", desdeMs)
+                            // Respaldo sin rango ni orden: si falta el índice
+                            // compuesto, se lee por producto y se filtra la
+                            // fecha en memoria. No deja la pantalla bloqueada.
+                            fallbackListener = base
                                 .limit(tope)
-                            fallbackListener = respaldo.addSnapshotListener { fbSnapshot, fbError ->
-                                if (fbError != null) {
-                                    when (desenlaceErrorKardex("respaldo de la ventana ($productId)", fbError)) {
-                                        // El respaldo ya viene sin orden: solo la red merece espera.
-                                        DesenlaceErrorKardex.ESPERAR_RECONEXION -> Unit
-                                        else -> close(fbError)
+                                .addSnapshotListener { fbSnapshot, fbError ->
+                                    if (fbError != null) {
+                                        when (desenlaceErrorKardex("respaldo de la ventana ($productId)", fbError)) {
+                                            // El respaldo ya viene sin orden: solo la red merece espera.
+                                            DesenlaceErrorKardex.ESPERAR_RECONEXION -> Unit
+                                            else -> close(fbError)
+                                        }
+                                        return@addSnapshotListener
                                     }
-                                    return@addSnapshotListener
+                                    publicarVentana(fbSnapshot?.documents, filtrarEnMemoria = true)
                                 }
-                                val lista = parsearDocumentosMovimientos(fbSnapshot?.documents, productId)
-                                trySend(lista)
-                            }
                             return@addSnapshotListener
                         }
 
                         DesenlaceErrorKardex.CERRAR -> {
-                            close(error)
+                            cerrarPorErrorEscucha(error)
                             return@addSnapshotListener
                         }
                     }
                 }
 
-                val lista = parsearDocumentosMovimientos(snapshot?.documents, productId)
-                trySend(lista)
+                // La consulta ya cortó por fecha: no se vuelve a filtrar para
+                // no perder documentos legados sin fechaMs.
+                publicarVentana(snapshot?.documents, filtrarEnMemoria = false)
             }
 
         awaitClose {
             listener.remove()
             fallbackListener?.remove()
         }
+    }
+
+    /**
+     * Lee una sola vez la ventana de movimientos de un producto.
+     *
+     * Es la versión puntual de [observarMovimientosVentana] para procesos
+     * automáticos que no necesitan quedarse escuchando. Usa el mismo corte
+     * por fecha y el mismo respaldo si el índice compuesto aún no existe.
+     *
+     * @param clienteId Farmacia activa.
+     * @param productId Producto del historial.
+     * @param desdeMs Inicio de la ventana.
+     * @param tope Tope de seguridad de filas.
+     * @return Movimientos dentro de la ventana, ordenados por fecha.
+     */
+    suspend fun leerMovimientosVentana(
+        clienteId: String,
+        productId: String,
+        desdeMs: Long,
+        tope: Long = TOPE_VENTANA_MOVIMIENTOS,
+        sucursalId: String = SessionManager.sucursalIdEfectiva
+    ): List<MovimientoInventario> {
+        val sucursal = sucursalId.ifBlank { SessionManager.sucursalId }.ifBlank { "principal" }
+        if (clienteId.isBlank() || productId.isBlank() || desdeMs <= 0L) return emptyList()
+
+        val base = FarmadonPaths.movimientos(db, clienteId, sucursal)
+            .whereEqualTo("productoId", productId)
+
+        val snapshot = try {
+            base.whereGreaterThanOrEqualTo("fechaMs", desdeMs)
+                .orderBy("fechaMs", Query.Direction.DESCENDING)
+                .limit(tope)
+                .get(Source.SERVER)
+                .await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.FAILED_PRECONDITION) throw e
+            val respaldo = base.limit(tope).get(Source.SERVER).await()
+            return parsearDocumentosMovimientos(respaldo.documents, productId)
+                .filter { it.fechaMs >= desdeMs }
+        }
+
+        return parsearDocumentosMovimientos(snapshot.documents, productId)
     }
 
     /**
@@ -306,7 +372,13 @@ class ProductoDetalleLecturaRepository(
             } else {
                 doc.getDouble("cantidad") ?: doc.getDouble("cantidadTotal") ?: 0.0
             }
-            val cantTotalFisica = doc.getDouble("cantidadTotal") ?: doc.getDouble("cantidad") ?: 0.0
+            // Los traslados anteriores al contrato actual no guardaban
+            // `cantidadTotal`; su salida se reconoce por el tipo para no
+            // pintar una entrega de mercadería como si fuera un ingreso.
+            val cantTotalFisica = doc.getDouble("cantidadTotal") ?: run {
+                val cantidadLegada = doc.getDouble("cantidad") ?: 0.0
+                if (tipo.equals("SALIDA_TRASLADO", ignoreCase = true)) -cantidadLegada else cantidadLegada
+            }
             val empaque = doc.getString("empaqueComercial")?.takeIf { it.isNotBlank() }
                 ?: doc.getString("empaque") ?: ""
             val presId = doc.getString("presentacionId") ?: ""
@@ -344,15 +416,21 @@ class ProductoDetalleLecturaRepository(
                         if (isNotEmpty()) append("  ·  ")
                         append("Lote: $loteNum")
                     }
-                    if (prov.isNotBlank() && !contains(prov)) {
+                    if (prov.isNotBlank() && !prov.startsWith("Sin proveedor", ignoreCase = true) && !contains(prov)) {
                         if (isNotEmpty()) append("  ·  ")
                         append("Prov: $prov")
                     }
-                    if (fact.isNotBlank() && fact != refNum && !contains(fact)) {
+                    val factVisible = fact.isNotBlank() &&
+                        !fact.equals("AJUSTE", ignoreCase = true) &&
+                        !fact.equals("INVENTARIO", ignoreCase = true)
+                    if (factVisible && fact != refNum && !contains(fact)) {
                         if (isNotEmpty()) append("  ·  ")
                         append("Fact: $fact")
                     }
-                    if (mot.isNotBlank() && mot != refNum && mot != "Venta $refNum" && !startsWith("Venta $refNum")) {
+                    if (mot.isNotBlank() && mot != refNum && mot != "Venta $refNum" && !startsWith("Venta $refNum") &&
+                        !tipo.uppercase().startsWith("ENTRADA_DEVOLUCION") &&
+                        tipo.uppercase() != "ANULACION_MERMA_DEVOLUCION"
+                    ) {
                         if (isNotEmpty()) append("  ·  ")
                         append(mot)
                     }
@@ -368,7 +446,9 @@ class ProductoDetalleLecturaRepository(
                     cantidad = cant,
                     cantidadTotal = cantTotalFisica,
                     stockAnterior = doc.getDouble("stockAnterior") ?: 0.0,
-                    stockResultante = doc.getDouble("stockResultante") ?: 0.0,
+                    stockResultante = doc.getDouble("stockResultante")
+                        ?: doc.getDouble("stockNuevo")
+                        ?: 0.0,
                     fecha = fechaStr,
                     fechaMs = fechaMs,
                     loteNumero = loteNum,
@@ -379,11 +459,68 @@ class ProductoDetalleLecturaRepository(
                     presentacionNombre = presNombre,
                     costoTotal = doc.getDouble("costoTotal") ?: doc.getDouble("precioVenta") ?: 0.0,
                     referenciaId = doc.getString("referenciaId") ?: doc.getString("ventaId") ?: "",
-                    referenciaNumero = refNum.ifBlank { doc.getString("ventaNumero") ?: "" }
+                    referenciaNumero = refNum.ifBlank { doc.getString("ventaNumero") ?: "" },
+                    ventaId = doc.getString("ventaId") ?: "",
+                    ventaNumero = doc.getString("ventaNumero") ?: "",
+                    condicion = doc.getString("condicion")?.trim().orEmpty(),
+                    motivo = mot.trim(),
+                    anulada = doc.getBoolean("anulada") ?: false,
+                    destino = doc.getString("destino")?.trim().orEmpty(),
+                    valorReferencialTotal = doc.getDouble("valorReferencialTotal") ?: 0.0
                 )
             )
-        }?.sortedByDescending { it.first }?.map { it.second } ?: emptyList()
+        }?.sortedByDescending { it.first }?.map { it.second }?.let { completarCondicionesLegadas(it) } ?: emptyList()
     }
+
+    /**
+     * Completa la condición física de devoluciones antiguas que se registraron
+     * antes de guardar el campo `condicion`.
+     *
+     * No adivina: copia la condición que la MISMA devolución dejó escrita en su
+     * movimiento de merma (mismo `referenciaId`). Si el texto no nombra una
+     * sola condición, se deja vacío y la pantalla no afirma nada.
+     *
+     * @param movimientos Movimientos ya mapeados del producto.
+     * @return La misma lista con las condiciones recuperables completadas.
+     */
+    private fun completarCondicionesLegadas(
+        movimientos: List<MovimientoInventario>
+    ): List<MovimientoInventario> {
+        val correcciones = movimientos
+            .filter { it.tipo.uppercase() == "ANULACION_MERMA_DEVOLUCION" && it.referenciaId.isNotBlank() }
+            .map { it.referenciaId }
+            .toSet()
+        val porOperacion = movimientos
+            .filter { it.tipo.uppercase().contains("MERMA") && it.referenciaId.isNotBlank() }
+            .mapNotNull { merma ->
+                val etiqueta = etiquetaUnicaDeCondicion(merma.motivo) ?: return@mapNotNull null
+                merma.referenciaId to etiqueta
+            }
+            .toMap()
+        return movimientos.map { mov ->
+            val tipo = mov.tipo.uppercase()
+            if (tipo.startsWith("ENTRADA_DEVOLUCION")) {
+                mov.copy(
+                    condicion = mov.condicion.ifBlank { porOperacion[mov.referenciaId].orEmpty() },
+                    corregida = correcciones.contains(mov.referenciaId)
+                )
+            } else {
+                mov
+            }
+        }
+    }
+
+    /**
+     * Extrae una condición física cuando el texto nombra EXACTAMENTE una.
+     *
+     * "Producto dañado o vencido" nombra dos: no se elige ninguna (R3/R11).
+     *
+     * @param texto Motivo registrado en un movimiento.
+     * @return Etiqueta de condición, o vacío si no hay una sola respuesta.
+     */
+    private fun etiquetaUnicaDeCondicion(texto: String): String? = CONDICIONES_FISICAS
+        .filter { texto.contains(it, ignoreCase = true) }
+        .singleOrNull()
 
     fun observarReclamosProducto(clienteId: String, productId: String): Flow<List<ExpedienteReclamoProveedor>> = callbackFlow {
         val sucursalId = SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId }.ifBlank { "principal" }
@@ -399,7 +536,7 @@ class ProductoDetalleLecturaRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando reclamos: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -419,6 +556,8 @@ class ProductoDetalleLecturaRepository(
                 val nc = doc.getString("notaCredito") ?: ""
                 val mot = doc.getString("motivo") ?: ""
                 val mod = doc.getString("modalidadCompensacion") ?: ""
+                val condPago = doc.getString("condicionPago") ?: ""
+                val vencPago = doc.getString("vencimientoPago") ?: ""
                 val est = doc.getString("estado") ?: ""
                 val user = doc.getString("usuarioRegistroEmail") ?: ""
                 val ts = doc.get("creadoEl") as? Timestamp
@@ -439,6 +578,8 @@ class ProductoDetalleLecturaRepository(
                     proveedorId = provId,
                     proveedorNombre = provNom,
                     facturaOrigen = fact,
+                    condicionPago = condPago,
+                    vencimientoPago = vencPago,
                     guiaRetiro = guia,
                     notaCredito = nc,
                     motivo = mot,
@@ -471,7 +612,7 @@ class ProductoDetalleLecturaRepository(
         val listener = docRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando catálogo de ubicaciones en vivo: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 

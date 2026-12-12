@@ -1175,14 +1175,37 @@ class InventarioViewModel(
         }
         if (esInicial) {
             val idsFrescos = pagina.productos.map { it.id }.toSet()
-            // Lo que ya no existe no puede seguir vivo en la foto: una ficha
-            // eliminada (aquí o en otra terminal) sale del universo, de las
-            // alertas y de los totales en el acto, no hasta la próxima foto.
-            val eliminados = idsPaginaInicial - idsFrescos
-            if (eliminados.isNotEmpty()) {
-                _productosTodaLaSede.update { foto -> foto?.filterNot { it.id in eliminados } }
-            }
+            // Ojo: salir de la primera página NO es estar borrado. Al crearse
+            // productos que ordenan antes, los últimos de la página quedan
+            // fuera del rango (limit 50) pero siguen existiendo: purgarlos de
+            // la foto hacía que el costo y el conteo bajaran solos. Solo sale
+            // de la foto quien el servidor confirma que ya no existe (borrado
+            // aquí o en otra terminal); ante cualquier duda, se queda.
+            val salieronDePagina = idsPaginaInicial - idsFrescos
             idsPaginaInicial = idsFrescos
+            if (salieronDePagina.isNotEmpty()) {
+                val farmaciaId = SessionManager.clienteIdGarantizado
+                val sedeCapturada = sucursalEsperada
+                val generacionCapturada = generation
+                viewModelScope.launch {
+                    val existen = mutableMapOf<String, Boolean>()
+                    for (id in salieronDePagina) {
+                        existen[id] = try {
+                            repository.leerFicha(farmaciaId, sedeCapturada, id) != null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            true
+                        }
+                    }
+                    val confirmados = confirmadosParaSalirDeFoto(salieronDePagina, existen)
+                    if (confirmados.isEmpty()) return@launch
+                    if (generacionCapturada != cargaSucursalGeneration ||
+                        sedeCapturada != SessionManager.sucursalIdEfectiva
+                    ) return@launch
+                    _productosTodaLaSede.update { foto -> foto?.filterNot { it.id in confirmados } }
+                }
+            }
         }
     }
 
@@ -2061,6 +2084,25 @@ internal fun fusionarUniversoAlertas(
     frescasPorId.forEach { (id, f) -> merged.putIfAbsent(id, f) }
     return merged.values.toList()
 }
+
+/**
+ * Decide quién sale de la foto cuando la primera página cambió.
+ *
+ * Salir del rango visible (limit 50) no es estar borrado: los productos que
+ * ordenan después quedan fuera de la página pero siguen existiendo, y
+ * purgarlos de la foto bajaba el costo y el conteo sin motivo. Solo sale
+ * quien el servidor confirmó inexistente ([existenEnServidor] en falso);
+ * cualquier otro caso (existe o sin dato) se queda en la foto.
+ *
+ * @param salieronDePagina Ids que la emisión anterior traía y la nueva no.
+ * @param existenEnServidor Verdad del servidor por id (ausente = sin dato).
+ * @return Ids confirmados como borrados, listos para salir de la foto.
+ */
+internal fun confirmadosParaSalirDeFoto(
+    salieronDePagina: Set<String>,
+    existenEnServidor: Map<String, Boolean>
+): Set<String> =
+    salieronDePagina.filter { existenEnServidor[it] == false }.toSet()
 
 /**
  * Estado limpio al cambiar de sede (dueña única del reinicio, R25).

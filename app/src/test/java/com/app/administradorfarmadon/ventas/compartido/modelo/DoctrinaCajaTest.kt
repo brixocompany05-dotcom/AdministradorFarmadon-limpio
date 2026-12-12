@@ -12,7 +12,6 @@ import com.app.administradorfarmadon.ventas.compartido.logica.esAjusteCierre
 import com.app.administradorfarmadon.ventas.compartido.logica.esEgresoContable
 import com.app.administradorfarmadon.ventas.compartido.logica.esIngresoContable
 import com.app.administradorfarmadon.ventas.compartido.logica.montoFirmado
-import com.app.administradorfarmadon.ventas.devoluciones.cambio.logica.calcularNetoCambio
 
 /**
  * Doctrina de caja: motivos de catálogo y ajuste de cierre marcado.
@@ -94,36 +93,68 @@ class DoctrinaCajaTest {
     }
 
     @Test
-    fun `cambio mismo metodo da neto unico a cobrar`() {
-        val neto = calcularNetoCambio(45.0, "EFECTIVO", 65.0, "EFECTIVO")
+    fun `neto cambio con nuevo mayor indica cobro adicional`() {
+        val neto = NetoCambio(
+            montoDevuelto = 45.0,
+            metodoDevuelto = "EFECTIVO",
+            montoNuevo = 65.0,
+            metodoNuevo = "EFECTIVO",
+            esNetoUnico = true,
+            netoMismoMetodo = 20.0
+        )
         assertTrue(neto.esNetoUnico)
-        assertEquals(20.0, neto.netoMismoMetodo, 0.0)
-        assertEquals(45.0, neto.montoDevuelto, 0.0)
-        assertEquals(65.0, neto.montoNuevo, 0.0)
+        assertTrue(neto.esCobroAdicional)
+        assertFalse(neto.esReembolso)
+        assertEquals(20.0, neto.montoDiferencia, 0.0)
+        assertEquals("A cobrar", neto.etiquetaNeto)
     }
 
     @Test
-    fun `cambio mismo producto mismo precio da neto cero`() {
-        val neto = calcularNetoCambio(50.0, "EFECTIVO", 50.0, "EFECTIVO")
-        assertTrue(neto.esNetoUnico)
-        assertEquals(0.0, neto.netoMismoMetodo, 0.0)
+    fun `neto cambio parejo da diferencia cero`() {
+        val neto = NetoCambio(
+            montoDevuelto = 50.0,
+            metodoDevuelto = "EFECTIVO",
+            montoNuevo = 50.0,
+            metodoNuevo = "EFECTIVO",
+            esNetoUnico = true,
+            netoMismoMetodo = 0.0
+        )
+        assertEquals(0.0, neto.montoDiferencia, 0.0)
+        assertFalse(neto.esCobroAdicional)
+        assertFalse(neto.esReembolso)
+        assertEquals("Parejo", neto.etiquetaNeto)
     }
 
     @Test
-    fun `cambio metodos distintos no inventa neto unico`() {
-        val neto = calcularNetoCambio(50.0, "YAPE", 65.0, "EFECTIVO")
+    fun `neto cambio metodos distintos conserva cada pata por separado`() {
+        val neto = NetoCambio(
+            montoDevuelto = 50.0,
+            metodoDevuelto = "YAPE",
+            montoNuevo = 65.0,
+            metodoNuevo = "EFECTIVO",
+            esNetoUnico = false,
+            netoMismoMetodo = 0.0
+        )
         assertFalse(neto.esNetoUnico)
         assertEquals(0.0, neto.netoMismoMetodo, 0.0)
-        assertEquals(50.0, neto.montoDevuelto, 0.0)
         assertEquals("YAPE", neto.metodoDevuelto)
-        assertEquals(65.0, neto.montoNuevo, 0.0)
         assertEquals("EFECTIVO", neto.metodoNuevo)
+        assertEquals(15.0, neto.montoDiferencia, 0.0)
     }
 
     @Test
-    fun `cambio mas barato da neto a devolver`() {
-        val neto = calcularNetoCambio(50.0, "EFECTIVO", 30.0, "EFECTIVO")
-        assertTrue(neto.esNetoUnico)
-        assertEquals(-20.0, neto.netoMismoMetodo, 0.0)
+    fun `neto cambio menor indica reembolso`() {
+        val neto = NetoCambio(
+            montoDevuelto = 50.0,
+            metodoDevuelto = "EFECTIVO",
+            montoNuevo = 30.0,
+            metodoNuevo = "EFECTIVO",
+            esNetoUnico = true,
+            netoMismoMetodo = -20.0
+        )
+        assertTrue(neto.esReembolso)
+        assertFalse(neto.esCobroAdicional)
+        assertEquals(-20.0, neto.montoDiferencia, 0.0)
+        assertEquals("A devolver", neto.etiquetaNeto)
     }
 }

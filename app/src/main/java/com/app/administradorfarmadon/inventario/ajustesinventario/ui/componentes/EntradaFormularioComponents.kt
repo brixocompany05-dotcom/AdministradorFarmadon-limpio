@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.inventario.ajustesinventario.ui.componentes
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,7 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -51,85 +52,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.base_datos.MonedaHelper
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.SelectorVencimientoPadre
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoInsetApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
-import com.app.administradorfarmadon.inventario.compartido.ui.formatearCantidadDecimal
-
-/**
- * Cabecera limpia y compacta con datos clave del producto y píldora de stock.
- *
- * @param nombre Nombre comercial del producto.
- * @param descripcion Descripción o laboratorio del producto.
- * @param stockActual Stock disponible actual en sistema.
- * @param empaque Nombre de la unidad física o presentación.
- * @param modifier Modificador opcional del contenedor.
- */
-@Composable
-internal fun EncabezadoProductoEntradaApple(
-    nombre: String,
-    descripcion: String,
-    stockActual: Double,
-    empaque: String,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(
-            modifier = Modifier.weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = nombre,
-                style = EstiloApple.tituloSeccion,
-                color = FDColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (descripcion.isNotBlank()) {
-                Text(
-                    text = descripcion,
-                    style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                    color = FDColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = EstiloApple.fondoCampo,
-            border = BorderStroke(0.5.dp, EstiloApple.separador),
-            modifier = Modifier.padding(start = 12.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "Stock actual:",
-                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                    color = FDColors.TextSecondary
-                )
-                Text(
-                    text = "${formatearCantidadDecimal(stockActual)} $empaque",
-                    style = EstiloApple.cuerpoPequeno.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = FDColors.TextPrimary
-                )
-            }
-        }
-    }
-}
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.visibleSobreTeclado
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
+import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 
 /**
  * Selector de origen nativo Apple estilo Segmented Control iPadOS.
@@ -173,12 +105,7 @@ internal fun FilaOrigenEntradaApple(
                         .clickable { onSeleccionar(motivo) }
                 ) {
                     Text(
-                        text = when (motivo.tipo) {
-                            "INVENTARIO_INICIAL" -> "En anaquel"
-                            "MUESTRA" -> "Muestra"
-                            "DONACION" -> "Donación"
-                            else -> motivo.titulo
-                        },
+                        text = motivo.titulo,
                         style = EstiloApple.cuerpoPequeno.copy(
                             fontSize = 12.5.sp,
                             fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Normal,
@@ -186,9 +113,10 @@ internal fun FilaOrigenEntradaApple(
                             textAlign = TextAlign.Center
                         ),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp)
+                            .padding(vertical = 8.dp, horizontal = 4.dp)
                     )
                 }
             }
@@ -226,9 +154,12 @@ internal fun FilaLoteFisicoApple(
             modifier = Modifier.widthIn(min = 90.dp)
         )
 
-        BasicTextField(
-            value = loteNumero,
-            onValueChange = { onLoteNumeroChange(it.uppercase()) },
+        val estadoLote = rememberTextoSincronizado(loteNumero) { onLoteNumeroChange(it.uppercase()) }
+        BasicTextFieldAutoAjustable(
+            value = estadoLote.value,
+            onValueChange = { nuevo ->
+                estadoLote.onValueChange(nuevo.copy(text = nuevo.text.uppercase()))
+            },
             singleLine = true,
             textStyle = EstiloApple.cuerpo.copy(
                 color = if (esError) FDColors.Error else FDColors.TextPrimary,
@@ -236,7 +167,17 @@ internal fun FilaLoteFisicoApple(
                 fontWeight = FontWeight.Medium
             ),
             cursorBrush = SolidColor(EstiloApple.acento),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .vioraKeyboard(
+                    idCampo = "entrada_form_lote",
+                    etiqueta = "Lote físico",
+                    valorActual = estadoLote.value.text,
+                    modo = ModoTecladoViora.CODIGO_DOCUMENTO,
+                    placeholder = "Ej: LOT-2028-X",
+                    alCambiarValor = { estadoLote.onTextoDirecto(it.uppercase()) }
+                )
+                .visibleSobreTeclado(48.dp),
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (loteNumero.isBlank()) {
@@ -346,7 +287,7 @@ internal fun StepperEntradaApple(
         )
 
         // Campo numérico central
-        BasicTextField(
+        BasicTextFieldAutoAjustable(
             value = cantStr,
             onValueChange = { str ->
                 val limpio = str.filter { it.isDigit() || it == '.' || it == ',' }.replace(',', '.')
@@ -363,7 +304,22 @@ internal fun StepperEntradaApple(
             ),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             cursorBrush = SolidColor(EstiloApple.acento),
-            modifier = Modifier.width(48.dp),
+            modifier = Modifier
+                .width(48.dp)
+                .vioraKeyboard(
+                    idCampo = "entrada_form_cant",
+                    etiqueta = "Cantidad",
+                    valorActual = cantStr,
+                    modo = ModoTecladoViora.NUMERICO_DECIMAL,
+                    habilitado = habilitado,
+                    longitudMaxima = 8,
+                    alCambiarValor = { str ->
+                        val limpio = str.filter { it.isDigit() || it == '.' || it == ',' }.replace(',', '.')
+                        val num = limpio.toDoubleOrNull() ?: 1.0
+                        onCantidadCambio(num.coerceIn(1.0, 999999.0))
+                    }
+                )
+                .visibleSobreTeclado(48.dp),
             decorationBox = { campo ->
                 Box(contentAlignment = Alignment.Center) {
                     campo()
@@ -446,9 +402,15 @@ internal fun FilaCostoUnitarioApple(
                     fontWeight = FontWeight.Medium
                 )
             )
-            BasicTextField(
-                value = costoTexto,
-                onValueChange = { onCostoTextoChange(it.filter { c -> c.isDigit() || c == '.' || c == ',' }.replace(',', '.')) },
+            val estadoCosto = rememberTextoSincronizado(costoTexto) {
+                onCostoTextoChange(it.filter { c -> c.isDigit() || c == '.' || c == ',' }.replace(',', '.'))
+            }
+            BasicTextFieldAutoAjustable(
+                value = estadoCosto.value,
+                onValueChange = { nuevo ->
+                    val limpio = nuevo.text.filter { c -> c.isDigit() || c == '.' || c == ',' }.replace(',', '.')
+                    estadoCosto.onValueChange(nuevo.copy(text = limpio, selection = androidx.compose.ui.text.TextRange(limpio.length.coerceAtMost(nuevo.selection.start))))
+                },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 textStyle = EstiloApple.cuerpo.copy(
@@ -457,7 +419,22 @@ internal fun FilaCostoUnitarioApple(
                     fontWeight = FontWeight.SemiBold
                 ),
                 cursorBrush = SolidColor(EstiloApple.acento),
-                modifier = Modifier.width(70.dp),
+                modifier = Modifier
+                    .width(70.dp)
+                    .vioraKeyboard(
+                        idCampo = "entrada_form_costo",
+                        etiqueta = "Costo (${MonedaHelper.simboloMoneda()})",
+                        valorActual = estadoCosto.value.text,
+                        modo = ModoTecladoViora.NUMERICO_DECIMAL,
+                        placeholder = "0.00",
+                        longitudMaxima = 10,
+                        alCambiarValor = {
+                            estadoCosto.onTextoDirecto(
+                                it.filter { c -> c.isDigit() || c == '.' || c == ',' }.replace(',', '.')
+                            )
+                        }
+                    )
+                    .visibleSobreTeclado(48.dp),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterEnd) {
                         if (costoTexto.isBlank()) {
@@ -559,7 +536,7 @@ internal fun SeccionDetalleAdicionalApple(
 internal fun TarjetaImpactoStockApple(
     stockActual: Double,
     cantidadIngresada: Double,
-    empaque: String,
+    producto: MoldeProductos,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -585,7 +562,8 @@ internal fun TarjetaImpactoStockApple(
             )
             val nuevoStock = stockActual + cantidadIngresada
             Text(
-                text = "${formatearCantidadDecimal(nuevoStock)} $empaque (+${formatearCantidadDecimal(cantidadIngresada)})",
+                text = "${FormatoCantidadInventario.formatear(nuevoStock, producto)} " +
+                    "(+${FormatoCantidadInventario.formatear(cantidadIngresada, producto)})",
                 style = EstiloApple.cuerpo.copy(
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,

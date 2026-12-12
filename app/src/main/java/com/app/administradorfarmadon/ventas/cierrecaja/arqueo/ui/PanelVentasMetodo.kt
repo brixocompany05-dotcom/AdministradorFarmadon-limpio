@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material3.HorizontalDivider
@@ -16,8 +17,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.cierrecaja.logica.CierreCajaUiState
 import com.app.administradorfarmadon.ventas.compartido.ui.POSEmptyState
 import java.util.Locale
@@ -32,6 +33,17 @@ fun PanelVentasMetodo(
 ) {
     fun formatearMoneda(monto: Double) = String.format(Locale.US, "%s %.2f", simboloMoneda, monto)
 
+    fun nombreMetodoResuelto(metodo: String): String = when (metodo) {
+        "EFECTIVO" -> "Efectivo"
+        "YAPE" -> "Yape"
+        "PLIN" -> "Plin"
+        "TARJETA_POS" -> "Tarjeta POS"
+        "TRANSFERENCIA" -> "Transferencia"
+        "CHEQUE" -> "Cheque"
+        "CUENTA_CORRIENTE" -> "Fiar a cuenta (por cobrar)"
+        else -> metodo
+    }
+
     val ventasMap = uiState.estadoCaja.ventasPorMetodo
     val totalVentasTodas = ventasMap.values.sum()
     val ventasVisibles = ventasMap
@@ -44,14 +56,15 @@ fun PanelVentasMetodo(
                 color = FDColors.TextPrimary
             )
             Text(
-                "Desglose de recaudación según forma de cobro en mostrador",
+                "Ventas de hoy según forma de cobro. Lo fiado se muestra aparte: es por cobrar, no recaudado.",
                 style = FDType.Caption.copy(fontSize = 11.5.sp),
                 color = FDColors.TextSecondary
             )
         }
 
         Surface(
-            color = FDColors.InputBackground.copy(alpha = 0.4f),
+            color = EstiloApple.fondoPista,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -85,19 +98,11 @@ fun PanelVentasMetodo(
                 }
             } else {
                 items(ventasVisibles.entries.toList()) { (metodo, total) ->
-                    val nombreMetodo = when (metodo) {
-                        "EFECTIVO" -> "Efectivo"
-                        "YAPE" -> "Yape"
-                        "PLIN" -> "Plin"
-                        "TARJETA_POS" -> "Tarjeta POS"
-                        "TRANSFERENCIA" -> "Transferencia"
-                        "CHEQUE" -> "Cheque"
-                        else -> metodo
-                    }
+                    val nombreMetodo = nombreMetodoResuelto(metodo)
                     Surface(
-                        color = FDColors.Surface,
-                        shape = FDShapes.Small,
-                        border = BorderStroke(1.dp, FDColors.Border.copy(alpha = 0.4f)),
+                        color = EstiloApple.fondoTarjeta,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -127,11 +132,52 @@ fun PanelVentasMetodo(
             }
         }
 
+        val abonosMap = uiState.estadoCaja.abonosPorMetodo
+        if (abonosMap.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Abonos de fiados cobrados en este turno",
+                    style = FDType.Heading3.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    color = FDColors.TextPrimary
+                )
+                Text(
+                    "Ya entró a caja hoy: el efectivo suma al esperado de arqueo y lo digital a su método. No son ventas nuevas.",
+                    style = FDType.Caption.copy(fontSize = 11.5.sp),
+                    color = FDColors.TextSecondary
+                )
+                abonosMap.entries.sortedByDescending { it.value }.forEach { (metodo, total) ->
+                    Surface(
+                        color = EstiloApple.fondoTarjeta,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Abono · ${nombreMetodoResuelto(metodo)}",
+                                style = FDType.Body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                                color = FDColors.TextPrimary
+                            )
+                            Text(
+                                formatearMoneda(total),
+                                style = FDType.Numeric.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                                color = FDColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         HorizontalDivider(color = FDColors.Border.copy(alpha = 0.5f), thickness = 0.5.dp)
 
         Surface(
-            color = FDColors.InputBackground,
-            shape = FDShapes.Medium,
+            color = EstiloApple.fondoCampo,
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -140,7 +186,7 @@ fun PanelVentasMetodo(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Total recaudado",
+                    "Total vendido hoy",
                     style = FDType.Label.copy(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Black,

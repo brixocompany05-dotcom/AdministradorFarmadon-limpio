@@ -76,10 +76,25 @@ object SessionManager {
             _posTerminalIdMemoria = value
             prefs?.edit()?.putString("posTerminalId", value)?.apply()
         }
+    private val _clienteIdFlow = kotlinx.coroutines.flow.MutableStateFlow(clienteId)
+    val clienteIdFlow: kotlinx.coroutines.flow.StateFlow<String> = _clienteIdFlow
+
+    private val _fidelizacionConfigFlow = kotlinx.coroutines.flow.MutableStateFlow(
+        com.app.administradorfarmadon.clientes.modelo.FidelizacionConfig()
+    )
+    val fidelizacionConfigFlow: kotlinx.coroutines.flow.StateFlow<com.app.administradorfarmadon.clientes.modelo.FidelizacionConfig> =
+        _fidelizacionConfigFlow
+    val fidelizacionConfig: com.app.administradorfarmadon.clientes.modelo.FidelizacionConfig
+        get() = _fidelizacionConfigFlow.value
+
+    fun actualizarFidelizacionConfig(config: com.app.administradorfarmadon.clientes.modelo.FidelizacionConfig) {
+        _fidelizacionConfigFlow.value = config
+    }
     var clienteId: String
         get() = prefs?.getString("cliente_id", "") ?: ""
         set(value) {
             prefs?.edit()?.putString("cliente_id", value)?.apply()
+            _clienteIdFlow.value = value
         }
 
     var testClienteId: String? = null
@@ -103,12 +118,35 @@ object SessionManager {
             _sucursalFlow.value = value
         }
     var sucursalNombre: String by StringPreference("sucursal_nombre", "")
+    /**
+     * Sede verificada por el login (o por el último cambio legítimo de sede).
+     *
+     * Es el ancla contra fichas de usuario viejas: una ficha cacheada con otra
+     * sede no puede mover la operación por su cuenta (R1/R8).
+     */
+    var sedeAutenticadaId: String = ""
+    var sedeAutenticadaNombre: String = ""
     var farmaciaNombre: String by StringPreference("farmacia_nombre", "")
     var farmaciaRuc: String by StringPreference("farmacia_ruc", "")
     var email: String by StringPreference("email", "")
 
     private val _cajeroFlow = kotlinx.coroutines.flow.MutableStateFlow(idCajera)
     val cajeroFlow: kotlinx.coroutines.flow.StateFlow<String> = _cajeroFlow
+
+    /**
+     * Época de la sesión: cambia al entrar, salir o cambiar de sede.
+     *
+     * Los ViewModels operativos la observan para soltar listas, filtros y
+     * escuchas de la sesión anterior. Una huella de farmacia+sede+usuario no
+     * alcanza cuando la misma persona vuelve a entrar en la misma sede.
+     */
+    private val _sessionEpoch = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val sessionEpoch: kotlinx.coroutines.flow.StateFlow<Long> = _sessionEpoch
+
+    /** Marca una nueva época de sesión (login, logout o cambio de sede). */
+    fun nuevaEpocaSesion() {
+        _sessionEpoch.value = _sessionEpoch.value + 1L
+    }
 
     private var _monedaCodigo: String by StringPreference("moneda_codigo", "")
     var testMonedaCodigo: String? = null
@@ -162,6 +200,12 @@ object SessionManager {
         if (prefs == null) {
             prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         }
+        // Los flows nacen antes de que exista la preferencia: se sincronizan al
+        // cargar la sesión para que una pantalla que escucha no vea un contexto
+        // vacío cuando el disco ya tiene farmacia, sede y usuario.
+        _clienteIdFlow.value = clienteId
+        _sucursalFlow.value = sucursalId
+        _cajeroFlow.value = idCajera
     }
 
     fun cargarSesion(context: Context) {
@@ -182,7 +226,9 @@ object SessionManager {
         nombreUsuario = nombre
         rol = rolUsuario
         _cajeroFlow.value = id
-        if (tenantId.isNotBlank()) clienteId = tenantId
+        // El tenant verificado manda. Si llega vacío se limpia el anterior:
+        // nunca se conserva la farmacia de la sesión pasada (R1/R21).
+        clienteId = tenantId
 
         // R1: La sede proviene EXCLUSIVAMENTE de la verdad del servidor (Firebase).
         // Cero memoria local o SharedPreferences cacheadas que puedan revivir sedes eliminadas.
@@ -193,6 +239,9 @@ object SessionManager {
             sucursalId = "principal"
             sucursalNombre = "Sede Principal"
         }
+        sedeAutenticadaId = sucursalId
+        sedeAutenticadaNombre = sucursalNombre
+        nuevaEpocaSesion()
     }
 
     fun guardarMonedaConfigurada(context: Context, codigo: String, simbolo: String) {
@@ -240,6 +289,12 @@ object SessionManager {
 
     fun limpiarSesion(context: Context) {
         cargarSesion(context)
+        // Se capturan los ids ANTES de borrar el contexto para que la higiene
+        // del borrador POS se acote a la cuenta que se cierra: en una tablet
+        // compartida, lo que borra es lo suyo, nunca lo del otro cajero.
+        val farmaciaQueSeCierra = clienteId
+        val sucursalQueSeCierra = sucursalId
+        val cajeroQueSeCierra = idCajera
         prefs?.edit()?.clear()?.apply()
         idCajera = ""
         nombreUsuario = ""
@@ -248,6 +303,9 @@ object SessionManager {
         clienteId = ""
         sucursalId = ""
         sucursalNombre = ""
+        sedeAutenticadaId = ""
+        sedeAutenticadaNombre = ""
+        nuevaEpocaSesion()
         farmaciaNombre = ""
         farmaciaRuc = ""
         email = ""
@@ -262,18 +320,21 @@ object SessionManager {
         impuestoTasa = -1.0
         impuestoIncluido = true
         zonaHorariaId = ""
+        _fidelizacionConfigFlow.value = com.app.administradorfarmadon.clientes.modelo.FidelizacionConfig()
 
         // ── HIGIENE ESTRICTA ANTI-MEMORIA LOCAL Y ANTI-FANTASMA ──
-        // Elimina cualquier caché local en disco de sedes, borradores viejos y carritos
-        // para que ninguna sucursal ni farmacia deje rastros en memoria local del dispositivo.
-        // NOTA: la impresora (pref_sistema_impresion) y demás ajustes POR TABLET
-        // sobreviven a propósito: cerrar sesión termina la SESIÓN de la persona,
-        // no desconfigura la CAJA. El siguiente cajero usa los mismos dispositivos.
+        // Elimina la caché local en disco de sedes, borradores y carritos DE
+        // LA CUENTA QUE SE CIERRA, para que ninguna sucursal ni farmacia deje
+        // rastros en el dispositivo. Las demás cuentas en una tablet compartida
+        // conservan lo suyo (R1/R27). NOTA: la impresora (pref_sistema_impresion)
+        // y demás ajustes POR TABLET sobreviven a propósito: cerrar sesión
+        // termina la SESIÓN de la persona, no desconfigura la CAJA.
         try {
             context.getSharedPreferences("farmadon_ultimas_sedes", Context.MODE_PRIVATE).edit().clear().apply()
             context.getSharedPreferences("registro_draft_prefs", Context.MODE_PRIVATE).edit().clear().apply()
             context.getSharedPreferences("farmadon_drafts", Context.MODE_PRIVATE).edit().clear().apply()
-            com.app.administradorfarmadon.ventas.compartido.datos.VentaBorradorLocalStore.limpiarTodo(context)
+            com.app.administradorfarmadon.ventas.compartido.datos.VentaBorradorLocalStore
+                .limpiarSesionPOS(context, farmaciaQueSeCierra, sucursalQueSeCierra, cajeroQueSeCierra)
             try {
                 val dirReportes = java.io.File(context.cacheDir, "reportes")
                 if (dirReportes.exists() && dirReportes.isDirectory) dirReportes.deleteRecursively()

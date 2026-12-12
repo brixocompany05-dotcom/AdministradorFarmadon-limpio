@@ -21,29 +21,49 @@ internal class FacturacionLoteHandler(
      */
     suspend fun enviarLotePendientes(
         farmaciaId: String,
+        sucursalId: String = "",
+        onProgreso: (actual: Int, total: Int, numeroCompleto: String) -> Unit = { _, _, _ -> },
         enviarDocumento: suspend (String, String) -> ResultadoEnvioFiscal
     ): ReporteEnvioLote = withContext(Dispatchers.IO) {
-        val snapPendientes = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
-            .whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_PENDIENTE)
-            .get()
-            .await()
+        val todosLosDocs = if (sucursalId.isNotBlank()) {
+            FarmadonPaths.facturacionDocumentos(db, farmaciaId)
+                .whereEqualTo("sucursalId", sucursalId)
+                .get()
+                .await()
+                .documents
+                .filter { doc ->
+                    val estado = doc.getString("estadoEnvio").orEmpty()
+                    val reemplazado = doc.getString("reemplazadoPorDocId").orEmpty().isNotBlank()
+                    !reemplazado && (
+                        estado == FacturacionDocumento.ESTADO_PENDIENTE ||
+                            estado == FacturacionDocumento.ESTADO_ENVIADO
+                        )
+                }
+        } else {
+            val snapPendientes = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
+                .whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_PENDIENTE)
+                .get()
+                .await()
 
-        val snapEnviados = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
-            .whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_ENVIADO)
-            .get()
-            .await()
+            val snapEnviados = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
+                .whereEqualTo("estadoEnvio", FacturacionDocumento.ESTADO_ENVIADO)
+                .get()
+                .await()
 
-        val todosLosDocs = (snapPendientes.documents + snapEnviados.documents).distinctBy { it.id }
-            // Oportunidad fiscal (R3): lo más antiguo se declara primero. Orden en memoria por fecha del documento.
-            .sortedBy { (it.get("fechaMs") as? Number)?.toLong() ?: Long.MAX_VALUE }
+            (snapPendientes.documents + snapEnviados.documents)
+                .distinctBy { it.id }
+                .filter { it.getString("reemplazadoPorDocId").orEmpty().isBlank() }
+        }.sortedBy { (it.get("fechaMs") as? Number)?.toLong() ?: Long.MAX_VALUE }
 
         val listaExitosos = mutableListOf<ItemResultadoLote>()
         val listaEnTramite = mutableListOf<ItemResultadoLote>()
         val listaRequierenAtencion = mutableListOf<ItemResultadoLote>()
 
-        for (doc in todosLosDocs) {
+        val total = todosLosDocs.size
+        for ((index, doc) in todosLosDocs.withIndex()) {
             val quemado = doc.getBoolean("numeroQuemado") == true
             val numero = doc.getString("numeroCompleto") ?: doc.id
+            onProgreso(index + 1, total, numero)
             if (quemado) {
                 listaRequierenAtencion.add(
                     ItemResultadoLote(

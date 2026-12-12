@@ -89,10 +89,16 @@ class GestorBorradorRegistro(
                     longitud = draft.longitud,
                     paisIso = paisRestaurado,
                     monedaIso = monedaRestaurada.first,
-                    monedaSimbolo = monedaRestaurada.second
+                    monedaSimbolo = monedaRestaurada.second,
+                    contrasena = draft.contrasena,
+                    confirmarContrasena = draft.confirmarContrasena
                 )
-                val p2 = Paso2UiState(
-                    planSeleccionado = if (draft.planSeleccionado.isNotEmpty()) PlanSuscripcion(id = draft.planSeleccionado) else null
+                val p2 = currentState.paso2.copy(
+                    // Conserva la verdad del catálogo: reabrir el borrador no puede
+                    // borrar un error de lectura real ni disfrazarlo de "no hay planes".
+                    // Solo se suelta el aviso viejo, que pertenecía a otra sesión.
+                    planSeleccionado = if (draft.planSeleccionado.isNotEmpty()) PlanSuscripcion(id = draft.planSeleccionado) else null,
+                    aviso = null
                 )
 
                 val updatedState = currentState.copy(
@@ -116,7 +122,8 @@ class GestorBorradorRegistro(
         val tieneDatos = s.paso1.nombreFarmacia.isNotBlank() ||
             s.paso1.dueno.isNotBlank() ||
             s.paso1.email.isNotBlank() ||
-            s.paso1.ruc.isNotBlank()
+            s.paso1.ruc.isNotBlank() ||
+            s.paso1.contrasena.isNotBlank()
 
         if (tieneDatos) {
             val draft = RegistroDraft(
@@ -130,7 +137,9 @@ class GestorBorradorRegistro(
                 direccion = s.paso1.direccion,
                 latitud = s.paso1.latitud,
                 longitud = s.paso1.longitud,
-                paisIso = s.paso1.paisIso
+                paisIso = s.paso1.paisIso,
+                contrasena = s.paso1.contrasena,
+                confirmarContrasena = s.paso1.confirmarContrasena
             )
             RegistroDraftManager.saveDraft(context, draft)
         }

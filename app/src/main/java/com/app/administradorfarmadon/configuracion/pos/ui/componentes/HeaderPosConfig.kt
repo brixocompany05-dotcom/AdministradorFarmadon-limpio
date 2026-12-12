@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.metodospago.datos.SucursalCatalogo
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 
@@ -47,17 +48,18 @@ fun HeaderPosConfig(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(EstiloApple.fondoPista)
+                    .background(EstiloApple.fondoTarjeta)
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center
             ) {
@@ -73,9 +75,9 @@ fun HeaderPosConfig(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Reglas de ventas y caja",
+                    text = "Reglas de caja",
                     style = EstiloApple.cuerpo.copy(
-                        fontSize = 24.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.4).sp
                     ),
@@ -84,41 +86,48 @@ fun HeaderPosConfig(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Límites de descuentos, manejo de dinero en efectivo y comprobantes de atención",
+                    text = "Ajustes rápidos de cobro, descuentos, tickets y devoluciones",
                     style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                     color = FDColors.TextSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // Selector de Sede/Local
-        if (sucursales.size > 1) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                sucursales.forEach { sede ->
-                    val esSel = sede.id == sucursalSeleccionadaId
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (esSel) EstiloApple.acento else EstiloApple.fondoPista
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BotonGuiaDirecta(tutorialId = "reglas_caja_admin")
+
+            // Selector de Sede/Local
+            if (sucursales.size > 1) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    sucursales.forEach { sede ->
+                        val esSel = sede.id == sucursalSeleccionadaId
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (esSel) EstiloApple.acento else EstiloApple.fondoPista
+                                )
+                                .clickable { onSeleccionarSucursal(sede.id) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = sede.nombre,
+                                style = EstiloApple.cuerpoPequeno.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = if (esSel) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = if (esSel) androidx.compose.ui.graphics.Color.White else FDColors.TextPrimary,
+                                maxLines = 1
                             )
-                            .clickable { onSeleccionarSucursal(sede.id) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = sede.nombre,
-                            style = EstiloApple.cuerpoPequeno.copy(
-                                fontSize = 13.sp,
-                                fontWeight = if (esSel) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = if (esSel) androidx.compose.ui.graphics.Color.White else FDColors.TextPrimary,
-                            maxLines = 1
-                        )
+                        }
                     }
                 }
             }

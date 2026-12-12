@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 
 import android.util.Log
@@ -16,6 +17,7 @@ import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -41,26 +43,10 @@ class InventarioFirestoreRepository(
         private const val TAG = "InventarioFirestoreRepo"
 
         /**
-         * Tope de la escucha vieja sin paginar: nadie descarga la sede entera en vivo.
-         * La pantalla nueva usa observarInventarioPaginado; este tope protege a la vieja.
-         */
-        internal const val LIMITE_ESCUCHA_LEGACY = 200
-
-        /**
          * Tamaño de cada página interna al recorrer la sede (métricas y alertas).
          * La verdad sigue completa (se recorre todo), pero de a tandas acotadas.
          */
         internal const val TAMANO_PAGINA_SEDE = 500
-
-        /**
-         * Normaliza el tope pedido para la escucha vieja: siempre entre 1 y
-         * LIMITE_ESCUCHA_LEGACY. Un pedido absurdo no descarga la sede entera.
-         *
-         * @param pedido tope pedido por quien llama.
-         * @return tope seguro dentro del rango permitido.
-         */
-        internal fun normalizarLimiteEscucha(pedido: Int): Int =
-            pedido.coerceIn(1, LIMITE_ESCUCHA_LEGACY)
 
         /**
          * Registra una ficha que no se pudo leer y devuelve nulo para soltarla.
@@ -240,12 +226,16 @@ class InventarioFirestoreRepository(
          * @param tope cuántas fichas como máximo se acumulan (mínimo 1).
          * @param maximoPaginas cuántas páginas como máximo se recorren.
          * @param traerPagina trae una página dado el cursor anterior (nulo al inicio).
+         * @param onProgreso aviso opcional tras cada página (lista acumulada en orden de llegada,
+         * página final o no). El llamante lo descarta por generación si llegó tarde; el retorno
+         * sigue siendo el autoritativo (tope y marca de parcial).
          * @return hallazgo con las fichas, la marca de parcial y los conteos.
          */
         internal suspend fun acumularPaginasBusqueda(
             tope: Int,
             maximoPaginas: Int = MAXIMO_PAGINAS_BUSQUEDA,
-            traerPagina: suspend (cursor: DocumentSnapshot?) -> PaginaInventario
+            traerPagina: suspend (cursor: DocumentSnapshot?) -> PaginaInventario,
+            onProgreso: ((List<MoldeProductos>, Boolean) -> Unit)? = null
         ): ResultadoBusquedaCompleta {
             val limite = tope.coerceAtLeast(1)
             val techoPaginas = maximoPaginas.coerceAtLeast(1)
@@ -259,6 +249,7 @@ class InventarioFirestoreRepository(
                 omitidos += pagina.moldesOmitidos
                 pagina.productosMolde.forEach { acumulados.putIfAbsent(it.indice, it) }
                 ultimaFueFinal = pagina.esUltimaPagina
+                onProgreso?.invoke(acumulados.values.toList(), ultimaFueFinal)
                 if (acumulados.size >= limite) break
                 if (pagina.esUltimaPagina || pagina.ultimoDocumento == null) break
                 cursor = pagina.ultimoDocumento
@@ -282,7 +273,8 @@ class InventarioFirestoreRepository(
         internal fun esStockBajo(producto: PharmProduct): Boolean =
             producto.status == "Stock bajo" || producto.status == "Agotado" ||
                 (producto.minStock > 0 &&
-                    (producto.stockFisico <= producto.minStock || producto.stock <= producto.minStock))
+                    (producto.stockFisico < producto.minStock.toDouble() - 0.001 ||
+                        producto.stock < producto.minStock))
 
         /**
          * Dice si un producto con existencia está por vencer con la misma regla
@@ -345,6 +337,53 @@ class InventarioFirestoreRepository(
     )
 
     /**
+     * Comprueba si el acceso "Traer catálogo de otra sede" tiene sentido.
+     *
+     * Solo responde true cuando existe al menos otra sede y alguna de esas
+     * sedes tiene al menos una ficha en su inventario. La lectura es puntual y
+     * acotada: una consulta a la lista de sedes y, como máximo, una ficha por
+     * sede. Nunca abre escuchas ni descarga el catálogo completo de otra sede.
+     *
+     * Si la persona no puede leer otras sedes, devuelve false sin romper la
+     * pantalla: el botón simplemente no se ofrece.
+     *
+     * @param farmaciaId Farmacia dueña.
+     * @param sucursalActual Sede que se está viendo.
+     * @return true si hay otra sede con al menos un producto.
+     */
+    suspend fun hayOtraSedeConProductos(
+        farmaciaId: String,
+        sucursalActual: String
+    ): Boolean {
+        if (farmaciaId.isBlank() || sucursalActual.isBlank()) return false
+        return try {
+            val otrasSedes = FarmadonPaths.sucursales(db, farmaciaId)
+                .get(Source.SERVER)
+                .await()
+                .documents
+                .map { it.id }
+                .filter { it != sucursalActual }
+            if (otrasSedes.isEmpty()) return false
+
+            for (sedeId in otrasSedes) {
+                val hayProducto = FarmadonPaths.inventario(db, farmaciaId, sedeId)
+                    .limit(1)
+                    .get(Source.SERVER)
+                    .await()
+                    .documents
+                    .isNotEmpty()
+                if (hayProducto) return true
+            }
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo comprobar si otra sede tiene productos: ${e.message}", e)
+            false
+        }
+    }
+
+    /**
      * Observa inventario paginado en tiempo real con aislamiento estricto por farmacia.
      *
      * Contrato solicitado:
@@ -387,7 +426,7 @@ class InventarioFirestoreRepository(
         val listener = query.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando inventario paginado farmacia=$farmaciaId sucursal=$sucursalId: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -406,54 +445,6 @@ class InventarioFirestoreRepository(
         awaitClose {
             listener.remove()
         }
-    }
-
-    /**
-     * Observa inventario paginado -> variante que expone directamente Flow<Pair<List<MoldeProductos>, DocumentSnapshot?>>
-     * para cumplir literalmente "devuelve Flow<List<MoldeProductos>> y ultimo DocumentSnapshot".
-     * Envuelve PaginaInventario para compatibilidad estricta con el contrato del issue.
-     * Sin farmacia/sede cierra el Flow con la falla honesta (nunca vacío fingido).
-     * Las fichas que no se entienden se cuentan y se avisan con la dueña
-     * (avisarMoldesOmitidos), nunca se sueltan mudas.
-     *
-     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
-     */
-    fun observarInventarioPaginadoMolde(
-        farmaciaId: String,
-        sucursalId: String,
-        limit: Int = 50,
-        startAfterDoc: DocumentSnapshot? = null,
-        onMoldesOmitidos: ((Int) -> Unit)? = null
-    ): Flow<Pair<List<MoldeProductos>, DocumentSnapshot?>> = callbackFlow {
-        fallaSinContextoSede(farmaciaId, sucursalId, "observarInventarioPaginadoMolde")?.let { falla ->
-            close(falla)
-            return@callbackFlow
-        }
-
-        var query: Query = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
-            .orderBy("nombre")
-            .limit(limit.toLong())
-
-        if (startAfterDoc != null) {
-            query = query.startAfter(startAfterDoc)
-        }
-
-        val listener = query.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.e(TAG, "Error escuchando inventario paginado (Molde) farmacia=$farmaciaId sucursal=$sucursalId: ${error.message}", error)
-                close(error)
-                return@addSnapshotListener
-            }
-            if (snapshot != null) {
-                val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
-                val listaMolde = mapearTandaMolde(snapshot.documents, omitidos)
-                val ultimo = snapshot.documents.lastOrNull()
-                avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
-                trySend(listaMolde to ultimo)
-            }
-        }
-
-        awaitClose { listener.remove() }
     }
 
     /**
@@ -494,7 +485,7 @@ class InventarioFirestoreRepository(
             val reg = query.addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.e(TAG, "Error escuchando productos por IDs: ${error.message}", error)
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
@@ -565,7 +556,7 @@ class InventarioFirestoreRepository(
             val reg = query.addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.e(TAG, "Error escuchando productos Pharm por IDs: ${error.message}", error)
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
@@ -633,7 +624,7 @@ class InventarioFirestoreRepository(
             val reg = query.addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.e(TAG, "Error escuchando productos de proveedor $proveedorNombre: ${error.message}", error)
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
@@ -694,18 +685,24 @@ class InventarioFirestoreRepository(
         if (textoLower.isBlank()) {
             return PaginaInventario(emptyList(), emptyList(), null, true)
         }
-        val textoSinAcentos = BusquedaTokensHelper.quitarAcentos(textoLower)
-        val tokensOriginales = textoLower.split(Regex("\\s+")).filter { it.isNotBlank() }
-        val tokensSinAcentos = textoSinAcentos.split(Regex("\\s+")).filter { it.isNotBlank() }
-        val tokens = (tokensOriginales + tokensSinAcentos).distinct().take(10)
+        // La caja con la que se indexó cada ficha no es configurable por quien
+        // atiende: se consultan todas las variantes de cada palabra para que
+        // "amoxicilina" y "Amoxicilina" encuentren la misma ficha (R3, sin
+        // resultado fingido por una simple mayúscula).
+        val tokens = BusquedaTokensHelper.variantesDeConsulta(texto)
+            .flatMap { variante -> variante.split(Regex("\\s+")).filter { it.isNotBlank() } }
+            .distinct()
+            .take(10)
         if (tokens.isEmpty()) return PaginaInventario(emptyList(), emptyList(), null, true)
         try {
             val inventarioRef = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
             val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
             // 1. Búsqueda exacta por código de barras (pistola física o número de código).
-            val codigoLimpio = CodigoBarraHelper.limpiar(texto)
+            val textoTrim = texto.trim()
+            val codigoLimpio = CodigoBarraHelper.limpiar(textoTrim)
             val esBusquedaPorCodigo = codigoLimpio.isNotBlank() &&
-                (codigoLimpio.any { it.isDigit() } || codigoLimpio.startsWith("FMD-"))
+                !textoTrim.contains(' ') &&
+                (codigoLimpio.startsWith("FMD-") || (codigoLimpio.length >= 4 && codigoLimpio.any { it.isDigit() }))
             if (esBusquedaPorCodigo) {
                 val porCodigo = mutableListOf<DocumentSnapshot>()
                 val exactoBarras = inventarioRef.whereEqualTo("codigoBarras", codigoLimpio).limit(limit.toLong()).get().await()
@@ -780,10 +777,12 @@ class InventarioFirestoreRepository(
             // Búsqueda por prefijo nativo de respaldo si tokens no devolvieron resultados (para documentos antiguos)
             if (listaPharm.isEmpty() && textoLower.isNotBlank()) {
                 val textoTrim = texto.trim()
-                val variantes = listOf(textoLower, textoTrim, textoTrim.uppercase(), textoTrim.lowercase().replaceFirstChar { it.uppercase() })
-                    .filter { it.isNotBlank() }.distinct()
+                val variantes = BusquedaTokensHelper.variantesDeConsulta(texto)
+                    .plus(textoTrim)
+                    .filter { it.isNotBlank() }
+                    .distinct()
                 val docsPorNombre = mutableListOf<DocumentSnapshot>()
-                for (variante in variantes) {
+                for (variante in variantes.take(2)) {
                     val snapPrefix = inventarioRef.orderBy("nombre")
                         .startAt(variante)
                         .endAt(variante + "\uf8ff")
@@ -791,6 +790,23 @@ class InventarioFirestoreRepository(
                         .get().await()
                     docsPorNombre.addAll(snapPrefix.documents)
                     if (docsPorNombre.isNotEmpty()) break
+                }
+                // Respaldo por principio activo / laboratorio: fichas sin
+                // tokens actualizados (puertas antiguas) se encuentran igual
+                // buscando «paracetamol» aunque el nombre sea de marca.
+                if (docsPorNombre.isEmpty()) {
+                    for (campo in listOf("principioActivo", "laboratorio")) {
+                        for (variante in variantes) {
+                            val snapCampo = inventarioRef.orderBy(campo)
+                                .startAt(variante)
+                                .endAt(variante + "\uf8ff")
+                                .limit(limit.toLong())
+                                .get().await()
+                            docsPorNombre.addAll(snapCampo.documents)
+                            if (docsPorNombre.isNotEmpty()) break
+                        }
+                        if (docsPorNombre.isNotEmpty()) break
+                    }
                 }
                 if (docsPorNombre.isNotEmpty()) {
                     val distinctDocs = docsPorNombre.distinctBy { it.id }
@@ -890,79 +906,30 @@ class InventarioFirestoreRepository(
         sucursalId: String,
         texto: String,
         maximoResultados: Int = TOPE_DEFECTO_BUSQUEDA,
-        onMoldesOmitidos: ((Int) -> Unit)? = null
+        onMoldesOmitidos: ((Int) -> Unit)? = null,
+        onProgreso: ((List<MoldeProductos>, Boolean) -> Unit)? = null
     ): ResultadoBusquedaCompleta {
         fallaSinContextoSede(farmaciaId, sucursalId, "buscarTodoLoQueCoincida")?.let { throw it }
         val tope = maximoResultados.coerceAtLeast(1)
         if (texto.trim().isBlank()) {
             return ResultadoBusquedaCompleta(maximoPedido = tope)
         }
-        val hallazgo = acumularPaginasBusqueda(tope = tope) { cursor ->
-            buscarInventarioPaginado(
-                farmaciaId = farmaciaId,
-                sucursalId = sucursalId,
-                texto = texto,
-                limit = TAMANO_PAGINA_BUSQUEDA,
-                startAfterDoc = cursor,
-                onMoldesOmitidos = null
-            )
-        }
+        val hallazgo = acumularPaginasBusqueda(
+            tope = tope,
+            traerPagina = { cursor ->
+                buscarInventarioPaginado(
+                    farmaciaId = farmaciaId,
+                    sucursalId = sucursalId,
+                    texto = texto,
+                    limit = TAMANO_PAGINA_BUSQUEDA,
+                    startAfterDoc = cursor,
+                    onMoldesOmitidos = null
+                )
+            },
+            onProgreso = onProgreso
+        )
         avisarMoldesOmitidos(hallazgo.moldesOmitidos, onMoldesOmitidos)
         return hallazgo
-    }
-
-    /**
-     * Método legacy con tope y cursor -> se conserva por compatibilidad pero se recomienda
-     * migrar a observarInventarioPaginado para listas grandes.
-     * Mantiene addSnapshotListener con manejo honesto (Log.e + close(error)).
-     * Escucha acotada: ordenada por nombre con tope (nunca la sede entera).
-     * Sin farmacia/sede cierra con la falla honesta de la dueña (nunca vacío fingido).
-     * Las fichas que no se entienden se cuentan y se avisan con la dueña
-     * (avisarMoldesOmitidos), nunca se sueltan mudas.
-     *
-     * @param clienteId farmacia dueña de los datos (R1).
-     * @param onErrorEscucha aviso opcional con la causa si la escucha falla.
-     * @param limit tope de fichas en vivo (se normaliza a LIMITE_ESCUCHA_LEGACY).
-     * @param startAfterDoc cursor para continuar donde quedó la tanda anterior.
-     * @param onMoldesOmitidos aviso opcional con cuántas fichas no se pudieron leer.
-     */
-    fun observarInventario(
-        clienteId: String,
-        onErrorEscucha: ((String) -> Unit)? = null,
-        limit: Int = LIMITE_ESCUCHA_LEGACY,
-        startAfterDoc: DocumentSnapshot? = null,
-        onMoldesOmitidos: ((Int) -> Unit)? = null
-    ): Flow<List<PharmProduct>> = callbackFlow {
-        fallaSinContextoSede(clienteId, SessionManager.sucursalIdEfectiva, "observarInventario")?.let { falla ->
-            close(falla)
-            return@callbackFlow
-        }
-
-        val coleccionRef = FarmadonPaths.inventario(db, clienteId, SessionManager.sucursalIdEfectiva)
-        var escucha: Query = coleccionRef.orderBy("nombre").limit(normalizarLimiteEscucha(limit).toLong())
-        if (startAfterDoc != null) {
-            escucha = escucha.startAfter(startAfterDoc)
-        }
-
-        val listener = escucha.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.e(TAG, "Error escuchando inventario Firestore: ${error.message}", error)
-                onErrorEscucha?.invoke(error.message ?: error.toString())
-                close(error)
-                return@addSnapshotListener
-            }
-
-            if (snapshot != null) {
-                val omitidos = java.util.concurrent.atomic.AtomicInteger(0)
-                val lista = mapearTandaLiviana(snapshot.documents, omitidos)
-                avisarMoldesOmitidos(omitidos.get(), onMoldesOmitidos)
-                trySend(lista)
-            }
-        }
-
-        awaitClose {
-            listener.remove()
-        }
     }
 
     /**
@@ -1081,6 +1048,31 @@ class InventarioFirestoreRepository(
     ): PharmProduct? {
         fallaSinContextoSede(farmaciaId, sucursalId, "leerFicha")?.let { throw it }
         val doc = FarmadonPaths.inventario(db, farmaciaId, sucursalId).document(productId).get().await()
+        if (!doc.exists()) return null
+        return leerFichaLiviana(doc)
+    }
+
+    /**
+     * Lee una ficha puntual priorizando la caché local.
+     *
+     * Se usa justo después de crear el producto: la transacción ya dejó la
+     * verdad nueva en la caché, y una lectura inmediata al servidor puede
+     * devolver la copia anterior. Si la ficha no está en caché, se consulta
+     * al servidor. No abre escucha ni altera la colección (R1, R5.1).
+     */
+    suspend fun leerFichaRecienEscrita(
+        farmaciaId: String,
+        sucursalId: String,
+        productId: String
+    ): PharmProduct? {
+        fallaSinContextoSede(farmaciaId, sucursalId, "leerFichaRecienEscrita")?.let { throw it }
+        val referencia = FarmadonPaths.inventario(db, farmaciaId, sucursalId).document(productId)
+        val enCache = runCatching { referencia.get(Source.CACHE).await() }.getOrNull()
+        val doc = if (enCache != null && enCache.exists()) {
+            enCache
+        } else {
+            referencia.get(Source.SERVER).await()
+        }
         if (!doc.exists()) return null
         return leerFichaLiviana(doc)
     }
@@ -1217,5 +1209,66 @@ class InventarioFirestoreRepository(
         @Suppress("UNCHECKED_CAST")
         val lotes = snap.get("lotes") as? Map<String, Any> ?: emptyMap()
         return productoId to lotes
+    }
+
+    /**
+     * Lista un grupo acotado de productos vinculados al proveedor del reclamo
+     * para precargar candidatos al abrir el diálogo de reemplazo, sin obligar a
+     * teclear primero ni cargar el catálogo completo de la sede.
+     *
+     * @param farmaciaId Farmacia de la sesión (R1).
+     * @param sucursalId Sede operativa (R1).
+     * @param proveedorId Identificador del proveedor del reclamo.
+     * @param proveedorNombre Nombre comercial del proveedor como respaldo.
+     * @param limit Tope máximo de fichas devueltas.
+     */
+    suspend fun listarProductosProveedorParaCanje(
+        farmaciaId: String,
+        sucursalId: String,
+        proveedorId: String,
+        proveedorNombre: String = "",
+        limit: Int = 30
+    ): Result<List<MoldeProductos>> {
+        fallaSinContextoSede(farmaciaId, sucursalId, "listarProductosProveedorParaCanje")?.let {
+            return Result.failure(it)
+        }
+        val tope = limit.coerceIn(1, 50).toLong()
+        val idLimpio = proveedorId.trim()
+        val nombreLimpio = proveedorNombre.trim()
+        return try {
+            val col = FarmadonPaths.inventario(db, farmaciaId, sucursalId)
+            val docs = when {
+                idLimpio.isNotBlank() -> {
+                    val porId = col.whereEqualTo("proveedorId", idLimpio)
+                        .limit(tope).get().await().documents
+                    if (porId.isNotEmpty()) {
+                        porId
+                    } else {
+                        val porBaseId = col.whereEqualTo("proveedorBaseId", idLimpio)
+                            .limit(tope).get().await().documents
+                        if (porBaseId.isNotEmpty() || nombreLimpio.isBlank()) {
+                            porBaseId
+                        } else {
+                            col.whereEqualTo("proveedor", nombreLimpio)
+                                .limit(tope).get().await().documents
+                        }
+                    }
+                }
+                nombreLimpio.isNotBlank() -> {
+                    col.whereEqualTo("proveedor", nombreLimpio)
+                        .limit(tope).get().await().documents
+                }
+                else -> emptyList()
+            }
+            val fichas = withContext(Dispatchers.Default) {
+                docs.mapNotNull { doc -> ProductoParser.parseToMolde(doc) }
+                    .sortedBy { it.nombre.lowercase() }
+            }
+            Result.success(fichas)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e(TAG, "Error listando productos de proveedor para canje: ${e.message}", e)
+            Result.failure(e)
+        }
     }
 }

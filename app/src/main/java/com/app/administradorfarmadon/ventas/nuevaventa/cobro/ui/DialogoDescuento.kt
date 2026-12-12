@@ -2,21 +2,35 @@ package com.app.administradorfarmadon.ventas.nuevaventa.cobro.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import com.app.administradorfarmadon.compartido.ui.texto.OutlinedCajaTextoAutoAjustable
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoAppleControl
 import com.app.administradorfarmadon.ventas.compartido.ui.POSSideSheet
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaUiState
 import java.util.Locale
@@ -52,6 +66,22 @@ fun DialogoDescuento(
 
     val excedeTope = posConfig.excedeLimitesDescuento(pctCalculado, montoCalculado)
     val puedeAplicar = montoCalculado > 0.0 && montoCalculado < subtotal && !excedeTope
+    val topeTexto = remember(posConfig.descuento.maxPct, posConfig.descuento.maxMonto, simboloMoneda) {
+        buildList {
+            if (posConfig.descuento.maxPct > 0.0) add("${posConfig.descuento.maxPct}%")
+            if (posConfig.descuento.maxMonto > 0.0) {
+                add("$simboloMoneda ${String.format(Locale.US, "%.2f", posConfig.descuento.maxMonto)}")
+            }
+        }.joinToString(" o ").ifBlank { "Sin límite" }
+    }
+
+    val controllerVioraDesc = LocalVioraKeyboardController.current
+    val focusManagerDesc = LocalFocusManager.current
+    val confirmarDesdeTeclado = {
+        controllerVioraDesc?.cerrar()
+        focusManagerDesc.clearFocus(force = true)
+        if (puedeAplicar) onAplicar(montoCalculado)
+    }
 
     POSSideSheet(
         visible = true,
@@ -60,39 +90,35 @@ fun DialogoDescuento(
         ancho = 560.dp,
         acciones = {
             if (uiState.descuento > 0.0) {
-                OutlinedButton(
+                BotonPastilla(
+                    texto = "Quitar",
                     onClick = { onAplicar(0.0) },
-                    modifier = Modifier.weight(1f).height(42.dp),
-                    shape = FDShapes.Small
-                ) {
-                    Text("Quitar", color = FDColors.Error)
-                }
+                    colorTexto = EstiloApple.rojo,
+                    colorFondo = EstiloApple.rojo.copy(alpha = 0.12f),
+                    modifier = Modifier.weight(1f)
+                )
             }
 
-            OutlinedButton(
+            BotonPastilla(
+                texto = "Cancelar",
                 onClick = onDismiss,
-                modifier = Modifier.weight(1f).height(42.dp),
-                shape = FDShapes.Small
-            ) {
-                Text("Cancelar", color = FDColors.TextSecondary)
-            }
+                modifier = Modifier.weight(1f)
+            )
 
-            Button(
+            BotonPastilla(
+                texto = "Aplicar",
                 onClick = { onAplicar(montoCalculado) },
-                enabled = puedeAplicar,
-                modifier = Modifier.weight(1.3f).height(42.dp),
-                shape = FDShapes.Small,
-                colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
-            ) {
-                Text("Aplicar", style = FDType.Label.copy(fontWeight = FontWeight.Bold))
-            }
+                principal = true,
+                habilitado = puedeAplicar,
+                modifier = Modifier.weight(1.3f)
+            )
         },
         contenido = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 // Resumen del Subtotal
                 Surface(
-                    color = FDColors.InputBackground,
-                    shape = FDShapes.Small,
+                    color = EstiloApple.fondoCampo,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -106,66 +132,73 @@ fun DialogoDescuento(
                 }
 
                 // Selector de Modo: % Porcentaje o S/ Monto fijo
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        onClick = {
-                            if (!modoPorcentaje) {
-                                modoPorcentaje = true
-                                inputStr = if (pctCalculado > 0.0) String.format(Locale.US, "%.1f", pctCalculado) else ""
-                            }
-                        },
-                        shape = FDShapes.Small,
-                        color = if (modoPorcentaje) FDColors.Primary else FDColors.InputBackground,
-                        modifier = Modifier.weight(1f).height(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                "Porcentaje (%)",
-                                style = FDType.Label.copy(fontWeight = if (modoPorcentaje) FontWeight.Black else FontWeight.Medium),
-                                color = if (modoPorcentaje) FDColors.PrimaryText else FDColors.TextSecondary
-                            )
+                SegmentoAppleControl(
+                    segmentos = listOf(
+                        SegmentoApple("PORCENTAJE", "Porcentaje (%)"),
+                        SegmentoApple("MONTO", "Monto ($simboloMoneda)")
+                    ),
+                    seleccionado = if (modoPorcentaje) "PORCENTAJE" else "MONTO",
+                    onSeleccion = { modoSel ->
+                        if (modoSel == "PORCENTAJE" && !modoPorcentaje) {
+                            modoPorcentaje = true
+                            inputStr = if (pctCalculado > 0.0) String.format(Locale.US, "%.1f", pctCalculado) else ""
+                        } else if (modoSel == "MONTO" && modoPorcentaje) {
+                            modoPorcentaje = false
+                            inputStr = if (montoCalculado > 0.0) String.format(Locale.US, "%.2f", montoCalculado) else ""
                         }
-                    }
-
-                    Surface(
-                        onClick = {
-                            if (modoPorcentaje) {
-                                modoPorcentaje = false
-                                inputStr = if (montoCalculado > 0.0) String.format(Locale.US, "%.2f", montoCalculado) else ""
-                            }
-                        },
-                        shape = FDShapes.Small,
-                        color = if (!modoPorcentaje) FDColors.Primary else FDColors.InputBackground,
-                        modifier = Modifier.weight(1f).height(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                "Monto ($simboloMoneda)",
-                                style = FDType.Label.copy(fontWeight = if (!modoPorcentaje) FontWeight.Black else FontWeight.Medium),
-                                color = if (!modoPorcentaje) FDColors.PrimaryText else FDColors.TextSecondary
-                            )
-                        }
-                    }
-                }
+                    },
+                    colorPista = EstiloApple.fondoPista,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 // Input de Valor
-                OutlinedTextField(
+                OutlinedCajaTextoAutoAjustable(
                     value = inputStr,
                     onValueChange = { inputStr = it },
-                    label = { Text(if (modoPorcentaje) "Porcentaje de descuento (%)" else "Monto a descontar ($simboloMoneda)") },
-                    placeholder = { Text(if (modoPorcentaje) "Ej: 5" else "Ej: 10.00") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = FDShapes.Small,
-                    modifier = Modifier.fillMaxWidth()
+                    etiqueta = if (modoPorcentaje) "Porcentaje de descuento (%)" else "Monto a descontar ($simboloMoneda)",
+                    placeholder = if (modoPorcentaje) "Ej: 5" else "Ej: 10.00",
+                    iconoFin = if (inputStr.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { inputStr = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Limpiar descuento",
+                                    tint = FDColors.TextTertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    } else null,
+                    textStyle = FDType.Numeric.copy(fontSize = 15.sp, color = FDColors.TextPrimary),
+                    placeholderStyle = FDType.Body.copy(fontSize = 13.5.sp),
+                    placeholderColor = FDColors.TextTertiary,
+                    etiquetaColor = FDColors.TextSecondary,
+                    cursorColor = FDColors.Primary,
+                    containerColor = EstiloApple.fondoCampo,
+                    focusedBorderColor = EstiloApple.acento,
+                    unfocusedBorderColor = FDColors.Border,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { confirmarDesdeTeclado() }),
+                    shape = RoundedCornerShape(14.dp),
+                    minHeight = 46.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    campoModifier = Modifier.vioraKeyboard(
+                        idCampo = "pos_descuento_valor",
+                        etiqueta = if (modoPorcentaje) "Descuento (%)" else "Descuento ($simboloMoneda)",
+                        valorActual = inputStr,
+                        modo = ModoTecladoViora.NUMERICO_DECIMAL,
+                        placeholder = if (modoPorcentaje) "Ej: 5" else "Ej: 10.00",
+                        longitudMaxima = 8,
+                        cerrarAlListo = true,
+                        alListo = confirmarDesdeTeclado,
+                        alCambiarValor = { inputStr = it }
+                    )
                 )
 
                 // Equivalencia y Topes de Sede
                 Surface(
-                    color = FDColors.InputBackground.copy(alpha = 0.5f),
-                    shape = FDShapes.Small,
+                    color = EstiloApple.fondoCampo,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -175,7 +208,7 @@ fun DialogoDescuento(
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Tope de la sede:", style = FDType.Caption, color = FDColors.TextTertiary)
-                            Text("Máx ${posConfig.descuento.maxPct}% o $simboloMoneda ${String.format(Locale.US, "%.2f", posConfig.descuento.maxMonto)}", style = FDType.Caption.copy(fontWeight = FontWeight.Bold), color = FDColors.TextSecondary)
+                            Text("Tope: $topeTexto", style = FDType.Caption.copy(fontWeight = FontWeight.Bold), color = FDColors.TextSecondary)
                         }
                     }
                 }
@@ -185,8 +218,8 @@ fun DialogoDescuento(
                     if (excedeTope) {
                         Surface(
                             color = FDColors.Warning.copy(alpha = 0.1f),
-                            shape = FDShapes.Small,
-                            border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.35f)),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.5.dp, FDColors.Warning.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -202,7 +235,7 @@ fun DialogoDescuento(
                                         color = FDColors.Warning
                                     )
                                     Text(
-                                        "El descuento supera el tope de la sede (${posConfig.descuento.maxPct}% o $simboloMoneda ${String.format(Locale.US, "%.2f", posConfig.descuento.maxMonto)}).",
+                                        "El descuento supera el tope de la sede ($topeTexto).",
                                         style = FDType.Caption,
                                         color = FDColors.TextSecondary
                                     )
@@ -212,8 +245,8 @@ fun DialogoDescuento(
                     } else {
                         Surface(
                             color = FDColors.Success.copy(alpha = 0.08f),
-                            shape = FDShapes.Small,
-                            border = BorderStroke(1.dp, FDColors.Success.copy(alpha = 0.3f)),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.5.dp, FDColors.Success.copy(alpha = 0.3f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(

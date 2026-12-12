@@ -1,53 +1,59 @@
 package com.app.administradorfarmadon.facturacion.configuracion.ui.componentes
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.facturacion.configuracion.datos.EmisorFiscal
 import com.app.administradorfarmadon.facturacion.configuracion.logica.FacturacionConfigUiState
 import com.app.administradorfarmadon.facturacion.configuracion.logica.FacturacionConfigViewModel
+import com.app.administradorfarmadon.facturacion.configuracion.logica.TraductorErroresSunat
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.FilaValorApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.AlertCircle
+import compose.icons.feathericons.AlertTriangle
+import compose.icons.feathericons.CheckCircle
+import compose.icons.feathericons.Circle
+import compose.icons.feathericons.Clock
+import compose.icons.feathericons.FileText
+import compose.icons.feathericons.Headphones
+import compose.icons.feathericons.Lock
+import compose.icons.feathericons.RefreshCw
+import compose.icons.feathericons.Send
 
 /**
- * Panel de estado del emisor fiscal, con el aspecto de iOS.
+ * Panel derecho de diagnóstico y estado del emisor fiscal (2026+ Apple HIG + M3E).
  *
- * Vive dentro del panel derecho (una tarjeta blanca): arriba el estado con
- * su semáforo, después los requisitos que faltan para poder operar, luego el
- * último cambio registrado y, al pie, la acción de guardar y verificar.
- *
- * @param state Estado único de la configuración fiscal.
- * @param viewModel ViewModel de configuración fiscal.
- * @param onIrAAuditoria Aviso para llevar a la pestaña de auditoría.
+ * Superficie limpia sin tarjetas anidadas, 90% neutra con puntos mínimos de estado (`7.dp`)
+ * e iconos `FeatherIcons`.
  */
 @Composable
 fun PanelEstadoFiscal(
     state: FacturacionConfigUiState,
     viewModel: FacturacionConfigViewModel,
-    onIrAAuditoria: (() -> Unit)? = null
+    onIrAAuditoria: (() -> Unit)? = null,
+    onIrASoporte: (() -> Unit)? = null
 ) {
-    // Indicador semáforo según estado derivado
     val colorEstado = when {
         state.estaCompleta -> EstiloApple.verde
         state.verificadoOk -> EstiloApple.acento
@@ -56,173 +62,352 @@ fun PanelEstadoFiscal(
     }
 
     val badgeTexto = when {
-        state.estaCompleta -> "Configuración completa y verificada"
-        state.verificadoOk -> "Conexión verificada"
-        state.ultimoError.isNotBlank() -> "Error en la conexión fiscal"
+        state.estaCompleta -> "Emisor activo y verificado"
+        state.verificadoOk -> "Conexión OSE verificada"
+        state.ultimoError.isNotBlank() -> "Error de conexión fiscal"
         else -> "Configuración pendiente"
     }
+
+    val rucOk = state.formRuc.trim().length == 11 && state.formRuc.trim().all { it.isDigit() }
+    val identidadOk = state.formRazonSocial.isNotBlank() && state.formDireccionFiscal.isNotBlank()
+    val credencialesOk = state.formPersonaId.isNotBlank() && state.formPersonaToken.isNotBlank()
+    val verificacionOk = state.verificadoOk
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // ── SEMÁFORO DEL EMISOR ──
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = colorEstado.copy(alpha = 0.10f),
-            shape = RoundedCornerShape(14.dp)
+        // Estado principal del emisor
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(EstiloApple.fondoSubbloque)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(colorEstado, colorEstado.copy(alpha = 0.82f))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when {
+                        state.estaCompleta || state.verificadoOk -> FeatherIcons.CheckCircle
+                        state.ultimoError.isNotBlank() -> FeatherIcons.AlertCircle
+                        else -> FeatherIcons.AlertTriangle
+                    },
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = badgeTexto,
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EstiloApple.textoTitulo
+                    )
+                )
+                Text(
+                    text = if (state.estaCompleta) {
+                        "Tus cajas ya emiten comprobantes electrónicos oficiales."
+                    } else {
+                        "Completa y verifica los requisitos abajo."
+                    },
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        color = EstiloApple.textoSecundario
+                    )
+                )
+            }
+        }
+
+        // Lista de verificación Inset Grouped (0.5.dp divisores, cero borde exterior extra)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "LISTA DE VERIFICACIÓN SUNAT / OSE",
+                style = EstiloApple.tituloGrupo.copy(
+                    fontSize = 11.sp,
+                    letterSpacing = 0.5.sp,
+                    color = EstiloApple.textoMuted
+                )
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(EstiloApple.fondoSubbloque)
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            ) {
+                FilaRequisitoBento(
+                    cumplido = rucOk,
+                    texto = "RUC válido de 11 dígitos numéricos"
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = EstiloApple.separador.copy(alpha = 0.45f))
+                FilaRequisitoBento(
+                    cumplido = identidadOk,
+                    texto = "Razón social y dirección tributaria"
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = EstiloApple.separador.copy(alpha = 0.45f))
+                FilaRequisitoBento(
+                    cumplido = credencialesOk,
+                    texto = "Credenciales Persona ID y Token APISUNAT"
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = EstiloApple.separador.copy(alpha = 0.45f))
+                FilaRequisitoBento(
+                    cumplido = verificacionOk,
+                    texto = "Conexión en vivo validada con APISUNAT"
+                )
+            }
+        }
+
+        // Último error con diagnóstico humano (fondo neutro + punto rojo)
+        if (state.ultimoError.isNotBlank()) {
+            val diagnostico = TraductorErroresSunat.diagnosticar(state.ultimoError)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(EstiloApple.fondoSubbloque)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(EstiloApple.rojo)
+                    )
+                    Text(
+                        text = diagnostico.titulo,
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EstiloApple.textoTitulo
+                        )
+                    )
+                }
+                Text(
+                    text = diagnostico.causa,
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = EstiloApple.textoSecundario
+                    )
+                )
+                Text(
+                    text = "Solución: ${diagnostico.solucion}",
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = EstiloApple.textoTitulo
+                    )
+                )
+                if (diagnostico.sugiereSoporte && onIrASoporte != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clip(CircleShape)
+                            .background(EstiloApple.fondoTarjeta)
+                            .toqueApple(onClick = onIrASoporte)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = FeatherIcons.Headphones,
+                            contentDescription = null,
+                            tint = EstiloApple.acento,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Pedir ayuda a Soporte Brixo",
+                            style = EstiloApple.cuerpoPequeno.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EstiloApple.acento
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Herramientas de puesta en marcha
+        if (state.estaCompleta && state.puedeEditar) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "HERRAMIENTAS DE PUESTA EN MARCHA",
+                    style = EstiloApple.tituloGrupo.copy(
+                        fontSize = 11.sp,
+                        letterSpacing = 0.5.sp,
+                        color = EstiloApple.textoMuted
+                    )
+                )
+                BotonPastilla(
+                    texto = if (state.sincronizandoCorrelativos) {
+                        "Sincronizando correlativos…"
+                    } else {
+                        "Sincronizar correlativos APISUNAT"
+                    },
+                    onClick = { viewModel.sincronizarCorrelativosManual() },
+                    icono = FeatherIcons.RefreshCw,
+                    destacado = true,
+                    cargando = state.sincronizandoCorrelativos,
+                    habilitado = !state.guardando && !state.sincronizandoCorrelativos,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (state.formModo == EmisorFiscal.MODO_DESARROLLO) {
+                    BotonPastilla(
+                        texto = if (state.probandoEmisionSandbox) {
+                            "Emitiendo boleta Sandbox…"
+                        } else {
+                            "Emitir boleta de prueba (S/ 1.00)"
+                        },
+                        onClick = { viewModel.emitirPruebaSandbox() },
+                        icono = FeatherIcons.FileText,
+                        destacado = false,
+                        cargando = state.probandoEmisionSandbox,
+                        habilitado = !state.guardando && !state.probandoEmisionSandbox,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        state.resumenCorrelativosSincronizados?.let { resumenSync ->
             Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(EstiloApple.fondoSubbloque)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .padding(top = 5.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
-                        .background(colorEstado.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = when {
-                            state.estaCompleta -> Icons.Default.CheckCircle
-                            state.ultimoError.isNotBlank() -> Icons.Default.ErrorOutline
-                            else -> Icons.Default.WarningAmber
-                        },
-                        contentDescription = null,
-                        tint = colorEstado,
-                        modifier = Modifier.size(18.dp)
+                        .background(EstiloApple.acento)
+                )
+                Text(
+                    text = resumenSync,
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = EstiloApple.textoTitulo
                     )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = badgeTexto,
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FDColors.TextPrimary
-                        )
-                    )
-                    Text(
-                        text = if (state.estaCompleta) {
-                            "Tus cajas ya pueden emitir comprobantes oficiales."
-                        } else {
-                            "Completa los requisitos de abajo para poder operar."
-                        },
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                        color = FDColors.TextSecondary
-                    )
-                }
+                )
             }
         }
 
-        // ── REQUISITOS PENDIENTES ──
-        if (!state.estaCompleta) {
-            TituloSeccionEstado("Requisitos para operar")
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (state.formRuc.trim().length != 11) {
-                    FilaRequisitoItem(cumplido = false, texto = "RUC de 11 dígitos válido")
-                }
-                if (state.formRazonSocial.isBlank()) {
-                    FilaRequisitoItem(cumplido = false, texto = "Razón social registrada")
-                }
-                if (state.formDireccionFiscal.isBlank()) {
-                    FilaRequisitoItem(cumplido = false, texto = "Dirección fiscal")
-                }
-                if (state.formPersonaId.isBlank() || state.formPersonaToken.isBlank()) {
-                    FilaRequisitoItem(cumplido = false, texto = "Credenciales Persona ID y Token de APISUNAT")
-                }
-                if (!state.verificadoOk) {
-                    FilaRequisitoItem(cumplido = false, texto = "Conexión exitosa con APISUNAT")
-                }
-            }
-        }
-
-        // ── ÚLTIMO ERROR DEL PROVEEDOR ──
-        if (state.ultimoError.isNotBlank()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = EstiloApple.rojo.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(12.dp)
+        state.resultadoPruebaSandbox?.let { msgPrueba ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(EstiloApple.fondoSubbloque)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Detalle de la respuesta del proveedor",
-                        style = EstiloApple.cuerpoPequeno.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = EstiloApple.rojo
-                        )
+                Box(
+                    modifier = Modifier
+                        .padding(top = 5.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(EstiloApple.verde)
+                )
+                Text(
+                    text = msgPrueba,
+                    style = EstiloApple.cuerpoPequeno.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = EstiloApple.textoTitulo
                     )
-                    Text(
-                        text = state.ultimoError,
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                        color = FDColors.TextPrimary
-                    )
-                }
+                )
             }
         }
 
-        // ── ÚLTIMA AUDITORÍA REGISTRADA ──
+        // Resumen del último cambio en auditoría
         if (state.historial.isNotEmpty()) {
             val ultimo = state.historial.first()
-            LineaFina(modifier = Modifier.padding(vertical = 2.dp))
-            TituloSeccionEstado("Último cambio registrado")
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                FilaValorApple(
-                    etiqueta = "Fecha",
-                    valor = ultimo.fechaLegible.ifBlank { "Reciente" }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "ÚLTIMO CAMBIO REGISTRADO",
+                    style = EstiloApple.tituloGrupo.copy(
+                        fontSize = 11.sp,
+                        letterSpacing = 0.5.sp,
+                        color = EstiloApple.textoMuted
+                    )
                 )
-                FilaValorApple(
-                    etiqueta = "Responsable",
-                    valor = ultimo.usuarioNombre.ifBlank { "Administrador" }
-                )
-                FilaValorApple(
-                    etiqueta = "Resultado",
-                    valor = if (ultimo.verificadoOk) "Conexión validada" else "Rechazado por APISUNAT",
-                    colorValor = if (ultimo.verificadoOk) EstiloApple.verde else EstiloApple.rojo
-                )
-            }
 
-            if (onIrAAuditoria != null) {
-                BotonPastilla(
-                    texto = "Ver auditoría (${state.historial.size})",
-                    onClick = onIrAAuditoria,
-                    icono = Icons.Default.History,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(EstiloApple.fondoSubbloque)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilaMetadataEstado(
+                        etiqueta = "Fecha",
+                        valor = ultimo.fechaLegible.ifBlank { "Reciente" },
+                        colorPunto = null
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = EstiloApple.separador.copy(alpha = 0.45f))
+                    FilaMetadataEstado(
+                        etiqueta = "Responsable",
+                        valor = ultimo.usuarioNombre.ifBlank { "Administrador" },
+                        colorPunto = null
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = EstiloApple.separador.copy(alpha = 0.45f))
+                    FilaMetadataEstado(
+                        etiqueta = "Resultado",
+                        valor = if (ultimo.verificadoOk) "Validado OK" else "Rechazado",
+                        colorPunto = if (ultimo.verificadoOk) EstiloApple.verde else EstiloApple.rojo
+                    )
+                }
+
+                if (onIrAAuditoria != null) {
+                    BotonPastilla(
+                        texto = "Abrir auditoría completa (${state.historial.size})",
+                        onClick = onIrAAuditoria,
+                        icono = FeatherIcons.Clock,
+                        destacado = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Rótulo de bloque dentro del panel (gris, en mayúsculas).
- *
- * @param texto Nombre del bloque.
- */
-@Composable
-private fun TituloSeccionEstado(texto: String) {
-    Text(
-        text = texto.uppercase(),
-        style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp),
-        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-    )
-}
-
-/**
- * Barra de acción del emisor fiscal: la acción principal siempre a la vista,
- * fija al pie del panel (como la barra de acción de iOS).
- *
- * @param state Estado único de la configuración fiscal.
- * @param viewModel ViewModel de configuración fiscal.
- * @param modifier Modificador del contenedor.
+ * Barra de acción principal fijada al pie del panel derecho del Emisor Fiscal.
  */
 @Composable
 fun BarraAccionEstadoFiscal(
@@ -230,21 +415,21 @@ fun BarraAccionEstadoFiscal(
     viewModel: FacturacionConfigViewModel,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        LineaFina()
+    Column(modifier = modifier.fillMaxWidth()) {
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = EstiloApple.separador.copy(alpha = 0.45f)
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             BotonPastilla(
                 texto = if (state.guardando) "Verificando con APISUNAT…" else "Guardar y verificar conexión",
                 onClick = { viewModel.guardarYVerificar() },
-                icono = Icons.Default.CloudSync,
+                icono = FeatherIcons.Send,
                 principal = true,
                 habilitado = state.puedeEditar && !state.guardando,
                 cargando = state.guardando,
@@ -258,15 +443,17 @@ fun BarraAccionEstadoFiscal(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Lock,
+                        imageVector = FeatherIcons.Lock,
                         contentDescription = null,
-                        tint = FDColors.TextTertiary,
-                        modifier = Modifier.size(14.dp)
+                        tint = EstiloApple.textoMuted,
+                        modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "Botón inhabilitado: se requieren privilegios de administrador en la sede principal.",
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                        color = FDColors.TextTertiary
+                        text = "Solo editable por el dueño o administrador general.",
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 11.5.sp,
+                            color = EstiloApple.textoMuted
+                        )
                     )
                 }
             }
@@ -274,29 +461,74 @@ fun BarraAccionEstadoFiscal(
     }
 }
 
-/**
- * Requisito pendiente del emisor fiscal, con el visto bueno o la cruz.
- *
- * @param cumplido true si el requisito ya está cubierto.
- * @param texto Lo que falta o lo que ya está.
- */
 @Composable
-private fun FilaRequisitoItem(cumplido: Boolean, texto: String) {
+private fun FilaRequisitoBento(
+    cumplido: Boolean,
+    texto: String
+) {
     Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.padding(vertical = 6.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Icon(
-            imageVector = if (cumplido) Icons.Default.Check else Icons.Default.ErrorOutline,
+            imageVector = if (cumplido) FeatherIcons.CheckCircle else FeatherIcons.Circle,
             contentDescription = null,
-            tint = if (cumplido) EstiloApple.verde else EstiloApple.rojo,
+            tint = if (cumplido) EstiloApple.verde else EstiloApple.ambar,
             modifier = Modifier.size(16.dp)
         )
         Text(
             text = texto,
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-            color = if (cumplido) FDColors.TextSecondary else FDColors.TextPrimary
+            style = EstiloApple.cuerpoPequeno.copy(
+                fontSize = 13.sp,
+                fontWeight = if (cumplido) FontWeight.Medium else FontWeight.SemiBold,
+                color = if (cumplido) EstiloApple.textoSecundario else EstiloApple.textoTitulo
+            )
         )
+    }
+}
+
+@Composable
+private fun FilaMetadataEstado(
+    etiqueta: String,
+    valor: String,
+    colorPunto: Color?
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = etiqueta,
+            style = EstiloApple.cuerpoPequeno.copy(
+                fontSize = 12.sp,
+                color = EstiloApple.textoMuted
+            )
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (colorPunto != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(colorPunto)
+                )
+            }
+            Text(
+                text = valor,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                    color = EstiloApple.textoTitulo
+                )
+            )
+        }
     }
 }

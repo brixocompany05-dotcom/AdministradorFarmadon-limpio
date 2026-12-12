@@ -67,6 +67,7 @@ internal object AnulacionFacturaHandler {
             facturaId = cmd.facturaId,
             motivo = cmd.motivo.trim(),
             conDevolucion = cmd.conDevolucion,
+            devolverRetenidas = cmd.devolverRetenidas,
             usuarioEmail = cmd.usuarioEmail,
             usuarioNombre = cmd.usuarioNombre,
             respuestaPlata = cmd.respuestaPlata,

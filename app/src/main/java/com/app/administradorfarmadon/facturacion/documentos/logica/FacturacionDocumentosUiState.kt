@@ -30,12 +30,19 @@ data class FacturacionDocumentosUiState(
     val cargandoVentaVinculada: Boolean = false,
     val enviandoDocId: String? = null,
     val enviandoLote: Boolean = false,
+    val progresoLoteActual: Int = 0,
+    val progresoLoteTotal: Int = 0,
+    val progresoLoteNumero: String = "",
     val documentoAConfirmarEnvioId: String? = null,
     val mostrarDialogoConfirmarLote: Boolean = false,
     val resultadoLoteReciente: ReporteEnvioLote? = null,
     val mensajeExito: String? = null,
     val mensajeError: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val sucursalActivaId: String = "principal",
+    val sucursalActivaNombre: String = "Sede principal",
+    val anulandoDocId: String? = null,
+    val sincronizando: Boolean = false
 ) {
     /**
      * SSOT / R25: Comprobante seleccionado resuelto reactivamente desde la lista oficial [documentos].
@@ -68,7 +75,8 @@ data class FacturacionDocumentosUiState(
 
     val totalRequierenAtencion: Int
         get() = metricasServidor?.totalRequierenAtencion ?: documentos.count {
-            it.numeroQuemado || it.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO
+            (it.numeroQuemado || it.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO) &&
+                it.reemplazadoPorDocId.isBlank()
         }
 
     val totalAceptados: Int
@@ -99,7 +107,8 @@ data class FacturacionDocumentosUiState(
     val baseGravadaTotal: Double
         get() = metricasServidor?.baseGravadaTotal ?: run {
             // Desglose con la tasa vigente de la farmacia (ficha PUBLICADA o legado explícito).
-            val tasaUi = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+            val tasaRaw = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.impuestoTasa.takeIf { it >= 0 } ?: 18.0
+            val tasaUi = if (tasaRaw > 0.0 && tasaRaw < 1.0) kotlin.math.round(tasaRaw * 10000.0) / 100.0 else tasaRaw
             (kotlin.math.round((montoTotalFacturado / (1.0 + tasaUi / 100.0)) * 100.0) / 100.0)
         }
 
@@ -126,7 +135,8 @@ data class FacturacionDocumentosUiState(
                     "TODOS" -> true
                     "PENDIENTE" -> doc.estadoEnvio == FacturacionDocumento.ESTADO_PENDIENTE && !doc.numeroQuemado
                     FacturacionDocumento.ESTADO_ENVIADO -> doc.estadoEnvio == FacturacionDocumento.ESTADO_ENVIADO && !doc.numeroQuemado
-                    "ATENCION", "RECHAZADO" -> doc.numeroQuemado || doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO
+                    "ATENCION", "RECHAZADO" -> (doc.numeroQuemado || doc.estadoEnvio == FacturacionDocumento.ESTADO_RECHAZADO) &&
+                        doc.reemplazadoPorDocId.isBlank()
                     FacturacionDocumento.ESTADO_ACEPTADO -> doc.estadoEnvio == FacturacionDocumento.ESTADO_ACEPTADO
                     FacturacionDocumento.ESTADO_ANULADO -> doc.estadoEnvio == FacturacionDocumento.ESTADO_ANULADO
                     else -> doc.estadoEnvio.equals(filtroEstado, ignoreCase = true)
@@ -146,7 +156,7 @@ data class FacturacionDocumentosUiState(
                 } else {
                     doc.numeroCompleto.lowercase().contains(q) ||
                             doc.clienteNombre.lowercase().contains(q) ||
-                            doc.clienteNumeroDoc.contains(q) ||
+                            doc.clienteNumeroDoc.lowercase().contains(q) ||
                             doc.serie.lowercase().contains(q) ||
                             doc.motivo.lowercase().contains(q)
                 }

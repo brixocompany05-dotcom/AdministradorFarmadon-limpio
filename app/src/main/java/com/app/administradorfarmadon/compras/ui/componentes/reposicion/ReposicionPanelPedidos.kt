@@ -2,24 +2,22 @@ package com.app.administradorfarmadon.compras.ui.componentes.reposicion
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.LocalShipping
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.ChevronDown
+import compose.icons.feathericons.Truck
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,10 +28,8 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.PanelDocumentoApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.ReglaDocumentoApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
+import java.util.Locale
 
 /**
  * Panel de pedidos de Reposición. UNA sola lista, sin pestañas ni doble trabajo:
@@ -70,6 +66,8 @@ fun ReposicionPanelPedidos(
     onCerrarConAjuste: (PedidoCompra, ((Boolean, String) -> Unit)?) -> Unit,
     onCancelarPedido: (String, ((Boolean, String) -> Unit)?) -> Unit,
     onDescartarFaltantes: (PedidoCompra, List<String>, (Boolean, String) -> Unit) -> Unit = { _, _, _ -> },
+    demandaPerdidaCount: Int = 0,
+    onAbrirDemandaPerdida: () -> Unit = {},
     anexandoFactura: Boolean = false,
     errorAnexarFactura: String? = null,
     onAnexarFactura: (
@@ -119,165 +117,205 @@ fun ReposicionPanelPedidos(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(18.dp),
-        color = EstiloApple.fondoPanel,
-        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
-        shadowElevation = if (FDColors.isDark) 0.dp else 1.dp
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (abierto != null) {
-                Box(modifier = Modifier.fillMaxSize().padding(paddingTarjeta)) {
-                    ReposicionDetallePedidoRealizado(
-                        pedido = abierto,
-                        simboloMoneda = simboloMoneda,
-                        anexandoFactura = anexandoFactura,
-                        errorAnexarFactura = errorAnexarFactura,
-                        onVolver = { pedidoAbiertoId = null },
-                        onRecibirMercaderia = { onRecibirMercaderia(abierto) },
-                        onCerrarConAjuste = { onResultado -> onCerrarConAjuste(abierto, onResultado) },
-                        onCancelar = { onResultado -> onCancelarPedido(abierto.id, onResultado) },
-                        onDescartarFaltantes = { productoIds, onResultado ->
-                            onDescartarFaltantes(abierto, productoIds, onResultado)
-                        },
-                        onAnexarFactura = { num, monto, cond, venc, emi, metodo, comp, causa ->
-                            onAnexarFactura(abierto.id, num, monto, cond, venc, emi, metodo, comp, causa)
-                        }
-                    )
-                }
-            } else if (pedidosPorRecibir.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(s.padCard),
-                    contentAlignment = Alignment.Center
+    if (abierto != null) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(24.dp),
+            color = EstiloApple.fondoTarjeta,
+            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+            shadowElevation = if (FDColors.isDark) 0.dp else 1.dp
+        ) {
+            Box(modifier = Modifier.fillMaxSize().padding(paddingTarjeta)) {
+                ReposicionDetallePedidoRealizado(
+                    pedido = abierto,
+                    simboloMoneda = simboloMoneda,
+                    anexandoFactura = anexandoFactura,
+                    errorAnexarFactura = errorAnexarFactura,
+                    onVolver = { pedidoAbiertoId = null },
+                    onRecibirMercaderia = { onRecibirMercaderia(abierto) },
+                    onCerrarConAjuste = { onResultado -> onCerrarConAjuste(abierto, onResultado) },
+                    onCancelar = { onResultado -> onCancelarPedido(abierto.id, onResultado) },
+                    onDescartarFaltantes = { productoIds, onResultado ->
+                        onDescartarFaltantes(abierto, productoIds, onResultado)
+                    },
+                    onAnexarFactura = { num, monto, cond, venc, emi, metodo, comp, causa ->
+                        onAnexarFactura(abierto.id, num, monto, cond, venc, emi, metodo, comp, causa)
+                    }
+                )
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            val montoTotalEnCamino = remember(pedidosPorRecibir) {
+                pedidosPorRecibir.sumOf { it.totalInversion }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Por recibir",
+                    style = EstiloApple.tituloSeccion.copy(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = EstiloApple.textoTitulo,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    when {
-                        pedidosCargando -> {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(28.dp),
-                                    color = EstiloApple.acento,
-                                    strokeWidth = 2.5.dp
-                                )
+                    if (demandaPerdidaCount > 0) {
+                        Surface(
+                            onClick = onAbrirDemandaPerdida,
+                            color = EstiloApple.fondoPista,
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta)
+                        ) {
+                            Text(
+                                text = "Demanda perdida ($demandaPerdidaCount)",
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = EstiloApple.textoTitulo,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = EstiloApple.fondoPista,
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta)
+                    ) {
+                        val etiquetaConteo = if (pedidosPorRecibir.size == 1) "1 pedido" else "${pedidosPorRecibir.size} pedidos"
+                        Text(
+                            text = if (montoTotalEnCamino > 0.01) {
+                                "$etiquetaConteo · $simboloMoneda ${String.format(Locale.US, "%.2f", montoTotalEnCamino)}"
+                            } else {
+                                etiquetaConteo
+                            },
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = FDColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            if (pedidosPorRecibir.isEmpty()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = EstiloApple.fondoTarjeta,
+                    border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            pedidosCargando -> {
                                 Text(
-                                    text = "Cargando pedidos en camino…",
+                                    text = "Cargando pedidos por recibir…",
                                     style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
                                     color = FDColors.TextSecondary
                                 )
                             }
-                        }
-                        pedidosError != null -> {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(16.dp)
-                            ) {
-                                Text(
-                                    text = "No se pudieron cargar los pedidos en camino",
-                                    style = EstiloApple.cuerpo.copy(
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = FDColors.TextPrimary,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = "Motivo: $pedidosError",
-                                    style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                                    color = EstiloApple.rojo,
-                                    textAlign = TextAlign.Center
-                                )
-                                BotonPastilla(
-                                    texto = "Reintentar",
-                                    onClick = onReintentar,
-                                    principal = true
-                                )
+                            pedidosError != null -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "No se pudieron cargar los pedidos por recibir",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = FDColors.TextPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Motivo: $pedidosError",
+                                        style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                        color = EstiloApple.rojo,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    BotonPastilla(
+                                        texto = "Reintentar",
+                                        onClick = onReintentar,
+                                        principal = true
+                                    )
+                                }
                             }
-                        }
-                        else -> {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.LocalShipping,
-                                    null,
-                                    tint = FDColors.TextTertiary,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Text(
-                                    text = "Sin pedidos en camino",
-                                    style = EstiloApple.cuerpo.copy(
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = FDColors.TextPrimary
-                                )
-                                Text(
-                                    text = "Cuando envíes un pedido a un proveedor, aparecerá aquí para que puedas recibir su mercadería física.",
-                                    style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                                    color = FDColors.TextSecondary,
-                                    textAlign = TextAlign.Center
-                                )
+                            else -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(52.dp),
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = EstiloApple.fondoPista,
+                                        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                FeatherIcons.Truck,
+                                                null,
+                                                tint = EstiloApple.textoMuted,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Sin pedidos por recibir",
+                                        style = EstiloApple.cuerpo.copy(
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = EstiloApple.textoTitulo
+                                    )
+                                    Text(
+                                        text = "Cuando envíes un pedido a un proveedor, aparecerá aquí para recibir su mercadería física.",
+                                        style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                        color = EstiloApple.textoSecundario,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.widthIn(max = 320.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             } else {
-                // ── Header Bar del Panel ──
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(EstiloApple.fondoCabeceraPanel)
-                        .padding(horizontal = 18.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "En camino",
-                            style = EstiloApple.cuerpo.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                            color = EstiloApple.textoTitulo
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(EstiloApple.acento)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "${pedidosPorRecibir.size}",
-                                style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Scroll interno",
-                        style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
-                        color = EstiloApple.textoMuted
-                    )
-                }
-
-                HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.4f), thickness = 1.dp)
-
                 LazyColumn(
                     state = listaState,
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(EstiloApple.fondoLienzoInterior),
-                    contentPadding = PaddingValues(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     itemsIndexed(pedidosPorRecibir, key = { _, pedido -> pedido.id }) { _, pedido ->
                         TarjetaPedidoEnviado(
@@ -287,8 +325,6 @@ fun ReposicionPanelPedidos(
                             onAbrirDetalle = { pedidoAbiertoId = pedido.id }
                         )
                     }
-                    // Pie de la lista: SOLO existe cuando el servidor confirmó que hay
-                    // más órdenes abiertas (o mientras se traen). Nunca promete de más.
                     if (hayMasAbiertos || cargandoMasAbiertos) {
                         item(key = "pie_ver_mas_abiertos") {
                             PieVerMasAbiertos(
@@ -347,13 +383,6 @@ private fun PieVerMasAbiertos(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (cargando) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp,
-                        color = EstiloApple.acento
-                    )
-                }
                 Text(
                     text = texto,
                     style = EstiloApple.cuerpo.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
@@ -361,7 +390,7 @@ private fun PieVerMasAbiertos(
                 )
                 if (!cargando) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
+                        imageVector = FeatherIcons.ChevronDown,
                         contentDescription = null,
                         tint = EstiloApple.acento,
                         modifier = Modifier.size(18.dp)

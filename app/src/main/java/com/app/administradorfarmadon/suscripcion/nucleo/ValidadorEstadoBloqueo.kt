@@ -131,9 +131,9 @@ object ValidadorEstadoBloqueo {
     fun resolverMensajeVencimiento(fechaVencimientoTexto: String?): String {
         val fecha = fechaVencimientoTexto?.trim().orEmpty()
         return if (fecha.isNotBlank()) {
-            "Tu periodo contratado finalizó el $fecha. Renueva tu mensualidad con BRIXO para continuar operando en Farmadon."
+            "Tu periodo contratado finalizó el $fecha. Renueva tu mensualidad con BRIXO para continuar operando en Viora."
         } else {
-            "Tu periodo contratado no se encuentra vigente. Renueva tu mensualidad con BRIXO para continuar operando en Farmadon."
+            "Tu periodo contratado no se encuentra vigente. Renueva tu mensualidad con BRIXO para continuar operando en Viora."
         }
     }
 }

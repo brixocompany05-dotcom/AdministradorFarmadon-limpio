@@ -141,8 +141,14 @@ internal object FotoFrescaIngreso {
         proveedorNombreTx = pedidoSnap.getString("proveedorNombre") ?: ""
         proveedorRucTx = pedidoSnap.getString("proveedorRuc") ?: ""
         val numeroOrdenTx = pedidoSnap.getString("numeroOrden") ?: ""
-        punteroRef = FarmadonPaths.ordenViva(db, farmaciaId, sucursalId, proveedorIdTx, proveedorNombreTx)
-        punteroSnap = tx.get(punteroRef)
+        val esCompraSinProveedor = proveedorIdTx.isBlank() &&
+            com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor(proveedorNombreTx)
+        punteroRef = if (esCompraSinProveedor) {
+            null
+        } else {
+            FarmadonPaths.ordenViva(db, farmaciaId, sucursalId, proveedorIdTx, proveedorNombreTx)
+        }
+        punteroSnap = punteroRef?.let { tx.get(it) }
         return ResultadoLecturaPedido.Fresco(
             PedidoFresco(
                 snap = pedidoSnap,
@@ -167,6 +173,7 @@ internal object FotoFrescaIngreso {
         sucursalId: String,
         esFacturaFormal: Boolean,
         cleanFacturaNumero: String,
+        pedidoId: String,
         proveedorIdTx: String,
         proveedorNombreTx: String,
         itemsConIngreso: List<ItemRecepcionEntrega>,
@@ -180,8 +187,11 @@ internal object FotoFrescaIngreso {
         var legacyRef: DocumentReference? = null
         var legSnap: DocumentSnapshot? = null
         if (esFacturaFormal) {
+            val esCompraSinProveedor = proveedorIdTx.isBlank() &&
+                com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor(proveedorNombreTx)
             provKey = when {
                 proveedorIdTx.isNotBlank() -> proveedorIdTx.trim()
+                esCompraSinProveedor && pedidoId.isNotBlank() -> "SIN_PROV_${pedidoId.trim()}"
                 proveedorNombreTx.isNotBlank() -> proveedorNombreTx.trim().uppercase().replace("/", "-").replace(" ", "_").replace(".", "__DOT__")
                 else -> ""
             }

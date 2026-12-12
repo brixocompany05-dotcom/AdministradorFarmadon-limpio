@@ -10,10 +10,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,7 +51,12 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import com.app.administradorfarmadon.autenticacion.login.logica.*
 import com.app.administradorfarmadon.autenticacion.login.ui.componentes.*
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ALTURA_DOCK_VIORA_DP
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.VioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
 import com.app.administradorfarmadon.compartido.util.SoporteContacto
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.TarjetaVidrioApple
@@ -89,7 +97,10 @@ fun LoginScreen(
     val s = com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa()
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
-    val isImeVisible = WindowInsets.isImeVisible
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val tecladoLogin = LocalVioraKeyboardController.current
+    val tecladoVioraHabilitado by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
+    val isImeVisible = (tecladoLogin?.visible == true && tecladoVioraHabilitado) || WindowInsets.isImeVisible
     // Estabilizador con debounce: previene que una caída transitoria de 1 frame de isImeVisible
     // al transferir el foco entre dos campos haga parpadear o saltar la interfaz.
     var isImeVisibleEstable by remember { mutableStateOf(isImeVisible) }
@@ -121,12 +132,31 @@ fun LoginScreen(
 
     val userFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     val passwordFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(
+        tecladoVioraHabilitado,
+        uiState.estadoPantalla,
+        uiState.cargando,
+        uiState.incidente,
+        uiState.estadoSolicitud,
+        uiState.mensajeDialogo
+    ) {
+        val hayBloqueoVisual = !tecladoVioraHabilitado ||
+            uiState.estadoPantalla != LoginScreenState.LOGIN ||
+            uiState.cargando ||
+            uiState.incidente != null ||
+            uiState.estadoSolicitud != null ||
+            uiState.mensajeDialogo != null
+        if (hayBloqueoVisual) {
+            tecladoLogin?.cerrar()
+        }
+    }
 
     // ── BackHandler: overlays primero, luego teclado, luego navegación ──
     ManejadorAtrasLogin(
         uiState = uiState,
         viewModel = viewModel,
+        tecladoLogin = tecladoLogin,
         isImeVisible = isImeVisible,
         focusManager = focusManager,
         keyboardController = keyboardController
@@ -156,14 +186,15 @@ fun LoginScreen(
             uiState.mensajeDialogo != null
         if (emailPrellenado.isNullOrBlank() && !hayCapaModal) {
             kotlinx.coroutines.delay(250)
-            try { userFocusRequester.requestFocus() } catch (_: Exception) {}
+            val objetivo = if (uiState.usuario.isNotBlank()) passwordFocusRequester else userFocusRequester
+            try { objetivo.requestFocus() } catch (_: Exception) {}
         }
     }
 
     // Luz ambiente: un único halo azul que respira muy despacio detrás del
     // contenido. Es lo que hace que la pantalla se sienta viva sinniestear.
     val transicionLuz = rememberInfiniteTransition(label = "luzLogin")
-    val intensidadLuz by transicionLuz.animateFloat(
+    val intensidadLuzState = transicionLuz.animateFloat(
         initialValue = 0.10f,
         targetValue = 0.24f,
         animationSpec = infiniteRepeatable(
@@ -173,116 +204,138 @@ fun LoginScreen(
         label = "intensidadLuz"
     )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            // Lienzo AMOLED: negro puro en modo oscuro.
-            .background(EstiloApple.fondoAgrupado)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            EstiloApple.acento.copy(alpha = intensidadLuz),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.05f),
-                        radius = size.maxDimension * 1.1f
-                    )
-                )
-            }
-            .windowInsetsPadding(WindowInsets.systemBars)
-            .imePadding()
-    ) {
-        Column(
+    CompositionLocalProvider(LocalVioraKeyboardController provides tecladoLogin) {
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                // Lienzo AMOLED: negro puro en modo oscuro.
+                .background(EstiloApple.fondoAgrupado)
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                EstiloApple.acento.copy(alpha = intensidadLuzState.value),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.05f),
+                            radius = size.maxDimension * 1.1f
+                        )
+                    )
+                }
+                .windowInsetsPadding(WindowInsets.systemBars)
         ) {
-            LoginIdentidad(
-                esOscuro = esOscuro,
-                modifier = Modifier.widthIn(max = 520.dp)
-            )
-
-            Box(modifier = Modifier.padding(top = 28.dp)) {
-                TarjetaVidrioApple(
-                    modifier = Modifier.widthIn(max = 440.dp),
-                    colorFondo = if (esOscuro) {
-                        Color.White.copy(alpha = 0.06f)
-                    } else {
-                        EstiloApple.fondoTarjeta
-                    },
-                    colorBorde = if (esOscuro) {
-                        Color.White.copy(alpha = 0.14f)
-                    } else {
-                        FDColors.Border
-                    },
-                    elevacion = 18.dp,
-                    colorSombra = Color.Black.copy(alpha = 0.55f),
-                    brillo = true
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .despejarTecladoViora()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .heightIn(min = maxHeight)
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Column(modifier = Modifier.padding(26.dp)) {
-                        when (uiState.estadoPantalla) {
-                            LoginScreenState.LOGIN -> {
-                                LoginContent(
-                                    s = s,
-                                    uiState = uiState,
-                                    userFocusRequester = userFocusRequester,
-                                    passwordFocusRequester = passwordFocusRequester,
-                                    isProgrammaticScroll = isProgrammaticScroll,
-                                    onUsuarioChange = viewModel::onUsuarioChange,
-                                    onContrasenaChange = viewModel::onContrasenaChange,
-                                    onIngresarClick = { viewModel.iniciarSesion() },
-                                    onRecuperarContrasena = { viewModel.recuperarContrasena() },
-                                    onNavigateToRegistro = onNavigateToRegistro,
-                                    onNavigateToExpediente = onNavigateToExpediente,
-                                    isImeVisible = isImeVisibleEstable,
-                                    esOscuro = esOscuro
-                                )
-                            }
-                            LoginScreenState.ACCESO_RESTRINGIDO -> {
-                                AccesoRestringidoContent(
-                                    s = s,
-                                    titulo = uiState.tituloRestringido,
-                                    message = uiState.mensajeRestringido.orEmpty(),
-                                    onVolverClick = { viewModel.volverALogin() }
-                                )
+                    LoginIdentidad(
+                        esOscuro = esOscuro,
+                        modifier = Modifier.widthIn(max = 520.dp)
+                    )
+
+                    Box(modifier = Modifier.padding(top = 24.dp)) {
+                        TarjetaVidrioApple(
+                            modifier = Modifier.widthIn(max = 520.dp),
+                            radio = 24.dp,
+                            colorFondo = EstiloApple.fondoTarjetaVidrioLogin,
+                            colorBorde = EstiloApple.bordeTarjetaVidrioLogin,
+                            grosorBorde = 1.dp,
+                            elevacion = 20.dp,
+                            colorSombra = EstiloApple.sombraSuave,
+                            brillo = true
+                        ) {
+                            Column(modifier = Modifier.padding(24.dp)) {
+                                when (uiState.estadoPantalla) {
+                                    LoginScreenState.LOGIN -> {
+                                        LoginContent(
+                                            s = s,
+                                            uiState = uiState,
+                                            userFocusRequester = userFocusRequester,
+                                            passwordFocusRequester = passwordFocusRequester,
+                                            isProgrammaticScroll = isProgrammaticScroll,
+                                            onUsuarioChange = viewModel::onUsuarioChange,
+                                            onContrasenaChange = viewModel::onContrasenaChange,
+                                            onIngresarClick = {
+                                                tecladoLogin?.cerrar()
+                                                focusManager.clearFocus(force = true)
+                                                viewModel.iniciarSesion()
+                                            },
+                                            onRecuperarContrasena = {
+                                                tecladoLogin?.cerrar()
+                                                viewModel.abrirChatRecuperacion()
+                                            },
+                                            onNavigateToRegistro = {
+                                                tecladoLogin?.cerrar()
+                                                onNavigateToRegistro()
+                                            },
+                                            onNavigateToExpediente = {
+                                                tecladoLogin?.cerrar()
+                                                onNavigateToExpediente()
+                                            },
+                                            isImeVisible = isImeVisibleEstable,
+                                            esOscuro = esOscuro
+                                        )
+                                    }
+                                    LoginScreenState.ACCESO_RESTRINGIDO -> {
+                                        AccesoRestringidoContent(
+                                            s = s,
+                                            titulo = uiState.tituloRestringido,
+                                            message = uiState.mensajeRestringido.orEmpty(),
+                                            onVolverClick = { viewModel.volverALogin() }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // 3. Overlays de estado, incidentes y diálogos
-        LoginOverlays(
-            s = s,
-            uiState = uiState,
-            onCancelarCarga = { viewModel.cancelarCarga() },
-            onDescartarSolicitud = { viewModel.descartarEstadoSolicitud() },
-            onCorregirSolicitud = onNavigateToRegistroCorrection,
-            onDescartarDialogo = { viewModel.descartarDialogo() },
-            onAccionIncidente = { incidente, accion ->
-                viewModel.ejecutarAccionIncidente(
-                    incidente = incidente,
-                    accion = accion,
-                    onIrARegistro = onNavigateToRegistro,
-                    onContactarSoporte = { incident ->
-                        SoporteContacto.abrir(
-                            context = context,
-                            origen = "Login",
-                            tipoIncidente = incident.tipo.toString(),
-                            tituloIncidente = incident.titulo,
-                            mensaje = incident.mensaje,
-                            usuario = uiState.usuario
-                        )
-                    },
-                    onCorregirSolicitud = onNavigateToRegistroCorrection
-                )
-            }
-        )
+            // 3. Overlays de estado, incidentes y diálogos
+            LoginOverlays(
+                s = s,
+                uiState = uiState,
+                onCancelarCarga = { viewModel.cancelarCarga() },
+                onDescartarSolicitud = { viewModel.descartarEstadoSolicitud() },
+                onCorregirSolicitud = onNavigateToRegistroCorrection,
+                onDescartarDialogo = { viewModel.descartarDialogo() },
+                onChatRecuperacionEmail = viewModel::onChatRecuperacionEmailChange,
+                onChatRecuperacionNombre = viewModel::onChatRecuperacionNombreChange,
+                onChatRecuperacionBorrador = viewModel::onChatRecuperacionBorradorChange,
+                onChatRecuperacionEnviar = { viewModel.enviarMensajeRecuperacion() },
+                onChatRecuperacionNuevaConsulta = { viewModel.nuevaConsultaRecuperacion() },
+                onChatRecuperacionUsarClave = viewModel::usarClaveRecuperadaEnLogin,
+                onChatRecuperacionCerrar = { viewModel.cerrarChatRecuperacion() },
+                onAccionIncidente = { incidente, accion ->
+                    viewModel.ejecutarAccionIncidente(
+                        incidente = incidente,
+                        accion = accion,
+                        onIrARegistro = onNavigateToRegistro,
+                        onContactarSoporte = { incident ->
+                            SoporteContacto.abrir(
+                                context = context,
+                                origen = "Login",
+                                tipoIncidente = incident.tipo.toString(),
+                                tituloIncidente = incident.titulo,
+                                mensaje = incident.mensaje,
+                                usuario = uiState.usuario
+                            )
+                        },
+                        onCorregirSolicitud = onNavigateToRegistroCorrection
+                    )
+                }
+            )
+        }
     }
 }
 
@@ -302,14 +355,20 @@ fun LoginScreen(
 private fun ManejadorAtrasLogin(
     uiState: LoginUiState,
     viewModel: LoginViewModel,
+    tecladoLogin: VioraKeyboardController?,
     isImeVisible: Boolean,
     focusManager: FocusManager,
     keyboardController: SoftwareKeyboardController?
 ) {
     val hayAvisoAbierto =
-        uiState.incidente != null || uiState.estadoSolicitud != null || uiState.mensajeDialogo != null
+        uiState.incidente != null || uiState.estadoSolicitud != null ||
+            uiState.mensajeDialogo != null || uiState.chatRecuperacion != null
+    val hayTecladoAbierto = tecladoLogin?.sesionActiva != null || isImeVisible
 
-    BackHandler(enabled = uiState.incidente != null) {
+    BackHandler(enabled = uiState.chatRecuperacion != null) {
+        viewModel.cerrarChatRecuperacion()
+    }
+    BackHandler(enabled = uiState.chatRecuperacion == null && uiState.incidente != null) {
         viewModel.descartarIncidente()
     }
     BackHandler(enabled = uiState.incidente == null && uiState.estadoSolicitud != null) {
@@ -318,15 +377,19 @@ private fun ManejadorAtrasLogin(
     BackHandler(enabled = uiState.incidente == null && uiState.estadoSolicitud == null && uiState.mensajeDialogo != null) {
         viewModel.descartarDialogo()
     }
-    BackHandler(enabled = !hayAvisoAbierto && isImeVisible) {
+    BackHandler(enabled = !hayAvisoAbierto && tecladoLogin?.sesionActiva != null) {
+        tecladoLogin?.cerrar()
+        focusManager.clearFocus(force = true)
+    }
+    BackHandler(enabled = !hayAvisoAbierto && tecladoLogin?.sesionActiva == null && isImeVisible) {
         focusManager.clearFocus()
         keyboardController?.hide()
     }
-    BackHandler(enabled = !hayAvisoAbierto && !isImeVisible && uiState.cargando) {
+    BackHandler(enabled = !hayAvisoAbierto && !hayTecladoAbierto && uiState.cargando) {
         viewModel.cancelarCarga()
     }
     BackHandler(
-        enabled = !hayAvisoAbierto && !isImeVisible && !uiState.cargando &&
+        enabled = !hayAvisoAbierto && !hayTecladoAbierto && !uiState.cargando &&
             uiState.estadoPantalla == LoginScreenState.ACCESO_RESTRINGIDO
     ) {
         viewModel.volverALogin()

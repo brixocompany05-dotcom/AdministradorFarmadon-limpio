@@ -16,10 +16,12 @@ data class PosConfig(
     val sucursalId: String = "",
     val descuento: PosDescuentoConfig = PosDescuentoConfig(),
     val caja: PosCajaConfig = PosCajaConfig(),
+    val pagos: PosPagosConfig = PosPagosConfig(),
     val ticket: PosTicketConfig = PosTicketConfig(),
     val receta: PosRecetaConfig = PosRecetaConfig(),
     val documento: PosDocumentoConfig = PosDocumentoConfig(),
     val devolucion: PosDevolucionConfig = PosDevolucionConfig(),
+    val fiado: PosFiadoConfig = PosFiadoConfig(),
     val actualizadoPorId: String = "",
     val actualizadoPorNombre: String = "",
     val actualizadoPorRol: String = "",
@@ -35,43 +37,88 @@ data class PosConfig(
     val estaVigente: Boolean
         get() = existeEnServidor && !esBorrador
 
-    /** Evalúa si un descuento excede los topes duros permitidos para la sede. */
+    /**
+     * Evalúa si un descuento excede los topes configurados para la sede.
+     *
+     * Un tope en 0 significa "sin límite". Así una botica recién empezada no
+     * nace con un monto fijo impuesto: el dueño decide después si quiere un
+     * techo de margen.
+     */
     fun excedeLimitesDescuento(pct: Double, monto: Double): Boolean {
-        return pct > descuento.maxPct || monto > descuento.maxMonto
+        val excedePct = descuento.maxPct > 0.0 && pct > descuento.maxPct
+        val excedeMonto = descuento.maxMonto > 0.0 && monto > descuento.maxMonto
+        return excedePct || excedeMonto
     }
 }
 
 /**
- * Topes duros de descuentos en la venta por mostrador.
- * @param maxPct Porcentaje máximo de descuento autorizado para el cajero (por defecto 10%)
- * @param maxMonto Monto máximo en soles de descuento por venta (por defecto S/ 50.00)
+ * Topes de descuento de la venta por mostrador.
+ *
+ * Ambos nacen en 0 = sin límite. El dueño puede fijar un porcentaje, un monto
+ * o ambos según el tamaño y el margen de su negocio.
+ *
+ * @param maxPct Porcentaje máximo de descuento autorizado (0 = sin límite).
+ * @param maxMonto Monto máximo de descuento por venta (0 = sin límite).
  */
+/**
+ * Fiado (cuenta corriente) de la sede: nace APAGADO y solo el dueño lo
+ * enciende en Configuración → Fiado. Apagado, el POS jamás ofrece la opción.
+ *
+ * @param activo Interruptor maestro de la sede.
+ * @param plazoDiasDefecto Plazo en días para clientes sin plazo propio.
+ * @param limiteDefectoCentimos Límite por defecto en céntimos de la moneda
+ * de la sede (0 = sin límite, patrón de la casa para topes).
+ * @param permitirParcial Si la venta fiada puede pagarse en parte ahora
+ * (pago mixto con cuenta) o debe fiarse completa.
+ * @param bloquearSiVencida Si hay deuda vencida, no se fía de nuevo hasta
+ * abonar (el dueño puede apagarlo si prefiere tolerancia).
+ */
+data class PosFiadoConfig(
+    val activo: Boolean = false,
+    val plazoDiasDefecto: Int = 15,
+    val limiteDefectoCentimos: Long = 30_000L,
+    val permitirParcial: Boolean = true,
+    val bloquearSiVencida: Boolean = true
+)
+
 data class PosDescuentoConfig(
-    val maxPct: Double = 10.0,
-    val maxMonto: Double = 50.0
+    val maxPct: Double = 0.0,
+    val maxMonto: Double = 0.0
+) {
+    /** Verdadero solo si la sede fijó al menos un tope de descuento. */
+    val tieneTope: Boolean
+        get() = maxPct > 0.0 || maxMonto > 0.0
+}
+
+/**
+ * Reglas de medios de pago de la sede.
+ * @param permitirPagoMixto Autoriza cobrar una venta con más de un método de pago
+ * (p. ej. efectivo + Yape). Nace activado porque es una forma de pago real en
+ * mostrador; la sede que no lo acepte lo apaga.
+ */
+data class PosPagosConfig(
+    val permitirPagoMixto: Boolean = true
 )
 
 /**
- * Políticas de control de efectivo y arqueo.
- * Los topes nacen altos para no estorbar a la botica simple; la grande los baja.
- * @param retiroMax Monto máximo permitido por retiro individual de caja (S/ 500.00)
- * @param vueltoMax Vuelto máximo permitido por operación en efectivo (S/ 200.00)
- * @param entregaCiegaTurno Si el cajero debe declarar efectivo sin ver el saldo teórico
- * @param ingresoMax Tope por ingreso manual individual (anti-inflado de caja)
- * @param ajusteMax Tope por ajuste de cierre individual (diferencias grandes piden revisión)
- * @param retiroMaxDiario Tope acumulado de retiros por turno (anti-fraccionamiento)
- * @param fondoMax Fondo inicial máximo aceptado al abrir turno
+ * Preferencias de control de efectivo y arqueo.
+ *
+ * Los topes de retiro nacen en 0 = sin límite para no imponer montos a una
+ * botica pequeña ni a una grande. El dueño los activa cuando los necesita.
+ *
+ * @param retiroMax Monto máximo por retiro individual (0 = sin límite).
+ * @param retiroMaxDiario Tope acumulado de retiros por turno (0 = sin límite).
+ * @param redondearEfectivo Si el total en efectivo se ajusta a S/ 0.10.
  */
 data class PosCajaConfig(
-    val retiroMax: Double = 500.0,
-    val vueltoMax: Double = 200.0,
-    val entregaCiegaTurno: Boolean = true,
-    val ingresoMax: Double = 10000.0,
-    val ajusteMax: Double = 1000.0,
-    val retiroMaxDiario: Double = 2000.0,
-    val fondoMax: Double = 2000.0,
+    val retiroMax: Double = 0.0,
+    val retiroMaxDiario: Double = 0.0,
     val redondearEfectivo: Boolean = false
-)
+) {
+    /** Verdadero solo si la sede fijó al menos un tope de retiro. */
+    val tieneTopeRetiro: Boolean
+        get() = retiroMax > 0.0 || retiroMaxDiario > 0.0
+}
 
 /**
  * Opciones de impresión de comprobantes de venta.
@@ -95,13 +142,13 @@ data class PosRecetaConfig(
 
 /**
  * Reglas de documento del cliente por monto de venta (R16: multi-cliente).
- * @param montoMinimoDocObligatorio Desde este total (moneda de la sede) se exige documento.
- * Debajo, el documento es opcional y la venta sale como boleta simple.
- * Perú: SUNAT exige documento desde S/ 700.00 (piso legal). Fuera del Perú
- * manda SOLO lo configurado en la sede: jamás se impone ley peruana.
+ *
+ * @param montoMinimoDocObligatorio Desde este total (moneda de la sede) se exige
+ * documento. En 0 se aplica automáticamente el piso legal del país; la sede no
+ * tiene que memorizar ni teclear un monto fijo.
  */
 data class PosDocumentoConfig(
-    val montoMinimoDocObligatorio: Double = PISO_LEGAL_SUNAT
+    val montoMinimoDocObligatorio: Double = 0.0
 ) {
     companion object {
         /** SUNAT: boletas desde este monto exigen DNI del comprador. */
@@ -165,10 +212,31 @@ data class PosDocumentoConfig(
 }
 
 /**
- * Configuración de devoluciones por sede.
+ * Configuración de devoluciones y cambios por sede (R1/R12/R29).
+ *
+ * Cada farmacia decide sus propias políticas de plazo, empaque sellado,
+ * cadena de frío, medicamentos con receta/controlados, cambios de producto
+ * y autorización de encargado.
+ *
  * @param plazoDias Plazo en días para aceptar devoluciones tras la compra (0 = sin límite).
+ * @param soloEmpaqueSelladoParaReingreso Si solo empaques sellados e íntegros vuelven a stock vendible (lo abierto va a merma).
+ * @param bloquearReingresoCadenaFrio Si productos refrigerados / cadena de frío nunca vuelven a stock vendible.
+ * @param bloquearDevolucionRecetaOControlados Si medicamentos con receta o controlados requieren bloqueo/merma y no vuelven a estantería.
+ * @param permitirCambioProducto Si la sede permite cambiar por otro producto (igual, mayor o menor precio).
+ * @param permitirCambioMenorValorConVuelto Si al cambiar por un producto más barato se permite devolver la diferencia de dinero al cliente.
+ * @param exigirAutorizacionEncargado Si devoluciones/cambios requieren visto bueno de encargado/administrador.
+ * @param montoTopeSinAutorizacion Monto máximo que un cajero puede devolver sin encargado (0 = sin tope).
+ * @param preferirMismoMedioPago Si el reembolso se precarga y guía al mismo medio con que pagó el cliente.
  */
 data class PosDevolucionConfig(
-    val plazoDias: Int = 0
+    val plazoDias: Int = 0,
+    val soloEmpaqueSelladoParaReingreso: Boolean = true,
+    val bloquearReingresoCadenaFrio: Boolean = true,
+    val bloquearDevolucionRecetaOControlados: Boolean = true,
+    val permitirCambioProducto: Boolean = true,
+    val permitirCambioMenorValorConVuelto: Boolean = true,
+    val exigirAutorizacionEncargado: Boolean = false,
+    val montoTopeSinAutorizacion: Double = 0.0,
+    val preferirMismoMedioPago: Boolean = true
 )
 

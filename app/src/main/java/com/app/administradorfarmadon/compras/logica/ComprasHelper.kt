@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.compras.logica
 
+import com.app.administradorfarmadon.compras.datos.ComandoOperacionCompras
+
 import com.app.administradorfarmadon.compras.pagos.datos.PagoDetalle
 
 /**
@@ -39,16 +41,26 @@ object ComprasHelper {
         motivo: String,
         productoId: String = "",
         loteNumero: String = "",
-        cantidad: Double = 0.0
-    ): String = listOf(
-        facturaId,
-        numeroDocumento.trim().uppercase(),
-        String.format(java.util.Locale.US, "%.2f", monto),
-        motivo.trim(),
-        productoId.trim(),
-        loteNumero.trim().uppercase(),
-        cantidad
-    ).joinToString("|")
+        cantidad: Double = 0.0,
+        lineas: List<ComandoOperacionCompras.LineaNotaCredito> = emptyList()
+    ): String {
+        val cuerpoLineas = if (lineas.isNotEmpty()) {
+            lineas.sortedWith(compareBy({ it.productoId }, { it.loteNumero }, { it.empaque }))
+                .joinToString(";") {
+                    "${it.productoId.trim()}|${it.loteNumero.trim().uppercase()}|" +
+                        "${it.empaque.trim().uppercase()}|${String.format(java.util.Locale.US, "%.2f", it.cantidad)}"
+                }
+        } else {
+            "${productoId.trim()}|${loteNumero.trim().uppercase()}|$cantidad"
+        }
+        return listOf(
+            facturaId,
+            numeroDocumento.trim().uppercase(),
+            String.format(java.util.Locale.US, "%.2f", monto),
+            motivo.trim(),
+            cuerpoLineas
+        ).joinToString("|")
+    }
 
     /**
      * Describe con honestidad el estado de cuenta resultante al anexar una factura a un pedido (R3, R14).

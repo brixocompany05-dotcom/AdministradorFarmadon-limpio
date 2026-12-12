@@ -1,261 +1,307 @@
 package com.app.administradorfarmadon.ventas.cierrecaja.cierre.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonLiquidoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.ventas.cierrecaja.logica.ReglaArqueoCierre
 import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Diálogo de confirmación de cierre estilo Apple (index.html):
- * - Modal centrado con esquinas redondeadas de 18dp
- * - Encabezado limpio con pregunta y texto explicativo
- * - Tarjeta inset con Total contado, Esperado y Diferencia
- * - Botones Apple: "Volver" secundario y "Confirmar cierre" azul primario
+ * Confirmación de cierre de turno (sin bloqueos ni trampas).
+ *
+ * Si la caja no cuadra (faltante o sobrante), advierte con calma, ofrece declarar
+ * el faltante como egreso en un toque si olvidaron registrarlo, y permite
+ * confirmar el cierre directamente si prefieren dejar el faltante asentado.
  */
 @Composable
 fun DialogoConfirmarCierre(
-    simboloMoneda: String = "S/",
-    esperado: Double,
-    contado: Double,
-    diferencia: Double,
-    observaciones: String,
     procesando: Boolean,
-    error: String?,
-    ventasEnPausa: Int = 0,
-    sesionId: String = "1042",
-    cajaNombre: String = "A1",
-    onDismiss: () -> Unit,
-    onConfirmar: () -> Unit
+    totalContado: Double = 0.0,
+    efectivoEsperado: Double = 0.0,
+    cantidadVentas: Int = 0,
+    totalVentas: Double = 0.0,
+    conteoDenominaciones: Map<String, Int> = emptyMap(),
+    errorCierre: String? = null,
+    simboloMoneda: String = "S/",
+    onDeclararEgresoFaltante: ((Double) -> Unit)? = null,
+    onConfirmar: () -> Unit,
+    onCerrar: () -> Unit
 ) {
-    fun formatearMoneda(monto: Double) = String.format(Locale.US, "%s %.2f", simboloMoneda, monto)
-
-    val puedeConfirmar = !procesando && ventasEnPausa == 0
+    val esperadoNegativo = efectivoEsperado < -ReglaArqueoCierre.UMBRAL_ESPERADO
+    val diff = totalContado - efectivoEsperado
+    val faltante = if (esperadoNegativo) 0.0 else ReglaArqueoCierre.evaluarFaltante(totalContado, efectivoEsperado)
+    val sobrante = if (!esperadoNegativo && diff > ReglaArqueoCierre.UMBRAL_ESPERADO) diff else 0.0
+    val formato: (Double) -> String = { m ->
+        "$simboloMoneda ${String.format(Locale.US, "%.2f", m)}"
+    }
 
     Dialog(
-        onDismissRequest = { if (!procesando) onDismiss() },
+        onDismissRequest = {
+            if (!procesando) {
+                onCerrar()
+            }
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
-            border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE8E8ED)),
-            shadowElevation = 0.dp,
+            color = EstiloApple.fondoTarjeta,
+            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+            border = BorderStroke(0.5.dp, FDColors.Border),
+            shadowElevation = 18.dp,
             modifier = Modifier
-                .widthIn(max = 440.dp)
-                .fillMaxWidth(0.92f)
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
                 .padding(16.dp)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // TÍTULO Y LEAD
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!procesando && errorCierre.isNullOrBlank()) {
                     Text(
-                        text = "¿Cerrar el turno #${sesionId.takeLast(4).ifBlank { "1042" }}?",
-                        fontFamily = InterPremium,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.4).sp,
-                        color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
-                    )
-                    Text(
-                        text = "Se cerrará la caja $cajaNombre con el conteo actual. No podrás registrar ventas hasta abrir un turno nuevo.",
-                        fontFamily = InterPremium,
-                        fontSize = 13.5.sp,
-                        color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73),
-                        lineHeight = 18.sp
+                        text = when {
+                            esperadoNegativo -> "Salidas mayores al efectivo"
+                            faltante > 0.0 -> "La caja no cuadra"
+                            sobrante > 0.0 -> "Sobrante en caja"
+                            else -> "¿Cerrar el turno?"
+                        },
+                        style = EstiloApple.tituloSeccion,
+                        color = FDColors.TextPrimary
                     )
                 }
 
-                // ADVERTENCIA DE VENTAS EN PAUSA
-                if (ventasEnPausa > 0) {
-                    Surface(
-                        color = if (FDColors.isDark) Color(0xFF332000) else Color(0xFFFFF9E6),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.5.dp, Color(0xFFFF9500).copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Tienes $ventasEnPausa venta${if (ventasEnPausa == 1) "" else "s"} en pausa. Resuélvela${if (ventasEnPausa == 1) "" else "s"} en Nueva Venta antes de cerrar.",
-                            fontFamily = InterPremium,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (FDColors.isDark) Color(0xFFFF9F0A) else Color(0xFFB45309),
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
+                val estadoVisual = when {
+                    procesando -> 1
+                    !errorCierre.isNullOrBlank() -> 2
+                    else -> 0
                 }
-
-                // ERROR EN CASO DE FALLO
-                if (error != null) {
-                    Surface(
-                        color = if (FDColors.isDark) Color(0xFF330B0B) else Color(0xFFFFF0F0),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.5.dp, Color(0xFFFF3B30).copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = error,
-                            fontFamily = InterPremium,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFFFF3B30),
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-
-                // TARJETA DE RESUMEN DEL DIÁLOGO (dialog-summary)
-                Surface(
-                    color = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFF5F5F7),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFE8E8ED)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilaDialogoResumen(
-                            label = "Total contado",
-                            valor = formatearMoneda(contado)
-                        )
-                        FilaDialogoResumen(
-                            label = "Esperado en gaveta",
-                            valor = formatearMoneda(esperado)
-                        )
-                        val colorDif = when {
-                            abs(diferencia) < 0.01 -> if (FDColors.isDark) Color(0xFF30D158) else Color(0xFF34C759)
-                            diferencia < 0 -> if (FDColors.isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
-                            else -> if (FDColors.isDark) Color(0xFFFF9F0A) else Color(0xFFFF9500)
+                AnimatedContent(
+                    targetState = estadoVisual,
+                    transitionSpec = {
+                        fadeIn() togetherWith fadeOut()
+                    },
+                    label = "estadoCerrar"
+                ) { fase ->
+                    when (fase) {
+                        1 -> {
+                            val filtroConteo = FiltrosAnimacionCierre.clasificarConteo(conteoDenominaciones)
+                            val textoConteo = when (filtroConteo) {
+                                FiltroConteoCierre.SOLO_BILLETES -> "Contando billetes y cerrando..."
+                                FiltroConteoCierre.SOLO_MONEDAS -> "Contando monedas y cerrando..."
+                                FiltroConteoCierre.AMBOS -> "Contando billetes y monedas..."
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AnimacionCierreCaja.Procesando(filtro = filtroConteo)
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    "Cerrando tu turno",
+                                    style = EstiloApple.tituloSeccion,
+                                    color = FDColors.TextPrimary
+                                )
+                                Text(
+                                    textoConteo,
+                                    style = EstiloApple.cuerpo,
+                                    color = EstiloApple.textoSecundario,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        FilaDialogoResumen(
-                            label = "Diferencia",
-                            valor = if (diferencia == 0.0) formatearMoneda(0.0) else (if (diferencia < 0) "−" else "+") + formatearMoneda(abs(diferencia)),
-                            valorColor = colorDif,
-                            esBold = true
-                        )
+                        2 -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AnimacionCierreCaja.Resultado(filtro = FiltroResultadoCierre.ERROR_CONEXION)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    "No se pudo cerrar el turno",
+                                    style = EstiloApple.tituloSeccion,
+                                    color = FDColors.TextPrimary
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = errorCierre ?: "Revisa tu conexión e intenta de nuevo.",
+                                    style = EstiloApple.cuerpo,
+                                    color = EstiloApple.textoSecundario
+                                )
+                            }
+                        }
+                        else -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            when {
+                                esperadoNegativo -> {
+                                    Surface(
+                                        color = EstiloApple.ambar.copy(alpha = 0.10f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(0.5.dp, EstiloApple.ambar.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Las salidas del turno superaron al efectivo ingresado en ${formato(abs(efectivoEsperado))} (contaste ${formato(totalContado)}).",
+                                                style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp),
+                                                color = FDColors.TextPrimary
+                                            )
+                                            Text(
+                                                text = "Si cubriste un gasto de tu bolsillo o falta anotar una reposición, puedes cerrar el turno igual y quedará asentado para administración.",
+                                                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                                color = EstiloApple.textoSecundario
+                                            )
+                                        }
+                                    }
+                                }
+                                faltante > 0.0 -> {
+                                    Surface(
+                                        color = EstiloApple.ambar.copy(alpha = 0.10f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(0.5.dp, EstiloApple.ambar.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Faltan ${formato(faltante)} respecto al esperado (${formato(efectivoEsperado)}).",
+                                                style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp),
+                                                color = FDColors.TextPrimary
+                                            )
+                                            Text(
+                                                text = "Si salió dinero sin anotar (gasto, vuelto o retiro), decláralo como egreso antes de cerrar. Si no sabes el motivo, puedes cerrar el turno igual.",
+                                                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                                color = EstiloApple.textoSecundario
+                                            )
+                                            if (onDeclararEgresoFaltante != null) {
+                                                Surface(
+                                                    onClick = { onDeclararEgresoFaltante(faltante) },
+                                                    shape = CircleShape,
+                                                    color = EstiloApple.fondoTarjeta,
+                                                    border = BorderStroke(0.5.dp, EstiloApple.ambar.copy(alpha = 0.5f))
+                                                ) {
+                                                    Text(
+                                                        text = "Declarar egreso de ${formato(faltante)}",
+                                                        style = EstiloApple.cuerpoPequeno.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 12.5.sp
+                                                        ),
+                                                        color = EstiloApple.ambar,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                sobrante > 0.0 -> {
+                                    Text(
+                                        text = "Sobran ${formato(sobrante)} frente al esperado. Puedes confirmar y este sobrante quedará registrado en el cierre.",
+                                        style = EstiloApple.cuerpo,
+                                        color = EstiloApple.textoSecundario
+                                    )
+                                }
+                                else -> {
+                                    Surface(
+                                        color = EstiloApple.verde.copy(alpha = 0.09f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Caja cuadrada: ${formato(totalContado)} contado = ${formato(efectivoEsperado)} esperado.",
+                                                style = EstiloApple.cuerpo.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp),
+                                                color = FDColors.TextPrimary
+                                            )
+                                            Text(
+                                                text = "$cantidadVentas ventas en el turno (${formato(totalVentas)} total). Esta acción cierra el turno.",
+                                                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                                                color = EstiloApple.textoSecundario
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        }
                     }
                 }
 
-                // NOTA SI HAY OBSERVACIONES
-                if (observaciones.isNotBlank()) {
-                    Text(
-                        text = "Observación: \"$observaciones\"",
-                        fontFamily = InterPremium,
-                        fontSize = 12.sp,
-                        color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF6E6E73)
-                    )
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                // BOTONES DE ACCIÓN (dialog-actions)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        enabled = !procesando,
-                        shape = CircleShape,
-                        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF38383A) else Color(0xFFD2D2D7)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
-                        ),
-                        modifier = Modifier.height(42.dp)
-                    ) {
-                        Text(
-                            text = "Volver",
-                            fontFamily = InterPremium,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                when {
+                    procesando -> Unit
+                    !errorCierre.isNullOrBlank() -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            BotonLiquidoApple(
+                                texto = "Intentar de nuevo",
+                                onClick = onConfirmar,
+                                habilitado = true
+                            )
+                        }
                     }
-
-                    Spacer(Modifier.width(10.dp))
-
-                    Button(
-                        onClick = onConfirmar,
-                        enabled = puedeConfirmar,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF0071E3),
-                            disabledContainerColor = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFF5F5F7),
-                            contentColor = Color.White,
-                            disabledContentColor = if (FDColors.isDark) Color(0xFF71717A) else Color(0xFF86868B)
-                        ),
-                        modifier = Modifier.height(42.dp)
-                    ) {
-                        if (procesando) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
+                    else -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BotonTexto(
+                                texto = "Volver",
+                                onClick = onCerrar
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Confirmando...",
-                                fontFamily = InterPremium,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        } else {
-                            Text(
-                                text = "Confirmar cierre",
-                                fontFamily = InterPremium,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                            Spacer(modifier = Modifier.size(width = 8.dp, height = 0.dp))
+                            BotonLiquidoApple(
+                                texto = if (faltante > 0.0 || esperadoNegativo) "Cerrar igual" else "Cerrar turno",
+                                onClick = onConfirmar,
+                                habilitado = true
                             )
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun FilaDialogoResumen(
-    label: String,
-    valor: String,
-    valorColor: Color? = null,
-    esBold: Boolean = false
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            fontFamily = InterPremium,
-            fontSize = 13.5.sp,
-            color = if (FDColors.isDark) Color(0xFFA1A1AA) else Color(0xFF6E6E73)
-        )
-        Text(
-            text = valor,
-            fontFamily = InterPremium,
-            fontSize = 14.sp,
-            fontWeight = if (esBold) FontWeight.SemiBold else FontWeight.Medium,
-            color = valorColor ?: (if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F))
-        )
     }
 }

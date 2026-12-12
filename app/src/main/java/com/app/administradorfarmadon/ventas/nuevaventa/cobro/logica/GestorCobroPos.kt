@@ -34,7 +34,6 @@ object GestorCobroPos {
      */
     suspend fun procesarCobro(
         ventasRepository: VentasRepository,
-        clientesRepository: ClientesRepository? = null,
         items: List<ItemVenta>,
         cliente: ClienteDeVenta = ClienteDeVenta(),
         pagos: List<PagoVenta> = emptyList(),
@@ -44,14 +43,17 @@ object GestorCobroPos {
         recetaVerificadaEnMs: Long = 0L,
         idempotenciaId: String = "",
         cajaSesionId: String = "",
-        directorioClientes: List<ClienteFarmacia> = emptyList(),
         origenCambioId: String = "",
-        origenCambioNumero: String = ""
+        origenCambioNumero: String = "",
+        puntosCanjeadosSolicitados: Long = 0L,
+        descuentoPuntosSolicitado: Double = 0.0
     ): Result<ResultadoCobro> {
+        // Nunca registrar líneas de pago en S/ 0.00 o vacías en una venta real (R1/R9).
+        val pagosEfectivos = pagos.filter { it.monto > 0.009 }
         val res = ventasRepository.registrarVenta(
             items = items,
             cliente = cliente,
-            pagos = pagos,
+            pagos = pagosEfectivos,
             descuento = descuento,
             confirmoReceta = confirmoReceta,
             idempotenciaId = idempotenciaId,
@@ -59,17 +61,15 @@ object GestorCobroPos {
             recetaVerificadaEnMs = recetaVerificadaEnMs,
             origenCambioId = origenCambioId,
             origenCambioNumero = origenCambioNumero,
-            cajaSesionId = cajaSesionId
+            cajaSesionId = cajaSesionId,
+            puntosCanjeadosSolicitados = puntosCanjeadosSolicitados,
+            descuentoPuntosSolicitado = descuentoPuntosSolicitado
         )
 
         if (res.isSuccess) {
-            val venta = res.getOrThrow()
-            var aviso: String? = null
-            if (clientesRepository != null) {
-                val resDir = autoRegistrarClienteEnDirectorio(clientesRepository, venta, directorioClientes)
-                aviso = resDir.exceptionOrNull()?.message?.let { "Cliente no quedó guardado ($it)." }
-            }
-            return Result.success(ResultadoCobro(venta = venta, avisoCliente = aviso))
+            // La venta ya quedó guardada: el registro del cliente en el directorio
+            // corre en segundo plano desde el coordinador, sin retener esta respuesta.
+            return Result.success(ResultadoCobro(venta = res.getOrThrow(), avisoCliente = null))
         }
 
         return Result.failure(res.exceptionOrNull() ?: IllegalStateException("No se pudo registrar la venta."))

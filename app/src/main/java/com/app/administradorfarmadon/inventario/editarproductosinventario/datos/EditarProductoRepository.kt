@@ -6,6 +6,7 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresion.logica.CodigoEtiquetaRegla
 import com.app.administradorfarmadon.inventario.compartido.datos.CategoriaRepository
+import com.app.administradorfarmadon.inventario.compartido.datos.ProductoMaestroRepository
 import com.app.administradorfarmadon.inventario.compartido.logica.ActividadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.BusquedaTokensHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
@@ -19,11 +20,12 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleFisico
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockFisicoTotalUnidades
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.logica.requiereRecetaSegunClasificacion
 import com.app.administradorfarmadon.inventario.compartido.logica.resolverClasificacionControl
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CondicionVenta
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CrearContrato
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FaseVerificacion
+import com.app.administradorfarmadon.inventario.compartido.logica.CondicionVenta
+import com.app.administradorfarmadon.inventario.compartido.logica.CrearContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion
 import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.EditarContrato
 import com.app.administradorfarmadon.inventario.editarproductosinventario.logica.ProductoFichaSnapshot
 import com.google.firebase.auth.FirebaseAuth
@@ -466,12 +468,6 @@ class EditarProductoRepository(
             val medidaEnvase = listOf(cantVal, unidadVal)
                 .filter { it.isNotBlank() }
                 .joinToString(" ")
-            if (empFinal.isNotBlank() && unidadVal.isNotBlank()) {
-                val fam2 = com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques.detectarFamiliaFisica(empFinal, unidadVal)
-                if (!fam2.empaquesCompatibles.any { it.equals(empFinal, ignoreCase = true) } || !fam2.unidadesCompatibles.any { it.equals(unidadVal, ignoreCase = true) }) {
-                    return Result.failure(IllegalArgumentException("Envase '$empFinal' no combina con unidad '$unidadVal'. Usa: ${fam2.empaquesCompatibles.take(3).joinToString(", ")} para $unidadVal."))
-                }
-            }
             if (permiteFraccionar && empFinal.isNotBlank() && CatalogoEmpaques.esEmpaqueIndivisible(empFinal)) {
                 return Result.failure(IllegalArgumentException("'$empFinal' es un envase indivisible: no se puede vender fraccionado. Cambia a Caja, Blíster o Frasco si vendes en fracciones."))
             }
@@ -602,6 +598,11 @@ class EditarProductoRepository(
                         requiereReceta = if (esGeneral) false else requiereReceta
                     )
             }
+            val requiereRecetaPrevia = requiereRecetaSegunClasificacion(
+                esGeneral = esGeneral,
+                requiereReceta = if (esGeneral) false else requiereReceta,
+                clasificacion = clasificacionControlPrevia
+            )
 
             // Lo que ESTE intento quiere dejar escrito, con la misma forma con la que
             // se lee la ficha vigente: así un reintento cuyo guardado anterior sí
@@ -620,8 +621,8 @@ class EditarProductoRepository(
                 empaque = empFinal,
                 cantidadContenido = cantVal,
                 unidadMedida = unidadVal,
-                codigoBarras = codFinal,
-                requiereReceta = if (esGeneral) false else requiereReceta,
+                codigoBarras = CodigoBarraHelper.limpiar(codigoBarras),
+                requiereReceta = requiereRecetaPrevia,
                 esRefrigerado = if (esGeneral) false else esRefrigerado,
                 permiteFraccionar = permiteFraccionar,
                 condicionComercial = condicionComercialFinal,
@@ -700,6 +701,34 @@ class EditarProductoRepository(
                     .joinToString(" ")
                     .ifBlank { snapshot.getString("medidaConcentracion").orEmpty().trim() }
                     .ifBlank { snapshot.getString("concentracion").orEmpty().trim() }
+
+                // La pareja ya guardada se conserva al editar: una ficha vieja
+                // no queda atrapada por una regla nueva. Si la persona cambia
+                // envase o unidad, se valida con la tabla física y la ficha
+                // clínica exacta antes de escribir.
+                val parFisicoHeredado = empaqueAnterior.equals(empFinal, ignoreCase = true) &&
+                    (unidadAnterior.equals(unidadVal, ignoreCase = true) ||
+                        medidaAnterior.equals(medidaEnvase, ignoreCase = true))
+                if (!parFisicoHeredado) {
+                    if (empFinal.isNotBlank() && unidadVal.isNotBlank() &&
+                        !CatalogoEmpaques.combinaEnvaseYUnidad(empFinal, unidadVal)
+                    ) {
+                        val empaques = CatalogoEmpaques.obtenerEmpaquesPorUnidad(unidadVal)
+                            .take(3)
+                            .joinToString(", ")
+                        throw IllegalArgumentException(
+                            "Envase '$empFinal' no combina con unidad '$unidadVal'. Usa: $empaques para $unidadVal."
+                        )
+                    }
+                    if (!esGeneral) {
+                        CatalogoFarmaceutico.errorFormaEmpaqueYUnidad(
+                            formaFarmaceuticaFinal,
+                            empFinal,
+                            unidadVal
+                        )?.let { throw IllegalArgumentException(it) }
+                    }
+                }
+
                 // La llave vieja que se libera es la GUARDADA (la misma con la que
                 // se selló el índice). Recalcularla podía dejar candados huérfanos
                 // si la normalización cambió con el tiempo.
@@ -776,13 +805,13 @@ class EditarProductoRepository(
 
                 if (tieneActividad || stockActual > 0.001) {
                     val (_, unitAnterior) = CatalogoEmpaques.separarContenidoYUnidad(medidaAnterior)
-                    val famAnterior = CatalogoEmpaques.detectarFamiliaFisica(empaqueAnterior, unitAnterior)
-                    val famNueva = CatalogoEmpaques.detectarFamiliaFisica(empFinal, unidadVal)
+                    val perfilAnterior = PerfilUnidades.perfilDeUnidad(unitAnterior.ifBlank { empaqueAnterior })
+                    val perfilNuevo = PerfilUnidades.perfilDeUnidad(unidadVal.ifBlank { empFinal })
 
-                    if (famAnterior != famNueva) {
+                    if (perfilAnterior != perfilNuevo) {
                         throw IllegalArgumentException(
                             "Este producto ya tiene stock ($stockActual und) o historial de movimientos. " +
-                            "No se puede cambiar de familia (${famAnterior.etiqueta} → ${famNueva.etiqueta}). " +
+                            "No se puede cambiar el tipo de medida (${perfilAnterior.name.lowercase()} → ${perfilNuevo.name.lowercase()}). " +
                             "Agota el stock actual o crea una ficha nueva."
                         )
                     }
@@ -824,7 +853,6 @@ class EditarProductoRepository(
                     CodigoBarraHelper.verificarUnicidadEnTransaccion(tx, db, clienteId, codNuevoLimpio, productoId, sedeTx)
                 }
 
-                val requiereRecetaFinal = if (esGeneral) false else requiereReceta
                 val esRefrigeradoFinal = if (esGeneral) false else esRefrigerado
                 val clasificacionGuardada = snapshot.getString("clasificacionControl").orEmpty()
                 val clasificacionControlFinal = if (esGeneral) {
@@ -834,9 +862,14 @@ class EditarProductoRepository(
                         ?: resolverClasificacionControl(
                             esGeneral = false,
                             guardada = clasificacionGuardada,
-                            requiereReceta = requiereRecetaFinal
+                            requiereReceta = if (esGeneral) false else requiereReceta
                         )
                 }
+                val requiereRecetaFinal = requiereRecetaSegunClasificacion(
+                    esGeneral = esGeneral,
+                    requiereReceta = if (esGeneral) false else requiereReceta,
+                    clasificacion = clasificacionControlFinal
+                )
                 val temperaturaAlmacenamientoFinal = if (esRefrigeradoFinal) "REFRIGERACION" else "AMBIENTE"
 
                 // Etiqueta buscadora coherente (misma que al nacer: nombre, principio activo, contenido, unidad, código)
@@ -932,13 +965,17 @@ class EditarProductoRepository(
                 }
 
                 // Las categorías se fusionan con las que ya tenía la ficha: editar
-                // no debe colapsar una ficha que pertenece a varias góndolas.
+                // no debe colapsar una ficha que pertenece a varias góndolas. La
+                // llave de unión ignora mayúsculas y tildes: "Créme" y "Crema"
+                // son la misma góndola y no coexisten en la lista.
                 val categoriasPrevias = (snapshot.get("categoriasLista") as? List<*>)
                     ?.mapNotNull { it?.toString()?.trim() }
                     ?.filter { it.isNotBlank() }
                     .orEmpty()
                 val categoriasListaFinal = (categoriasPrevias + catFinal)
-                    .distinctBy { it.lowercase() }
+                    .distinctBy {
+                        IdentidadProductoHelper.sinTildes(it).lowercase().replace(Regex("\\s+"), " ").trim()
+                    }
 
                 // Ficha y auditoría nacen del Padre con los valores ya resueltos.
                 val paquete = EditarContrato.paqueteEdicion(
@@ -1021,7 +1058,9 @@ class EditarProductoRepository(
                             cantidad = (datos["cantidad"] as? Number)?.toDouble() ?: 0.0,
                             unidadMedida = (datos["unidadMedida"] as? String).orEmpty(),
                             precioventa = (datos["precioventa"] as? Number)?.toDouble() ?: 0.0,
-                            codigoBarras = (datos["codigoBarras"] as? String).orEmpty()
+                            codigoBarras = (datos["codigoBarras"] as? String).orEmpty(),
+                            presentacionPadreId = (datos["presentacionPadreId"] as? String).orEmpty(),
+                            esSoloConteo = datos["esSoloConteo"] as? Boolean ?: false
                         )
                     },
                     exigirCodigo = false
@@ -1078,6 +1117,34 @@ class EditarProductoRepository(
                 val auditRef = FarmadonPaths.auditoria(db, clienteId, sedeTx).document()
                 tx.set(auditRef, paquete.auditoria)
             }.await()
+
+            // La ficha local ya quedó guardada. Ahora la identidad se refleja
+            // en la cédula maestra y en las fichas de las demás sedes, en un
+            // solo lote atómico. El stock, el costo y el proveedor de cada
+            // sede no se tocan.
+            val propagacion = ProductoMaestroRepository()
+                .propagarIdentidad(
+                    clienteId = clienteId,
+                    sucursalId = sedeTx,
+                    productoId = productoId,
+                    actorEmail = actorEmail,
+                    actorNombre = SessionManager.nombreUsuario.ifBlank { actorEmail },
+                    sedeNombre = SessionManager.sucursalNombre,
+                    permiteFraccionarFinal = permiteFraccionar
+                )
+            if (propagacion.isFailure) {
+                val causa = propagacion.exceptionOrNull()?.message ?: "error desconocido"
+                val hayOtras = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                    .hayOtrasSedesOperativas(farmaciaId = clienteId)
+                val msg = if (hayOtras) {
+                    "La ficha se guardó en esta sede, pero no se pudo sincronizar con la cédula maestra y las demás sedes: $causa. Reintenta desde la ficha."
+                } else {
+                    "La ficha se guardó, pero quedó pendiente actualizar el respaldo del catálogo ($causa). Reintenta desde la ficha."
+                }
+                return Result.failure(
+                    IllegalStateException(msg, propagacion.exceptionOrNull())
+                )
+            }
 
             Log.d(TAG, "Producto actualizado exitosamente: $productoId")
             // El producto ya quedó guardado. Alimentar los catálogos globales es

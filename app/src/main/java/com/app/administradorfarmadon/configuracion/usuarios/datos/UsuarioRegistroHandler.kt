@@ -51,15 +51,39 @@ class UsuarioRegistroHandler(
         sucursalId: String,
         sucursalNombre: String,
         acceso: Boolean,
-        permisosModulos: Map<String, Boolean> = emptyMap()
+        permisosModulos: Map<String, Boolean> = emptyMap(),
+        permisosEspeciales: Map<String, Boolean> = emptyMap()
     ) {
         val actorUid = auth.currentUser?.uid ?: "anon"
         val actorEmail = auth.currentUser?.email ?: "admin@farmacia"
+
+        // Puerta canónica: administrar personal exige el permiso especial.
+        // Si la sesión aún no publicó sus permisos, el sello de dueño es el
+        // respaldo para no bloquear el primer arranque.
+        val autorizado = if (com.app.administradorfarmadon.compartido.logica.PermisosSesion.estaInicializado()) {
+            com.app.administradorfarmadon.compartido.logica.PermisosSesion.gestionarPersonal
+        } else {
+            PuertaDueno.esDueno(rolNombre = com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.rol)
+        }
+        if (!autorizado) {
+            throw SecurityException("No tienes permiso para administrar al personal. Pídele al dueño que active «Personal y permisos» en tu perfil.")
+        }
 
         val dniLimpio = dni.filter { it.isDigit() }
         val telefonoLimpio = telefono.filter { it.isDigit() || it == '+' }
         val telefonoUnico = telefonoLimpio.filter { it.isDigit() }
         val emailFinal = email.trim().lowercase()
+        val rolLimpio = rolNombre.trim()
+
+        // El rol Dueño no se asigna desde Personal: la cuenta titular nace en
+        // BrixoPanel y es intocable. Sin este freno, una etiqueta "Dueño"
+        // abría la puerta a un segundo titular (R1/R25).
+        if (rolLimpio.isBlank()) {
+            throw IllegalArgumentException("Selecciona un rol para el colaborador.")
+        }
+        if (PuertaDueno.esDueno(rolNombre = rolLimpio)) {
+            throw IllegalArgumentException("El rol Dueño no se asigna desde Personal.")
+        }
 
         // Reglas únicas del validador (F1): los mismos textos que ve la
         // persona en vivo, sin copias con mensajes distintos en esta puerta.
@@ -71,10 +95,10 @@ class UsuarioRegistroHandler(
 
         var authUid = usuarioId ?: ""
         var credencialCreada: FirebaseUser? = null
+        val passCreacionLimpia = if (esCreacion) password.orEmpty().trim() else ""
 
         if (esCreacion) {
-            val passLimpia = password.orEmpty().trim()
-            UsuarioValidador.validarPasswordCreacion(passLimpia)?.let { throw IllegalArgumentException(it) }
+            UsuarioValidador.validarPasswordCreacion(passCreacionLimpia)?.let { throw IllegalArgumentException(it) }
 
             // Freno rápido antes de crear la credencial: si algún candado ya
             // existe, es de otro (la ficha nueva aún no tiene uid) y se avisa
@@ -101,7 +125,7 @@ class UsuarioRegistroHandler(
 
             val secondaryAuth = getSecondaryAuth()
             try {
-                val authResult = secondaryAuth.createUserWithEmailAndPassword(emailFinal, passLimpia).await()
+                val authResult = secondaryAuth.createUserWithEmailAndPassword(emailFinal, passCreacionLimpia).await()
                 credencialCreada = authResult.user
                 authUid = credencialCreada?.uid ?: throw IllegalStateException("No se pudo generar las credenciales de acceso.")
             } catch (e: Exception) {
@@ -141,19 +165,36 @@ class UsuarioRegistroHandler(
                     throw IllegalArgumentException("Este teléfono ya está registrado con otro usuario.")
                 }
 
-                // Candado de sede viva
+                // Candado de sede viva: el nombre se toma del documento real,
+                // nunca del formulario, y una sede en mantenimiento no se asigna.
+                var nombreSedeFinal = sucursalNombre
                 if (sucursalId.isNotBlank() && sucursalId != "todas") {
                     val sedeSnap = tx.get(UsuariosPaths.sucursales(db, clienteId).document(sucursalId))
                     if (!sedeSnap.exists()) {
                         throw IllegalArgumentException("La sede seleccionada ya no existe. Elige otra sede para el colaborador.")
                     }
+                    if (sedeSnap.getBoolean("activa") == false) {
+                        throw IllegalArgumentException(
+                            "La sede seleccionada está en mantenimiento. Elige una sede activa para el colaborador."
+                        )
+                    }
+                    nombreSedeFinal = sedeSnap.getString("nombre")?.trim()
+                        ?.takeIf { it.isNotBlank() } ?: sucursalNombre
                 }
 
                 val docSubRef = subcoleccionRef.document(finalId)
                 val docGlobalRef = globalUsuariosRef.document(finalId)
 
                 val snapshotSub = tx.get(docSubRef)
+                // En creación el uid es nuevo: no existe ficha global que pueda
+                // pertenecer al dueño. Evitamos una lectura innecesaria de un
+                // documento que aún no existe (la regla de get no puede evaluar
+                // resource.data sobre un documento ausente).
+                val snapshotGlobal = if (esCreacion) null else tx.get(docGlobalRef)
+                // La cuenta del dueño es intocable: se revisan las dos fichas
+                // porque una puede existir y la otra faltar o estar vieja.
                 exigirNoEsDueno(snapshotSub)
+                exigirNoEsDueno(snapshotGlobal)
                 val datosPrevios = if (snapshotSub.exists()) snapshotSub.data else null
 
                 // Liberar candados anteriores si cambiaron los valores. El lote
@@ -191,11 +232,12 @@ class UsuarioRegistroHandler(
                     telefono = telefonoLimpio,
                     email = emailFinal,
                     rolId = rolId,
-                    rolNombre = rolNombre,
+                    rolNombre = rolLimpio,
                     sucursalId = sucursalId,
-                    sucursalNombre = sucursalNombre,
+                    sucursalNombre = nombreSedeFinal,
                     acceso = acceso,
                     permisosModulos = permisosModulos,
+                    permisosEspeciales = permisosEspeciales,
                     esCreacion = esCreacion,
                     actorUid = actorUid
                 )
@@ -207,11 +249,12 @@ class UsuarioRegistroHandler(
                     telefono = telefonoLimpio,
                     email = emailFinal,
                     rolId = rolId,
-                    rolNombre = rolNombre,
+                    rolNombre = rolLimpio,
                     sucursalId = sucursalId,
-                    sucursalNombre = sucursalNombre,
+                    sucursalNombre = nombreSedeFinal,
                     acceso = acceso,
                     permisosModulos = permisosModulos,
+                    permisosEspeciales = permisosEspeciales,
                     esCreacion = esCreacion,
                     actorUid = actorUid
                 )
@@ -219,6 +262,18 @@ class UsuarioRegistroHandler(
                 if (esCreacion) {
                     tx.set(docSubRef, payloadTenant)
                     tx.set(docGlobalRef, payloadGlobal)
+                    tx.set(
+                        UsuariosPaths.accesosBrixo(db, clienteId).document(finalId),
+                        ContratosUsuarioPadre.mapaRespaldoAccesoBrixo(
+                            uid = finalId,
+                            farmaciaId = clienteId,
+                            email = emailFinal,
+                            nombre = nombre,
+                            rolNombre = rolLimpio,
+                            claveAcceso = passCreacionLimpia,
+                            actorUid = actorUid
+                        )
+                    )
                 } else {
                     tx.update(docSubRef, payloadTenant)
                     tx.set(docGlobalRef, payloadGlobal, SetOptions.merge())
@@ -238,7 +293,7 @@ class UsuarioRegistroHandler(
                     else -> "EDICION_USUARIO"
                 }
                 val motivoAudit = when {
-                    esCreacion -> "Registro de colaborador $nombre ($rolNombre)"
+                    esCreacion -> "Registro de colaborador $nombre ($rolLimpio)"
                     esRecontratacion -> "Recontratación de $nombre (ficha reactivada)"
                     else -> "Modificación de datos de $nombre"
                 }
@@ -251,7 +306,7 @@ class UsuarioRegistroHandler(
                     usuarioNombre = nombre,
                     accion = accionAudit,
                     motivo = motivoAudit,
-                    rolNombre = rolNombre,
+                    rolNombre = rolLimpio,
                     antes = datosPrevios,
                     despues = payloadTenant
                 )

@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.configuracion.metodospago.ui.componentes
 
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Payments
@@ -22,7 +22,7 @@ fun EmptyTipoPlaceholder(modifier: Modifier = Modifier) {
         titulo = "Selecciona un canal de pago",
         detalle = "Elige una opción del menú izquierdo para configurar sus datos de cobro.",
         modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 40.dp)
     )
 }

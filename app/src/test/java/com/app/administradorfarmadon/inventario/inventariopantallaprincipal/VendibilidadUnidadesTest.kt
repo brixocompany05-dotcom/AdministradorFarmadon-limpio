@@ -266,4 +266,30 @@ class VendibilidadUnidadesTest {
             alertas.any { it.tipo == TipoAlerta.MARGEN_BAJO }
         )
     }
+
+    @Test
+    fun `presentacion de solo conteo sin precio no genera alerta de sin precio`() {
+        val blisterSoloConteo = PresentacionResumen(
+            id = "pres-blister",
+            nombre = "Blíster x 5 Tab",
+            precio = 0.0,
+            unidades = 5,
+            unidadMedida = "Tab",
+            esSoloConteo = true
+        )
+        val p = producto(
+            empaque = "Caja",
+            contenido = "10",
+            unidadContenido = "Tab",
+            stockEnvases = 5.0,
+            presentaciones = listOf(cajaX100.copy(unidades = 10, nombre = "Caja x 10 Tab"), blisterSoloConteo)
+        )
+
+        val alertas = DetectorVendibilidad.detectar(p)
+
+        assertFalse(
+            "Una presentación de solo conteo nunca debe disparar alerta de Sin precio",
+            alertas.any { it.tipo == TipoAlerta.PRESENTACION_SIN_PRECIO }
+        )
+    }
 }

@@ -59,7 +59,10 @@ object FacturaContrato {
         "cantidadComprada",
         "bonificacionGratis",
         "costoTotal",
-        "costoUnitario"
+        "costoUnitario",
+        "factorContenido",
+        "unidadContenido",
+        "contenidoPresentaciones"
     )
 
     /** Llaves canónicas de un ajuste o nota de crédito vinculado a la factura. */
@@ -77,8 +80,10 @@ object FacturaContrato {
         "productoNombre",
         "loteNumero",
         "cantidad",
+        "cantidadTexto",
         "facturaId",
-        "huella"
+        "huella",
+        "lineas"
     )
 
     /** Llaves canónicas del mapa de anulación de factura en Firestore. */
@@ -200,7 +205,10 @@ object FacturaContrato {
      * @param bonificacionGratis Unidades bonificadas o regaladas sin costo.
      * @param costoTotal Monto económico total del ítem en la factura.
      * @param costoUnitario Costo unitario ponderado o real por unidad.
-     * @return Mapa canónico inmutable de 10 llaves listo para persistir en Firestore.
+     * @param factorContenido Contenido de una unidad del empaque facturado.
+     * @param unidadContenido Unidad del contenido (Tableta, ml, g...).
+     * @param contenidoPresentaciones Contenido de cada presentación adicional.
+     * @return Mapa canónico inmutable listo para persistir en Firestore.
      */
     @Suppress("LongParameterList")
     fun itemFactura(
@@ -213,7 +221,10 @@ object FacturaContrato {
         cantidadComprada: Double,
         bonificacionGratis: Double,
         costoTotal: Double,
-        costoUnitario: Double
+        costoUnitario: Double,
+        factorContenido: Double = 0.0,
+        unidadContenido: String = "",
+        contenidoPresentaciones: Map<String, Double> = emptyMap()
     ): Map<String, Any> = mapOf(
         "productoId" to productoId,
         "productoNombre" to productoNombre,
@@ -224,7 +235,10 @@ object FacturaContrato {
         "cantidadComprada" to cantidadComprada,
         "bonificacionGratis" to bonificacionGratis,
         "costoTotal" to costoTotal,
-        "costoUnitario" to costoUnitario
+        "costoUnitario" to costoUnitario,
+        "factorContenido" to factorContenido,
+        "unidadContenido" to unidadContenido.trim(),
+        "contenidoPresentaciones" to contenidoPresentaciones
     )
 
     /**
@@ -264,7 +278,9 @@ object FacturaContrato {
         loteNumero: String = "",
         cantidad: Double = 0.0,
         facturaId: String = "",
-        huella: String = ""
+        huella: String = "",
+        lineas: List<Map<String, Any>> = emptyList(),
+        cantidadTexto: String = ""
     ): Map<String, Any> = mapOf(
         "id" to id,
         "tipo" to tipo,
@@ -279,9 +295,35 @@ object FacturaContrato {
         "productoNombre" to productoNombre,
         "loteNumero" to loteNumero,
         "cantidad" to cantidad,
+        "cantidadTexto" to cantidadTexto,
         "facturaId" to facturaId,
-        "huella" to huella
+        "huella" to huella,
+        "lineas" to lineas
     )
+
+    /**
+     * Mapa canónico de una línea física de nota de crédito.
+     *
+     * `empaque` viaja como el empaque facturado (Caja) y `presentacion` como lo
+     * que la persona devolvió (Blíster). `cantidadEnEmpaque` es la conversión
+     * que descuenta disponibilidad; así una nota de 1 blíster no se confunde
+     * con 1 caja completa (R13, R25).
+     */
+    fun lineaAjusteFactura(linea: com.app.administradorfarmadon.inventario.compartido.modelo.LineaAjusteFactura): Map<String, Any> =
+        mapOf(
+            "productoId" to linea.productoId,
+            "productoNombre" to linea.productoNombre,
+            "empaque" to linea.empaque,
+            "loteNumero" to linea.loteNumero,
+            "cantidad" to linea.cantidad,
+            "costoUnitario" to linea.costoUnitario,
+            "monto" to linea.monto,
+            "cantidadTexto" to linea.cantidadTexto,
+            "presentacion" to linea.presentacion,
+            "cantidadEnEmpaque" to linea.cantidadEnEmpaque,
+            "contenidoPresentacion" to linea.contenidoPresentacion,
+            "unidadContenido" to linea.unidadContenido
+        )
 
     /**
      * Construye el mapa canónico inmutable de un ajuste a partir del modelo [AjusteFactura] (R25).
@@ -305,7 +347,9 @@ object FacturaContrato {
         loteNumero = ajuste.loteNumero,
         cantidad = ajuste.cantidad,
         facturaId = facturaId,
-        huella = ajuste.huella
+        huella = ajuste.huella,
+        lineas = ajuste.lineas.map { lineaAjusteFactura(it) },
+        cantidadTexto = ajuste.cantidadTexto
     )
 
     /**

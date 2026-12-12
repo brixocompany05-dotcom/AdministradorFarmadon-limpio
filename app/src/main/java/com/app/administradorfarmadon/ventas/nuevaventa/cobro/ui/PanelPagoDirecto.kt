@@ -6,7 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.compartido.logica.MontoFormateador
@@ -93,6 +94,12 @@ fun PanelPagoDirecto(
     // Modo dividir pago (apagado por defecto para mantener la pantalla 100% limpia)
     var modoDividir by rememberSaveable(tipoId, instancia?.id) {
         mutableStateOf(uiState.lineasPago.size > 1)
+    }
+
+    // Al entrar a la division, llevar el teclado a la vista tras la composicion
+    // (el scroll en el clic no alcanza porque el contenido crece despues).
+    LaunchedEffect(modoDividir) {
+        if (modoDividir) onScrollAlFondo()
     }
 
     var reemplazarAlEscribir by rememberSaveable(uiState.total, tipoId, instancia?.id) {
@@ -167,6 +174,19 @@ fun PanelPagoDirecto(
     fun onLimpiar() {
         reemplazarAlEscribir = false
         sincronizarMonto("")
+    }
+
+    // El campo real del hero recibe el texto completo (Viora o teclado físico);
+    // se traduce a la misma lógica de una tecla por vez que usaba el pad fijo.
+    fun aplicarEdicionMonto(nuevo: String) {
+        val anterior = montoInput
+        if (nuevo == anterior) return
+        if (nuevo.length > anterior.length) {
+            val c = nuevo.getOrNull(anterior.length)
+            if (c != null && (c.isDigit() || c == '.')) onTecla(c.toString())
+        } else {
+            onBorrar()
+        }
     }
 
     Column(
@@ -281,45 +301,7 @@ fun PanelPagoDirecto(
                 }
             }
 
-            // Botón táctil inconfundible para dividir la cuenta
-            Surface(
-                onClick = {
-                    vibrarSuave()
-                    modoDividir = true
-                    onScrollAlFondo()
-                },
-                shape = RoundedCornerShape(10.dp),
-                color = EstiloApple.fondoPista,
-                border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.CallSplit,
-                        contentDescription = null,
-                        tint = EstiloApple.textoTitulo,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Dividir cobro / Pago mixto con otro medio",
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = EstiloApple.textoTitulo
-                        )
-                    )
-                }
-            }
-
+            // Pago mixto se activa directamente arriba desde "+ Pago mixto" (cero tarjetas duplicadas).
         } else {
             // ────── VISTA DE DIVISIÓN DE CUENTA (Activada bajo demanda con teclado fijo) ──────
             Row(
@@ -328,7 +310,7 @@ fun PanelPagoDirecto(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Dividiendo cobro con $nombreMetodo",
+                    text = "1° $nombreMetodo",
                     style = EstiloApple.auxiliar.copy(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -368,7 +350,7 @@ fun PanelPagoDirecto(
                             modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = "Cancelar división (100%)",
+                            text = "Un solo medio",
                             style = EstiloApple.auxiliar.copy(fontSize = 10.5.sp, color = EstiloApple.textoSecundario)
                         )
                     }
@@ -376,36 +358,98 @@ fun PanelPagoDirecto(
             }
 
             // 1. Fila Gemela Hero compacta (44dp)
+
+            // Micro-gráfico de avance: lo cubierto (acento) sobre lo pendiente (ámbar)
+            if (uiState.total > 0.0) {
+                val cubierto = (uiState.total - uiState.montoFaltante).coerceIn(0.0, uiState.total)
+                val fraccion = cubierto / uiState.total
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                    ) {
+                        val radio = 3.dp.toPx()
+                        drawRoundRect(
+                            color = EstiloApple.fondoPista,
+                            size = androidx.compose.ui.geometry.Size(size.width, size.height),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(radio, radio)
+                        )
+                        drawRoundRect(
+                            color = if (uiState.montoFaltante > 0.009) EstiloApple.acento else EstiloApple.verde,
+                            size = androidx.compose.ui.geometry.Size(size.width * fraccion.toFloat(), size.height),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(radio, radio)
+                        )
+                    }
+                    Text(
+                        text = if (uiState.montoFaltante > 0.009) {
+                            "Cubierto ${String.format(Locale.US, "%.0f", fraccion * 100)}% Â· Falta $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.montoFaltante)}"
+                        } else {
+                            "Cubierto 100% Â· Listo"
+                        },
+                        style = EstiloApple.auxiliar.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = EstiloApple.textoSecundario)
+                    )
+                }
+            }
             FilaGemelaHeroCobro(
                 uiState = uiState,
                 simboloMoneda = simboloMoneda,
                 etiquetaMetodo = nombreMetodo,
                 montoInput = montoInput,
                 esEfectivo = false,
+                idCampoMonto = "cobro_directo_monto",
+                onMontoTextoCambiado = ::aplicarEdicionMonto,
                 onLimpiar = {
                     vibrarSuave()
                     onLimpiar()
                 }
             )
 
-            // 2. Teclado Numérico Apple FIJO (compacto 30dp)
-            TecladoNumericoApple(
-                permiteDecimal = true,
-                mostrarCabecera = false,
-                alturaTecla = 30.dp,
-                onTecla = { char ->
-                    vibrarSuave()
-                    onTecla(char)
-                },
-                onBorrar = {
-                    vibrarSuave()
-                    onBorrar()
-                },
-                onLimpiar = {
-                    vibrarSuave()
-                    onLimpiar()
+            // Chip rapido Mitad (R33): la division 50/50 sin teclear.
+            if (uiState.total > 0.0) {
+                Surface(
+                    onClick = {
+                        vibrarSuave()
+                        reemplazarAlEscribir = true
+                        sincronizarMonto(String.format(Locale.US, "%.2f", uiState.total / 2.0))
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    color = EstiloApple.fondoPista,
+                    border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth().height(34.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Mitad · $simboloMoneda ${String.format(Locale.US, "%.2f", uiState.total / 2.0)}",
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EstiloApple.textoTitulo
+                            )
+                        )
+                    }
                 }
-            )
+            }
+
+            // Guia del segundo paso: el dock fijo de abajo completa lo que falta.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "2° El otro medio: tÃ³calo abajo",
+                    style = EstiloApple.auxiliar.copy(
+                        fontSize = 11.sp,
+                        color = EstiloApple.textoSecundario
+                    )
+                )
+            }
 
         }
     }

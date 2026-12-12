@@ -1,7 +1,7 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.datos
 
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CrearContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.CrearContrato
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -18,7 +18,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Random
 
 class CrearProductoRepositoryAutoCodigoTest {
 
@@ -84,7 +83,7 @@ class CrearProductoRepositoryAutoCodigoTest {
     }
 
     @Test
-    fun `seleccionarCodigoAutoEnTransaccion salta candidatos ocupados y elige FMD-300000`() {
+    fun `verificarCodigoAutoEnTransaccion devuelve el codigo pre-elegido si el indice esta libre`() {
         mockkStatic(FirebaseAuth::class)
         every { FirebaseAuth.getInstance() } returns mockk(relaxed = true)
 
@@ -92,43 +91,20 @@ class CrearProductoRepositoryAutoCodigoTest {
         val tx = mockk<Transaction>()
         val db = mockk<FirebaseFirestore>(relaxed = true)
 
-        val ref1 = mockk<DocumentReference>()
-        val ref2 = mockk<DocumentReference>()
-        val ref3 = mockk<DocumentReference>()
-
-        val snapOcupado = mockk<DocumentSnapshot>()
-        every { snapOcupado.exists() } returns true
-
+        val ref = mockk<DocumentReference>()
         val snapLibre = mockk<DocumentSnapshot>()
         every { snapLibre.exists() } returns false
 
         mockkObject(CodigoBarraHelper)
-        every { CodigoBarraHelper.indiceRef(db, "cli-1", "suc-1", "FMD-100000") } returns ref1
-        every { CodigoBarraHelper.indiceRef(db, "cli-1", "suc-1", "FMD-200000") } returns ref2
-        every { CodigoBarraHelper.indiceRef(db, "cli-1", "suc-1", "FMD-300000") } returns ref3
+        every { CodigoBarraHelper.indiceRef(db, "cli-1", "suc-1", "FMD-300000") } returns ref
+        every { tx.get(ref) } returns snapLibre
 
-        every { tx.get(ref1) } returns snapOcupado
-        every { tx.get(ref2) } returns snapOcupado
-        every { tx.get(ref3) } returns snapLibre
-
-        val randomSecuencial = object : Random() {
-            private var contador = 0
-            override fun nextInt(bound: Int): Int {
-                contador++
-                return when (contador) {
-                    1 -> 100000
-                    2 -> 200000
-                    else -> 300000
-                }
-            }
-        }
-
-        val codElegido = repo.seleccionarCodigoAutoEnTransaccion(
+        val codElegido = repo.verificarCodigoAutoEnTransaccion(
             tx = tx,
             db = db,
             clienteId = "cli-1",
             sucursalId = "suc-1",
-            random = randomSecuencial
+            codigoAuto = "FMD-300000"
         )
 
         assertEquals("FMD-300000", codElegido)
@@ -143,43 +119,20 @@ class CrearProductoRepositoryAutoCodigoTest {
         val tx = mockk<Transaction>()
         val db = mockk<FirebaseFirestore>(relaxed = true)
 
-        val ref1 = mockk<DocumentReference>()
-        val ref2 = mockk<DocumentReference>()
-        val ref3 = mockk<DocumentReference>()
-
-        val snapOcupado = mockk<DocumentSnapshot>()
-        every { snapOcupado.exists() } returns true
-
+        val ref = mockk<DocumentReference>()
         val snapLibre = mockk<DocumentSnapshot>()
         every { snapLibre.exists() } returns false
 
         mockkObject(CodigoBarraHelper)
-        every { CodigoBarraHelper.indiceRef(db, "cli-1", "suc-1", "FMD-100000") } returns ref1
-        every { CodigoBarraHelper.indiceRef(db, "cli-1", "suc-1", "FMD-200000") } returns ref2
-        every { CodigoBarraHelper.indiceRef(db, "cli-1", "suc-1", "FMD-300000") } returns ref3
+        every { CodigoBarraHelper.indiceRef(db, "cli-1", "suc-1", "FMD-300000") } returns ref
+        every { tx.get(ref) } returns snapLibre
 
-        every { tx.get(ref1) } returns snapOcupado
-        every { tx.get(ref2) } returns snapOcupado
-        every { tx.get(ref3) } returns snapLibre
-
-        val randomSecuencial = object : Random() {
-            private var contador = 0
-            override fun nextInt(bound: Int): Int {
-                contador++
-                return when (contador) {
-                    1 -> 100000
-                    2 -> 200000
-                    else -> 300000
-                }
-            }
-        }
-
-        val codElegido = repo.seleccionarCodigoAutoEnTransaccion(
+        val codElegido = repo.verificarCodigoAutoEnTransaccion(
             tx = tx,
             db = db,
             clienteId = "cli-1",
             sucursalId = "suc-1",
-            random = randomSecuencial
+            codigoAuto = "FMD-300000"
         )
 
         val paquete = CrearContrato.paqueteCreacion(
@@ -234,7 +187,7 @@ class CrearProductoRepositoryAutoCodigoTest {
     }
 
     @Test
-    fun `seleccionarCodigoAutoEnTransaccion si todos estan ocupados lanza defecto R28`() {
+    fun `verificarCodigoAutoEnTransaccion si otra terminal reclamo el indice lanza carrera honesta`() {
         mockkStatic(FirebaseAuth::class)
         every { FirebaseAuth.getInstance() } returns mockk(relaxed = true)
 
@@ -245,15 +198,38 @@ class CrearProductoRepositoryAutoCodigoTest {
         val snapOcupado = mockk<DocumentSnapshot>()
         every { snapOcupado.exists() } returns true
 
-        // Todos los índices leídos en la transacción están ocupados
+        // El índice leído dentro de la transacción ya está reclamado por otra terminal
         every { tx.get(any<DocumentReference>()) } returns snapOcupado
 
         val exc = assertThrows(IllegalStateException::class.java) {
-            repo.seleccionarCodigoAutoEnTransaccion(
+            repo.verificarCodigoAutoEnTransaccion(
                 tx = tx,
                 db = db,
                 clienteId = "cli-1",
-                sucursalId = "suc-1"
+                sucursalId = "suc-1",
+                codigoAuto = "FMD-300000"
+            )
+        }
+
+        assertTrue(exc.message?.contains("justo fue asignado") == true)
+    }
+
+    @Test
+    fun `verificarCodigoAutoEnTransaccion sin codigo pre-elegido lanza defecto R28`() {
+        mockkStatic(FirebaseAuth::class)
+        every { FirebaseAuth.getInstance() } returns mockk(relaxed = true)
+
+        val repo = CrearProductoRepository(mockk(relaxed = true))
+        val tx = mockk<Transaction>()
+        val db = mockk<FirebaseFirestore>(relaxed = true)
+
+        val exc = assertThrows(IllegalStateException::class.java) {
+            repo.verificarCodigoAutoEnTransaccion(
+                tx = tx,
+                db = db,
+                clienteId = "cli-1",
+                sucursalId = "suc-1",
+                codigoAuto = ""
             )
         }
 

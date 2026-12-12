@@ -5,6 +5,7 @@ import com.app.administradorfarmadon.compras.datos.AbonoContrato
 import com.app.administradorfarmadon.inventario.compartido.logica.FacturaContrato
 import com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
 import com.app.administradorfarmadon.compras.logica.FacturaItemConsolidador
+import com.app.administradorfarmadon.compras.logica.ReglaPagoParcial
 import com.app.administradorfarmadon.compras.modelo.CausaDiferenciaPapel
 import com.app.administradorfarmadon.compras.pagos.datos.PagoDetalle
 import com.app.administradorfarmadon.compras.recepcion.logica.VerdadFactura
@@ -294,6 +295,40 @@ internal object FaseFacturaIngreso {
                     ?: (snapFact.getDouble("montoPagado") ?: abonosPrevios.sumOf { (it["monto"] as? Number)?.toDouble() ?: 0.0 })
                 val saldoPendientePrevio = factExistente?.saldoPendienteReal
                     ?: (totalEfectivoFactura - montoPagadoPrevio).coerceAtLeast(0.0)
+                val facturaSinTotalFijo = factExistente?.esSinTotalFijo == true
+                @Suppress("UNCHECKED_CAST")
+                val itemsPreviosRaw = (snapFact.get("items") as? List<Map<String, Any>>) ?: emptyList()
+                val itemsPrevios = FacturaItemConsolidador.consolidarItemsFactura(itemsPreviosRaw, itemsFacturaList)
+
+                // Recibido previo y verdad del acta, calculados antes de validar el
+                // pago: en un comprobante sin total fijo el pago de hoy se valida
+                // contra lo que entra hoy, no contra el saldo actual de la factura.
+                @Suppress("UNCHECKED_CAST")
+                val recibidoPrevioTx = VerdadFactura.recibidoPrevio(
+                    costosItems = itemsPreviosRaw.map { (it["costoTotal"] as? Number)?.toDouble() ?: 0.0 },
+                    acumulado = snapFact.getDouble("montoAcumulado") ?: 0.0
+                ).takeIf { it > 0.0 } ?: pedido.recepcionesPrevias
+                    .filter { r ->
+                        val num = (r["numeroFactura"] as? String).orEmpty()
+                        val tipo = (r["tipo"] as? String ?: "RECEPCION").trim()
+                        val esFisica = !tipo.startsWith("ANULACION", ignoreCase = true) &&
+                            !tipo.startsWith("DEVOLUCION", ignoreCase = true) &&
+                            !tipo.startsWith("NOTA_CREDITO", ignoreCase = true)
+                        esFisica && num.trim().equals(numFacturaLimpio, ignoreCase = true)
+                    }
+                    .sumOf { r ->
+                        val rItems = (r["items"] as? List<Map<String, Any>>).orEmpty()
+                        rItems.sumOf { (it["costoTotalReal"] as? Number)?.toDouble() ?: 0.0 }
+                    }.coerceAtLeast(0.0)
+                val verdadReuso = VerdadFactura.calcular(
+                    papel = papelRealFactura.takeIf { it > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS },
+                    recibidoPrevio = recibidoPrevioTx,
+                    recibidoHoy = totalCostoCalculado
+                )
+                verdadActa = verdadReuso
+                val acumNuevo = verdadReuso.recibido
+                exigirCausaSiAnomalo(verdadReuso, cmd.causaDiferencia)
+                val totalEfectivoParaEstado = if (facturaSinTotalFijo) acumNuevo else totalEfectivoFactura
 
                 val pagosFinales = pagosFinalesDe(cmd.pagosRecepcion, cmd.montoPagadoEnRecepcion, cmd.metodoPago)
                 validarCuadrePagos(pagosFinales, cmd.montoPagadoEnRecepcion)
@@ -314,16 +349,24 @@ internal object FaseFacturaIngreso {
                 )
                 val pagoNuevoTotal = if (hayPagoNuevo) cmd.montoPagadoEnRecepcion.coerceAtLeast(0.0) + saldoUsado else 0.0
                 montoPagadoEstaEntrega = pagoNuevoTotal
-                if (pagoNuevoTotal > saldoPendientePrevio + CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) {
+                val saldoPermitidoPago = if (facturaSinTotalFijo) totalCostoCalculado else saldoPendientePrevio
+                if (pagoNuevoTotal > saldoPermitidoPago + CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) {
+                    val concepto = if (facturaSinTotalFijo) {
+                        "el valor de la mercadería recibida hoy (S/ " +
+                            String.format(Locale.US, "%.2f", totalCostoCalculado) + ")"
+                    } else {
+                        "el saldo pendiente de S/ " +
+                            String.format(Locale.US, "%.2f", saldoPendientePrevio) +
+                            " de la factura $numFacturaLimpio"
+                    }
                     throw IllegalArgumentException(
-                        "El pago de " + String.format(Locale.US, "%.2f", pagoNuevoTotal) +
-                            " supera el saldo pendiente de " + String.format(Locale.US, "%.2f", saldoPendientePrevio) +
-                            " de la factura ${numFacturaLimpio}."
+                        "El pago de S/ " + String.format(Locale.US, "%.2f", pagoNuevoTotal) +
+                            " supera $concepto."
                     )
                 }
                 val totalPagadoNuevo = CalculoFinancieroFactura.redondear2(montoPagadoPrevio + pagoNuevoTotal)
                 val saldoRestante = CalculoFinancieroFactura.calcularSaldoPendiente(
-                    totalEfectivo = totalEfectivoFactura,
+                    totalEfectivo = totalEfectivoParaEstado,
                     totalAbonadoVigente = totalPagadoNuevo,
                     esAnulada = false
                 )
@@ -355,62 +398,19 @@ internal object FaseFacturaIngreso {
                     abonosRaw = abonosFinales,
                     montoPagadoFallback = totalPagadoNuevo
                 )
+                val totalPapelParaEstado = if (facturaSinTotalFijo) acumNuevo else totalPapelFactura
                 val totalAjustesFactura = factExistente?.totalAjustes
-                    ?: (totalPapelFactura - totalEfectivoFactura).coerceAtLeast(0.0)
+                    ?: (totalPapelParaEstado - totalEfectivoParaEstado).coerceAtLeast(0.0)
                 val nuevoEstado = CalculoFinancieroFactura.clasificarEstadoPago(
                     saldoPendiente = saldoRestante,
                     totalAbonadoVigente = totalPagadoNuevo,
                     esAnulada = false,
-                    totalPapel = totalPapelFactura,
+                    totalPapel = totalPapelParaEstado,
                     totalAjustes = totalAjustesFactura,
                     dineroReal = desglosePagosNuevo.dineroReal,
                     creditoAplicado = desglosePagosNuevo.creditoAplicado
                 )
 
-                // El papel cubre TODAS sus entregas: se consolidan los ítems sumando cantidades
-                // y costos por producto + lote + vencimiento (R1/R3). Si el lote o vencimiento
-                // difiere, se mantienen como filas separadas para no destruir la verdad de lotes.
-                @Suppress("UNCHECKED_CAST")
-                val itemsPreviosRaw = (snapFact.get("items") as? List<Map<String, Any>>) ?: emptyList()
-                val itemsPrevios = FacturaItemConsolidador.consolidarItemsFactura(itemsPreviosRaw, itemsFacturaList)
-
-                // Mismas tres fuentes que la pantalla, en el mismo orden:
-                // productos de la factura (ya leídos arriba, sin releer),
-                // acumulado como respaldo y entregas previas de la orden.
-                // recepcionesPrevias ya está en la transacción: no se inventa
-                // nada, es el mismo documento que la pantalla tiene abierto.
-                @Suppress("UNCHECKED_CAST")
-                val recibidoPrevioTx = VerdadFactura.recibidoPrevio(
-                    costosItems = itemsPreviosRaw.map { (it["costoTotal"] as? Number)?.toDouble() ?: 0.0 },
-                    acumulado = snapFact.getDouble("montoAcumulado") ?: 0.0
-                ).takeIf { it > 0.0 } ?: pedido.recepcionesPrevias
-                    .filter { r ->
-                        val num = (r["numeroFactura"] as? String).orEmpty()
-                        val tipo = (r["tipo"] as? String ?: "RECEPCION").trim()
-                        val esFisica = !tipo.startsWith("ANULACION", ignoreCase = true) &&
-                            !tipo.startsWith("DEVOLUCION", ignoreCase = true) &&
-                            !tipo.startsWith("NOTA_CREDITO", ignoreCase = true)
-                        esFisica && num.trim().equals(numFacturaLimpio, ignoreCase = true)
-                    }
-                    .sumOf { r ->
-                        val rItems = (r["items"] as? List<Map<String, Any>>).orEmpty()
-                        rItems.sumOf { (it["costoTotalReal"] as? Number)?.toDouble() ?: 0.0 }
-                    }.coerceAtLeast(0.0)
-                // El recibido nunca se recorta. Si entró de más, dice
-                // lo que entró (los lectores lo tratan como respaldo y ya
-                // protegen valores imposibles en pantalla).
-                // La diferencia solo es anómala cuando lo recibido supera al
-                // papel. Un pedido incompleto se informa, no se bloquea.
-                // Misma regla que la pantalla, en el lugar que no se puede
-                // esquivar. Sin papel no hay descuadre.
-                val verdadReuso = VerdadFactura.calcular(
-                    papel = papelRealFactura.takeIf { it > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS },
-                    recibidoPrevio = recibidoPrevioTx,
-                    recibidoHoy = totalCostoCalculado
-                )
-                verdadActa = verdadReuso
-                val acumNuevo = verdadReuso.recibido
-                exigirCausaSiAnomalo(verdadReuso, cmd.causaDiferencia)
                 tx.update(
                     facturaRef,
                     FacturaContrato.facturaReuso(
@@ -421,6 +421,16 @@ internal object FaseFacturaIngreso {
                         montoAcumulado = acumNuevo
                     )
                 )
+                // Un comprobante sin total fijo se cierra cuando la orden queda
+                // completa: el total acumulado por las entregas pasa a ser el total
+                // del papel y la factura deja de estar "abierta".
+                val entregaCompleta = !ReglaPagoParcial.permitePagoParcialContado(
+                    pedido.itemsRaw,
+                    cmd.items
+                )
+                if ((snapFact.getDouble("montoTotal") ?: 0.0) <= 0.01 && entregaCompleta) {
+                    tx.update(facturaRef, mapOf("montoTotal" to acumNuevo))
+                }
             } else {
                         // ── CREACIÓN: factura nueva (una sola vez, inmutable) ──
                         // Paso 2: el total del papel deja de nacer del costo. Si la
@@ -448,8 +458,13 @@ internal object FaseFacturaIngreso {
                         if (totalPagado > totalReferenciaDoc + CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) {
                             throw IllegalArgumentException("El pago registrado supera el total de la factura.")
                         }
-                        // Contado = se paga completo al recibir. Jamás una factura "PAGADA" sin plata registrada.
-                        if (cmd.condicionPago.contains("Contado", ignoreCase = true) && totalPagado < totalReferenciaDoc - CalculoFinancieroFactura.TOLERANCIA_CENTIMOS) {
+                        // Contado: se paga completo al recibir, salvo que la entrega sea
+                        // parcial. En ese caso se paga solo lo recibido y el saldo queda
+                        // vivo para la próxima entrega, sin inventar un pago total.
+                        if (cmd.condicionPago.contains("Contado", ignoreCase = true) &&
+                            totalPagado < totalReferenciaDoc - CalculoFinancieroFactura.TOLERANCIA_CENTIMOS &&
+                            !ReglaPagoParcial.permitePagoParcialContado(pedido.itemsRaw, cmd.items)
+                        ) {
                             throw IllegalArgumentException(
                                 "Factura al contado: registra el pago completo al recibir (faltan " +
                                     String.format(Locale.US, "%.2f", (totalReferenciaDoc - totalPagado)) +

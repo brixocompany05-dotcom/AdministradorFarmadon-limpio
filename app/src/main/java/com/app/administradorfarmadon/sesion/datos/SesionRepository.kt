@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.sesion.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.base_datos.FirestoreFieldUtils
@@ -45,7 +46,7 @@ class SesionRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando usuario: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -58,6 +59,11 @@ class SesionRepository(
                 )
                 return@addSnapshotListener
             }
+
+            // De la foto local se conserva la identidad (nombre, rol, permisos),
+            // pero NO su sucursalId: puede ser un valor viejo de otra sede. La
+            // sede de la sesión la decide el login con la verdad del servidor.
+            val desdeCache = snapshot.metadata.isFromCache
 
             val acceso = FirestoreFieldUtils.parseBoolean(snapshot.get("acceso"))
             if (!acceso) {
@@ -73,13 +79,15 @@ class SesionRepository(
             val nombreUser = snapshot.getString("nombre")
                 ?: snapshot.getString("email")
                 ?: "Personal"
-            val rawSucursalId = snapshot.getString("sucursalId") ?: ""
-            val rawSucursalNombre = snapshot.getString("sucursalNombre") ?: "Sede Principal"
+            val rawSucursalId = if (desdeCache) "" else snapshot.getString("sucursalId") ?: ""
+            val rawSucursalNombre = if (desdeCache) "" else snapshot.getString("sucursalNombre") ?: ""
 
             val rolId = snapshot.getString("rolId") ?: ""
+            // Fail-closed: una ficha sin rol no se convierte en dueño. El sello
+            // esDueno sigue reconociendo al titular; el texto vacío no.
             val rolNombreDirecto = snapshot.getString("rol")
                 ?: snapshot.getString("rolNombre")
-                ?: if (rolId.isBlank()) "Dueño" else "Colaborador"
+                ?: "Colaborador"
 
             val esDueno = PuertaDueno.esDueno(
                 esDueno = snapshot.getBoolean("esDueno") == true,
@@ -88,11 +96,23 @@ class SesionRepository(
 
             @Suppress("UNCHECKED_CAST")
             val permisos = (snapshot.get("permisosModulos") as? Map<String, Boolean>) ?: emptyMap()
+            @Suppress("UNCHECKED_CAST")
+            val permisosEspeciales = (snapshot.get("permisosEspeciales") as? Map<String, Boolean>) ?: emptyMap()
 
-            val clienteId = snapshot.getString("clienteId")
-                ?: snapshot.getString("farmaciaId")
-                ?: (snapshot.get("clienteIds") as? List<*>)?.firstOrNull()?.toString()
-                ?: ""
+            // El tenant verificado en el login es el ancla: una ficha con
+            // clienteId viejo o con varias membresías no puede cambiar la
+            // farmacia de la sesión por su cuenta (R1). Solo si la sesión aún
+            // no tiene tenant se usa la ficha como respaldo.
+            val clienteIdVerificado =
+                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.clienteIdGarantizado
+            val clienteId = if (clienteIdVerificado.isNotBlank()) {
+                clienteIdVerificado
+            } else {
+                snapshot.getString("clienteId")
+                    ?: snapshot.getString("farmaciaId")
+                    ?: (snapshot.get("clienteIds") as? List<*>)?.firstOrNull()?.toString()
+                    ?: ""
+            }
 
             trySend(
                 UsuarioSesion(
@@ -106,6 +126,7 @@ class SesionRepository(
                     rolNombre = rolNombreDirecto,
                     esDueno = esDueno,
                     permisosModulos = permisos,
+                    permisosEspeciales = permisosEspeciales,
                     clienteId = clienteId
                 )
             )
@@ -128,7 +149,7 @@ class SesionRepository(
         val listener = ref.addSnapshotListener { snap, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando farmacia: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -173,6 +194,12 @@ class SesionRepository(
                 pausadoHastaObj = hastaObj
             )
 
+            // Fidelización compartida a nivel de farmacia (cero listener extra).
+            val fidMap = snap.get("fidelizacion") as? Map<*, *>
+            com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.actualizarFidelizacionConfig(
+                com.app.administradorfarmadon.clientes.logica.FidelizacionReglas.fromMap(fidMap)
+            )
+
             trySend(
                 FarmaciaSesion(
                     nombreFarmacia = farmaciaName,
@@ -207,24 +234,21 @@ class SesionRepository(
         val listener = sucursalesRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando sucursales: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
+                return@addSnapshotListener
+            }
+
+            // La foto local puede estar incompleta o traer un esPrincipal viejo.
+            // Decidir con ella movía al dueño a otra sede sin que nadie lo pidiera.
+            // Para la sesión manda la verdad del servidor; la caché se usa solo
+            // como respaldo visual cuando no hay respuesta (la pantalla de Sedes
+            // tiene su propia escucha).
+            if (snapshot != null && snapshot.metadata.isFromCache) {
                 return@addSnapshotListener
             }
 
             val list = snapshot?.documents?.mapNotNull { doc ->
-                try {
-                    Sucursal(
-                        id = doc.id,
-                        nombre = doc.getString("nombre") ?: "Sede",
-                        direccion = doc.getString("direccion") ?: "",
-                        telefono = doc.getString("telefono") ?: "",
-                        esPrincipal = doc.getBoolean("esPrincipal") ?: false,
-                        activa = doc.getBoolean("activa") ?: true,
-                        codigoInterno = doc.getString("codigoInterno") ?: ""
-                    )
-                } catch (e: Exception) {
-                    null
-                }
+                mapearSucursal(doc)
             } ?: emptyList()
 
             trySend(list)
@@ -232,6 +256,41 @@ class SesionRepository(
 
         awaitClose { listener.remove() }
     }
+
+    /**
+     * Lectura puntual de las sedes contra el servidor.
+     *
+     * La escucha en vivo sigue siendo la fuente normal, pero si el entorno no
+     * entrega el evento inicial (red que bloquea streaming, caché vieja), esta
+     * lectura garantiza que el selector de sede y la importación de catálogo
+     * tengan la lista real al iniciar la sesión.
+     *
+     * @param clienteId Farmacia dueña.
+     * @return Sedes reales del servidor.
+     */
+    suspend fun leerSucursales(clienteId: String): List<Sucursal> {
+        if (clienteId.isBlank()) return emptyList()
+        return FarmadonPaths.sucursales(db, clienteId)
+            .get(com.google.firebase.firestore.Source.SERVER)
+            .await()
+            .documents
+            .mapNotNull { mapearSucursal(it) }
+    }
+
+    private fun mapearSucursal(doc: com.google.firebase.firestore.DocumentSnapshot): Sucursal? =
+        try {
+            Sucursal(
+                id = doc.id,
+                nombre = doc.getString("nombre") ?: "Sede",
+                direccion = doc.getString("direccion") ?: "",
+                telefono = doc.getString("telefono") ?: "",
+                esPrincipal = doc.getBoolean("esPrincipal") ?: false,
+                activa = doc.getBoolean("activa") ?: true,
+                codigoInterno = doc.getString("codigoInterno") ?: ""
+            )
+        } catch (e: Exception) {
+            null
+        }
 
     /**
      * Guarda la última sede operada en Firestore.
@@ -249,14 +308,22 @@ class SesionRepository(
             "ultimaActividad" to Timestamp.now()
         )
         try {
-            AuthPaths.usuariosFarmacia(db).document(uid).set(payload, SetOptions.merge())
+            // Global y tenant viajan en un solo commit: si una rama falla, no
+            // se registra un éxito falso ni quedan dos verdades de sede.
+            val batch = db.batch()
+            batch.set(AuthPaths.usuariosFarmacia(db).document(uid), payload, SetOptions.merge())
             if (clienteId.isNotBlank()) {
-                FarmadonPaths.usuarios(db, clienteId)
-                    .document(uid).set(payload, SetOptions.merge())
+                batch.set(
+                    FarmadonPaths.usuarios(db, clienteId).document(uid),
+                    payload,
+                    SetOptions.merge()
+                )
             }
+            batch.commit().await()
             Log.i(TAG, "[SEDE_CLOUD] Última sede operada guardada en Firebase: $sucursalId ($sucursalNombre) para usuario $uid")
         } catch (e: Exception) {
             Log.e(TAG, "[SEDE_CLOUD] Error guardando última sede en Firebase: ${e.message}", e)
+            throw e
         }
     }
 

@@ -4,6 +4,7 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.ResolvedProductPresentation
 import com.app.administradorfarmadon.ventas.compartido.logica.SonidosPOS
+import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.nuevaventa.cobro.logica.ValidadorCobroPos
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.AlertaItemProducto
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaUiState
@@ -46,6 +47,9 @@ object GestorAccionesCarritoPos {
                         mensaje = resCarrito.mensaje,
                         origen = origen
                     ),
+                    // Si el panel de equivalentes está abierto, la causa se lee ahí
+                    // mismo (donde está la mano) en vez de perderse tras el velo.
+                    panelEquivalentes = estado.panelEquivalentes?.copy(error = resCarrito.mensaje),
                     error = null
                 )
                 nuevoEstado to false
@@ -78,17 +82,29 @@ object GestorAccionesCarritoPos {
                     estado.alertaItemProducto
                 }
 
-                val nuevasPres = if (producto.presentaciones.isNotEmpty()) {
-                    estado.presentacionesPorProducto + (producto.indice to producto.presentaciones)
+                val presentacionesVendibles = producto.presentaciones.filter { !it.esSoloConteo }
+                val nuevasPres = if (presentacionesVendibles.isNotEmpty()) {
+                    fusionarPresentaciones(
+                        estado.presentacionesPorProducto,
+                        mapOf(producto.indice to presentacionesVendibles)
+                    )
                 } else {
                     estado.presentacionesPorProducto
                 }
+
+                val (nuevasFormulas, nuevosIngredientes) = DetectorDuplicidadTerapeuticaPos.fusionarMetadataClinica(
+                    formulasActuales = estado.formulasClinicasPorProducto,
+                    ingredientesActuales = estado.ingredientesPorProducto,
+                    productos = listOf(producto)
+                )
 
                 val nuevoEstado = ValidadorCobroPos.autoAjustarLineasPago(
                     estado.copy(
                         carrito = resCarrito.nuevoCarrito,
                         mapaDisponibilidad = nuevoMapa,
                         presentacionesPorProducto = nuevasPres,
+                        formulasClinicasPorProducto = nuevasFormulas,
+                        ingredientesPorProducto = nuevosIngredientes,
                         idempotenciaIdActual = idActual,
                         alertaItemProducto = alerta,
                         error = null,
@@ -219,6 +235,121 @@ object GestorAccionesCarritoPos {
                         error = null
                     )
                 )
+            }
+        }
+    }
+
+    /**
+     * Reemplaza un ítem existente del carrito por un equivalente disponible en la misma sede,
+     * conservando la cantidad solicitada cuando el stock del sustituto alcanza.
+     */
+    fun reemplazarConEquivalente(
+        estado: NuevaVentaUiState,
+        itemOriginal: ItemVenta,
+        productoEquivalente: MoldeProductos,
+        presentacionEquivalente: PresentacionProducto,
+        productosEnCarrito: MutableMap<String, MoldeProductos>
+    ): Pair<NuevaVentaUiState, Boolean> {
+        if (estado.ventaEnDuda) return estado to false
+        if (itemOriginal.productoId == productoEquivalente.indice &&
+            itemOriginal.presentacionId == presentacionEquivalente.presentacionId
+        ) {
+            return estado.copy(panelEquivalentes = null) to false
+        }
+
+        val maxDisponible = DisponibilidadStockPos.calcularStockMaximoPresentacion(
+            producto = productoEquivalente,
+            presentacionId = presentacionEquivalente.presentacionId
+        )
+        if (maxDisponible <= 0) {
+            val panelActual = estado.panelEquivalentes?.copy(
+                error = "«${productoEquivalente.nombre}» ya no tiene stock disponible en esta sede."
+            )
+            return estado.copy(panelEquivalentes = panelActual) to false
+        }
+
+        val carritoSinOriginal = estado.carrito.filterNot {
+            it.productoId == itemOriginal.productoId && it.presentacionId == itemOriginal.presentacionId
+        }
+        val cantDeseada = itemOriginal.cantidad.coerceAtLeast(1)
+        val cantFinal = if (maxDisponible == Int.MAX_VALUE) cantDeseada else cantDeseada.coerceAtMost(maxDisponible)
+
+        val resPres = ResolvedProductPresentation(
+            presentacionId = presentacionEquivalente.presentacionId,
+            nombrePresentacion = presentacionEquivalente.nombre,
+            cantidadUnidades = presentacionEquivalente.cantidad.toInt(),
+            precioVenta = presentacionEquivalente.precioventa
+        )
+
+        val resCarrito = GestorCarritoPos.agregarItem(
+            carritoActual = carritoSinOriginal,
+            producto = productoEquivalente,
+            res = resPres,
+            cantidadInicial = cantFinal,
+            maxDisponible = maxDisponible
+        )
+
+        return when (resCarrito) {
+            is ResultadoCarrito.Error -> {
+                val panelActual = estado.panelEquivalentes?.copy(error = resCarrito.mensaje)
+                estado.copy(panelEquivalentes = panelActual) to false
+            }
+            is ResultadoCarrito.Exito -> {
+                if (resCarrito.nuevoCarrito.none { it.productoId == itemOriginal.productoId }) {
+                    productosEnCarrito.remove(itemOriginal.productoId)
+                }
+                productosEnCarrito[productoEquivalente.indice] = productoEquivalente
+
+                val nuevoMapa = DisponibilidadStockPos.calcularMapaDisponibilidad(
+                    carrito = resCarrito.nuevoCarrito,
+                    mapaProductos = productosEnCarrito,
+                    productosBuscador = estado.resultadosBusqueda
+                )
+                val presentacionesVendibles = productoEquivalente.presentaciones.filter { !it.esSoloConteo }
+                val nuevasPres = if (presentacionesVendibles.isNotEmpty()) {
+                    fusionarPresentaciones(
+                        estado.presentacionesPorProducto,
+                        mapOf(productoEquivalente.indice to presentacionesVendibles)
+                    )
+                } else {
+                    estado.presentacionesPorProducto
+                }
+                val (nuevasFormulas, nuevosIngredientes) = DetectorDuplicidadTerapeuticaPos.fusionarMetadataClinica(
+                    formulasActuales = estado.formulasClinicasPorProducto,
+                    ingredientesActuales = estado.ingredientesPorProducto,
+                    productos = listOf(productoEquivalente)
+                )
+
+                SonidosPOS.emitirBeepNuevoItem()
+
+                val avisoAjusteCant = if (cantFinal < cantDeseada) {
+                    AlertaItemProducto(
+                        productoId = productoEquivalente.indice,
+                        presentacionId = presentacionEquivalente.presentacionId,
+                        mensaje = "Cambiado con máximo disponible ($cantFinal)",
+                        origen = OrigenAlertaProducto.CARRITO
+                    )
+                } else {
+                    null
+                }
+
+                val nuevoEstado = ValidadorCobroPos.autoAjustarLineasPago(
+                    estado.copy(
+                        carrito = resCarrito.nuevoCarrito,
+                        mapaDisponibilidad = nuevoMapa,
+                        presentacionesPorProducto = nuevasPres,
+                        formulasClinicasPorProducto = nuevasFormulas,
+                        ingredientesPorProducto = nuevosIngredientes,
+                        panelEquivalentes = null,
+                        alertaItemProducto = avisoAjusteCant,
+                        error = null,
+                        ventaExitosa = null,
+                        mensajeExito = "Cambiado a ${productoEquivalente.nombre}",
+                        errorImpresion = null,
+                        mensajeImpresion = null
+                    )
+                )
+                nuevoEstado to true
             }
         }
     }

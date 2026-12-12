@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.inventario.compartido.ui.formulario
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.aModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
@@ -167,18 +170,26 @@ fun CampoTextoSimetrico(
                     Spacer(modifier = Modifier.width(10.dp))
                 }
 
-                BasicTextField(
-                    value = value,
+                val estadoTexto = rememberTextoSincronizado(value) { nuevo ->
+                    if (enabled) {
+                        val limitado = if (maxLength != null && nuevo.length > maxLength) {
+                            nuevo.take(maxLength)
+                        } else {
+                            nuevo
+                        }
+                        onValueChange(limitado)
+                    }
+                }
+                BasicTextFieldAutoAjustable(
+                    value = estadoTexto.value,
                     onValueChange = { nuevo ->
                         if (enabled) {
-                            // El tope se aplica al escribir: lo que se ve es lo
-                            // que se guarda, sin recortes invisibles al final.
-                            val limitado = if (maxLength != null && nuevo.length > maxLength) {
-                                nuevo.take(maxLength)
+                            val limitado = if (maxLength != null && nuevo.text.length > maxLength) {
+                                nuevo.copy(text = nuevo.text.take(maxLength))
                             } else {
                                 nuevo
                             }
-                            onValueChange(limitado)
+                            estadoTexto.onValueChange(limitado)
                         }
                     },
                     enabled = enabled,
@@ -186,7 +197,27 @@ fun CampoTextoSimetrico(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .focusRequester(focusRequester),
+                        .focusRequester(focusRequester)
+                        .vioraKeyboard(
+                            idCampo = "simetrico_${placeholder.hashCode()}",
+                            etiqueta = placeholder.ifBlank { "Campo" },
+                            valorActual = estadoTexto.value.text,
+                            modo = keyboardType.aModoTecladoViora(),
+                            habilitado = enabled,
+                            placeholder = placeholder,
+                            longitudMaxima = maxLength ?: 120,
+                            alCambiarValor = { nuevo ->
+                                if (enabled) {
+                                    val limitado = if (maxLength != null && nuevo.length > maxLength) {
+                                        nuevo.take(maxLength)
+                                    } else {
+                                        nuevo
+                                    }
+                                    estadoTexto.onTextoDirecto(limitado)
+                                }
+                            },
+                            alListo = { onImeAction?.invoke() ?: focusManager.clearFocus() }
+                        ),
                     singleLine = true,
                     interactionSource = interactionSource,
                     keyboardOptions = KeyboardOptions(

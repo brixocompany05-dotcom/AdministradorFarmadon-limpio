@@ -1,18 +1,14 @@
 package com.app.administradorfarmadon.compras.ui.componentes.cuentas
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,16 +18,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import java.util.Locale
 
 /**
- * Sección RESUMEN de una factura de compra (R1, R3, R25).
+ * Pestaña FICHA de una factura de compra bajo el estándar 2026
+ * «Interfaz Táctil, Visual y Silenciosa» (`12-cerebro-diseno` §R31).
  *
- * Datos fiscales y comerciales ordenados en un contenedor Apple Grouped Inset
- * de dos columnas idéntico a macOS/iPadOS, y desglose de montos con divisores finos.
+ * - **Cero tablas grises de ERP:** se elimina la cuadrícula encasillada con líneas
+ *   verticales y se presenta una ficha plana de dos columnas limpias.
+ * - **Cero repetición con la cabecera:** el nombre del proveedor y el RUC ya viven
+ *   en el encabezado fijo del panel, por lo que aquí solo se muestran los metadatos
+ *   del comprobante y el balance directo en una sola capa.
  */
 @Composable
 fun SeccionDatosFactura(
@@ -40,194 +39,148 @@ fun SeccionDatosFactura(
     modifier: Modifier = Modifier
 ) {
     val tipoSerie = buildString {
-        append(factura.tipoDoc.ifBlank { "FACTURA" })
+        append(factura.tipoDoc.ifBlank { "Factura" })
         if (factura.serie.isNotBlank()) append(" · Serie ${factura.serie}")
     }
-
-    val colorBorde = if (FDColors.isDark) FDColors.BorderStrong else Color(0x1F000000)
+    val condicionTexto = if (factura.esContado) {
+        "Al contado"
+    } else {
+        factura.condicionPago.ifBlank { "Al crédito" }
+    }
+    val vencimientoTexto = if (factura.esContado) {
+        "Liquidación inmediata"
+    } else {
+        factura.fechaVencimientoPago.ifBlank { "Sin fecha asignada" }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // SECCIÓN 1: DATOS FISCALES Y COMERCIALES
+        // ── 1. Metadatos del comprobante en grilla abierta de 2 columnas (sin bordes de tabla) ──
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "DATOS DEL DOCUMENTO Y PROVEEDOR",
-                style = EstiloApple.auxiliar.copy(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
-                ),
-                color = FDColors.TextTertiary,
-                modifier = Modifier.padding(start = 4.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                DatoFichaPlanaApple(
+                    etiqueta = "Comprobante",
+                    valor = tipoSerie,
+                    modifier = Modifier.weight(1f)
+                )
+                DatoFichaPlanaApple(
+                    etiqueta = "Orden de compra",
+                    valor = factura.pedidoNumeroOrden.ifBlank { "Ingreso directo" },
+                    esCodigoDestacado = factura.pedidoNumeroOrden.isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            HorizontalDivider(
+                color = EstiloApple.separador.copy(alpha = 0.3f),
+                thickness = 0.5.dp
             )
 
-            Surface(
-                color = EstiloApple.fondoTarjeta,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, colorBorde),
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Fila 1: Proveedor | RUC
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                    ) {
-                        CeldaDatoApple(
-                            etiqueta = "Proveedor",
-                            valor = factura.proveedorNombre.ifBlank { "—" },
-                            modifier = Modifier.weight(1f)
-                        )
-                        VerticalDivider(color = colorBorde, thickness = 0.5.dp)
-                        CeldaDatoApple(
-                            etiqueta = "RUC",
-                            valor = factura.rucProveedor.ifBlank { "—" },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    HorizontalDivider(color = colorBorde, thickness = 0.5.dp)
-
-                    // Fila 2: Tipo de Comprobante | Orden de Compra
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                    ) {
-                        CeldaDatoApple(
-                            etiqueta = "Tipo de Comprobante",
-                            valor = tipoSerie,
-                            modifier = Modifier.weight(1f)
-                        )
-                        VerticalDivider(color = colorBorde, thickness = 0.5.dp)
-                        CeldaDatoApple(
-                            etiqueta = "Orden de Compra",
-                            valor = factura.pedidoNumeroOrden.ifBlank { "—" },
-                            esDestacado = factura.pedidoNumeroOrden.isNotBlank(),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    HorizontalDivider(color = colorBorde, thickness = 0.5.dp)
-
-                    // Fila 3: Fecha Emisión | Vencimiento
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                    ) {
-                        CeldaDatoApple(
-                            etiqueta = "Fecha de Emisión",
-                            valor = factura.fechaEmision.ifBlank { "—" },
-                            modifier = Modifier.weight(1f)
-                        )
-                        VerticalDivider(color = colorBorde, thickness = 0.5.dp)
-                        val textoVence = buildString {
-                            append(if (factura.esContado) "Contado" else factura.fechaVencimientoPago.ifBlank { "Sin fecha" })
-                            if (factura.condicionPago.isNotBlank()) append(" (${factura.condicionPago})")
+                DatoFichaPlanaApple(
+                    etiqueta = "Emisión y recepción",
+                    valor = buildString {
+                        append(factura.fechaEmision.ifBlank { "—" })
+                        if (factura.fechaRegistro.isNotBlank() && factura.fechaRegistro != factura.fechaEmision) {
+                            append(" · Recibida ")
+                            append(factura.fechaRegistro)
                         }
-                        CeldaDatoApple(
-                            etiqueta = "Vencimiento",
-                            valor = textoVence,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                DatoFichaPlanaApple(
+                    etiqueta = "Condición y vencimiento",
+                    valor = "$condicionTexto · $vencimientoTexto",
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
-        // SECCIÓN 2: DESGLOSE FINANCIERO
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        // ── 2. Resumen de cuenta limpio en una sola pieza inset (Apple Pay Receipt) ──
+        Surface(
+            color = EstiloApple.fondoPista.copy(alpha = if (FDColors.isDark) 0.55f else 0.7f),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = "DESGLOSE FINANCIERO",
-                style = EstiloApple.auxiliar.copy(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
-                ),
-                color = FDColors.TextTertiary,
-                modifier = Modifier.padding(start = 4.dp)
-            )
-
-            Surface(
-                color = EstiloApple.fondoTarjeta,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, colorBorde),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    FilaFinancieraApple(
-                        etiqueta = "Total en papel",
-                        valor = formatoMontoFactura(simboloMoneda, factura.totalPapel)
+                FilaBalancePlanoApple(
+                    etiqueta = "Importe del comprobante",
+                    valor = formatoMontoFactura(simboloMoneda, factura.totalPapel)
+                )
+
+                if (factura.totalAjustes > 0.01) {
+                    FilaBalancePlanoApple(
+                        etiqueta = "Notas de crédito aplicadas",
+                        valor = "− " + formatoMontoFactura(simboloMoneda, factura.totalAjustes),
+                        colorValor = FDColors.TextPrimary,
+                        semiBold = true
                     )
+                }
 
-                    HorizontalDivider(color = colorBorde, thickness = 0.5.dp)
+                FilaBalancePlanoApple(
+                    etiqueta = "Pagos registrados",
+                    valor = formatoMontoFactura(simboloMoneda, factura.totalAbonadoReal),
+                    colorValor = FDColors.TextPrimary,
+                    semiBold = factura.totalAbonadoReal > 0.01
+                )
 
-                    // El total de notas vive UNA sola vez, en la sección "NOTAS DE CRÉDITO"
-                    // del historial (SeccionHistorialPagos); aquí no se repite (R25, F1).
-                    FilaFinancieraApple(
-                        etiqueta = "Total efectivo",
-                        valor = formatoMontoFactura(simboloMoneda, factura.totalEfectivo)
+                HorizontalDivider(
+                    color = EstiloApple.separador.copy(alpha = 0.35f),
+                    thickness = 0.5.dp
+                )
+
+                val saldoPendiente = factura.saldoPendienteReal
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (saldoPendiente > 0.01) "Saldo por pagar" else "Saldo pendiente",
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = FDColors.TextPrimary
                     )
-
-                    HorizontalDivider(color = colorBorde, thickness = 0.5.dp)
-
-                    FilaFinancieraApple(
-                        etiqueta = "Total abonado",
-                        valor = formatoMontoFactura(simboloMoneda, factura.totalAbonadoReal),
-                        colorValor = Color(0xFF248A3D),
-                        bold = true
+                    Text(
+                        text = formatoMontoFactura(simboloMoneda, saldoPendiente),
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = FDColors.TextPrimary
                     )
-
-                    HorizontalDivider(color = colorBorde, thickness = 0.5.dp)
-
-                    // Fila destacada de Saldo pendiente
-                    Surface(
-                        color = if (FDColors.isDark) Color(0xFF252528) else Color(0xFFF9F9FB),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Saldo pendiente",
-                                style = EstiloApple.cuerpo.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                                color = FDColors.TextPrimary
-                            )
-                            Text(
-                                text = formatoMontoFactura(simboloMoneda, factura.saldoPendienteReal),
-                                style = FDType.Numeric.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                                color = if (factura.saldoPendienteReal > 0.01) FDColors.Warning else Color(0xFF248A3D)
-                            )
-                        }
-                    }
                 }
             }
         }
 
         if (factura.notas.isNotBlank()) {
             Surface(
-                color = EstiloApple.fondoTarjeta,
+                color = EstiloApple.fondoPista.copy(alpha = 0.5f),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, colorBorde),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Nota: ${factura.notas}",
-                    style = EstiloApple.cuerpo.copy(fontSize = 12.sp),
+                    text = factura.notas,
+                    style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
                     color = FDColors.TextSecondary,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
@@ -236,63 +189,68 @@ fun SeccionDatosFactura(
     }
 }
 
-/** Celda clave-valor para la cuadrícula de 2 columnas. */
+/** Dato individual de la ficha plana: etiqueta suave arriba y valor limpio abajo. */
 @Composable
-private fun CeldaDatoApple(
+private fun DatoFichaPlanaApple(
     etiqueta: String,
     valor: String,
-    esDestacado: Boolean = false,
+    esCodigoDestacado: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Text(
             text = etiqueta,
-            style = EstiloApple.cuerpo.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Normal),
-            color = FDColors.TextSecondary
+            style = EstiloApple.auxiliar.copy(
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = FDColors.TextTertiary
         )
         Text(
             text = valor,
             style = EstiloApple.cuerpo.copy(
-                fontSize = 12.5.sp,
-                fontWeight = if (esDestacado) FontWeight.Bold else FontWeight.SemiBold
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum"
             ),
-            color = if (esDestacado) EstiloApple.acento else FDColors.TextPrimary,
+            color = if (esCodigoDestacado) EstiloApple.acento else FDColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
 
-/** Fila financiera con etiqueta a la izquierda y valor a la derecha. */
+/** Fila de balance financiero con números tabulares (`tnum`). */
 @Composable
-private fun FilaFinancieraApple(
+private fun FilaBalancePlanoApple(
     etiqueta: String,
     valor: String,
     colorValor: Color = FDColors.TextPrimary,
-    bold: Boolean = false
+    semiBold: Boolean = false
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = etiqueta,
-            style = EstiloApple.cuerpo.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Normal),
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Normal
+            ),
             color = FDColors.TextSecondary
         )
         Text(
             text = valor,
-            style = if (bold) FDType.Numeric.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            else FDType.Numeric.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Normal),
+            style = EstiloApple.cuerpo.copy(
+                fontSize = 13.5.sp,
+                fontWeight = if (semiBold) FontWeight.SemiBold else FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
             color = colorValor,
             maxLines = 1
         )

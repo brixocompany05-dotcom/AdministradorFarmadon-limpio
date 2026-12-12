@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.compras.ui.componentes.proveedores
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,7 +27,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import com.app.administradorfarmadon.compartido.ui.texto.OutlinedCajaTextoAutoAjustable
 import com.app.administradorfarmadon.compras.modelo.PedidoCompra
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
@@ -76,7 +82,8 @@ fun DialogoArchivarProveedorApple(
             dismissOnClickOutside = !estaEliminando
         )
     ) {
-        Box(
+        AplicarBloqueoTecladoVentana()
+        ContenedorVentanaConTecladoViora(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(20.dp),
@@ -472,7 +479,7 @@ private fun SelectorDestinoApple(
 ) {
     val provDestino = otrosProveedoresActivos.find { it.id == proveedorDestinoId }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -503,70 +510,92 @@ private fun SelectorDestinoApple(
             )
         }
 
-        DropdownMenu(
-            expanded = menuAbierto,
-            onDismissRequest = {
-                onCambiarMenuAbierto(false)
-                onCambiarBusquedaDestino("")
-            },
-            modifier = Modifier
-                .widthIn(min = 280.dp, max = 360.dp)
-                .background(EstiloApple.fondoTarjeta)
-        ) {
-            Column(modifier = Modifier.padding(8.dp)) {
-                OutlinedTextField(
-                    value = busquedaDestino,
-                    onValueChange = onCambiarBusquedaDestino,
-                    placeholder = { Text("Buscar droguería o RUC…", style = EstiloApple.auxiliar.copy(fontSize = 12.sp)) },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, null, tint = FDColors.TextTertiary, modifier = Modifier.size(16.dp))
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
+        if (menuAbierto) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = EstiloApple.fondoTarjeta,
+                border = BorderStroke(0.6.dp, EstiloApple.separador),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    val estadoBusqueda = rememberTextoSincronizado(busquedaDestino, onCambiarBusquedaDestino)
+                    OutlinedCajaTextoAutoAjustable(
+                        value = estadoBusqueda.value,
+                        onValueChange = { estadoBusqueda.onValueChange(it) },
+                        placeholder = "Buscar droguería o RUC…",
+                        iconoInicio = {
+                            Icon(Icons.Default.Search, null, tint = FDColors.TextTertiary, modifier = Modifier.size(16.dp))
+                        },
+                        textStyle = EstiloApple.cuerpo.copy(color = FDColors.TextPrimary),
+                        placeholderStyle = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                        placeholderColor = FDColors.TextTertiary,
+                        cursorColor = EstiloApple.acento,
+                        containerColor = EstiloApple.fondoTarjeta,
                         focusedBorderColor = EstiloApple.acento,
-                        unfocusedBorderColor = EstiloApple.separador
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val filtrados = remember(otrosProveedoresActivos, busquedaDestino) {
-                    val q = busquedaDestino.trim().lowercase()
-                    if (q.isBlank()) otrosProveedoresActivos
-                    else otrosProveedoresActivos.filter {
-                        it.nombre.lowercase().contains(q) || it.idFiscal.lowercase().contains(q)
-                    }
-                }
-
-                if (filtrados.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Sin resultados para la búsqueda",
-                            style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
-                            color = FDColors.TextSecondary
+                        unfocusedBorderColor = EstiloApple.separador,
+                        shape = RoundedCornerShape(8.dp),
+                        minHeight = 44.dp,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        campoModifier = Modifier.vioraKeyboard(
+                            idCampo = "archivar_buscar_destino",
+                            etiqueta = "Buscar proveedor",
+                            valorActual = estadoBusqueda.value.text,
+                            modo = ModoTecladoViora.ALFANUMERICO,
+                            placeholder = "Droguería o RUC…",
+                            alCambiarValor = { estadoBusqueda.onTextoDirecto(it) }
                         )
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val filtrados = remember(otrosProveedoresActivos, busquedaDestino) {
+                        val q = busquedaDestino.trim().lowercase()
+                        if (q.isBlank()) otrosProveedoresActivos
+                        else otrosProveedoresActivos.filter {
+                            it.nombre.lowercase().contains(q) || it.idFiscal.lowercase().contains(q)
+                        }
                     }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 200.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        filtrados.forEach { prov ->
-                            val seleccionado = prov.id == proveedorDestinoId
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
+
+                    if (filtrados.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Sin resultados para la búsqueda",
+                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                                color = FDColors.TextSecondary
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            filtrados.forEach { prov ->
+                                val seleccionado = prov.id == proveedorDestinoId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (seleccionado) EstiloApple.acento.copy(alpha = 0.10f) else Color.Transparent)
+                                        .clickable {
+                                            onSeleccionarDestino(prov.id)
+                                            onCambiarMenuAbierto(false)
+                                            onCambiarBusquedaDestino("")
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = prov.nombre,
                                             style = EstiloApple.cuerpoPequeno.copy(
@@ -583,16 +612,11 @@ private fun SelectorDestinoApple(
                                             )
                                         }
                                     }
-                                },
-                                onClick = {
-                                    onSeleccionarDestino(prov.id)
-                                    onCambiarMenuAbierto(false)
-                                    onCambiarBusquedaDestino("")
-                                },
-                                trailingIcon = if (seleccionado) {
-                                    { Icon(Icons.Default.Check, null, tint = EstiloApple.acento, modifier = Modifier.size(16.dp)) }
-                                } else null
-                            )
+                                    if (seleccionado) {
+                                        Icon(Icons.Default.Check, null, tint = EstiloApple.acento, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -775,10 +799,10 @@ private fun VistaProgresoApple(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(44.dp),
-            color = EstiloApple.acento,
-            strokeWidth = 3.dp
+        Text(
+            text = "Actualizando en el servidor…",
+            style = EstiloApple.auxiliar.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            color = EstiloApple.acento
         )
 
         val texto = when {

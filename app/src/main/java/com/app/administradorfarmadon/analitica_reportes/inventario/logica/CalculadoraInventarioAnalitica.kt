@@ -129,11 +129,13 @@ object CalculadoraInventarioAnalitica {
             }
         }
 
-        // Productos con ventas en el PERÍODO SELECCIONADO en pantalla (para identificar inmovilizados en dicho período)
+        // Productos con ventas netas > 0 en el PERÍODO SELECCIONADO en pantalla (excluye anuladas y devueltas al 100%)
         val productosVendidosIds = mutableSetOf<String>()
         for (v in ventasPeriodo) {
-            if (v.estado == Venta.ESTADO_ANULADA) continue
+            if (v.estado == Venta.ESTADO_ANULADA || v.estado == Venta.ESTADO_DEVOLUCION_TOTAL) continue
             for (item in v.items) {
+                val cantNeta = (item.cantidad - item.cantidadDevuelta).coerceAtLeast(0)
+                if (cantNeta <= 0) continue
                 val idP = item.productoId.trim()
                 if (idP.isNotBlank()) {
                     productosVendidosIds.add(idP)

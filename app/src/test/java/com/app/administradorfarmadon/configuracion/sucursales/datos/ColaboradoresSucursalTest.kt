@@ -54,6 +54,8 @@ class ColaboradoresSucursalTest {
         every { doc.getString("nombre") } returns nombre
         every { doc.getString("usuario") } returns usuario
         every { doc.getString("rol") } returns rol
+        every { doc.getString("rolNombre") } returns null
+        every { doc.getBoolean("esDueno") } returns false
         every { doc.getBoolean("dadoDeBaja") } returns dadoDeBaja
         return doc
     }

@@ -26,5 +26,8 @@ data class UsuarioFarmacia(
     // RAÍZ: switches que el dueño le marcó a esta persona al crearle su usuario.
     // Si el mapa está vacío, ve todo su plan contratado. El rol es solo etiqueta.
     // Solo se muestran/se guardan módulos que están en el plan contratado (ModulosResueltos).
-    val permisosModulos: Map<String, Boolean> = emptyMap()
+    val permisosModulos: Map<String, Boolean> = emptyMap(),
+    // Permisos especiales de Configuración y dinero (ver PermisosEspeciales).
+    // Vacío en fichas antiguas: la sesión aplica el preset del rol.
+    val permisosEspeciales: Map<String, Boolean> = emptyMap()
 )

@@ -85,6 +85,37 @@ class EnviarCorreccionUseCaseImpl(private val db: FirebaseFirestore = FarmadonFi
             }
             val savedUid = doc.getString("uid") ?: "cliente"
 
+            // Un reenvío sin cambios no es una corrección: dejaría el expediente
+            // marcado como "corregido" con ANTES = DESPUÉS y el agente aprobaría
+            // el mismo dato observado. Se exige un cambio real en al menos uno
+            // de los campos que BRIXO pidió corregir.
+            val camposObservados = (doc.get("camposACorregir") as? List<*>)
+                ?.filterIsInstance<String>()
+                ?: emptyList()
+            if (camposObservados.isNotEmpty()) {
+                val hayCambio = camposObservados.any { campo ->
+                    when (campo) {
+                        "nombreFarmacia" -> state.nombreFarmacia.trim() != (doc.getString("nombreFarmacia") ?: "").trim()
+                        "dueno" -> state.dueno.trim() != (doc.getString("dueno") ?: "").trim()
+                        "telefono" -> state.telefono.trim() != (doc.getString("telefono") ?: "").trim()
+                        "direccion" -> state.direccion.trim() != (doc.getString("direccion") ?: "").trim()
+                        "ruc" -> state.ruc.trim() != (doc.getString("ruc") ?: "").trim()
+                        "planId", "plan" -> nuevoPlanId.isNotBlank() && nuevoPlanId != (doc.getString("planId") ?: "")
+                        "ubicacionGeo" -> {
+                            val actual = doc.getGeoPoint("ubicacionGeo")
+                            val lat = state.latitud
+                            val lng = state.longitud
+                            actual == null || lat == null || lng == null ||
+                                actual.latitude != lat || actual.longitude != lng
+                        }
+                        else -> true
+                    }
+                }
+                if (!hayCambio) {
+                    throw Exception("No cambiaste el dato observado. Corrige el campo señalado antes de enviar.")
+                }
+            }
+
             // 2. Preparar actualización limpia de los campos corregidos
             val now = Date()
             val iso8601 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).apply {

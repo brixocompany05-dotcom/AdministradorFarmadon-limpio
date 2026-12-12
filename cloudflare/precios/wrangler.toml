@@ -1,0 +1,7 @@
+name = "viora-precios"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# La llave de Tavily NO va en este archivo: se guarda como secreto con
+#   npx wrangler secret put TAVILY_API_KEY
+# (ver README.md)

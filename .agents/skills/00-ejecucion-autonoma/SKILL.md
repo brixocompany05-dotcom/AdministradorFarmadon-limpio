@@ -1,123 +1,73 @@
 ---
 name: 00-ejecucion-autonoma
-description: Coordina el trabajo completo de Farmadon sin repetir las reglas especializadas. Descubre, implementa, valida y cierra solo dentro del alcance aprobado.
+description: Protocolo maestro de ejecución autónoma para el agente: carga de skills, nivel de riesgo, inspección quirúrgica, Clean Architecture, validación con evidencia y cierre sin pendientes.
 ---
 
 # 00 — Ejecución autónoma
 
 ## Propósito
+Coordinar el método de trabajo de principio a fin: entender el objetivo, aplicar el cambio mínimo limpio, verificar con evidencia real y cerrar sin pendientes. Las reglas detalladas de Firebase, concurrencia, UI, prevención y cierre viven en sus propias skills dueñas; esta skill coordina cuándo y cómo aplicarlas.
 
-El usuario define el objetivo. El agente descubre el camino necesario, lo ejecuta, lo revisa y lo cierra sin inventar producto, ampliar el alcance ni dejar el trabajo a medias.
+---
 
-Esta skill coordina el método. Las reglas de Firebase, concurrencia, arquitectura, diseño, mutaciones, prevención y auditoría viven en sus propias skills.
+## Paso 0 — Carga de skills (obligatorio antes de tocar código)
+1. Identificar el tipo de tarea y las capas que toca.
+2. Leer `AGENTS.md` (§2, Mapa de activación) y cargar las skills dueñas aplicables.
+3. Trabajar con las reglas cargadas, nunca de memoria.
 
-## Orden de trabajo (Proporcional al Riesgo)
+---
 
-El protocolo se adapta al impacto del cambio; no toda modificación requiere la misma carga de pasos:
+## 1. Flujo proporcional al riesgo
 
-- **Para cambios visuales o ajustes menores:** Comprender el objetivo ➔ aplicar el cambio mínimo limpio ➔ verificar interfaz y compilación ➔ cerrar con honestidad.
-- **Para cambios críticos (datos, dinero, inventario, permisos, sucursales o concurrencia):** Ejecutar el ciclo completo con rigor:
-  1. Comprender la intención y el resultado esperado.
-  2. Inspeccionar el código real, dependencias directas y contratos (R25).
-  3. Determinar el alcance y riesgos de concurrencia/persistencia.
-  4. Planificar los cambios mínimos.
-  5. Implementar de extremo a extremo respetando Clean Architecture.
-  6. Validar integración, estados y datos.
-  7. Revisión adversarial (intentar romper la solución: dos actores, desconexión, reintentos).
-  8. Corregir dentro del alcance.
-  9. Validar con pruebas unitarias o compilación limpia.
-  10. Cerrar con hechos y evidencia verificada.
+| Nivel | Alcance | Ciclo obligatorio |
+| :--- | :--- | :--- |
+| **Bajo** | Ajustes visuales, textos, estilos o layout menor | Comprender ➔ cambio mínimo ➔ verificar en pantalla y compilar ➔ cerrar. |
+| **Medio** | Estados de UI, filtros, navegación o flujos locales sin dinero ni stock | Inspeccionar flujo y consumidores ➔ cambio mínimo en Clean Architecture ➔ probar flujo completo y bordes + compilar ➔ cerrar. |
+| **Crítico** | Datos, dinero, inventario, permisos, sucursales o concurrencia | Inspeccionar contratos (R25) ➔ planificar ➔ implementar en 3 capas ➔ validar estados y persistencia ➔ revisión adversarial (2 actores, sin red, reintentos) ➔ pruebas unitarias/compilación ➔ verificar en pantalla/BD ➔ cerrar con evidencia. |
 
-## Antes de preguntar
+---
 
-No se pregunta algo que el proyecto ya puede responder. Antes de pedir una decisión:
+## 2. Inspección quirúrgica y consultas (R24 · `02-inspeccion-quirurgica`)
+- **Resolver en el código antes de preguntar:** Buscar la respuesta en el archivo objetivo, modelos, estado, persistencia y skills antes de consultar al dueño.
+- **Cómo revisar consumidores sin violar R24:** Usar únicamente búsqueda dirigida por símbolo o referencia (`grep`/usos) sobre el dato o método modificado. Prohibido listar carpetas ajenas o explorar módulos fuera del alcance.
+- **Cero invenciones:** No inventar nombres de archivos, campos, métodos ni reglas. Comprobar todo en el código real.
 
-- leer `AGENTS.md` y las skills aplicables;
-- buscar implementaciones similares;
-- revisar modelos, estado, navegación, persistencia y consumidores;
-- distinguir un dato verificado de una suposición;
-- consultar al dueño solo cuando la decisión de negocio no esté definida o tenga consecuencias materiales.
+---
 
-## Inspección mínima
+## 3. Reglas de ejecución
+- **Clean Architecture (R5):** Respetar siempre las 3 capas: `ui/` (desacoplada de Firebase, dividida en `ui/componentes/`), `logica/` (validaciones puras y UDF) y `datos/` (puerta canónica R5.1 y DataSources). Prohibido crear monolitos.
+- **Cambio mínimo:** Reutilizar lo existente, evitar refactors oportunistas y no ampliar el alcance sin permiso. *(Precargar un dato real ya confirmado según R33 no es inventar datos).*
+- **Skills obligatorias en cambios críticos:** Todo cambio que toque datos, dinero, stock, usuarios o sucursales debe aplicar `08-firebase-android`, `09-blindaje-concurrencia`, `10-estado-post-mutacion` y `14-ahorro-trabajo-usuario`.
+- **Respeto a trabajo ajeno (R27 · `17-no-pisar-trabajo-ajeno`):** Si un error bloquea la tarea y vive en código de otro dueño, detenerse y reportarlo. Si es una mejora independiente, anotarla sin mezclarla.
+- **Límites del servidor:** Prohibido modificar reglas del servidor, permisos o planes sin aprobación expresa.
 
-Según el impacto, revisar:
+---
 
-- punto de entrada y navegación;
-- interfaz, estado y lógica;
-- acceso a datos y persistencia;
-- modelos, validaciones y errores;
-- reglas de contexto y pertenencia;
-- otras pantallas y procesos que consumen el dato;
-- pruebas, comandos o evidencia disponible.
+## 4. Cuándo detenerse y consultar
+Detenerse solo si ocurre alguna de estas condiciones:
+- Decisión de negocio genuinamente ambigua o con dos caminos válidos de consecuencias materiales distintas.
+- Falta una regla, monto, firma o caso límite aprobado.
+- Continuar arriesga pérdida, duplicación o corrupción de datos.
+- Contradicción directa entre instrucciones del proyecto sin prioridad clara.
 
-No se inventan nombres de archivos, campos, métodos, reglas o datos. Primero se comprueban.
+Al consultar, indicar en corto: **qué se comprobó**, **qué falta** y **qué decisión exacta se necesita**.
 
-## Reglas de ejecución
+---
 
-- **Clean Architecture Obligatoria (R5):** Toda IA o desarrollador DEBE implementar o modificar código respetando las 3 capas: `ui/` (desacoplada de Firebase y dividida en `ui/componentes/`), `logica/` (validaciones puras y UDF), y `datos/` (puerta canónica R5.1 y DataSources). Prohibido crear monolitos o código espagueti.
-- **Inspección Quirúrgica Obligatoria (R24):** Toda IA o desarrollador DEBE inspeccionar única y exclusivamente la tarea asignada. Prohibido escanear el proyecto completo, explorar carpetas ajenas o refactorizar código fuera del alcance específico (dueña: `16-inspeccion-quirurgica`).
-- Se reutiliza lo existente cuando resuelve el problema.
-- Se cambia lo mínimo necesario y se evita el refactor oportunista.
-- No se agregan pantallas, permisos, reglas, colores, datos ni valores por defecto sin necesidad aprobada.
-- Los cambios que tocan datos, dinero, stock, usuarios o sucursales siguen las skills `08-firebase-android`, `11-blindaje-concurrencia` y `05-estado-post-mutacion`.
-- Un problema relacionado que bloquea la tarea se corrige, salvo que ese problema viva en trabajo de otro dueño: ahí rige `12-no-pisar-trabajo-ajeno` (detenerse y explicar). Una mejora independiente se anota, no se mezcla.
-- No se cambian reglas del servidor, permisos o planes sin aprobación expresa.
+## 5. Validación, pruebas y evidencia
+- **Revisión adversarial (niveles Medio y Crítico):** Antes de cerrar, comprobar: qué se hizo de más, qué borde faltó, si un dato puede duplicarse/perderse/quedar viejo, qué ve la persona si falla/cancela/repite y si dos terminales pueden chocar sobre el mismo recurso.
+- **Desbloqueo con datos de prueba:** Si la verificación está bloqueada por falta de datos o estado cerrado, crear registros temporales solo en entorno de prueba/desarrollo para ejecutar el flujo real (sin inventar reglas de negocio).
+- **Honestidad estricta:** Diferenciar claramente código inspeccionado, compilación, prueba ejecutada y persistencia verificada. Compilar no prueba el flujo; nunca afirmar "probado" o "resuelto" sin evidencia real.
 
-## Decisiones y bloqueos
+---
 
-Detenerse y consultar cuando:
+## 6. Cierre obligatorio sin pendientes (R30 · `18-cierre-cero-pendientes`)
+Prohibido cerrar con "Pendiente", "Por hacer", "Falta verificar" o "Siguientes pasos". Todo lo verificable se ejecuta antes de responder; la única excepción válida es un bloqueo ajeno vivo (R27) reportado con evidencia.
 
-- existe una decisión de negocio genuinamente ambigua;
-- hay dos resultados válidos con consecuencias materiales diferentes;
-- falta una regla, monto, firma o caso límite aprobado;
-- continuar podría causar pérdida, duplicación o corrupción de datos;
-- las instrucciones del proyecto se contradicen y no se puede resolver la prioridad.
-
-El bloqueo debe explicar qué falta, qué se comprobó y qué decisión se necesita.
-
-## Validación
-
-La profundidad depende del impacto:
-
-- **cambio local:** revisar el flujo afectado y la compilación si cambió código;
-- **funcionalidad nueva:** seguir el flujo completo y sus estados principales;
-- **datos, dinero, inventario, usuarios o sucursales:** auditar lectura, escritura, conflicto, error, consecuencias posteriores y consumidores.
-
-Compilar, encontrar una pantalla o ejecutar un camino no demuestra que el flujo completo sea correcto.
-
-## Revisión adversarial
-
-Antes de cerrar, preguntar:
-
-- ¿qué se implementó de más?
-- ¿qué camino se omitió?
-- ¿puede duplicarse, perderse o quedar viejo algún dato?
-- ¿puede una persona o terminal cambiar el mismo recurso al mismo tiempo?
-- ¿qué ve la persona si falla, cancela, regresa o repite?
-- ¿qué parte sigue sin comprobar?
-- ¿se amplió el alcance sin permiso?
-
-La revisión debe corregir solo problemas dentro del alcance aprobado. Si encuentra deuda importante, se informa como riesgo o pendiente, no se disfraza como terminada.
-
-## Evidencia y honestidad
-
-Diferenciar claramente:
-
-- código inspeccionado;
-- prueba o flujo ejecutado;
-- compilación realizada;
-- persistencia comprobada;
-- caminos que no se pudieron verificar.
-
-Nunca afirmar que algo está probado, funcionando, seguro o resuelto si no existe esa evidencia.
-
-## Cierre
-
-Un cierre válido son tres líneas (más una cuarta opcional):
-
-1. qué cambió;
-2. por qué fue el cambio mínimo y suficiente;
-3. qué se verificó y qué quedó sin verificar;
-4. riesgos o decisiones pendientes — solo si existen.
-
-No se juzga el trabajo por la cantidad de archivos modificados, sino por el problema real que quedó resuelto sin inventar nada.
+Todo cierre incluye estos 6 puntos:
+1. **Qué cambió**, punto por punto respecto a lo solicitado.
+2. **Por qué fue el cambio mínimo** y suficiente.
+3. **Compilación** ejecutada y resultado.
+4. **Verificación en pantalla/entorno** y datos de prueba creados o corregidos.
+5. **Skills aplicadas** en una línea (ej.: `08-firebase-android + 09-blindaje-concurrencia + 14-ahorro-trabajo-usuario`).
+6. **Mejoras UX aplicadas y sugerencias** (solo si tocó pantalla o flujo, respetando R32, R24 y R33).

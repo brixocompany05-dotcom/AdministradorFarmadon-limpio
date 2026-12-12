@@ -89,6 +89,12 @@ import compose.icons.FeatherIcons
 import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.DollarSign
 import compose.icons.feathericons.Trash2
+import compose.icons.feathericons.Gift
+import compose.icons.feathericons.Lock
+import compose.icons.feathericons.Package
+import compose.icons.feathericons.RotateCcw
+import compose.icons.feathericons.Slash
+import compose.icons.feathericons.Sliders
 import compose.icons.feathericons.Truck
 
 internal enum class TabConfiguracionLote(val titulo: String) {
@@ -363,12 +369,7 @@ internal fun TarjetaResumenVivoLote(
         border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
         modifier = modifier
             .fillMaxHeight()
-            .shadow(
-                elevation = 4.dp,
-                shape = RoundedCornerShape(24.dp),
-                ambientColor = EstiloApple.sombraPanel,
-                spotColor = EstiloApple.sombraPanel
-            )
+            // Superficie plana: sin sombra (lenguaje 2026).
     ) {
         Column(
             modifier = Modifier
@@ -700,183 +701,127 @@ internal fun PanelAccionesLote(
     val tieneStock = lote.cantidad > 0.001 || lote.cantidadBloqueada > 0.001
     val tieneRetencion = lote.cantidadBloqueada > 0.001
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    // Acceso dedicado para resolver unidades retenidas o dar destino a un lote retirado con stock
+    val unidadesRetiro = (lote.cantidad + lote.cantidadBloqueada).coerceAtLeast(0.0)
+    val mostrarResolucion = isPrivileged && (
+        (tieneRetencion && !lote.retiroLoteActivo) ||
+            (lote.retiroLoteActivo && unidadesRetiro > 0.001)
+        )
+
+    Surface(
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        // Fila 1 de tarjetas 2x2
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            TarjetaAccionLote(
-                icono = Icons.Outlined.FactCheck,
-                colorIcono = EstiloApple.acento,
+        Column(modifier = Modifier.fillMaxWidth()) {
+            FilaAccionPrincipalLote(
+                icono = FeatherIcons.Sliders,
                 titulo = "Ajuste de conteo",
                 descripcion = "Corrige la cantidad real contada en el estante.",
-                pieTexto = "Corregir cantidad",
+                colorIcono = EstiloApple.acento,
                 habilitado = isPrivileged && !lote.retiroLoteActivo && tieneStock,
-                onClick = onAjusteConteo,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
+                onClick = onAjusteConteo
             )
-
+            SeparadorFinoInset()
             if (lote.noValorizado) {
-                TarjetaAccionLote(
-                    icono = Icons.Outlined.CardGiftcard,
-                    colorIcono = EstiloApple.indigo,
+                FilaAccionPrincipalLote(
+                    icono = FeatherIcons.Gift,
                     titulo = "Entregar muestra",
                     descripcion = "Entrega gratuita con registro automático en el Kardex.",
-                    pieTexto = "Registrar entrega",
+                    colorIcono = EstiloApple.indigo,
                     habilitado = isPrivileged && !lote.retiroLoteActivo && lote.cantidad > 0.001,
-                    onClick = onEntregarMuestra,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
+                    onClick = onEntregarMuestra
                 )
             } else {
-                TarjetaAccionLote(
-                    icono = Icons.Outlined.Outbox,
-                    colorIcono = EstiloApple.indigo,
+                FilaAccionPrincipalLote(
+                    icono = FeatherIcons.Package,
                     titulo = "Sacar stock",
                     descripcion = "Registra salida por merma, consumo o devolución.",
-                    pieTexto = "Registrar salida",
+                    colorIcono = EstiloApple.indigo,
                     habilitado = isPrivileged && !lote.retiroLoteActivo && lote.cantidad > 0.001,
-                    onClick = onSacarStock,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
+                    onClick = onSacarStock
                 )
             }
-        }
-
-        // Fila 2 de tarjetas 2x2
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            TarjetaAccionLote(
-                icono = Icons.Outlined.Lock,
-                colorIcono = EstiloApple.ambar,
+            SeparadorFinoInset()
+            FilaAccionPrincipalLote(
+                icono = FeatherIcons.Lock,
                 titulo = "Retener unidades",
                 descripcion = "Aparta unidades para bloquear su venta en caja (POS).",
-                pieTexto = "Gestionar retención",
+                colorIcono = EstiloApple.ambar,
                 habilitado = isPrivileged && !lote.retiroLoteActivo && lote.cantidad > 0.001,
-                onClick = onRetenerUnidades,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
+                onClick = onRetenerUnidades
             )
-
+            SeparadorFinoInset()
             if (lote.retiroLoteActivo) {
-                TarjetaAccionLote(
-                    icono = Icons.Outlined.RestartAlt,
-                    colorIcono = EstiloApple.verde,
+                FilaAccionPrincipalLote(
+                    icono = FeatherIcons.RotateCcw,
                     titulo = "Reactivar lote",
                     descripcion = "Devuelve este lote a circulación y habilita su venta en caja.",
-                    pieTexto = "Ver o reactivar",
+                    colorIcono = EstiloApple.verde,
                     habilitado = isPrivileged,
-                    onClick = onRetirarOReactivar,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
+                    onClick = onRetirarOReactivar
                 )
             } else {
-                TarjetaAccionLote(
-                    icono = Icons.Outlined.Block,
-                    colorIcono = EstiloApple.rojo,
+                FilaAccionPrincipalLote(
+                    icono = FeatherIcons.Slash,
                     titulo = "Retirar lote",
                     descripcion = "Retira todo el lote de circulación en toda la farmacia.",
-                    pieTexto = "Retirar de venta",
+                    colorIcono = EstiloApple.rojo,
                     habilitado = isPrivileged && lote.numero.isNotBlank(),
-                    onClick = onRetirarOReactivar,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
+                    onClick = onRetirarOReactivar
                 )
             }
-        }
-
-        // Acceso dedicado para resolver unidades retenidas o dar destino a un lote retirado con stock
-        val unidadesRetiro = (lote.cantidad + lote.cantidadBloqueada).coerceAtLeast(0.0)
-        val mostrarResolucion = isPrivileged && (
-            (tieneRetencion && !lote.retiroLoteActivo) ||
-                (lote.retiroLoteActivo && unidadesRetiro > 0.001)
-            )
-        if (mostrarResolucion) {
-            val cantTexto = FormatoCantidadInventario.formatear(
-                if (lote.retiroLoteActivo) unidadesRetiro else lote.cantidadBloqueada,
-                producto
-            )
-            val tituloBanner = if (lote.retiroLoteActivo) {
-                "Devolver o dar de baja · $cantTexto bloqueadas"
-            } else {
-                "Resolver retención · $cantTexto en cuarentena"
-            }
-            val subtituloBanner = if (lote.retiroLoteActivo) {
-                "Registra devolución al proveedor o baja sin reactivar en caja"
-            } else {
-                "Decide si vuelven a venta, van al proveedor o se dan de baja"
-            }
-            val colorPunto = if (lote.retiroLoteActivo) EstiloApple.rojo else EstiloApple.ambar
-            Surface(
-                color = EstiloApple.fondoTarjeta,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { onResolverRetencion() }
-            ) {
+            if (mostrarResolucion) {
+                val cantTexto = FormatoCantidadInventario.formatear(
+                    if (lote.retiroLoteActivo) unidadesRetiro else lote.cantidadBloqueada,
+                    producto
+                )
+                SeparadorFinoInset()
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .fillMaxWidth()
+                        .bounceClick()
+                        .clickable { onResolverRetencion() }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(colorPunto)
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (lote.retiroLoteActivo) EstiloApple.rojo else EstiloApple.ambar)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (lote.retiroLoteActivo) {
+                                "Devolver o dar de baja · $cantTexto bloqueadas"
+                            } else {
+                                "Resolver retención · $cantTexto en cuarentena"
+                            },
+                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = FDColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tituloBanner,
-                                style = EstiloApple.cuerpoPequeno.copy(
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = FDColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = subtituloBanner,
-                                style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                                color = FDColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = if (lote.retiroLoteActivo) {
+                                "Registra devolución al proveedor o baja sin reactivar en caja"
+                            } else {
+                                "Decide si vuelven a venta, van al proveedor o se dan de baja"
+                            },
+                            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                            color = FDColors.TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        imageVector = FeatherIcons.ChevronRight,
                         contentDescription = null,
-                        tint = FDColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
+                        tint = FDColors.TextTertiary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -884,100 +829,77 @@ internal fun PanelAccionesLote(
     }
 }
 
+/**
+ * Fila principal de acción agrupada estilo iOS: insignia Feather en
+ * cuadrante suave, título + descripción breve y chevron limpio.
+ */
 @Composable
-private fun TarjetaAccionLote(
+private fun FilaAccionPrincipalLote(
     icono: ImageVector,
-    colorIcono: Color,
     titulo: String,
     descripcion: String,
-    pieTexto: String,
+    colorIcono: Color,
     habilitado: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
-    Surface(
-        color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
-        modifier = modifier
-            .shadow(
-                elevation = if (habilitado) 3.dp else 0.dp,
-                shape = RoundedCornerShape(24.dp),
-                ambientColor = EstiloApple.sombraPanel,
-                spotColor = EstiloApple.sombraPanel
-            )
-            .clip(RoundedCornerShape(24.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .bounceClick()
             .clickable(enabled = habilitado) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(22.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colorIcono.copy(alpha = if (habilitado) 0.12f else 0.05f)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(colorIcono.copy(alpha = if (habilitado) 0.12f else 0.06f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icono,
-                    contentDescription = null,
-                    tint = if (habilitado) colorIcono else FDColors.TextDisabled,
-                    modifier = Modifier.size(27.dp)
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    text = titulo,
-                    style = EstiloApple.tituloSeccion.copy(
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = if (habilitado) FDColors.TextPrimary else FDColors.TextDisabled,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = descripcion,
-                    style = EstiloApple.cuerpoPequeno.copy(
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp
-                    ),
-                    color = if (habilitado) FDColors.TextSecondary else FDColors.TextDisabled,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SeparadorFino()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = pieTexto,
-                        style = EstiloApple.cuerpoPequeno.copy(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = if (habilitado) FDColors.TextSecondary else FDColors.TextDisabled
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = if (habilitado) FDColors.TextSecondary else FDColors.TextDisabled,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
+            Icon(
+                imageVector = icono,
+                contentDescription = null,
+                tint = if (habilitado) colorIcono else EstiloApple.textoMuted,
+                modifier = Modifier.size(20.dp)
+            )
         }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = titulo,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = if (habilitado) FDColors.TextPrimary else EstiloApple.textoMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = descripcion,
+                style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                color = FDColors.TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = FeatherIcons.ChevronRight,
+            contentDescription = null,
+            tint = FDColors.TextTertiary.copy(alpha = if (habilitado) 1f else 0.4f),
+            modifier = Modifier.size(18.dp)
+        )
     }
+}
+
+@Composable
+private fun SeparadorFinoInset() {
+    HorizontalDivider(
+        color = EstiloApple.bordeSubbloque,
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(start = 68.dp)
+    )
 }
 
 /**
@@ -1060,7 +982,7 @@ internal fun PanelInformacionLote(
             border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
             modifier = Modifier
                 .weight(1f)
-                .shadow(3.dp, RoundedCornerShape(24.dp))
+                // Superficie plana: sin sombra (lenguaje 2026).
         ) {
             Column(
                 modifier = Modifier.padding(22.dp),
@@ -1226,7 +1148,7 @@ internal fun PanelInformacionLote(
             border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
             modifier = Modifier
                 .weight(1f)
-                .shadow(3.dp, RoundedCornerShape(24.dp))
+                // Superficie plana: sin sombra (lenguaje 2026).
         ) {
             Column(
                 modifier = Modifier.padding(22.dp),
@@ -1357,7 +1279,7 @@ private fun FilaDatoInfoLote(
                 fontFeatureSettings = "tnum"
             ),
             color = FDColors.TextPrimary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -1571,3 +1493,4 @@ private fun EditorObservacionesLote(
         }
     }
 }
+

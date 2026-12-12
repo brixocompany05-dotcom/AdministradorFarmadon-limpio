@@ -33,7 +33,7 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 fun AnaliticaComprasSection(
     compras: ComprasAnalytics,
     periodo: String,
-    sedeNombre: String = "Todas las sedes",
+    sedeNombre: String = "",
     s: MedidaAdaptativa,
     monedaSimbolo: String = "S/",
     facturaSeleccionada: FacturaCompra? = null,

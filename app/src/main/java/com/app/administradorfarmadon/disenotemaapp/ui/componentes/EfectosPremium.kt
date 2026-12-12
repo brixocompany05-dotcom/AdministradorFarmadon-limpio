@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 
 enum class ButtonState { Pressed, Idle }
@@ -37,7 +38,11 @@ fun Modifier.bounceClick(): Modifier {
                     ButtonState.Idle
                 } else {
                     awaitFirstDown(false)
-                    ButtonState.Pressed
+                    if (!currentEvent.buttons.isSecondaryPressed) {
+                        ButtonState.Pressed
+                    } else {
+                        ButtonState.Idle
+                    }
                 }
             }
         }

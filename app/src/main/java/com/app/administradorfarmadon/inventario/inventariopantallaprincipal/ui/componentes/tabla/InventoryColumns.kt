@@ -12,15 +12,18 @@ import androidx.compose.ui.unit.dp
  * apretar el nombre del producto (que es lo que el farmacéutico lee), se
  * retiran las columnas de apoyo.
  *
- * Columnas: NOMBRE | CÓDIGO | EMPAQUE | STOCK ACTUAL | STOCK MÍNIMO | VENCE
+ * Columnas: PRODUCTO | STOCK | MÍN. | VENCE. La
+ * presentación física (envase · contenido · unidad) se lee UNA sola vez,
+ * como subtítulo discreto bajo el nombre del producto.
  */
 data class InventoryColumns(
-    val codigo: Dp = 110.dp,
-    val content: Dp = 100.dp,
-    val stock: Dp = 100.dp,
-    val min: Dp = 80.dp,
-    val vence: Dp = 100.dp,
-    val mostrarCodigo: Boolean = true,
-    val mostrarEmpaque: Boolean = true,
-    val mostrarMinimo: Boolean = true
+    val codigo: Dp = 130.dp,
+    val precio: Dp = 118.dp,
+    val stock: Dp = 140.dp,
+    val min: Dp = 100.dp,
+    val vence: Dp = 115.dp,
+    val mostrarCodigo: Boolean = false,
+    val mostrarPrecio: Boolean = true,
+    val mostrarMinimo: Boolean = true,
+    val mostrarVence: Boolean = true
 )

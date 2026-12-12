@@ -7,27 +7,43 @@ import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.inventario.compartido.logica.PerfilUnidades
+import com.app.administradorfarmadon.inventario.compartido.logica.requiereRecetaSegunClasificacion
 import com.app.administradorfarmadon.inventario.compartido.logica.resolverClasificacionControl
 import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CrearContrato
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.GuardasCrearProducto
+import com.app.administradorfarmadon.inventario.compartido.datos.ProductoMaestroTransaccion
+import com.app.administradorfarmadon.inventario.compartido.logica.ProductoMaestroContrato
+import com.app.administradorfarmadon.compras.datos.AjusteContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.CrearContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.PresentacionContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.StockLotesContrato
+import com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
 import com.app.administradorfarmadon.inventario.compartido.datos.CategoriaRepository
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.ProductoInventario
 import com.app.administradorfarmadon.inventario.compartido.logica.BusquedaTokensHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadParecidaException
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadProductoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.ValidadorFichaFarmaceutica
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FaseVerificacion
+import com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
+import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FilaImportacionLista
+import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.ImportacionListaContrato
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -37,11 +53,39 @@ import kotlinx.coroutines.tasks.await
  * @param nombreGuardado Nombre que quedó realmente guardado en la ficha.
  * @param yaExistia true si este borrador ya se había guardado antes; no se
  *                  volvió a escribir ni se duplicó nada.
+ * @param cambiosDescartados true si la ficha ya existía con otros datos y los
+ *                  cambios nuevos de la pantalla no se escribieron. La ficha
+ *                  guardada sigue siendo la verdad; la persona la revisa.
  */
 data class ResultadoCreacionProducto(
     val id: String,
     val nombreGuardado: String,
-    val yaExistia: Boolean
+    val yaExistia: Boolean,
+    val cambiosDescartados: Boolean = false
+)
+
+/**
+ * Resumen de una importación de lista («Importar lista»).
+ *
+ * @param creados Productos nuevos que quedaron en la sede (sin stock).
+ * @param conProblema Filas que no quedaron completas.
+ * @param nombresProblema Nombre y motivo de cada fila con problema.
+ */
+data class ResultadoImportacionListaLote(
+    val creados: Int,
+    val conProblema: Int,
+    val nombresProblema: List<String>,
+    /** Filas que ya existían de un intento anterior (nunca se duplican). */
+    val yaExistian: Int = 0,
+    /** Productos recién creados (id + nombre + código) para auditarlos. */
+    val creadosDetalle: List<ProductoCreadoImportacion> = emptyList()
+)
+
+/** Un producto recién creado por la importación, para mostrarlo al final. */
+data class ProductoCreadoImportacion(
+    val id: String,
+    val nombre: String,
+    val codigoBarras: String = ""
 )
 
 /**
@@ -55,6 +99,7 @@ class CrearProductoRepository(
 ) {
     companion object {
         private const val TAG = "CrearProductoRepo"
+        private const val PARALELISMO_IMPORTACION = 3
     }
 
     /**
@@ -68,6 +113,421 @@ class CrearProductoRepository(
 
     suspend fun verificarCodigoBarrasExistente(clienteId: String, codigoBarras: String, sucursalId: String = ""): Boolean {
         return buscarProductoPorCodigoBarras(clienteId, codigoBarras, sucursalId) != null
+    }
+
+    /**
+     * Lee la ficha de un producto de ESTA sede para duplicarlo (botón
+     * «Duplicar» de la ficha): identidad comercial completa, sin stock,
+     * sin lotes y sin movimientos. El duplicado nace en cero.
+     *
+     * @param productoId Id del producto de esta sede que se copia.
+     * @return La ficha lista para precargar el alta, o null si no existe.
+     */
+    suspend fun leerFichaParaDuplicar(productoId: String): FichaHeredable? {
+        val clienteId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        if (clienteId.isBlank() || sucursalId.isBlank() || productoId.isBlank()) return null
+        val doc = FarmadonPaths.inventario(db, clienteId, sucursalId)
+            .document(productoId)
+            .get()
+            .await()
+        if (!doc.exists()) return null
+        val molde = ProductoParser.parseToMolde(doc) ?: return null
+        return FichaHeredable.desde(
+            producto = molde,
+            sucursalId = sucursalId,
+            sucursalNombre = SessionManager.sucursalNombre.ifBlank { sucursalId }
+        )
+    }
+
+    /**
+     * Crea en lote los productos de una lista importada («Importar lista»)
+     * reusando la puerta canónica de alta. **Cada producto es una sola
+     * transacción atómica de Firestore** (ficha + maestro + índices +
+     * kardex + todas sus presentaciones con precio, vía
+     * [CrearContrato.ConfiguracionImportacion]): o entra completo o no
+     * entra nada. Las filas del mismo producto con distinta presentación
+     * se agrupan en una sola ficha, como modela Farmadon. El identificador
+     * del intento es determinista por producto: si la app se cierra o se
+     * interrumpe a mitad del lote, reimportar el mismo archivo devuelve lo
+     * ya creado sin duplicarlo y solo faltan las que no entraron. Hasta
+     * [PARALELISMO_IMPORTACION] productos avanzan a la vez (cada uno sigue
+     * siendo atómico por su cuenta); un fallo en una fila no detiene a las
+     * demás: se cuenta y se nombra.
+     *
+     * @param filas Filas ya revisadas y válidas ([FilaImportacionLista.valida]).
+     * @param onProgreso Aviso tras cada producto (filas hechas, total de filas,
+     *   creados, con problema).
+     * @return Resumen honesto del lote para mostrar a la persona.
+     */
+    suspend fun crearProductosDesdeLista(
+        filas: List<FilaImportacionLista>,
+        onProgreso: (hechos: Int, total: Int, creados: Int, conProblema: Int) -> Unit = { _, _, _, _ -> }
+    ): ResultadoImportacionListaLote = coroutineScope {
+        val clienteId = SessionManager.clienteIdGarantizado
+        val sucursalId = SessionManager.sucursalIdEfectiva
+        val grupos = filas.groupBy { fila ->
+            ImportacionListaContrato.normalizarClave(fila.nombre) + "|" +
+                ImportacionListaContrato.normalizarClave(fila.principioActivo)
+        }.values.toList()
+
+        // Proveedor por nombre exacto normalizado contra la agenda global:
+        // si el Excel nombra uno que existe, la ficha nace vinculada; si no
+        // coincide, queda sin proveedor (jamás se crea un proveedor por error).
+        val proveedoresPorClave: Map<String, Pair<String, String>> = runCatching {
+            FarmadonPaths.proveedoresMaestros(db, clienteId).get().await().documents
+                .mapNotNull { documento ->
+                    val nombreProveedor = documento.getString("nombre")?.trim()
+                        ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    ImportacionListaContrato.normalizarClave(nombreProveedor) to
+                        (documento.id to nombreProveedor)
+                }
+                .toMap()
+        }.getOrDefault(emptyMap())
+
+        val mutex = Mutex()
+        var creados = 0
+        var conProblema = 0
+        var yaExistian = 0
+        var hechosFilas = 0
+        val nombresProblema = mutableListOf<String>()
+        val nombresCreados = mutableListOf<ProductoCreadoImportacion>()
+        mutex.withLock { onProgreso(0, filas.size, 0, 0) }
+
+        val semaforo = Semaphore(PARALELISMO_IMPORTACION)
+        val trabajos = grupos.map { grupo ->
+            async {
+                semaforo.withPermit {
+                    val primero = grupo.first()
+                    val nombreVisible = primero.nombre.ifBlank {
+                        "Línea ${primero.numeroLinea}"
+                    }
+                    var resultadoGrupo: ResultadoImportacionListaLote? = null
+                    var detalleGrupo: ProductoCreadoImportacion? = null
+                    try {
+                        val idBorrador = idBorradorImportacion(clienteId, sucursalId, grupo)
+                        val presentaciones = grupo.distinctBy { fila ->
+                            // Mismo producto en dos lotes comparte presentación:
+                            // una sola presentación en la ficha, dos entradas de stock.
+                            fila.empaque.ifBlank { "Unidad" } + "|" +
+                                fila.contenido.trim() + "|" +
+                                fila.unidad.ifBlank { "Und" }
+                        }.mapIndexed { indice, fila ->
+                            val cantidad = fila.contenido.replace(',', '.').toDoubleOrNull()
+                                ?.takeIf { it > 0.0 } ?: 1.0
+                            val precio = fila.precioVenta?.takeIf { it.isFinite() }
+                                ?.coerceAtLeast(0.0) ?: 0.0
+                            PresentacionContrato.mapaPresentacion(
+                                presentacionId = if (indice == 0) "principal" else "pres_${indice + 1}",
+                                nombre = CrearContrato.nombrePresentacion(
+                                    fila.empaque.ifBlank { "Unidad" },
+                                    cantidad,
+                                    fila.unidad.ifBlank { "Und" }
+                                ),
+                                empaque = fila.empaque.ifBlank { "Unidad" },
+                                cantidad = cantidad,
+                                unidadMedida = fila.unidad.ifBlank { "Und" },
+                                codigoBarras = fila.codigoBarras,
+                                precioventa = precio
+                            )
+                        }
+                        val precioPrincipal = primero.precioVenta
+                            ?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+                        val configuracion = CrearContrato.ConfiguracionImportacion(
+                            sedeOrigenId = "importacion-excel",
+                            sedeOrigenNombre = "Importación Excel",
+                            productoOrigenId = idBorrador,
+                            presentacionPrincipalId = "principal",
+                            presentaciones = presentaciones,
+                            precioVenta = precioPrincipal,
+                            stockMinimoBase = 0.0
+                        )
+                        // Timeout por producto: si Firestore se cuelga
+                        // reintentando, la fila cuenta como problema y el
+                        // lote sigue; el id determinista evita duplicar si
+                        // la transacción termina llegando tarde.
+                        val resultado = withTimeoutOrNull(60_000) {
+                            guardarProductoIdempotente(
+                                producto = ProductoInventario(
+                                clienteId = clienteId,
+                                nombre = primero.nombre,
+                                // Con principio activo nace como medicamento; sin
+                                // él (el Excel típico no lo trae) nace como producto
+                                // general y el principio se completa en su ficha.
+                                tipoProducto = if (primero.principioActivo.isNotBlank()) {
+                                    "MEDICAMENTO"
+                                } else {
+                                    "GENERAL"
+                                },
+                                principioActivo = primero.principioActivo,
+                                principiosActivos = if (primero.principioActivo.isNotBlank()) {
+                                    listOf(
+                                        com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoProducto(
+                                            nombre = primero.principioActivo,
+                                            principal = true
+                                        )
+                                    )
+                                } else {
+                                    emptyList()
+                                },
+                                laboratorio = primero.laboratorio,
+                                codigoBarras = primero.codigoBarras,
+                                // Sin columna de categoría nace en «General» (el
+                                // asistente lo avisa) y se corrige en su ficha.
+                                categoriaNombre = primero.categoriaNombre.ifBlank { "General" },
+                                // Presentación tal como vino en el archivo (envase ·
+                                // cantidad · unidad ya validados contra el catálogo);
+                                // sin datos, nace Unidad · 1 Und y se ajusta en la ficha.
+                                empaque = primero.empaque.ifBlank { "Unidad" },
+                                contenido = primero.contenido.ifBlank { "1" },
+                                contenidoUnidad = primero.unidad.ifBlank { "Und" },
+                                proveedorId = proveedoresPorClave[
+                                    ImportacionListaContrato.normalizarClave(
+                                        primero.proveedorCrudo
+                                    )
+                                ]?.first.orEmpty(),
+                                proveedorNombre = proveedoresPorClave[
+                                    ImportacionListaContrato.normalizarClave(
+                                        primero.proveedorCrudo
+                                    )
+                                ]?.second.orEmpty(),
+                                condicionComercial = "COMERCIAL"
+                            ),
+                            sucursalId = sucursalId,
+                            // Igual que el importador de catálogo: lo parecido lo
+                            // frena la propia puerta, con su motivo por fila.
+                            permitirParecido = false,
+                            idBorrador = idBorrador,
+                                configuracionImportacion = configuracion
+                            )
+                        } ?: throw IllegalStateException("la creación no respondió a tiempo")
+                        detalleGrupo = if (resultado.yaExistia) {
+                            null
+                        } else {
+                            ProductoCreadoImportacion(
+                                id = resultado.id,
+                                nombre = primero.nombre,
+                                codigoBarras = primero.codigoBarras
+                            )
+                        }
+                        resultadoGrupo = if (resultado.yaExistia) {
+                            ResultadoImportacionListaLote(
+                                creados = 0,
+                                conProblema = 0,
+                                nombresProblema = emptyList(),
+                                yaExistian = 1
+                            )
+                        } else {
+                            ResultadoImportacionListaLote(
+                                creados = 1,
+                                conProblema = 0,
+                                nombresProblema = emptyList()
+                            )
+                        }
+                        // Stock inicial del Excel (cantidad + lote +
+                        // vencimiento ya validados): su propia transacción
+                        // con kardex de inventario inicial. En reintento, un
+                        // lote ya entrado se reconoce y no se duplica.
+                        val proveedorCoincide = proveedoresPorClave[
+                            ImportacionListaContrato.normalizarClave(primero.proveedorCrudo)
+                        ]
+                        var errorStock: String? = null
+                        for (filaStock in grupo) {
+                            if ((filaStock.cantidadStock ?: 0.0) > 0.0) {
+                                val intento = withTimeoutOrNull(120_000) {
+                                    Result.success(
+                                        registrarStockInicialImportacion(
+                                            productoId = resultado.id,
+                                            fila = filaStock,
+                                            clienteId = clienteId,
+                                            sucursalId = sucursalId,
+                                            proveedorNombre = proveedorCoincide?.second
+                                                ?: filaStock.proveedorCrudo,
+                                            proveedorId = proveedorCoincide?.first.orEmpty()
+                                        )
+                                    )
+                                }
+                                errorStock = when {
+                                    intento == null ->
+                                        "la entrada de stock no respondió a tiempo"
+                                    intento.isSuccess -> intento.getOrNull()
+                                    else -> intento.exceptionOrNull()?.message
+                                        ?: "error inesperado"
+                                }
+                                if (errorStock != null) break
+                            }
+                        }
+                        if (errorStock != null) {
+                            resultadoGrupo = ResultadoImportacionListaLote(
+                                creados = 0,
+                                conProblema = 1,
+                                nombresProblema = listOf(
+                                    "$nombreVisible: se creó el producto pero su stock " +
+                                        "no entró ($errorStock). Toca Continuar en tu " +
+                                        "inventario e impórtalo de nuevo para completar el stock."
+                                ),
+                                yaExistian = if (resultado.yaExistia) 1 else 0
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Importación de lista: no se pudo crear $nombreVisible", e)
+                        resultadoGrupo = ResultadoImportacionListaLote(
+                            creados = 0,
+                            conProblema = 1,
+                            nombresProblema = listOf(
+                                "$nombreVisible: no se pudo crear " +
+                                    "(${e.message ?: "error inesperado"})."
+                            )
+                        )
+                    }
+                    mutex.withLock {
+                        val parcial = resultadoGrupo
+                            ?: ResultadoImportacionListaLote(0, 1, listOf("$nombreVisible: error inesperado."))
+                        creados += parcial.creados
+                        conProblema += parcial.conProblema
+                        yaExistian += parcial.yaExistian
+                        nombresProblema += parcial.nombresProblema
+                        detalleGrupo?.let { nombresCreados += it }
+                        hechosFilas += grupo.size
+                        onProgreso(hechosFilas, filas.size, creados, conProblema)
+                    }
+                }
+            }
+        }
+        trabajos.awaitAll()
+        ResultadoImportacionListaLote(
+            creados = creados,
+            conProblema = conProblema,
+            nombresProblema = nombresProblema.toList(),
+            yaExistian = yaExistian,
+            creadosDetalle = nombresCreados.toList()
+        )
+    }
+
+    /**
+     * Identidad estable de un intento de importación por producto: mismo
+     * archivo + mismo producto = mismo idBorrador, así un reintento tras
+     * cerrar la app a mitad del lote nunca crea dos veces el mismo producto.
+     * Se deriva del primer renglón del grupo (su código manda si lo trae).
+     */
+    private fun idBorradorImportacion(
+        clienteId: String,
+        sucursalId: String,
+        grupo: List<FilaImportacionLista>
+    ): String {
+        val primero = grupo.first()
+        val identidad = listOf(
+            clienteId,
+            sucursalId,
+            ImportacionListaContrato.normalizarClave(primero.nombre),
+            ImportacionListaContrato.normalizarClave(primero.principioActivo),
+            primero.codigoBarras.trim().uppercase(),
+            primero.empaque,
+            primero.contenido,
+            primero.unidad
+        ).joinToString("|")
+        val resumen = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(identidad.toByteArray(Charsets.UTF_8))
+        val hexadecimal = resumen.joinToString("") { "%02x".format(it) }
+        return "imp_lista_" + hexadecimal.take(32)
+    }
+
+    /**
+     * Entra el stock inicial de una fila importada (cantidad + lote +
+     * vencimiento ya validados) en su propia transacción: actualiza los
+     * lotes de la ficha con el paquete canónico de stock y deja el kardex
+     * «Inventario Inicial». Si el lote ya existe (reintento tras una
+     * interrupción), no duplica nada.
+     *
+     * @return null si entró (o ya estaba); el mensaje de error si no pudo.
+     */
+    private suspend fun registrarStockInicialImportacion(
+        productoId: String,
+        fila: FilaImportacionLista,
+        clienteId: String,
+        sucursalId: String,
+        proveedorNombre: String,
+        proveedorId: String
+    ): String? {
+        val cantidad = fila.cantidadStock ?: return null
+        if (cantidad <= 0.0) return null
+        return try {
+            db.runTransaction { tx ->
+                val ref = FarmadonPaths.inventario(db, clienteId, sucursalId)
+                    .document(productoId)
+                val snapshot = tx.get(ref)
+                if (!snapshot.exists()) {
+                    throw IllegalStateException("El producto no existe.")
+                }
+                val lotes = mutableMapOf<String, Any>()
+                (snapshot.get("lotes") as? Map<*, *>)?.forEach { (llave, valor) ->
+                    val loteCopiado = mutableMapOf<String, Any>()
+                    (valor as? Map<*, *>)?.forEach { (llaveInterna, valorInterno) ->
+                        loteCopiado[llaveInterna.toString()] = valorInterno ?: ""
+                    }
+                    lotes[llave.toString()] = loteCopiado
+                }
+                val llaveLote = FechaVencimientoHelper.llaveLote(fila.lote)
+                if (llaveLote in lotes) {
+                    // Ya entró en un intento anterior: idempotente, no se suma dos veces.
+                    return@runTransaction
+                }
+                val ahoraMs = System.currentTimeMillis()
+                val costo = fila.costo?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+                lotes[llaveLote] = AjusteContrato.loteIngreso(
+                    loteNumero = fila.lote,
+                    vencimiento = fila.vencimiento,
+                    cantidad = cantidad,
+                    proveedor = proveedorNombre,
+                    proveedorId = proveedorId,
+                    entradas = emptyList(),
+                    costoUnitario = costo,
+                    noValorizado = costo <= 0.0,
+                    origen = "IMPORTACION_EXCEL",
+                    ahoraMs = ahoraMs,
+                    preservados = emptyMap(),
+                    esNuevo = true
+                )
+                val updates = StockLotesContrato.paqueteStock(lotes)
+                tx.update(ref, updates)
+                val stockAnterior = snapshot.getDouble("stockTotal")
+                    ?: snapshot.getDouble("stock") ?: 0.0
+                val stockResultante = (updates["stockTotal"] as? Number)?.toDouble()
+                    ?: cantidad
+                val movRef = FarmadonPaths.movimientos(db, clienteId, sucursalId).document()
+                tx.set(
+                    movRef,
+                    AjusteContrato.kardexIngreso(
+                        movId = movRef.id,
+                        tipoLimpio = "INVENTARIO_INICIAL",
+                        productoId = productoId,
+                        productoNombre = fila.nombre,
+                        empaque = fila.empaque.ifBlank { "Unidad" },
+                        cantidad = cantidad,
+                        costoTotal = costo * cantidad,
+                        costoUnitario = costo,
+                        loteNumero = fila.lote,
+                        vencimiento = fila.vencimiento,
+                        esLoteExistente = false,
+                        proveedorNombre = proveedorNombre,
+                        usuarioEmail = auth.currentUser?.email.orEmpty(),
+                        usuarioNombre = SessionManager.nombreUsuario,
+                        motivo = "Stock inicial importado desde Excel",
+                        ahoraMs = ahoraMs,
+                        stockAnterior = stockAnterior,
+                        stockResultante = stockResultante
+                    )
+                )
+            }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Importación: el stock de ${fila.nombre} no entró", e)
+            e.message ?: "error inesperado"
+        }
     }
 
     /**
@@ -215,7 +675,8 @@ class CrearProductoRepository(
         sucursalId: String = "",
         permitirParecido: Boolean = false,
         idBorrador: String = "",
-        onFase: (FaseVerificacion) -> Unit = {}
+        onFase: (FaseVerificacion) -> Unit = {},
+        configuracionImportacion: CrearContrato.ConfiguracionImportacion? = null
     ): ResultadoCreacionProducto {
         // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), NO el uid de auth.
         // El uid de Firebase Auth (auth_xxx) es distinto al RUC por diseño; compararlos
@@ -245,8 +706,8 @@ class CrearProductoRepository(
         if (empFinal.isNotBlank() && uniTemp.isNotBlank() &&
             !CatalogoEmpaques.combinaEnvaseYUnidad(empFinal, uniTemp)
         ) {
-            val fam = CatalogoEmpaques.detectarFamiliaFisica(empFinal, uniTemp)
-            throw IllegalArgumentException("Envase '$empFinal' no combina con unidad '$uniTemp'. Usa: ${fam.empaquesCompatibles.take(3).joinToString(", ")} para $uniTemp.")
+            val empaques = CatalogoEmpaques.obtenerEmpaquesPorUnidad(uniTemp).take(3).joinToString(", ")
+            throw IllegalArgumentException("Envase '$empFinal' no combina con unidad '$uniTemp'. Usa: $empaques para $uniTemp.")
         }
 
         // Fraccionamiento: Cajas y Blísteres con más de 1 unidad contable SÍ pueden fraccionarse.
@@ -289,8 +750,8 @@ class CrearProductoRepository(
         if (cantNum <= 0.0) {
             throw IllegalArgumentException("El contenido debe ser mayor a cero.")
         }
-        if (GuardasCrearProducto.contenidoSuperaTope(cantVal)) {
-            throw IllegalArgumentException(GuardasCrearProducto.mensajeContenidoSuperaTope())
+        if (GuardasFichaProducto.contenidoSuperaTope(cantVal)) {
+            throw IllegalArgumentException(GuardasFichaProducto.mensajeContenidoSuperaTope())
         }
         if (CatalogoEmpaques.normalizarUnidad(unidadVal).isBlank()) {
             throw IllegalArgumentException("La unidad de medida no es válida.")
@@ -330,9 +791,6 @@ class CrearProductoRepository(
                 // Huella completa: la misma función se usa antes y dentro de la
                 // transacción para que un reintento o una carrera entre terminales
                 // nunca devuelva un documento viejo con datos distintos.
-                val guardadoEmpaque = yaGuardado.getString("empaque")?.trim().orEmpty()
-                val guardadoContenido = yaGuardado.getString("contenido")?.trim().orEmpty()
-                val guardadoUnidad = yaGuardado.getString("contenidoUnidad")?.trim().orEmpty()
                 val mismoDato = coincideHuellaProducto(
                     guardado = yaGuardado,
                     producto = producto,
@@ -340,17 +798,18 @@ class CrearProductoRepository(
                     contenido = cantVal,
                     unidad = unidadVal
                 )
-                if (!mismoDato) {
-                    throw IllegalArgumentException(
-                        "Este borrador ya se guardó con datos distintos ('$nombreGuardado — $guardadoEmpaque · $guardadoContenido $guardadoUnidad'). " +
-                            "Revisa la ficha guardada o inicia un borrador nuevo."
-                    )
-                }
-                Log.d(TAG, "Borrador ya guardado; se devuelve sin duplicar: $productoId")
+                // La ficha ya está guardada: es la verdad. Si la persona editó
+                // después de perder la respuesta, sus cambios no se pisan; se
+                // devuelve la ficha real y la pantalla la ofrece para revisar.
+                Log.d(
+                    TAG,
+                    "Borrador ya guardado; se devuelve sin duplicar: $productoId (cambios=$mismoDato)"
+                )
                 return ResultadoCreacionProducto(
                     id = productoId,
                     nombreGuardado = nombreGuardado,
-                    yaExistia = true
+                    yaExistia = true,
+                    cambiosDescartados = !mismoDato
                 )
             }
         }
@@ -444,28 +903,39 @@ class CrearProductoRepository(
         if (!fueCodigoAutoGenerado) {
             CodigoBarraHelper.problemaDeLongitud(codigoEscaneado)?.let { throw IllegalArgumentException(it) }
         }
+        // Si el código lo genera el sistema, se pre-elige ANTES de la
+        // transacción contrastándolo también contra el inventario (fichas
+        // viejas que quedaron con el código escrito pero sin índice).
+        // Dentro de la transacción solo se re-verifica el índice, que es
+        // el candado atómico real (sin consultas dentro de transacciones).
+        val codigoAutoPropuesto = if (fueCodigoAutoGenerado) {
+            proponerCodigoAutoVerificado(clienteId, effectiveSucursalId)
+        } else ""
         val principioActivoFinal = if (esGeneral) "" else producto.principioActivo.trim()
         val registroSanitarioFinal = if (esGeneral) "" else producto.registroSanitario.trim()
-        val requiereRecetaFinal = if (esGeneral) false else producto.requiereReceta
+        val recetaMarcada = if (esGeneral) false else producto.requiereReceta
         val esRefrigeradoFinal = if (esGeneral) false else producto.esRefrigerado
         val clasificacionControlFinal = resolverClasificacionControl(
             esGeneral = esGeneral,
             guardada = producto.clasificacionControl,
-            requiereReceta = requiereRecetaFinal
+            requiereReceta = recetaMarcada
+        )
+        val requiereRecetaFinal = requiereRecetaSegunClasificacion(
+            esGeneral = esGeneral,
+            requiereReceta = recetaMarcada,
+            clasificacion = clasificacionControlFinal
         )
         val tempAlmacenamientoFinal = if (esRefrigeradoFinal) "REFRIGERACION" else "AMBIENTE"
 
-        // Validador de la ficha farmacéutica
+        // Validador de la ficha farmacéutica: exige lo esencial (principio
+        // activo) y valida de verdad cualquier dato opcional escrito.
         val erroresFicha = ValidadorFichaFarmaceutica.validar(
             esMedicamento = !esGeneral,
             principioActivo = principioActivoFinal,
             concentracion = dosisValorFinal,
             concentracionUnidad = dosisUnidadFinal,
-            formaFarmaceutica = formaFarmaceuticaFinal,
             condicionComercial = producto.condicionComercial,
-            clasificacionControl = producto.clasificacionControl,
-            registroSanitario = registroSanitarioFinal,
-            laboratorio = producto.laboratorio
+            registroSanitario = registroSanitarioFinal
         )
         if (!esGeneral) {
             // Coherencia clínica: la forma no puede contradecir el envase, la
@@ -474,11 +944,41 @@ class CrearProductoRepository(
                 ?.let { throw IllegalArgumentException(it) }
             CatalogoFarmaceutico.errorFormaYUnidad(formaFarmaceuticaFinal, unidadVal)
                 ?.let { throw IllegalArgumentException(it) }
+            CatalogoFarmaceutico.errorFormaEmpaqueYUnidad(formaFarmaceuticaFinal, empFinal, unidadVal)
+                ?.let { throw IllegalArgumentException(it) }
             CatalogoFarmaceutico.errorFormaYConcentracion(formaFarmaceuticaFinal, dosisUnidadFinal)
                 ?.let { throw IllegalArgumentException(it) }
         }
         if (erroresFicha.isNotEmpty()) {
             throw IllegalArgumentException(erroresFicha.first().mensaje)
+        }
+
+        // Puerta final de los principios adicionales: la pantalla los valida,
+        // pero el repositorio es la última barrera. Ningún llamador puede
+        // escribir una lista con nombres vacíos o dosis sin unidad válida.
+        // El PRINCIPAL nace sin dosis si la persona no la escribió: la dosis
+        // es opcional en la ficha de mostrador y lo escrito ya lo validó
+        // [ValidadorFichaFarmaceutica] antes de llegar aquí.
+        if (!esGeneral) {
+            val nombresPrincipios = mutableSetOf<String>()
+            producto.principiosActivos.forEach { princ ->
+                val (valorDosis, unidadDosis) = CatalogoFarmaceutico.separarDosis(princ.concentracion)
+                val unidadDosisNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(unidadDosis)
+                val llavePrincipio = princ.nombre.trim().lowercase()
+                if (llavePrincipio.isNotBlank() && !nombresPrincipios.add(llavePrincipio)) {
+                    throw IllegalArgumentException(
+                        "No repitas el mismo principio activo en la ficha."
+                    )
+                }
+                if (princ.principal) return@forEach
+                if (princ.nombre.isBlank() ||
+                    !CatalogoFarmaceutico.esDosisValida(valorDosis, unidadDosisNorm)
+                ) {
+                    throw IllegalArgumentException(
+                        "Completa la concentración y unidad válida de cada principio activo."
+                    )
+                }
+            }
         }
 
         onFase(FaseVerificacion.GUARDANDO)
@@ -490,9 +990,6 @@ class CrearProductoRepository(
             if (borradorSnap.exists()) {
                 val nombreGuardadoTx = borradorSnap.getString("nombre")?.trim().orEmpty()
                     .ifBlank { producto.nombre.trim() }
-                val guardadoEmpaqueTx = borradorSnap.getString("empaque")?.trim().orEmpty()
-                val guardadoContenidoTx = borradorSnap.getString("contenido")?.trim().orEmpty()
-                val guardadoUnidadTx = borradorSnap.getString("contenidoUnidad")?.trim().orEmpty()
                 val mismoDatoTx = coincideHuellaProducto(
                     guardado = borradorSnap,
                     producto = producto,
@@ -500,28 +997,39 @@ class CrearProductoRepository(
                     contenido = cantVal,
                     unidad = unidadVal
                 )
-                if (!mismoDatoTx) {
-                    throw IllegalArgumentException(
-                        "Este borrador ya se guardó como '$nombreGuardadoTx — $guardadoEmpaqueTx · $guardadoContenidoTx $guardadoUnidadTx'. " +
-                            "Revisa los datos guardados o inicia un borrador nuevo."
-                    )
-                }
+                // La ficha guardada es la verdad; los cambios nuevos no se pisan.
                 return@runTransaction ResultadoCreacionProducto(
                     id = productoId,
                     nombreGuardado = nombreGuardadoTx,
-                    yaExistia = true
+                    yaExistia = true,
+                    cambiosDescartados = !mismoDatoTx
                 )
             }
 
             // Primero TODAS las lecturas: código, categoría e identidad.
             val codLimpioFinal = if (fueCodigoAutoGenerado) {
-                seleccionarCodigoAutoEnTransaccion(tx, db, clienteId, effectiveSucursalId)
+                verificarCodigoAutoEnTransaccion(tx, db, clienteId, effectiveSucursalId, codigoAutoPropuesto)
             } else {
                 codigoEscaneado
             }
 
             if (!fueCodigoAutoGenerado && codLimpioFinal.isNotBlank()) {
                 CodigoBarraHelper.verificarUnicidadEnTransaccion(tx, db, clienteId, codLimpioFinal, productoId, effectiveSucursalId)
+            }
+
+            // Códigos de las presentaciones y secundarios: se revisan todos
+            // antes de la primera escritura. Un código ya usado por otro
+            // producto frena la importación de ESTA ficha, no de las demás.
+            val codigosExtra = configuracionImportacion?.let { cfg ->
+                (cfg.codigosPresentaciones + cfg.codigosSecundarios)
+                    .map { CodigoBarraHelper.limpiar(it) }
+                    .filter { it.isNotBlank() && it != codLimpioFinal }
+                    .distinct()
+            }.orEmpty()
+            codigosExtra.forEach { codigo ->
+                CodigoBarraHelper.verificarUnicidadEnTransaccion(
+                    tx, db, clienteId, codigo, productoId, effectiveSucursalId
+                )
             }
 
             val categoria = CategoriaRepository.resolverEnTransaccion(
@@ -586,7 +1094,7 @@ class CrearProductoRepository(
                 esRefrigerado = esRefrigeradoFinal,
                 temperatura = tempAlmacenamientoFinal,
                 clasificacionControl = clasificacionControlFinal,
-                condicionComercial = producto.condicionComercial,
+                condicionComercial = CatalogoFarmaceutico.normalizarCondicionComercial(producto.condicionComercial),
                 permiteFraccionar = producto.permiteFraccionar,
                 unidadBase = unidadBaseVal,
                 busquedaIndice = busquedaIndice,
@@ -599,7 +1107,8 @@ class CrearProductoRepository(
                     .ifBlank { actorEmail }
                     .ifBlank { actorUid },
                 usuarioEmail = (actorEmail.ifBlank { SessionManager.email }),
-                ahoraMs = ahoraMs
+                ahoraMs = ahoraMs,
+                importacion = configuracionImportacion
             )
 
             // Identidad: dos terminales creando el mismo producto → uno gana, el otro recibe la verdad.
@@ -608,20 +1117,57 @@ class CrearProductoRepository(
                     tx, db, clienteId, effectiveSucursalId, claveIdentidadNueva, productoId
                 )
 
+            // Cédula maestra: nace o se enlaza en la MISMA transacción que la
+            // ficha hija. Si algo falla, no queda ni ficha huérfana ni cédula
+            // suelta. La identidad y el precio canónicos se aplican a la hija.
+            val maestro = ProductoMaestroTransaccion.asegurarEnTransaccion(
+                tx = tx,
+                db = db,
+                clienteId = clienteId,
+                sucursalId = effectiveSucursalId,
+                productoId = productoId,
+                ficha = paquete.ficha,
+                actorEmail = actorEmail,
+                actorNombre = SessionManager.nombreUsuario.ifBlank { actorEmail }.ifBlank { actorUid },
+                sedeNombre = SessionManager.sucursalNombre
+            )
+            val fichaIdentidad = ProductoMaestroContrato.aplicarIdentidad(
+                ficha = paquete.ficha,
+                identidad = maestro.identidad
+            )
+            val fichaConPrecios = ProductoMaestroContrato.aplicarPrecios(
+                ficha = fichaIdentidad,
+                precios = maestro.precios,
+                principalId = maestro.identidad["presentacionPrincipalId"]?.toString().orEmpty()
+            )
+            val fichaFinal = fichaConPrecios + mapOf("productoMaestroId" to maestro.masterId)
+            val claveIdentidadFinal = maestro.identidad["identidadClave"]?.toString()
+                ?.takeIf { it.isNotBlank() } ?: claveIdentidadNueva
+
             // Ya no quedan lecturas: recién ahora se escribe la categoría y se
             // limpia el candado fantasma, junto con la ficha y sus índices.
             CategoriaRepository.escribirCategoriaEnTransaccion(tx, db, clienteId, categoria)
             indiceFantasma?.let { tx.delete(it) }
 
-            tx.set(nuevoDocRef, paquete.ficha)
+            tx.set(nuevoDocRef, fichaFinal)
 
             // Índices atómicos para futuras verificaciones sin carrera
             IdentidadProductoHelper
                 .crearIndiceIdentidadEnTransaccion(
-                    tx, db, clienteId, effectiveSucursalId, claveIdentidadNueva, productoId, producto.nombre.trim()
+                    tx, db, clienteId, effectiveSucursalId, claveIdentidadFinal, productoId, producto.nombre.trim()
                 )
             if (codLimpioFinal.isNotBlank()) {
                 CodigoBarraHelper.crearIndiceEnTransaccion(tx, db, clienteId, codLimpioFinal, productoId, producto.nombre.trim(), effectiveSucursalId)
+            }
+            if (maestro.codigoPrimario.isNotBlank() && maestro.codigoPrimario != codLimpioFinal) {
+                CodigoBarraHelper.crearIndiceEnTransaccion(
+                    tx, db, clienteId, maestro.codigoPrimario, productoId, producto.nombre.trim(), effectiveSucursalId
+                )
+            }
+            codigosExtra.forEach { codigo ->
+                CodigoBarraHelper.crearIndiceEnTransaccion(
+                    tx, db, clienteId, codigo, productoId, producto.nombre.trim(), effectiveSucursalId
+                )
             }
 
             val auditLocalRef = FarmadonPaths.auditoria(db, clienteId, effectiveSucursalId).document()
@@ -677,7 +1223,7 @@ class CrearProductoRepository(
         val actorEmail = auth.currentUser?.email.orEmpty()
         val productoRef = FarmadonPaths.inventario(db, clienteId, sucursalId).document(productoId)
 
-        return db.runTransaction { tx ->
+        val precioGuardado = db.runTransaction { tx ->
             val snapshot = tx.get(productoRef)
             if (!snapshot.exists()) {
                 throw IllegalStateException("El producto ya no existe en el inventario de esta sede.")
@@ -727,6 +1273,21 @@ class CrearProductoRepository(
                     presentacion
                 }
             }
+
+            // La cédula y las sedes hermanas viajan en la MISMA transacción
+            // que la ficha local. Si falla, no queda un precio local sin cédula.
+            ProductoMaestroTransaccion.propagarPrecioEnTransaccion(
+                tx = tx,
+                db = db,
+                clienteId = clienteId,
+                sucursalId = sucursalId,
+                productoId = productoId,
+                fichaNueva = snapshot.data.orEmpty() + actualizaciones,
+                actorEmail = actorEmail,
+                actorNombre = SessionManager.nombreUsuario.ifBlank { actorEmail },
+                sedeNombre = SessionManager.sucursalNombre
+            )
+
             tx.update(productoRef, actualizaciones)
 
             // Rastro con la MISMA forma que la auditoría del alta.
@@ -748,35 +1309,103 @@ class CrearProductoRepository(
             )
             precioRedondeado
         }.await()
+
+        return precioGuardado
     }
 
-    internal fun seleccionarCodigoAutoEnTransaccion(
-        tx: com.google.firebase.firestore.Transaction,
-        db: FirebaseFirestore,
+    /**
+     * Pre-elige el código FMD que generará el sistema para una ficha sin código,
+     * contrastándolo ANTES de la transacción contra el índice atómico y contra
+     * el inventario de la sede.
+     *
+     * El índice cubre todo producto nacido por esta puerta; el contraste contra
+     * la ficha real (`codigoBarras`, `codigo`, `codigosSecundarios` y código
+     * base) cubre las fichas viejas que quedaron con un código FMD escrito pero
+     * sin índice. Así el código propuesto nunca pisa uno existente.
+     *
+     * El código que devuelve esta función aún no está reservado: la carrera
+     * entre dos terminales se cierra DENTRO de la transacción, en
+     * [verificarCodigoAutoEnTransaccion], que es el candado real.
+     *
+     * @param clienteId Farmacia dueña del catálogo.
+     * @param sucursalId Sede donde nace el producto.
+     * @param random Generador (se inyecta en pruebas).
+     * @return Código verificado en ambas fuentes, listo para reservarse en la transacción.
+     * @throws IllegalStateException Si no hay un código libre tras los intentos.
+     */
+    private suspend fun proponerCodigoAutoVerificado(
         clienteId: String,
         sucursalId: String,
         random: java.util.Random = java.util.Random()
     ): String {
-        var candidatoLimpio = ""
-        repeat(5) {
+        repeat(6) {
             val candidato = "FMD-${random.nextInt(900000) + 100000}"
-            val ref = CodigoBarraHelper.indiceRef(db, clienteId, sucursalId, candidato)
-            if (!tx.get(ref).exists()) {
-                candidatoLimpio = candidato
-                return candidatoLimpio
-            }
+            if (codigoAutoLibre(clienteId, sucursalId, candidato)) return candidato
         }
-        if (candidatoLimpio.isBlank()) {
-            val candidatoTiempo = "FMD-${System.currentTimeMillis().toString().takeLast(8)}"
-            val refTiempo = CodigoBarraHelper.indiceRef(db, clienteId, sucursalId, candidatoTiempo)
-            if (!tx.get(refTiempo).exists()) {
-                candidatoLimpio = candidatoTiempo
-            }
+        val candidatoTiempo = "FMD-${System.currentTimeMillis().toString().takeLast(8)}"
+        if (codigoAutoLibre(clienteId, sucursalId, candidatoTiempo)) return candidatoTiempo
+        throw IllegalStateException("Defecto del sistema [DEF-FMD-001]: No se pudo asignar un código automático único para el producto. Contacta a soporte.")
+    }
+
+    /**
+     * ¿El código candidato está libre en la sede?
+     *
+     * Exige libertad en las DOS fuentes: el índice atómico (todo producto
+     * nacido por esta puerta) y el inventario real (fichas viejas sin
+     * índice). Una falla de red no se convierte en "libre": propaga y el
+     * guardado se aborta con la causa real (R9/R28).
+     *
+     * @param clienteId Farmacia dueña del catálogo.
+     * @param sucursalId Sede donde se está creando.
+     * @param candidato Código FMD candidato.
+     * @return true solo si está libre en ambas fuentes.
+     */
+    private suspend fun codigoAutoLibre(
+        clienteId: String,
+        sucursalId: String,
+        candidato: String
+    ): Boolean {
+        val indice = CodigoBarraHelper.indiceRef(db, clienteId, sucursalId, candidato).get().await()
+        if (indice.exists()) return false
+        return CodigoBarraHelper.buscarDuplicadoOutside(
+            db = db,
+            clienteId = clienteId,
+            codigoRaw = candidato,
+            excludeId = "",
+            sucursalId = sucursalId
+        ) == null
+    }
+
+    /**
+     * Re-verifica DENTRO de la transacción el código FMD pre-elegido.
+     *
+     * Solo lectura de punto, como exige la regla de la casa (nada de
+     * consultas dentro de transacciones); para "FMD-######" la base del
+     * código es el propio código, así que esta lectura cubre también el
+     * chequeo de código base. Si otra terminal reclamó el índice en el
+     * mismo instante, ambas escrituras chocan y Firestore reintenta; al
+     * reintentar, este candado ve el índice ocupado y aborta con un
+     * mensaje honesto que pide tocar Guardar otra vez.
+     *
+     * @param codigoAuto Código propuesto por [proponerCodigoAutoVerificado].
+     * @return El mismo código, listo para escribir.
+     * @throws IllegalStateException Si el índice ya está ocupado o el código viene vacío.
+     */
+    internal fun verificarCodigoAutoEnTransaccion(
+        tx: com.google.firebase.firestore.Transaction,
+        db: FirebaseFirestore,
+        clienteId: String,
+        sucursalId: String,
+        codigoAuto: String
+    ): String {
+        if (codigoAuto.isBlank()) {
+            throw IllegalStateException("Defecto del sistema [DEF-FMD-001]: No se recibió un código automático para verificar. Contacta a soporte.")
         }
-        if (candidatoLimpio.isBlank()) {
-            throw IllegalStateException("Defecto del sistema [DEF-FMD-001]: No se pudo asignar un código automático único para el producto. Contacta a soporte.")
+        val ref = CodigoBarraHelper.indiceRef(db, clienteId, sucursalId, codigoAuto)
+        if (tx.get(ref).exists()) {
+            throw IllegalStateException("El código automático justo fue asignado a otro producto. Toca Guardar otra vez.")
         }
-        return candidatoLimpio
+        return codigoAuto
     }
 
 }

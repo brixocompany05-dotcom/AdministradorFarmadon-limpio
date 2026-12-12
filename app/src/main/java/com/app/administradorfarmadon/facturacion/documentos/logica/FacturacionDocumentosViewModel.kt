@@ -10,61 +10,171 @@ import com.app.administradorfarmadon.facturacion.documentos.datos.FacturacionDoc
 import com.app.administradorfarmadon.facturacion.envio.datos.FacturacionEnvioRepository
 import com.app.administradorfarmadon.facturacion.envio.datos.ResultadoEnvioFiscal
 import com.app.administradorfarmadon.facturacion.envio.worker.FacturacionEnvioWorker
+import com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
  * ViewModel central de la bandeja de facturación electrónica.
- * Administra el estado reactivo bajo UDF y SSOT (R25), candados de concurrencia contra doble toque,
- * y desacoplamiento limpio de la UI respecto a workers de contingencia.
+ * Administra el estado reactivo bajo UDF y SSOT (R25), aislamiento estricto por sucursal activa (R1),
+ * candados de concurrencia contra doble toque, y transmisión / anulación fiscal ante SUNAT.
  */
 class FacturacionDocumentosViewModel @JvmOverloads constructor(
     private val docsRepository: FacturacionDocumentosRepository = FacturacionDocumentosRepository(),
     private val configRepository: FacturacionConfigRepository = FacturacionConfigRepository(),
-    private val envioRepository: FacturacionEnvioRepository = FacturacionEnvioRepository()
+    private val envioRepository: FacturacionEnvioRepository = FacturacionEnvioRepository(),
+    private val ventasRepository: VentasRepository = VentasRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FacturacionDocumentosUiState())
     val uiState: StateFlow<FacturacionDocumentosUiState> = _uiState.asStateFlow()
 
+    private var observacionSedeJob: Job? = null
+
     private val farmaciaId: String
         get() = SessionManager.clienteIdGarantizado
 
+    private val sucursalActivaId: String
+        get() = _uiState.value.sucursalActivaId.ifBlank {
+            SessionManager.sucursalIdEfectiva.ifBlank { SessionManager.sucursalId.ifBlank { "principal" } }
+        }
+
     init {
-        recargarMetricasServidor()
-        iniciarEscuchaDocumentos()
-        cargarDatosComplementarios()
+        observarCambiosDeSede()
+    }
+
+    private fun observarCambiosDeSede() {
+        viewModelScope.launch {
+            combine(SessionManager.sucursalFlow, SessionManager.sessionEpoch) { sucursal, epoch ->
+                val sede = sucursal.ifBlank { SessionManager.sucursalIdEfectiva.ifBlank { "principal" } }
+                sede to epoch
+            }
+                .distinctUntilChanged()
+                .collect { (sedeActiva, _) ->
+                    recargarParaSede(sedeActiva)
+                }
+        }
+    }
+
+    private fun recargarParaSede(sedeActiva: String) {
+        observacionSedeJob?.cancel()
+
+        val pestanaConservada = _uiState.value.pestanaActual
+        val nombreSede = SessionManager.sucursalNombre.ifBlank {
+            if (sedeActiva.equals("principal", ignoreCase = true)) "Sede principal" else sedeActiva
+        }
+
+        // Reinicio total del estado al cambiar de sede para impedir fuga visual entre sucursales (R1).
+        _uiState.value = FacturacionDocumentosUiState(
+            cargando = true,
+            pestanaActual = pestanaConservada,
+            sucursalActivaId = sedeActiva,
+            sucursalActivaNombre = nombreSede
+        )
+
+        val fId = farmaciaId
+        if (fId.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    cargando = false,
+                    error = "No se encontró sesión de farmacia activa."
+                )
+            }
+            return
+        }
+
+        observacionSedeJob = viewModelScope.launch {
+            // 1. Métricas iniciales de la sede
+            launch(Dispatchers.IO) {
+                try {
+                    val metricas = docsRepository.obtenerMetricasFiscales(fId, sedeActiva)
+                    _uiState.update { it.copy(metricasServidor = metricas) }
+                } catch (e: Exception) {
+                    Log.e("FacturacionDocsVM", "Error al obtener métricas fiscales ($sedeActiva): ${e.message}", e)
+                }
+            }
+
+            // 2. Escucha viva de documentos fiscales filtrada estrictamente por sede (R1, R8)
+            launch {
+                docsRepository.observarDocumentos(fId, sucursalId = sedeActiva, limite = 50)
+                    .catch { e ->
+                        _uiState.update {
+                            it.copy(
+                                cargando = false,
+                                error = "Error al conectar con la bandeja de facturación: ${e.message}"
+                            )
+                        }
+                    }
+                    .collect { lista ->
+                        var docAAutoseleccionar: FacturacionDocumento? = null
+                        _uiState.update { current ->
+                            docAAutoseleccionar = null
+                            val sigueExistiendo = current.documentoSeleccionadoId != null &&
+                                lista.any { it.id == current.documentoSeleccionadoId }
+                            val seleccionadoId = if (sigueExistiendo) current.documentoSeleccionadoId else null
+                            current.copy(
+                                cargando = false,
+                                documentos = lista,
+                                documentoSeleccionadoId = seleccionadoId,
+                                ventaVinculada = if (sigueExistiendo) current.ventaVinculada else null,
+                                cargandoVentaVinculada = false,
+                                error = null
+                            )
+                        }
+                        docAAutoseleccionar?.let { doc ->
+                            if (doc.ventaId.isNotBlank()) {
+                                cargarVentaVinculada(doc)
+                            }
+                        }
+                        recargarMetricasServidor()
+                    }
+            }
+
+            // 3. Emisor fiscal exclusivo de la sede activa
+            launch {
+                configRepository.observarEmisor(fId, sedeActiva)
+                    .catch { /* Falla tolerada en complementario */ }
+                    .collect { emisor ->
+                        _uiState.update { it.copy(emisor = emisor) }
+                    }
+            }
+        }
     }
 
     fun recargarMetricasServidor() {
         val fId = farmaciaId
-        if (fId.isBlank()) return
+        val sId = sucursalActivaId
+        if (fId.isBlank() || sId.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val metricas = docsRepository.obtenerMetricasFiscales(fId)
+                val metricas = docsRepository.obtenerMetricasFiscales(fId, sId)
                 _uiState.update { it.copy(metricasServidor = metricas) }
             } catch (e: Exception) {
-                Log.e("FacturacionDocsVM", "Error al obtener métricas fiscales agregadas del servidor: ${e.message}", e)
+                Log.e("FacturacionDocsVM", "Error al obtener métricas fiscales agregadas ($sId): ${e.message}", e)
             }
         }
     }
 
     fun cargarMas() {
         val fId = farmaciaId
-        if (fId.isBlank() || _uiState.value.cargandoMas || _uiState.value.finDeLista) return
+        val sId = sucursalActivaId
+        if (fId.isBlank() || sId.isBlank() || _uiState.value.cargandoMas || _uiState.value.finDeLista) return
         val docsActuales = _uiState.value.documentos
         val ultimoDoc = docsActuales.lastOrNull() ?: return
 
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(cargandoMas = true) }
             try {
-                val siguientes = docsRepository.cargarSiguientePagina(fId, ultimoDoc.fechaMs, 50)
+                val siguientes = docsRepository.cargarSiguientePagina(fId, sId, ultimoDoc.fechaMs, 50)
                 _uiState.update { current ->
                     if (siguientes.isEmpty()) {
                         current.copy(cargandoMas = false, finDeLista = true)
@@ -79,52 +189,9 @@ class FacturacionDocumentosViewModel @JvmOverloads constructor(
                     }
                 }
             } catch (e: Exception) {
-                Log.e("FacturacionDocsVM", "Error cargando más documentos: ${e.message}", e)
+                Log.e("FacturacionDocsVM", "Error cargando más documentos ($sId): ${e.message}", e)
                 _uiState.update { it.copy(cargandoMas = false) }
             }
-        }
-    }
-
-    private fun iniciarEscuchaDocumentos() {
-        if (farmaciaId.isBlank()) {
-            _uiState.update { it.copy(cargando = false, error = "No se encontró sesión de farmacia activa.") }
-            return
-        }
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(cargando = true) }
-            docsRepository.observarDocumentos(farmaciaId, limite = 50)
-                .catch { e ->
-                    _uiState.update {
-                        it.copy(
-                            cargando = false,
-                            error = "Error al conectar con la bandeja de facturación: ${e.message}"
-                        )
-                    }
-                }
-                .collect { lista ->
-                    _uiState.update { current ->
-                        current.copy(
-                            cargando = false,
-                            documentos = lista,
-                            error = null
-                        )
-                    }
-                    // Mantener las métricas globales del servidor sincronizadas al recibir nuevos comprobantes
-                    recargarMetricasServidor()
-                }
-        }
-    }
-
-    private fun cargarDatosComplementarios() {
-        if (farmaciaId.isBlank()) return
-
-        viewModelScope.launch {
-            configRepository.observarEmisor(farmaciaId)
-                .catch { /* Falla tolerada en complementario */ }
-                .collect { emisor ->
-                    _uiState.update { it.copy(emisor = emisor) }
-                }
         }
     }
 
@@ -137,7 +204,86 @@ class FacturacionDocumentosViewModel @JvmOverloads constructor(
     fun cerrarDetalle() = seleccionarDocumento(null)
 
     fun setFiltroEstado(estado: String) {
-        _uiState.update { it.copy(filtroEstado = estado) }
+        var nuevoDocParaCargar: FacturacionDocumento? = null
+        _uiState.update { current ->
+            nuevoDocParaCargar = null
+            val actualizado = current.copy(filtroEstado = estado)
+            val filtrados = actualizado.documentosFiltrados
+            val sigueVisible = actualizado.documentoSeleccionadoId != null &&
+                filtrados.any { it.id == actualizado.documentoSeleccionadoId }
+            if (sigueVisible) {
+                actualizado
+            } else {
+                actualizado.copy(
+                    documentoSeleccionadoId = null,
+                    ventaVinculada = null,
+                    cargandoVentaVinculada = false
+                )
+            }
+        }
+        nuevoDocParaCargar?.let { doc ->
+            if (doc.ventaId.isNotBlank()) {
+                cargarVentaVinculada(doc)
+            }
+        }
+    }
+
+    /**
+     * Refresca únicamente la bandeja activa: comprobantes recientes, métricas del servidor,
+     * emisor fiscal de la sede y venta asociada al comprobante seleccionado.
+     */
+    fun refrescarBandeja() {
+        val fId = farmaciaId
+        val sId = sucursalActivaId
+        if (fId.isBlank() || sId.isBlank() || _uiState.value.sincronizando) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(sincronizando = true, error = null) }
+            try {
+                val recientes = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    docsRepository.obtenerDocumentosRecientes(fId, sId, limite = 50)
+                }
+                val metricas = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    docsRepository.obtenerMetricasFiscales(fId, sId)
+                }
+                val emisorActualizado = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    try {
+                        configRepository.obtenerEmisor(fId, sId)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+
+                var docSeleccionadoActual: FacturacionDocumento? = null
+                _uiState.update { current ->
+                    val listaFinal = if (recientes.isNotEmpty() || current.documentos.isEmpty()) recientes else current.documentos
+                    val sigueSeleccionado = current.documentoSeleccionadoId != null &&
+                        listaFinal.any { it.id == current.documentoSeleccionadoId }
+                    val seleccionadoId = when {
+                        sigueSeleccionado -> current.documentoSeleccionadoId
+                        listaFinal.isNotEmpty() -> listaFinal.first().id
+                        else -> null
+                    }
+                    docSeleccionadoActual = listaFinal.find { it.id == seleccionadoId }
+                    current.copy(
+                        documentos = listaFinal,
+                        metricasServidor = metricas,
+                        emisor = emisorActualizado ?: current.emisor,
+                        documentoSeleccionadoId = seleccionadoId,
+                        sincronizando = false
+                    )
+                }
+                docSeleccionadoActual?.let { doc ->
+                    if (doc.ventaId.isNotBlank()) {
+                        _uiState.update { it.copy(cargandoVentaVinculada = true) }
+                        cargarVentaVinculada(doc)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("FacturacionDocsVM", "Error al refrescar bandeja ($sId): ${e.message}", e)
+                _uiState.update { it.copy(sincronizando = false) }
+            }
+        }
     }
 
     fun setFiltroFecha(fechaMs: Long?) {
@@ -321,17 +467,31 @@ class FacturacionDocumentosViewModel @JvmOverloads constructor(
         context: Context? = null,
         onFallaRed: (() -> Unit)? = null
     ) {
-        if (farmaciaId.isBlank() || _uiState.value.enviandoLote || _uiState.value.enviandoDocId != null) return
+        if (farmaciaId.isBlank() || _uiState.value.enviandoLote || _uiState.value.enviandoDocId != null || _uiState.value.anulandoDocId != null) return
 
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     enviandoLote = true,
+                    progresoLoteActual = 0,
+                    progresoLoteTotal = 0,
+                    progresoLoteNumero = "",
                     mensajeError = null,
                     mensajeExito = null
                 )
             }
-            val reporte = envioRepository.enviarLotePendientes(farmaciaId)
+            val reporte = envioRepository.enviarLotePendientes(
+                farmaciaId = farmaciaId,
+                sucursalId = sucursalActivaId
+            ) { actual, total, numero ->
+                _uiState.update {
+                    it.copy(
+                        progresoLoteActual = actual,
+                        progresoLoteTotal = total,
+                        progresoLoteNumero = numero
+                    )
+                }
+            }
             val exitosos = reporte.exitosos.size
             val enTramite = reporte.enTramite.size
             val fallidos = reporte.requierenAtencion.size
@@ -339,6 +499,9 @@ class FacturacionDocumentosViewModel @JvmOverloads constructor(
             _uiState.update {
                 it.copy(
                     enviandoLote = false,
+                    progresoLoteActual = 0,
+                    progresoLoteTotal = 0,
+                    progresoLoteNumero = "",
                     mostrarDialogoConfirmarLote = false,
                     resultadoLoteReciente = reporte,
                     mensajeExito = if (exitosos > 0) "Envío completado: $exitosos aceptados por SUNAT con CDR." else if (enTramite > 0) "$enTramite comprobantes quedaron en trámite." else null,
@@ -351,6 +514,131 @@ class FacturacionDocumentosViewModel @JvmOverloads constructor(
                     FacturacionEnvioWorker.encolarReintento(ctx.applicationContext, farmaciaId)
                 }
                 onFallaRed?.invoke()
+            }
+        }
+    }
+
+    /**
+     * Ejecuta la anulación fiscal o emisión de Nota de Crédito Electrónica del comprobante [doc]
+     * directamente desde Facturación Electrónica, devolviendo el stock si aplica y transmitiendo
+     * el documento resultante ante APISUNAT/SUNAT.
+     */
+    fun anularComprobanteFiscal(
+        doc: FacturacionDocumento,
+        motivo: String,
+        emitirNotaCredito: Boolean,
+        context: Context? = null,
+        onResultado: (exito: Boolean, mensaje: String) -> Unit = { _, _ -> }
+    ) {
+        if (farmaciaId.isBlank() ||
+            _uiState.value.anulandoDocId != null ||
+            _uiState.value.enviandoDocId != null ||
+            _uiState.value.enviandoLote
+        ) {
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    anulandoDocId = doc.id,
+                    mensajeError = null,
+                    mensajeExito = null
+                )
+            }
+
+            val resTransaccion = ventasRepository.anularComprobanteDesdeFacturacion(
+                doc = doc,
+                motivo = motivo,
+                emitirNotaCredito = emitirNotaCredito
+            )
+
+            val docGeneradoId = resTransaccion.getOrNull()
+            if (resTransaccion.isFailure || docGeneradoId.isNullOrBlank()) {
+                val msgError = resTransaccion.exceptionOrNull()?.message
+                    ?: "No se pudo registrar la anulación fiscal del comprobante."
+                _uiState.update {
+                    it.copy(
+                        anulandoDocId = null,
+                        mensajeError = msgError
+                    )
+                }
+                onResultado(false, msgError)
+                return@launch
+            }
+
+            // Transmitir el documento de baja / Nota de Crédito generado a APISUNAT/SUNAT
+            val resEnvio = envioRepository.enviarDocumento(farmaciaId, docGeneradoId)
+            recargarMetricasServidor()
+
+            when (resEnvio) {
+                is ResultadoEnvioFiscal.Aceptado -> {
+                    val etiqueta = if (emitirNotaCredito || doc.tipo.equals("FACTURA", ignoreCase = true)) {
+                        "Nota de Crédito emitida y aceptada por SUNAT (${doc.numeroCompleto}). Stock actualizado."
+                    } else {
+                        "Anulación y Comunicación de Baja aceptadas por SUNAT (${doc.numeroCompleto})."
+                    }
+                    _uiState.update {
+                        it.copy(
+                            anulandoDocId = null,
+                            mensajeExito = etiqueta
+                        )
+                    }
+                    onResultado(true, etiqueta)
+                }
+                is ResultadoEnvioFiscal.Enviado -> {
+                    val msg = "Documento registrado y en trámite ante SUNAT (ID: ${resEnvio.docIdProveedor})."
+                    _uiState.update {
+                        it.copy(
+                            anulandoDocId = null,
+                            mensajeExito = msg
+                        )
+                    }
+                    onResultado(true, msg)
+                }
+                is ResultadoEnvioFiscal.FallaRed -> {
+                    val msg = "Anulación guardada en caja/inventario; quedó en cola SUNAT por falta de conexión."
+                    _uiState.update {
+                        it.copy(
+                            anulandoDocId = null,
+                            mensajeExito = msg
+                        )
+                    }
+                    context?.let { ctx ->
+                        FacturacionEnvioWorker.encolarReintento(ctx.applicationContext, farmaciaId)
+                    }
+                    onResultado(true, msg)
+                }
+                is ResultadoEnvioFiscal.Rechazado -> {
+                    val msg = "SUNAT rechazó la baja/NC: ${resEnvio.motivo}"
+                    _uiState.update {
+                        it.copy(
+                            anulandoDocId = null,
+                            mensajeError = msg
+                        )
+                    }
+                    onResultado(false, msg)
+                }
+                is ResultadoEnvioFiscal.Excepcion -> {
+                    val msg = "Excepción SUNAT al transmitir baja/NC: ${resEnvio.motivo}. Puedes reintentar desde Documentos."
+                    _uiState.update {
+                        it.copy(
+                            anulandoDocId = null,
+                            mensajeError = msg
+                        )
+                    }
+                    onResultado(false, msg)
+                }
+                is ResultadoEnvioFiscal.Invalido -> {
+                    val msg = "Documento de baja/NC inválido: ${resEnvio.motivo}"
+                    _uiState.update {
+                        it.copy(
+                            anulandoDocId = null,
+                            mensajeError = msg
+                        )
+                    }
+                    onResultado(false, msg)
+                }
             }
         }
     }

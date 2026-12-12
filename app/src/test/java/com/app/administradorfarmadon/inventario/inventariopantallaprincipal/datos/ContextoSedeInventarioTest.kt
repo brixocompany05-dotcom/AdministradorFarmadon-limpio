@@ -56,17 +56,6 @@ class ContextoSedeInventarioTest {
     }
 
     @Test
-    fun `lista molde sin sede cierra con falla honesta`() = runBlocking {
-        val repo = InventarioFirestoreRepository(mockDb)
-        try {
-            repo.observarInventarioPaginadoMolde("FARM-1", "").toList()
-            fail("Sin sede debe fallar, no fingir vacío.")
-        } catch (e: IllegalStateException) {
-            assertEquals(mensaje, e.message)
-        }
-    }
-
-    @Test
     fun `productos por ids sin contexto cierra con falla honesta`() = runBlocking {
         val repo = InventarioFirestoreRepository(mockDb)
         try {
@@ -208,16 +197,5 @@ class ContextoSedeInventarioTest {
         val resultado = repo.leerLotesFrescos("", "SUC-1", listOf("PROD-1"))
         assertTrue(resultado.isFailure)
         assertEquals(mensaje, resultado.exceptionOrNull()?.message)
-    }
-
-    @Test
-    fun `escucha vieja sin farmacia cierra con falla honesta`() = runBlocking {
-        val repo = InventarioFirestoreRepository(mockDb)
-        try {
-            repo.observarInventario("").toList()
-            fail("Sin farmacia debe fallar, no fingir lista vacía.")
-        } catch (e: IllegalStateException) {
-            assertEquals(mensaje, e.message)
-        }
     }
 }

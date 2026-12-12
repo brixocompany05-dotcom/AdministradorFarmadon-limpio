@@ -5,12 +5,15 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compras.logica.MaquinaEstadosPedido
+import com.app.administradorfarmadon.compras.logica.PresentacionCompraHelper
 import com.app.administradorfarmadon.compras.logica.debeLiberarPuntero
 import com.app.administradorfarmadon.compras.logica.elegirNumeroOrdenLibre
+import com.app.administradorfarmadon.compras.logica.errorPedidoConExpediente
 import com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor
+import com.app.administradorfarmadon.compras.logica.tieneExpediente
 import com.app.administradorfarmadon.compras.modelo.*
-import com.app.administradorfarmadon.inventario.compartido.datos.resolverProveedorPorNombreEnTx
 import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
+import com.app.administradorfarmadon.inventario.compartido.logica.ProveedorContrato
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -101,11 +104,16 @@ internal class PedidosEscrituraDatos(
             return ordenVigente
         }
 
-        // REGLA DE ORO: solo se modifica lo pendiente, jamás lo ya ocurrido.
-        // ENVIADO intacta → crece el solicitado. ENTREGA_PARCIAL → crece el solicitado
-        // manteniendo intacto lo ya recibido (cantidadRecibida no se toca por construcción).
-        // Terminales (RECIBIDO/COMPLETADA_AJUSTE/CANCELADO) → prohibido agregar.
-        if (ordenVigente.estado != "ENVIADO" && ordenVigente.estado != "ENTREGA_PARCIAL") {
+        // REGLA DE ORO: solo se suman productos a una orden ENVIADO intacta (sin entregas ni factura).
+        // Si la orden ya está en ENTREGA_PARCIAL o tiene recepciones/factura establecida, está cerrada
+        // a agregados para no descuadrar la factura ni los faltantes de la recepción actual.
+        if (!MaquinaEstadosPedido.admiteSumarProductos(
+                estado = ordenVigente.estado,
+                recepcionesCount = ordenVigente.recepciones.size,
+                unidadesRecibidas = ordenVigente.totalUnidadesRecibidas,
+                montoFacturado = ordenVigente.montoFacturadoReal
+            )
+        ) {
             throw ErrorEnvioPedido.OrdenNoAdmiteAgregados(ordenVigente.numeroOrden, ordenVigente.estado)
         }
 
@@ -125,6 +133,12 @@ internal class PedidosEscrituraDatos(
         nuevosItems.forEach { nuevo ->
             val previo = itemsMap[nuevo.productoId]
             if (previo != null) {
+                if (!mismaPresentacion(previo, nuevo)) {
+                    throw IllegalArgumentException(
+                        "La orden ya tiene '${previo.productoNombre}' en ${previo.presentacion}. " +
+                            "Para pedir ${nuevo.presentacion}, espera a recibir esa orden o cancélala."
+                    )
+                }
                 val antes = previo.cantidad
                 val precioPrevio = previo.precioCompra
                 val precioNuevo = if (nuevo.precioCompra > 0.0) nuevo.precioCompra else precioPrevio
@@ -163,7 +177,7 @@ internal class PedidosEscrituraDatos(
             usuario = nombreUsuarioVigente(usuarioNombre),
             fechaLegible = fechaLegible,
             ahoraMs = ahoraMs,
-            detalle = "Se sumaron $totalUnidadesSumadas unidades a la orden en camino: ${lineasModificadas.joinToString("; ")}."
+            detalle = "Se sumaron $totalUnidadesSumadas unidades a la orden por recibir: ${lineasModificadas.joinToString("; ")}."
         )
 
         val itemsParaFirestore = itemsFinales.map { mapaItemPedido(it) }
@@ -203,6 +217,20 @@ internal class PedidosEscrituraDatos(
     }
 
     /**
+     * ¿La línea existente y la nueva hablan del mismo empaque?
+     *
+     * Si ambas traen id, manda el id. Si la orden es antigua y no lo trae, se
+     * compara el nombre visible. Nunca se mezclan cajas con blísters en la
+     * misma línea: eso multiplicaría o dividiría el stock por el factor.
+     */
+    private fun mismaPresentacion(a: ItemPedidoCompra, b: ItemPedidoCompra): Boolean {
+        if (a.presentacionId.isNotBlank() && b.presentacionId.isNotBlank()) {
+            return a.presentacionId == b.presentacionId
+        }
+        return a.presentacion.trim().equals(b.presentacion.trim(), ignoreCase = true)
+    }
+
+    /**
      * Concilia el borrador actual contra una orden previa ya existente por el mismo ticket de envío (R9, R14, R22).
      *
      * Si la orden ya existía en el servidor debido a un corte de red previo:
@@ -226,8 +254,6 @@ internal class PedidosEscrituraDatos(
      * @param usuarioNombre Nombre del usuario que realiza la operación.
      * @param ticketId Identificador del intento de envío para trazabilidad.
      * @param cartDocRef Referencia al documento de borrador principal a purgar tras consolidar.
-     * @param cartDocRefLegacy Referencia al documento de borrador legado si aplica.
-     * @param absorberBorradorLegado Si es true, purga también el documento legado.
      * @return [PedidoCompra] actualizado con las unidades consolidadas o la orden confirmada, o null si la orden no admite agregados.
      */
     internal fun conciliarOpcionesOrdenExistenteEnTx(
@@ -237,11 +263,10 @@ internal class PedidosEscrituraDatos(
         ordenExistente: PedidoCompra,
         carro: Map<String, Int>,
         catalogoProductos: Map<String, PharmProduct>,
+        selecciones: Map<String, SeleccionPresentacionCarrito>,
         usuarioNombre: String,
         ticketId: String,
-        cartDocRef: DocumentReference,
-        cartDocRefLegacy: DocumentReference?,
-        absorberBorradorLegado: Boolean
+        cartDocRef: DocumentReference
     ): PedidoCompra? {
         // Tras un corte de red, la orden ya contiene lo que se envió en el intento
         // anterior y el borrador que lo alimentó se borró en esa misma transacción.
@@ -254,28 +279,27 @@ internal class PedidosEscrituraDatos(
         if (itemsNuevos.isEmpty()) {
             // No hay ítems nuevos: todo lo del carrito ya fue guardado en el servidor.
             tx.delete(cartDocRef)
-            if (absorberBorradorLegado && cartDocRefLegacy != null) {
-                tx.delete(cartDocRefLegacy)
-            }
             return ordenExistente
         }
 
-        // Si la orden está abierta (ENVIADO o ENTREGA_PARCIAL), se suman automáticamente los ítems nuevos
-        if (ordenExistente.estado == "ENVIADO" || ordenExistente.estado == "ENTREGA_PARCIAL") {
+        // Solo se consolidan ítems si la orden está en ENVIADO intacta (sin recepciones ni factura)
+        if (MaquinaEstadosPedido.admiteSumarProductos(
+                estado = ordenExistente.estado,
+                recepcionesCount = ordenExistente.recepciones.size,
+                unidadesRecibidas = ordenExistente.totalUnidadesRecibidas,
+                montoFacturado = ordenExistente.montoFacturadoReal
+            )
+        ) {
             val faltantesNuevos = itemsNuevos.filter { (pId, _) -> pId !in catalogoProductos }
             if (faltantesNuevos.isNotEmpty()) {
                 throw ErrorEnvioPedido.ProductosFueraDeInventario
             }
             val itemsParaSumar = itemsNuevos.map { (prodId, cantidadNueva) ->
                 val prod = catalogoProductos[prodId]!!
-                ItemPedidoCompra(
-                    productoId = prod.id,
-                    productoNombre = prod.name,
-                    presentacion = prod.empaque.ifBlank { "Und" },
-                    categoria = prod.category,
-                    codigo = prod.code,
-                    precioCompra = Math.round(prod.purchasePrice * 100.0) / 100.0,
-                    cantidad = cantidadNueva
+                PresentacionCompraHelper.construirItemPedido(
+                    producto = prod,
+                    cantidad = cantidadNueva,
+                    seleccion = selecciones[prodId]
                 )
             }
             // Cada borrador absorbido lleva su propia huella para que la bitácora
@@ -294,9 +318,6 @@ internal class PedidosEscrituraDatos(
                 ticketId = subTicketId
             )
             tx.delete(cartDocRef)
-            if (absorberBorradorLegado && cartDocRefLegacy != null) {
-                tx.delete(cartDocRefLegacy)
-            }
             return ordenConsolidada
         }
 
@@ -308,8 +329,9 @@ internal class PedidosEscrituraDatos(
      * LOTE 1 - 1A: Operación atómica indivisible para enviar pedido desde carrito.
      * En una sola transacción de Firestore:
      * 1. Lee el borrador vigente del carrito en Firestore.
-     * 2. Si hay orden viva en camino, suma a ella (con ticketId para no duplicar, 1B, y precio nuevo 3.8).
-     *    Si no, crea la nueva orden, candado de número de orden y puntero de orden viva.
+     * 2. Si [sumarAOrdenExistente] es true y hay una orden viva intacta (sin entregas ni factura),
+     *    suma a ella (con ticketId para no duplicar, 1B, y precio nuevo 3.8).
+     *    Si no, crea una nueva orden independiente, candado de número de orden y puntero de orden viva.
      * 3. Borra el carrito del proveedor.
      * Todo ocurre en la misma transacción: éxito total o fallo total (cero borradores perdidos).
      */
@@ -322,7 +344,8 @@ internal class PedidosEscrituraDatos(
         usuarioNombre: String,
         farmaciaIdParam: String? = null,
         sucursalIdParam: String? = null,
-        absorberBorradorLegado: Boolean = false
+        sumarAOrdenExistente: Boolean = false,
+        seleccionesUi: Map<String, SeleccionPresentacionCarrito> = emptyMap()
     ): Result<PedidoCompra> {
         val ids = if (farmaciaIdParam != null && sucursalIdParam != null) {
             Pair(farmaciaIdParam, sucursalIdParam)
@@ -331,19 +354,30 @@ internal class PedidosEscrituraDatos(
                 ?: return Result.failure(ErrorEnvioPedido.SinSesion)
         }
         val (farmaciaId, sucursalId) = ids
-        val nombreProv = proveedorNombre.trim()
-        if (esPlaceholderProveedor(nombreProv)) {
+        val nombreProvRaw = proveedorNombre.trim()
+        val provIdLimpio = proveedorId.trim()
+        val esCompraSinProveedor = (provIdLimpio.isBlank() || esPlaceholderProveedor(provIdLimpio)) &&
+            esPlaceholderProveedor(nombreProvRaw)
+        if (!esCompraSinProveedor && esPlaceholderProveedor(nombreProvRaw)) {
             return Result.failure(ErrorEnvioPedido.ProveedorNoAsignado)
         }
+        val proveedorIdEfectivo = if (esCompraSinProveedor) "" else provIdLimpio
+        val nombreProv = if (esCompraSinProveedor) "Sin Proveedor" else nombreProvRaw
 
         val colCarrito = FarmadonPaths.carritoReposicion(firestore, farmaciaId, sucursalId)
-        val cartDocRef = carrito.docCarrito(colCarrito, proveedorId.takeIf { it.isNotBlank() }, nombreProv)
-        val cartDocRefLegacy = carrito.docCarritoLegado(colCarrito, nombreProv)
+        val cartDocRef = carrito.docCarrito(
+            colCarrito,
+            if (esCompraSinProveedor) null else proveedorIdEfectivo,
+            nombreProv
+        )
         val proveedoresCol = FarmadonPaths.proveedores(firestore, farmaciaId, sucursalId)
-        val nombresCol = FarmadonPaths.proveedoresNombres(firestore, farmaciaId, sucursalId)
 
         val colPedidos = FarmadonPaths.pedidosAbiertos(firestore, farmaciaId, sucursalId)
-        val punteroRef = FarmadonPaths.ordenViva(firestore, farmaciaId, sucursalId, proveedorId, nombreProv)
+        val punteroRef = if (esCompraSinProveedor) {
+            null
+        } else {
+            FarmadonPaths.ordenViva(firestore, farmaciaId, sucursalId, proveedorIdEfectivo, nombreProv)
+        }
         val idNuevoDoc = ticketId.trim().ifBlank { UUID.randomUUID().toString() }
         val nuevoPedidoRef = colPedidos.document(idNuevoDoc)
 
@@ -351,48 +385,83 @@ internal class PedidosEscrituraDatos(
             val resultadoPedido = firestore.runTransaction { tx ->
                 // ── FASE 1: TODAS LAS LECTURAS PRIMERO (Regla de oro Firestore) ──
                 val cartSnap = tx.get(cartDocRef)
-                val cartSnapLegacy = if (cartDocRefLegacy != null && cartDocRefLegacy.path != cartDocRef.path) {
-                    tx.get(cartDocRefLegacy)
-                } else null
 
-                // R13: un proveedor archivado no admite pedidos nuevos. Se
-                // verifica en el servidor para que una pantalla abierta no
-                // pueda saltarse el archivado hecho desde otra terminal.
-                // Si el pedido solo trae el nombre legado, se resuelve por la
-                // reserva única de nombres (`proveedores_nombres`): el candado
-                // no puede depender de que la pantalla mande un ID.
-                val proveedorSnap = if (proveedorId.isNotBlank()) {
-                    tx.get(proveedoresCol.document(proveedorId))
+                val altaProveedorLocal: AltaProveedorLocal?
+                if (esCompraSinProveedor) {
+                    altaProveedorLocal = null
                 } else {
-                    resolverProveedorPorNombreEnTx(tx, nombresCol, proveedoresCol, nombreProv)
-                }
-                if (proveedorSnap?.exists() == true && proveedorSnap.getBoolean("activo") == false) {
-                    throw ErrorEnvioPedido.ProveedorArchivado
+                    // R13: un proveedor archivado no admite pedidos nuevos. Se
+                    // verifica en el servidor para que una pantalla abierta no
+                    // pueda saltarse el archivado hecho desde otra terminal.
+                    // El pedido exige un proveedor real de la agenda. No existe
+                    // resolución por nombre: el ID es la identidad.
+                    if (proveedorId.isBlank()) {
+                        throw ErrorEnvioPedido.ProveedorNoAsignado
+                    }
+                    val proveedorSnap = tx.get(proveedoresCol.document(proveedorId))
+                    // La identidad vive solo en la agenda global. Se lee antes de
+                    // cualquier escritura para validar el estado real del proveedor.
+                    val maestroRef = FarmadonPaths.proveedoresMaestros(firestore, farmaciaId)
+                        .document(proveedorId)
+                    val maestroSnap = tx.get(maestroRef)
+                    if (!maestroSnap.exists()) {
+                        throw IllegalStateException(
+                            "El proveedor ya no existe en la agenda de la farmacia. Actualiza la lista."
+                        )
+                    }
+                    if (maestroSnap.getBoolean("activo") == false) {
+                        throw ErrorEnvioPedido.ProveedorArchivado
+                    }
+                    if (proveedorSnap.exists() && proveedorSnap.getBoolean("activo") == false) {
+                        throw ErrorEnvioPedido.ProveedorArchivado
+                    }
+                    // Primer pedido en esta sede: la ficha local nace en la MISMA
+                    // transacción, solo con operación y saldo en cero.
+                    altaProveedorLocal = if (!proveedorSnap.exists()) {
+                        AltaProveedorLocal(
+                            ficha = ProveedorContrato.fichaLocalCreacion(proveedorId, 0.0),
+                            maestroRef = maestroRef,
+                            sedeId = sucursalId,
+                            sedeNombre = SessionManager.sucursalNombre.ifBlank { sucursalId }
+                        )
+                    } else null
                 }
 
-                val punteroSnap = tx.get(punteroRef)
-                val idOrdenViva = punteroSnap.getString("pedidoId")?.trim().orEmpty()
+                val punteroSnap = punteroRef?.let { tx.get(it) }
+                val idOrdenViva = punteroSnap?.getString("pedidoId")?.trim().orEmpty()
                 val docVivaRef = if (idOrdenViva.isNotBlank() && idOrdenViva != nuevoPedidoRef.id) {
                     colPedidos.document(idOrdenViva)
                 } else null
                 val snapViva = docVivaRef?.let { tx.get(it) }
-                val ordenVivaValida = if (snapViva != null && snapViva.exists()) {
-                    val estado = snapViva.getString("estado").orEmpty()
+                val ordenVivaValida = if (sumarAOrdenExistente && snapViva != null && snapViva.exists()) {
+                    val ordenVivaMapeada = mapearPedido(snapViva)
                     val provVivaId = snapViva.getString("proveedorId")?.trim().orEmpty()
                     val provVivaNombre = snapViva.getString("proveedorNombre")?.trim().orEmpty()
-                    // R1: la orden viva debe pertenecer al proveedor de esta llave.
-                    // Si el proveedor solicitante tiene ID, una orden SIN ID no se
-                    // consolida (posible homónimo legado). Solo se compara por nombre
-                    // cuando el solicitante tampoco tiene ID.
                     val perteneceAlProveedor = when {
                         proveedorId.isNotBlank() && provVivaId.isNotBlank() -> provVivaId == proveedorId
                         proveedorId.isNotBlank() && provVivaId.isBlank() -> false
                         else -> provVivaNombre.isNotBlank() && provVivaNombre.equals(nombreProv, ignoreCase = true)
                     }
-                    if (perteneceAlProveedor && (estado == "ENVIADO" || estado == "ENTREGA_PARCIAL")) snapViva else null
+                    val admiteSumar = ordenVivaMapeada != null &&
+                        MaquinaEstadosPedido.admiteSumarProductos(
+                            estado = ordenVivaMapeada.estado,
+                            recepcionesCount = ordenVivaMapeada.recepciones.size,
+                            unidadesRecibidas = ordenVivaMapeada.totalUnidadesRecibidas,
+                            montoFacturado = ordenVivaMapeada.montoFacturadoReal
+                        )
+                    if (perteneceAlProveedor && admiteSumar) snapViva else null
                 } else null
 
                 val snapNuevo = if (ordenVivaValida == null) tx.get(nuevoPedidoRef) else null
+
+                // REGLA DE EXPEDIENTE (R13): la orden viva del proveedor se lee
+                // dentro de la transacción. Si ya recibió mercadería o tiene monto
+                // de factura fijado, no se suma ni se crea otro pedido: se bloquea
+                // aquí, y un cambio concurrente en esa orden obliga a reintentar.
+                val pedidoVivo = snapViva?.takeIf { it.exists() }?.let { mapearPedido(it) }
+                if (pedidoVivo != null && tieneExpediente(pedidoVivo)) {
+                    throw errorPedidoConExpediente(pedidoVivo)
+                }
 
                 // Extraer ítems del carrito por id.
                 val carro = mutableMapOf<String, Int>()
@@ -401,19 +470,15 @@ internal class PedidosEscrituraDatos(
                     val cantidad = carrito.cantidadDeItemCarrito(valor)
                     if (cantidad > 0 && clave != null) carro[clave.toString()] = cantidad
                 }
-                // R1: el borrador legado por nombre se suma al envío solo cuando
-                // pertenece sin duda a esta ficha (absorberBorradorLegado); son
-                // partes del mismo borrador. Con homónimos no se toca.
-                if (absorberBorradorLegado && cartSnapLegacy != null && cartSnapLegacy.exists()) {
-                    val legItems = cartSnapLegacy.get("items") as? Map<*, *>
-                    if (legItems != null) {
-                        for ((k, v) in legItems) {
-                            if (k == null) continue
-                            val cantidad = carrito.cantidadDeItemCarrito(v)
-                            if (cantidad > 0) carro[k.toString()] = (carro[k.toString()] ?: 0) + cantidad
-                        }
-                    }
-                }
+
+                // Presentación elegida por la persona en cada línea del carrito.
+                // Viaja en el mismo documento y se lee en la misma transacción.
+                val selecciones = mutableMapOf<String, SeleccionPresentacionCarrito>()
+                selecciones.putAll(carrito.seleccionesDeDocumento(cartSnap))
+                // La selección viva de la pantalla manda sobre la foto del carrito:
+                // si la persona elige un empaque y envía de inmediato, el pedido
+                // no puede nacer con la presentación vieja por una carrera de red.
+                selecciones.putAll(seleccionesUi)
 
                 // ── LECTURA QUIRÚRGICA DE PRODUCTOS DEL BORRADOR (Fase B, F2, R24) ──
                 // Se leen del servidor únicamente las fichas de los productos presentes
@@ -448,11 +513,10 @@ internal class PedidosEscrituraDatos(
                                 ordenExistente = ordenVivaObj,
                                 carro = carro,
                                 catalogoProductos = catalogoProductos,
+                                selecciones = selecciones,
                                 usuarioNombre = usuarioNombre,
                                 ticketId = ticketId,
-                                cartDocRef = cartDocRef,
-                                cartDocRefLegacy = if (cartSnapLegacy != null && cartSnapLegacy.exists()) cartDocRefLegacy else null,
-                                absorberBorradorLegado = absorberBorradorLegado
+                                cartDocRef = cartDocRef
                             )
                             if (resultado != null) return@runTransaction resultado
                         }
@@ -468,11 +532,10 @@ internal class PedidosEscrituraDatos(
                             ordenExistente = ordenExistente,
                             carro = carro,
                             catalogoProductos = catalogoProductos,
+                            selecciones = selecciones,
                             usuarioNombre = usuarioNombre,
                             ticketId = ticketId,
-                            cartDocRef = cartDocRef,
-                            cartDocRefLegacy = if (cartSnapLegacy != null && cartSnapLegacy.exists()) cartDocRefLegacy else null,
-                            absorberBorradorLegado = absorberBorradorLegado
+                            cartDocRef = cartDocRef
                         )
                         if (resultado != null) return@runTransaction resultado
                     }
@@ -490,14 +553,10 @@ internal class PedidosEscrituraDatos(
 
                 val itemsVigentes = carro.map { (productoId, cantidad) ->
                     val prod = catalogoProductos[productoId]!!
-                    ItemPedidoCompra(
-                        productoId = prod.id,
-                        productoNombre = prod.name,
-                        presentacion = prod.empaque.ifBlank { "Und" },
-                        categoria = prod.category,
-                        codigo = prod.code,
-                        precioCompra = Math.round(prod.purchasePrice * 100.0) / 100.0,
-                        cantidad = cantidad
+                    PresentacionCompraHelper.construirItemPedido(
+                        producto = prod,
+                        cantidad = cantidad,
+                        seleccion = selecciones[productoId]
                     )
                 }
 
@@ -571,7 +630,7 @@ internal class PedidosEscrituraDatos(
                             numeroOrden = numFinal,
                             farmaciaId = farmaciaId,
                             sucursalId = sucursalId,
-                            proveedorId = proveedorId,
+                            proveedorId = proveedorIdEfectivo,
                             proveedorNombre = nombreProv,
                             proveedorRuc = proveedorRuc.trim(),
                             proveedorTelefono = proveedorTelefono.trim(),
@@ -585,6 +644,27 @@ internal class PedidosEscrituraDatos(
                             bitacora = bitacoraInicial,
                             ticketsConsolidacion = ticketsList
                         )
+
+                        // Alta de la ficha local desde la agenda global (primer uso en esta sede).
+                        // Nace solo con operación y saldo 0: no copia identidad ni dinero ajeno.
+                        altaProveedorLocal?.let { alta ->
+                            tx.set(proveedoresCol.document(proveedorId), alta.ficha, SetOptions.merge())
+                            // La agenda global suma esta sede para que el conteo "X sedes"
+                            // y la pausa por sede reflejen la verdad.
+                            tx.set(
+                                alta.maestroRef,
+                                mapOf(
+                                    "sedes" to mapOf(
+                                        alta.sedeId to ProveedorContrato.entradaSede(
+                                            alta.sedeNombre,
+                                            true
+                                        )
+                                    ),
+                                    "actualizadoEl" to FieldValue.serverTimestamp()
+                                ),
+                                SetOptions.merge()
+                            )
+                        }
 
                         tx.set(nuevoPedidoRef, data)
 
@@ -601,24 +681,26 @@ internal class PedidosEscrituraDatos(
                             )
                         }
 
-                        tx.set(
-                            punteroRef,
-                            mapOf(
-                                "pedidoId" to nuevoPedidoRef.id,
-                                "proveedorId" to proveedorId,
-                                "proveedorNombre" to nombreProv,
-                                "estado" to "ENVIADO",
-                                "actualizadoEl" to FieldValue.serverTimestamp()
-                            ),
-                            SetOptions.merge()
-                        )
+                        if (punteroRef != null) {
+                            tx.set(
+                                punteroRef,
+                                mapOf(
+                                    "pedidoId" to nuevoPedidoRef.id,
+                                    "proveedorId" to proveedorId,
+                                    "proveedorNombre" to nombreProv,
+                                    "estado" to "ENVIADO",
+                                    "actualizadoEl" to FieldValue.serverTimestamp()
+                                ),
+                                SetOptions.merge()
+                            )
+                        }
 
                         ordenResultante = PedidoCompra(
                             id = nuevoPedidoRef.id,
                             numeroOrden = numFinal,
                             farmaciaId = farmaciaId,
                             sucursalId = sucursalId,
-                            proveedorId = proveedorId,
+                            proveedorId = proveedorIdEfectivo,
                             proveedorNombre = nombreProv,
                             proveedorRuc = proveedorRuc.trim(),
                             proveedorTelefono = proveedorTelefono.trim(),
@@ -642,10 +724,6 @@ internal class PedidosEscrituraDatos(
                 // ── FASE 3: BORRADO DEL CARRITO EN LA MISMA TRANSACCIÓN ──
                 if (cartSnap.exists()) {
                     tx.delete(cartDocRef)
-                }
-                // R1: solo se borra el legado si se absorbió (nombre único de la ficha).
-                if (absorberBorradorLegado && cartSnapLegacy != null && cartSnapLegacy.exists() && cartDocRefLegacy != null) {
-                    tx.delete(cartDocRefLegacy)
                 }
 
                 ordenResultante
@@ -753,10 +831,25 @@ internal class PedidosEscrituraDatos(
                 if (pedido.presenciaActiva(HoraServidor.ahoraMs())) {
                     throw IllegalStateException("No se puede cancelar: '${pedido.recepcionEditandoPor}' está recibiendo esta orden ahora. Debe finalizar o cerrar la recepción antes de cancelar la orden.")
                 }
-                // C6: la misma verdad que la UI y el test (AnulacionHonestaRecalculoTest):
-                // solo las entregas FÍSICAS cuentan. Un acta de anulación no impide cancelar.
-                if (!MaquinaEstadosPedido.puedeCancelar(pedido.estado, pedido.totalEntregasFisicas)) {
-                    throw IllegalStateException("No se puede cancelar una orden en estado ${pedido.estado} o que ya tiene entregas parciales.")
+                // Cualquier entrega física, factura viva o pago forma un expediente
+                // que no se puede romper con una cancelación. Las actas de anulación
+                // no bloquean: la mercadería ya fue devuelta.
+                val tieneFacturaViva = pedido.recepciones.any {
+                    it.numeroFactura.isNotBlank() &&
+                        !it.esAnulacion &&
+                        !it.esNotaCredito &&
+                        !it.esDevolucion
+                }
+                if (!MaquinaEstadosPedido.puedeCancelar(
+                        pedido.estado,
+                        pedido.totalEntregasFisicas,
+                        pedido.montoFacturadoReal,
+                        tieneFacturaViva
+                    )
+                ) {
+                    throw IllegalStateException(
+                        "No se puede cancelar una orden con mercadería recibida, factura viva o pagos registrados. Usa un ajuste o una devolución."
+                    )
                 }
                 if (!MaquinaEstadosPedido.puedeTransicionar(pedido.estado, "CANCELADO")) {
                     throw IllegalStateException("Transición prohibida: de '${pedido.estado}' a 'CANCELADO'.")
@@ -887,3 +980,18 @@ internal class PedidosEscrituraDatos(
         }
     }
 }
+
+/**
+ * Ficha local que nace al usar por primera vez un proveedor global.
+ *
+ * @param ficha Documento operativo con saldo en cero y sin identidad copiada.
+ * @param maestroRef Ficha maestra a la que se suma esta sede.
+ * @param sedeId Sede que empieza a usar al proveedor.
+ * @param sedeNombre Nombre visible de esa sede.
+ */
+private data class AltaProveedorLocal(
+    val ficha: Map<String, Any>,
+    val maestroRef: DocumentReference,
+    val sedeId: String,
+    val sedeNombre: String
+)

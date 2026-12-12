@@ -17,6 +17,13 @@ object EtiquetaMetodoPago {
         return corto.ifBlank { limpio }
     }
 
+    /** Detalle de la cuenta configurada (teléfono, banco, titular) separado del nombre del método. */
+    fun detalleCuenta(etiquetaMetodo: String): String {
+        val limpio = etiquetaMetodo.trim()
+        if (!limpio.contains(" · ")) return ""
+        return limpio.substringAfter(" · ").trim()
+    }
+
     /**
      * ¿Este método deja constancia con número de operación?
      * El efectivo NO; Yape, Plin, Transferencia y Cheque SÍ.
@@ -31,6 +38,21 @@ object EtiquetaMetodoPago {
     fun esValidaParaProveedor(instancia: InstanciaPago): Boolean {
         if (!instancia.activa) return false
         return TIPOS_PAGO_FIJOS.firstOrNull { it.id == instancia.tipoId }?.paraPagoProveedores == true
+    }
+
+    /**
+     * ¿Este método de pago sale del cajón físico de efectivo?
+     * Solo el tipo EFECTIVO pasa por el mostrador: un abono con este método debe
+     * generar el egreso de caja correspondiente; Yape, Plin o transferencia viven
+     * fuera del cajón y no mueven la caja.
+     */
+    fun saleDelCajonFisico(metodoPago: String): Boolean {
+        val corto = nombreCorto(metodoPago)
+        if (corto.isBlank()) return false
+        val tipo = TIPOS_PAGO_FIJOS.firstOrNull { tipo ->
+            tipo.nombre.equals(corto, ignoreCase = true) || tipo.id.equals(corto, ignoreCase = true)
+        }
+        return tipo?.id.equals("EFECTIVO", ignoreCase = true)
     }
 
     fun deInstancia(instancia: InstanciaPago): String {

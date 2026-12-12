@@ -63,13 +63,16 @@ object RecepcionContrato {
         "presentacion",
         "loteNumero",
         "vencimiento",
+        "codigoBarras",
         "cantidadComprada",
         "bonificacionGratis",
         "cantidadTotal",
         "costoUnitarioReal",
         "costoTotalReal",
         "esAdicional",
-        "factorContenido"
+        "factorContenido",
+        "unidadContenido",
+        "contenidoPresentaciones"
     )
 
     /**
@@ -82,26 +85,42 @@ object RecepcionContrato {
         presentacion: String,
         loteNumero: String,
         vencimiento: String,
+        codigoBarras: String = "",
         cantidadComprada: Int,
         bonificacionGratis: Int,
-        cantidadTotal: Int,
+        cantidadTotal: Double,
         costoUnitarioReal: Double,
         costoTotalReal: Double,
+        presentacionId: String = "",
+        presentacionPedida: String = "",
+        factorPedido: Double = 0.0,
+        presentacionCambiada: Boolean = false,
+        cantidadPedidoEquivalente: Int = 0,
         esAdicional: Boolean = false,
-        factorContenido: Double = 1.0
+        factorContenido: Double = 1.0,
+        unidadContenido: String = "",
+        contenidoPresentaciones: Map<String, Double> = emptyMap()
     ): Map<String, Any> = mapOf(
         "productoId" to productoId,
         "productoNombre" to productoNombre,
         "presentacion" to presentacion,
+        "presentacionId" to presentacionId,
+        "presentacionPedida" to presentacionPedida,
+        "factorPedido" to factorPedido,
+        "presentacionCambiada" to presentacionCambiada,
+        "cantidadPedidoEquivalente" to cantidadPedidoEquivalente,
         "loteNumero" to loteNumero.trim().uppercase(),
         "vencimiento" to vencimiento.trim(),
+        "codigoBarras" to codigoBarras.trim().uppercase(),
         "cantidadComprada" to cantidadComprada,
         "bonificacionGratis" to bonificacionGratis,
         "cantidadTotal" to cantidadTotal,
         "costoUnitarioReal" to costoUnitarioReal,
         "costoTotalReal" to costoTotalReal,
         "esAdicional" to esAdicional,
-        "factorContenido" to factorContenido
+        "factorContenido" to factorContenido,
+        "unidadContenido" to unidadContenido.trim(),
+        "contenidoPresentaciones" to contenidoPresentaciones
     )
 
     /**
@@ -113,13 +132,21 @@ object RecepcionContrato {
         presentacion = item.presentacion,
         loteNumero = item.loteNumero,
         vencimiento = item.vencimiento,
+        codigoBarras = item.codigoBarras,
         cantidadComprada = item.cantidadComprada,
         bonificacionGratis = item.bonificacionGratis,
         cantidadTotal = item.cantidadTotal,
         costoUnitarioReal = item.costoUnitarioReal,
         costoTotalReal = item.costoTotalReal,
+        presentacionId = item.presentacionId,
+        presentacionPedida = item.presentacionPedida,
+        factorPedido = item.factorPedido,
+        presentacionCambiada = item.presentacionCambiada,
+        cantidadPedidoEquivalente = item.cantidadPedidoEquivalente,
         esAdicional = item.esAdicional,
-        factorContenido = item.factorContenido
+        factorContenido = item.factorContenido,
+        unidadContenido = item.unidadContenido,
+        contenidoPresentaciones = item.contenidoPresentaciones
     )
 
     /**
@@ -260,7 +287,7 @@ object RecepcionContrato {
                     vencimiento = "",
                     cantidadComprada = cantidad.toInt(),
                     bonificacionGratis = 0,
-                    cantidadTotal = cantidad.toInt(),
+                    cantidadTotal = cantidad,
                     costoUnitarioReal = if (cantidad > 0) monto / cantidad else monto,
                     costoTotalReal = monto
                 )

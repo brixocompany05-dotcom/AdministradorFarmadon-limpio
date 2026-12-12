@@ -3,12 +3,16 @@ package com.app.administradorfarmadon.autenticacion.login.logica
 import android.content.Context
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.LoginRepository
+import com.app.administradorfarmadon.autenticacion.login.modelo.CausaVerificacion
 import com.app.administradorfarmadon.autenticacion.login.modelo.ResultadoVerificacionPostLogin
 import com.app.administradorfarmadon.autenticacion.login.modelo.VerificacionInicial
 import com.google.firebase.firestore.DocumentSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /**
  * Gestor de verificación de sesión preexistente al abrir la aplicación (R21, R25).
@@ -33,8 +37,44 @@ class GestorSesionInicial(
 
     private val TAG = "GestorSesionInicial"
 
+    private companion object {
+        /**
+         * Tope total de una verificación de arranque: pasado este tiempo se
+         * informa la causa y se reintenta al volver la red, en vez de colgar
+         * minutos en reintentos de lectura encadenados tras un parpadeo de
+         * red al despertar la tablet.
+         */
+        const val TIMEOUT_VERIFICACION_TOTAL_MS = 12_000L
+    }
+
+    private var verificacionJob: Job? = null
+
     fun verificar() {
-        scope.launch {
+        verificacionJob?.cancel()
+        verificacionJob = scope.launch {
+            try {
+                withTimeout(TIMEOUT_VERIFICACION_TOTAL_MS) { verificarUnaVez() }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(
+                    TAG,
+                    "[SESION] Verificación inicial venció el tope total (${TIMEOUT_VERIFICACION_TOTAL_MS}ms); se informa y se reintenta cuando la red responda"
+                )
+                actualizarEstado {
+                    it.copy(
+                        verificacionInicial = VerificacionInicial.NoVerificable(
+                            CausaVerificacion(
+                                codigo = "TIMEOUT_VERIFICACION",
+                                detalle = "La verificación de sesión tardó más de lo habitual en responder.",
+                                reintentable = true
+                            )
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun verificarUnaVez() {
             actualizarEstado { it.copy(verificacionInicial = VerificacionInicial.Pendiente) }
             val uid = repository.obtenerUsuarioActualUid()
             if (uid.isNullOrBlank()) {
@@ -42,7 +82,7 @@ class GestorSesionInicial(
                     motivo = "No encontramos una sesión abierta. Ingresa de nuevo con tu correo y contraseña.",
                     titulo = "Sesión no encontrada"
                 )) }
-                return@launch
+                return
             }
 
             val userDoc = try {
@@ -61,14 +101,14 @@ class GestorSesionInicial(
                         )
                     )
                 }
-                return@launch
+                return
             }
 
             if (!userDoc.exists()) {
                 // Sin ficha todavía puede ser un postulante con solicitud en
                 // trámite. Se pregunta al servidor antes de negar: solo se cierra
                 // la sesión cuando no hay ni ficha ni solicitud (R21).
-                if (resolverSolicitudSinFicha(uid)) return@launch
+                if (resolverSolicitudSinFicha(uid)) return
 
                 negarAcceso(
                     "Tu usuario ya no existe en el sistema. Contacta a soporte de BRIXO.",
@@ -80,7 +120,7 @@ class GestorSesionInicial(
                         titulo = "No pudimos verificar tu acceso"
                     ))
                 }
-                return@launch
+                return
             }
 
             val emailSesion = repository.obtenerUsuarioActualEmail() ?: ""
@@ -97,7 +137,7 @@ class GestorSesionInicial(
                         )
                     )
                 }
-                return@launch
+                return
             }
 
             when (resultado) {
@@ -131,7 +171,6 @@ class GestorSesionInicial(
                         it.copy(verificacionInicial = VerificacionInicial.NoVerificable(resultado.causa))
                     }
             }
-        }
     }
 
     /**

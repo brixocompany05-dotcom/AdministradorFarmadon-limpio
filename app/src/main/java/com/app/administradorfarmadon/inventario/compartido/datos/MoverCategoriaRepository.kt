@@ -276,8 +276,12 @@ class MoverCategoriaRepository(
     ): Resultado {
         val cid = clienteId()
 
-        onProgreso(Progreso(0, 0, fase = "Consultando productos en todas las sucursales..."))
+        onProgreso(Progreso(0, 0, fase = "Consultando productos..."))
         val sedesIds = listarSucursales()
+        val variasSedes = sedesIds.size > 1
+        if (variasSedes) {
+            onProgreso(Progreso(0, 0, fase = "Consultando productos en todas las sucursales..."))
+        }
 
         val docsPorSede = mutableMapOf<String, List<com.google.firebase.firestore.DocumentSnapshot>>()
         var total = 0
@@ -300,7 +304,13 @@ class MoverCategoriaRepository(
             // Si todos los productos de todas las sedes más la eliminación del origen caben en un solo lote (<= 450),
             // se ejecutan en una ÚNICA escritura atómica db.batch().commit() donde o escribe todo o no escribe nada.
             if (total + 1 <= TAMANO_TANDA) {
-                onProgreso(Progreso(0, total, fase = "Guardando cambios en todas las sucursales..."))
+                onProgreso(
+                    Progreso(
+                        0,
+                        total,
+                        fase = if (variasSedes) "Guardando cambios en todas las sucursales..." else "Guardando cambios..."
+                    )
+                )
                 val batch = db.batch()
                 docsPorSede.forEach { (sid, docs) ->
                     val inv = FarmadonPaths.inventario(db, cid, sid)
@@ -346,7 +356,14 @@ class MoverCategoriaRepository(
                     }
                     batch.commit().await()
                     movidos += tanda.size
-                    onProgreso(Progreso(movidos, total, fase = "Actualizando productos en sucursal $sid...", sucursalActual = sid))
+                    onProgreso(
+                        Progreso(
+                            movidos,
+                            total,
+                            fase = if (variasSedes) "Actualizando productos en sucursal $sid..." else "Actualizando productos...",
+                            sucursalActual = sid
+                        )
+                    )
                 }
                 sedes++
             }
@@ -423,8 +440,12 @@ class MoverCategoriaRepository(
     ): Resultado {
         val cid = clienteId()
 
-        onProgreso(Progreso(0, 0, fase = "Consultando productos en todas las sucursales..."))
+        onProgreso(Progreso(0, 0, fase = "Consultando productos..."))
         val sedesIds = listarSucursales()
+        val variasSedes = sedesIds.size > 1
+        if (variasSedes) {
+            onProgreso(Progreso(0, 0, fase = "Consultando productos en todas las sucursales..."))
+        }
 
         val docsPorSede = mutableMapOf<String, List<com.google.firebase.firestore.DocumentSnapshot>>()
         var total = 0
@@ -445,7 +466,13 @@ class MoverCategoriaRepository(
         try {
             // CASO TODO O NADA ATÓMICO (total + 1 <= TAMANO_TANDA):
             if (total + 1 <= TAMANO_TANDA) {
-                onProgreso(Progreso(0, total, fase = "Actualizando nombre en todas las sucursales..."))
+                onProgreso(
+                    Progreso(
+                        0,
+                        total,
+                        fase = if (variasSedes) "Actualizando nombre en todas las sucursales..." else "Actualizando nombre..."
+                    )
+                )
                 val batch = db.batch()
                 docsPorSede.forEach { (sid, docs) ->
                     val inv = FarmadonPaths.inventario(db, cid, sid)
@@ -494,7 +521,14 @@ class MoverCategoriaRepository(
                     }
                     batch.commit().await()
                     movidos += tanda.size
-                    onProgreso(Progreso(movidos, total, fase = "Actualizando productos en sucursal $sid...", sucursalActual = sid))
+                    onProgreso(
+                        Progreso(
+                            movidos,
+                            total,
+                            fase = if (variasSedes) "Actualizando productos en sucursal $sid..." else "Actualizando productos...",
+                            sucursalActual = sid
+                        )
+                    )
                 }
                 sedes++
             }

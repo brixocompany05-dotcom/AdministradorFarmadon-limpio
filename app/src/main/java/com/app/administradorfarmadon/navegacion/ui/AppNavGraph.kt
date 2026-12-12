@@ -1,8 +1,8 @@
 package com.app.administradorfarmadon.navegacion.ui
 
 import androidx.camera.core.ExperimentalGetImage
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,6 +16,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.app.administradorfarmadon.analitica_reportes.ui.AnaliticaReportesScreen
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.logica.PermisosSesion
 import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.configuracion.sucursales.logica.PermisoSucursales
 import com.app.administradorfarmadon.configuracion.plan.ui.GestionPlanScreen
@@ -23,6 +24,8 @@ import com.app.administradorfarmadon.configuracion.sucursales.logica.SucursalesV
 import com.app.administradorfarmadon.configuracion.sucursales.ui.SucursalesScreen
 import com.app.administradorfarmadon.configuracion.ui.ConfiguracionScreen
 import com.app.administradorfarmadon.configuracion.metodospago.ui.MetodosPagoScreen
+import com.app.administradorfarmadon.cuentas_por_cobrar.ui.ConfiguracionFiadoScreen
+import com.app.administradorfarmadon.cuentas_por_cobrar.ui.CuentasPorCobrarScreen
 import com.app.administradorfarmadon.configuracion.pos.ui.PosConfigScreen
 import com.app.administradorfarmadon.configuracion.usuarios.logica.UsuariosViewModel
 import com.app.administradorfarmadon.configuracion.usuarios.ui.UsuariosScreen
@@ -44,21 +47,36 @@ fun AppNavGraph(
     navController: NavHostController,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
+    planPermiteMultiSede: Boolean = false,
+    permisosModulos: Map<String, Boolean> = emptyMap(),
+    sucursales: List<com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal> = emptyList(),
+    soporteViewModel: com.app.administradorfarmadon.soporte.logica.SoporteViewModel? = null,
     onInventoryDetailStateChanged: (Boolean) -> Unit = {},
-    onFocusModeChanged: (Boolean) -> Unit = {}
+    onFocusModeChanged: (Boolean) -> Unit = {},
+    onNavegarAModulo: (String) -> Unit = {},
+    onIntentarSalirApp: () -> Unit = {}
 ) {
+    val volverSeguro: () -> Unit = {
+        if (!navController.popBackStack()) {
+            onIntentarSalirApp()
+        }
+    }
     NavHost(
         navController = navController,
         startDestination = "inventario",
         modifier = modifier,
-        enterTransition = { fadeIn(animationSpec = androidx.compose.animation.core.tween(150)) },
-        exitTransition = { fadeOut(animationSpec = androidx.compose.animation.core.tween(150)) },
-        popEnterTransition = { fadeIn(animationSpec = androidx.compose.animation.core.tween(150)) },
-        popExitTransition = { fadeOut(animationSpec = androidx.compose.animation.core.tween(150)) }
+        enterTransition = { EnterTransition.None },
+        exitTransition = { ExitTransition.None },
+        popEnterTransition = { EnterTransition.None },
+        popExitTransition = { ExitTransition.None }
     ) {
         // --- INVENTARIO ---
-        val pantallaInventario: @Composable (String?, Boolean, Boolean, () -> Unit) -> Unit = { productoIdInicial, abrirEnModoEntrada, volverACrearTrasEntrada, onConsumir ->
+        val pantallaInventario: @Composable (String?, Boolean, Boolean, Boolean, Boolean, () -> Unit) -> Unit = { productoIdInicial, abrirEnModoEntrada, volverACrearTrasEntrada, abrirAlertasInicial, abrirTrasladosInicial, onConsumir ->
+            val owner = LocalContext.current as? androidx.lifecycle.ViewModelStoreOwner
+            val vmInv: com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioViewModel =
+                if (owner != null) viewModel(viewModelStoreOwner = owner) else viewModel()
             InventarioScreen(
+                viewModel = vmInv,
                 onNavigateToCrearProducto = { navController.navigate("nuevo_producto") },
                 // Código pistoleado sin dueño: la ficha nueva abre con el código ya escrito.
                 onNavigateToCrearProductoConCodigo = { codigo ->
@@ -67,12 +85,24 @@ fun AppNavGraph(
                 onNavigateToEditarProducto = { productId ->
                     navController.navigate("editar_producto/$productId")
                 },
+                onNavigateToDuplicarProducto = { productoId ->
+                    navController.navigate("nuevo_producto?origen=duplicar&duplicarDe=${android.net.Uri.encode(productoId)}")
+                },
+                onNavigateToReposicionCompras = {
+                    navController.navigate("compras_reposicion") {
+                        launchSingleTop = true
+                    }
+                },
                 onDetailStateChanged = onInventoryDetailStateChanged,
                 onFocusModeChanged = onFocusModeChanged,
                 productoIdInicial = productoIdInicial,
                 abrirEnModoEntrada = abrirEnModoEntrada,
                 volverACrearTrasEntrada = volverACrearTrasEntrada,
-                onConsumirNavegacionDirecta = onConsumir
+                abrirAlertasInicial = abrirAlertasInicial,
+                abrirTrasladosInicial = abrirTrasladosInicial,
+                onConsumirNavegacionDirecta = onConsumir,
+                planPermiteMultiSede = planPermiteMultiSede,
+                sucursalesDisponibles = sucursales
             )
         }
         composable("inventario") { backStackEntry ->
@@ -85,23 +115,38 @@ fun AppNavGraph(
             val volverACrearTrasEntrada by backStackEntry.savedStateHandle
                 .getStateFlow<Boolean>("volverACrearTrasEntrada", false)
                 .collectAsStateWithLifecycle()
+            val abrirAlertasInicial by backStackEntry.savedStateHandle
+                .getStateFlow<Boolean>("abrirPanelAlertas", false)
+                .collectAsStateWithLifecycle()
+            val abrirTrasladosInicial by backStackEntry.savedStateHandle
+                .getStateFlow<Boolean>("abrirTrasladosParaAbrir", false)
+                .collectAsStateWithLifecycle()
 
             pantallaInventario(
                 productoIdInicial,
                 abrirEnModoEntrada,
                 volverACrearTrasEntrada,
+                abrirAlertasInicial,
+                abrirTrasladosInicial,
                 {
                     backStackEntry.savedStateHandle.remove<String>("productoIdParaAbrir")
                     backStackEntry.savedStateHandle.remove<Boolean>("modoEntradaParaAbrir")
                     backStackEntry.savedStateHandle.remove<Boolean>("volverACrearTrasEntrada")
+                    backStackEntry.savedStateHandle.remove<Boolean>("abrirPanelAlertas")
+                    backStackEntry.savedStateHandle.remove<Boolean>("abrirTrasladosParaAbrir")
                 }
             )
         }
 
         composable(
-            route = "nuevo_producto?codigo={codigo}&proveedorId={proveedorId}&proveedorNombre={proveedorNombre}&origen={origen}",
+            route = "nuevo_producto?codigo={codigo}&nombre={nombre}&proveedorId={proveedorId}&proveedorNombre={proveedorNombre}&origen={origen}&duplicarDe={duplicarDe}",
             arguments = listOf(
                 androidx.navigation.navArgument("codigo") {
+                    type = androidx.navigation.NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                androidx.navigation.navArgument("nombre") {
                     type = androidx.navigation.NavType.StringType
                     nullable = true
                     defaultValue = null
@@ -120,6 +165,11 @@ fun AppNavGraph(
                     type = androidx.navigation.NavType.StringType
                     nullable = true
                     defaultValue = null
+                },
+                androidx.navigation.navArgument("duplicarDe") {
+                    type = androidx.navigation.NavType.StringType
+                    nullable = true
+                    defaultValue = null
                 }
             )
         ) { backStackEntry ->
@@ -128,44 +178,92 @@ fun AppNavGraph(
             // escrito, por la MISMA puerta que usa el escáner de la cámara. Ahí
             // mismo se avisa si el código ya fuera de otro producto.
             val codigoInicial = backStackEntry.arguments?.getString("codigo")
+            val nombreInicial = backStackEntry.arguments?.getString("nombre")
             val provIdInicial = backStackEntry.arguments?.getString("proveedorId")
             val provNombreInicial = backStackEntry.arguments?.getString("proveedorNombre")
             val origen = backStackEntry.arguments?.getString("origen")
+            val duplicarDe = backStackEntry.arguments?.getString("duplicarDe")
 
-            LaunchedEffect(codigoInicial, provIdInicial, provNombreInicial) {
+            LaunchedEffect(codigoInicial, nombreInicial, provIdInicial, provNombreInicial, duplicarDe) {
                 if (!codigoInicial.isNullOrBlank()) vm.onCodigoInicialEscaneado(codigoInicial)
+                if (!nombreInicial.isNullOrBlank()) {
+                    val nombreDec = try { java.net.URLDecoder.decode(nombreInicial, "UTF-8") } catch (_: Exception) { nombreInicial }
+                    vm.onNombreInicialSugerido(nombreDec)
+                }
                 if (!provIdInicial.isNullOrBlank() && !provNombreInicial.isNullOrBlank()) {
                     val idDecoded = try { java.net.URLDecoder.decode(provIdInicial, "UTF-8") } catch (_: Exception) { provIdInicial }
                     val nombreDecoded = try { java.net.URLDecoder.decode(provNombreInicial, "UTF-8") } catch (_: Exception) { provNombreInicial }
                     vm.onProveedorSelected(idDecoded, nombreDecoded)
                 }
+                if (!duplicarDe.isNullOrBlank()) {
+                    val origenId = try { java.net.URLDecoder.decode(duplicarDe, "UTF-8") } catch (_: Exception) { duplicarDe }
+                    vm.cargarCopiaParaDuplicar(origenId)
+                }
             }
             CrearProductoGeneralScreen(
                 viewModel = vm,
                 onProductoCreado = { productoId, _ ->
-                    if (origen == "recepcion") {
-                        navController.previousBackStackEntry?.savedStateHandle?.set("nuevoProductoIdParaRecepcion", productoId)
-                        navController.popBackStack()
-                    } else {
-                        // "Ir al inventario" vuelve a la LISTA completa, sin abrir
-                        // el detalle ni cambiar la búsqueda de la persona.
-                        navController.popBackStack("inventario", inclusive = false)
+                    when (origen) {
+                        "duplicar" -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("productoIdParaAbrir", productoId)
+                            navController.popBackStack("inventario", inclusive = false)
+                        }
+                        "recepcion" -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("nuevoProductoIdParaRecepcion", productoId)
+                            navController.popBackStack()
+                        }
+                        "demanda_reposicion" -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("nuevoProductoIdDesdeDemanda", productoId)
+                            navController.popBackStack()
+                        }
+                        else -> {
+                            // "Ir al inventario" vuelve a la LISTA completa, sin abrir
+                            // el detalle ni cambiar la búsqueda de la persona.
+                            navController.popBackStack("inventario", inclusive = false)
+                        }
                     }
                 },
                 onCargarStockInicial = { productoId ->
-                    if (origen == "recepcion") {
-                        navController.previousBackStackEntry?.savedStateHandle?.set("nuevoProductoIdParaRecepcion", productoId)
-                        navController.popBackStack()
-                    } else {
-                        navController.previousBackStackEntry?.savedStateHandle?.set("productoIdParaAbrir", productoId)
-                        navController.previousBackStackEntry?.savedStateHandle?.set("modoEntradaParaAbrir", true)
-                        // Al terminar la entrada, la ficha ofrece crear otro o volver.
-                        navController.previousBackStackEntry?.savedStateHandle?.set("volverACrearTrasEntrada", true)
-                        navController.popBackStack("inventario", inclusive = false)
+                    when (origen) {
+                        "recepcion" -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("nuevoProductoIdParaRecepcion", productoId)
+                            navController.popBackStack()
+                        }
+                        "demanda_reposicion" -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("nuevoProductoIdDesdeDemanda", productoId)
+                            navController.popBackStack()
+                        }
+                        else -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("productoIdParaAbrir", productoId)
+                            navController.previousBackStackEntry?.savedStateHandle?.set("modoEntradaParaAbrir", true)
+                            // Al terminar la entrada, la ficha ofrece crear otro o volver.
+                            navController.previousBackStackEntry?.savedStateHandle?.set("volverACrearTrasEntrada", true)
+                            navController.popBackStack("inventario", inclusive = false)
+                        }
+                    }
+                },
+                onVerFicha = { productoId ->
+                    when (origen) {
+                        "recepcion" -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("nuevoProductoIdParaRecepcion", productoId)
+                            navController.popBackStack()
+                        }
+                        "demanda_reposicion" -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("nuevoProductoIdDesdeDemanda", productoId)
+                            navController.popBackStack()
+                        }
+                        else -> {
+                            navController.previousBackStackEntry?.savedStateHandle?.set("productoIdParaAbrir", productoId)
+                            navController.popBackStack("inventario", inclusive = false)
+                        }
                     }
                 },
                 esOrigenRecepcion = origen == "recepcion",
-                onAtras = { navController.popBackStack() },
+                onAtras = {
+                    if (navController.currentBackStackEntry?.destination?.route?.startsWith("nuevo_producto") == true) {
+                        navController.popBackStack()
+                    }
+                },
             )
         }
 
@@ -178,8 +276,16 @@ fun AppNavGraph(
             EditarProductoScreen(
                 productoId = productId,
                 viewModel = vm,
-                onNavigateBack = { navController.popBackStack() },
-                onSuccess = { navController.popBackStack() }
+                onNavigateBack = {
+                    if (navController.currentBackStackEntry?.destination?.route?.startsWith("editar_producto") == true) {
+                        navController.popBackStack()
+                    }
+                },
+                onSuccess = {
+                    if (navController.currentBackStackEntry?.destination?.route?.startsWith("editar_producto") == true) {
+                        navController.popBackStack()
+                    }
+                }
             )
         }
 
@@ -222,7 +328,7 @@ fun AppNavGraph(
         composable("pos") {
             com.app.administradorfarmadon.ventas.ui.PuntoVentaScreen(
                 pestanaInicial = null,
-                onVolver = { navController.popBackStack() },
+                onVolver = volverSeguro,
                 onNavigate = { ruta -> navController.navigate(ruta) }
             )
         }
@@ -241,29 +347,17 @@ fun AppNavGraph(
             )
         }
 
-        // --- DISPENSACIÓN ---
+        // --- DISPENSACIÓN Y LIBRO DE CONTROL DE RECETAS ---
         composable("dispensacion_recetas") {
-            com.app.administradorfarmadon.ventas.ui.PuntoVentaScreen(
-                pestanaInicial = "NUEVA VENTA",
-                onVolver = { navController.popBackStack() },
-                onNavigate = { ruta -> navController.navigate(ruta) }
+            com.app.administradorfarmadon.ventas.recetas.ui.LibroRecetasScreen(
+                onVolver = { navController.popBackStack() }
             )
         }
-        composable("dispensacion_controlados") {
-            com.app.administradorfarmadon.ventas.ui.PuntoVentaScreen(
-                pestanaInicial = "NUEVA VENTA",
-                onVolver = { navController.popBackStack() },
-                onNavigate = { ruta -> navController.navigate(ruta) }
+        composable("libro_recetas") {
+            com.app.administradorfarmadon.ventas.recetas.ui.LibroRecetasScreen(
+                onVolver = { navController.popBackStack() }
             )
         }
-        composable("dispensacion_adulto") {
-            com.app.administradorfarmadon.ventas.ui.PuntoVentaScreen(
-                pestanaInicial = "NUEVA VENTA",
-                onVolver = { navController.popBackStack() },
-                onNavigate = { ruta -> navController.navigate(ruta) }
-            )
-        }
-
         // --- INVENTARIO Y COMPRAS ---
         val pantallaCompras: @Composable (pestana: String) -> Unit = { pestana ->
             val owner = LocalContext.current as? androidx.lifecycle.ViewModelStoreOwner
@@ -273,10 +367,16 @@ fun AppNavGraph(
                 viewModel = vm,
                 pestanaInicial = pestana,
                 navController = navController,
+                mostrarSedesCompartidas = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                    .hayOtrasSedesOperativas(planPermiteMultiSede, sucursales.count { it.activa }),
                 onNavigateToCrearProducto = { provId, provNombre ->
                     val provIdEnc = try { java.net.URLEncoder.encode(provId, "UTF-8") } catch (_: Exception) { provId }
                     val provNombreEnc = try { java.net.URLEncoder.encode(provNombre, "UTF-8") } catch (_: Exception) { provNombre }
                     navController.navigate("nuevo_producto?proveedorId=$provIdEnc&proveedorNombre=$provNombreEnc&origen=recepcion")
+                },
+                onNavigateToCrearProductoDesdeDemanda = { nombreSugerido ->
+                    val nomEnc = try { java.net.URLEncoder.encode(nombreSugerido, "UTF-8") } catch (_: Exception) { nombreSugerido }
+                    navController.navigate("nuevo_producto?nombre=$nomEnc&origen=demanda_reposicion")
                 }
             )
         }
@@ -290,34 +390,63 @@ fun AppNavGraph(
         composable("inventario_proveedores") { pantallaCompras("PROVEEDORES") }
         composable("compras_distribuidores") { pantallaCompras("PROVEEDORES") }
         composable("compras_facturas") { pantallaCompras("CUENTAS") }
-        composable("inventario_vencimientos") { pantallaInventario(null, false, false) {} }
-        composable("inventario_transferencias") { PantallaEnConstruccion("Transferencias entre Sucursales") { navController.popBackStack() } }
+        composable("inventario_vencimientos") { pantallaInventario(null, false, false, false, false) {} }
+        composable("inventario_transferencias") {
+            val hayVariasSedes = com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                .hayOtrasSedesOperativas(planPermiteMultiSede, sucursales.count { it.activa })
+            if (hayVariasSedes && PermisosSesion.trasladarStock) {
+                // Puerta real: la misma hoja de traslados que vive dentro de Inventario.
+                pantallaInventario(null, false, false, false, true) {}
+            } else {
+                PantallaMensajeBloqueo(
+                    titulo = "Traslados no disponibles",
+                    mensaje = "Los traslados entre sedes requieren un plan multisede con al menos dos sedes activas y permiso de traslado."
+                )
+            }
+        }
 
         // --- CLIENTES ---
         val pantallaClientes: @Composable () -> Unit = {
+            val owner = LocalContext.current as? androidx.lifecycle.ViewModelStoreOwner
+            val vmClientes: com.app.administradorfarmadon.clientes.logica.ClientesViewModel =
+                if (owner != null) viewModel(viewModelStoreOwner = owner) else viewModel()
             com.app.administradorfarmadon.clientes.ui.ClientesScreen(
-                onVolver = { navController.popBackStack() }
+                onVolver = volverSeguro,
+                onAbrirConfigPuntos = { navController.navigate("config_puntos") },
+                viewModel = vmClientes
             )
         }
         composable("clientes") { pantallaClientes() }
         composable("clientes_directorio") { pantallaClientes() }
         composable("clientes_crm") { pantallaClientes() }
-        composable("clientes_puntos") { pantallaClientes() }
         composable("clientes_historial") { pantallaClientes() }
 
         // --- SOPORTE ---
         val pantallaSoporte: @Composable () -> Unit = {
-            com.app.administradorfarmadon.soporte.ui.SoporteScreen(
-                onVolver = { navController.popBackStack() }
-            )
+            if (soporteViewModel != null) {
+                com.app.administradorfarmadon.soporte.ui.SoporteScreen(
+                    onVolver = volverSeguro,
+                    onAbrirAtajoModulo = onNavegarAModulo,
+                    viewModel = soporteViewModel
+                )
+            } else {
+                com.app.administradorfarmadon.soporte.ui.SoporteScreen(
+                    onVolver = volverSeguro,
+                    onAbrirAtajoModulo = onNavegarAModulo
+                )
+            }
         }
         composable("soporte") { pantallaSoporte() }
         composable("soporte_inapp") { pantallaSoporte() }
 
         // --- ANALÍTICA ---
         val pantallaAnalitica: @Composable () -> Unit = {
+            val owner = LocalContext.current as? androidx.lifecycle.ViewModelStoreOwner
+            val vmAnalitica: com.app.administradorfarmadon.analitica_reportes.logica.AnaliticaViewModel =
+                if (owner != null) viewModel(viewModelStoreOwner = owner) else viewModel()
             AnaliticaReportesScreen(
-                onVolver = { navController.popBackStack() }
+                onVolver = volverSeguro,
+                viewModel = vmAnalitica
             )
         }
         composable("analitica_reportes") { pantallaAnalitica() }
@@ -333,17 +462,31 @@ fun AppNavGraph(
         composable("reportes_clientes") { pantallaAnalitica() }
 
         // --- FACTURACIÓN ELECTRÓNICA ---
-        val pantallaFacturacion: @Composable (Int) -> Unit = { pestana ->
+        val pantallaFacturacion: @Composable (Int, (() -> Unit)?) -> Unit = { pestana, alVolver ->
+            val owner = LocalContext.current as? androidx.lifecycle.ViewModelStoreOwner
+            val vmDocs: com.app.administradorfarmadon.facturacion.documentos.logica.FacturacionDocumentosViewModel =
+                if (owner != null) viewModel(viewModelStoreOwner = owner) else viewModel()
+            val vmConfig: com.app.administradorfarmadon.facturacion.configuracion.logica.FacturacionConfigViewModel =
+                if (owner != null) viewModel(viewModelStoreOwner = owner) else viewModel()
             FacturacionElectronicaScreen(
                 pestanaInicial = pestana,
-                onVolver = { navController.popBackStack() }
+                onVolver = alVolver,
+                onIrASoporte = { onNavegarAModulo("soporte") },
+                onOcultarBurbujaSoporte = onInventoryDetailStateChanged,
+                viewModel = vmDocs,
+                configViewModel = vmConfig
             )
         }
-        composable("facturacion") { pantallaFacturacion(0) }
-        composable("facturacion_electronica") { pantallaFacturacion(0) }
-        composable("config_facturacion") { pantallaFacturacion(2) }
-        composable("facturacion_config") { pantallaFacturacion(2) }
-        composable("facturacion_emisor") { pantallaFacturacion(2) }
+        val volverDesdeConfig: () -> Unit = {
+            if (!navController.popBackStack()) {
+                navigateToTab(navController, "ventas")
+            }
+        }
+        composable("facturacion") { pantallaFacturacion(0, null) }
+        composable("facturacion_electronica") { pantallaFacturacion(0, null) }
+        composable("config_facturacion") { pantallaFacturacion(2, volverDesdeConfig) }
+        composable("facturacion_config") { pantallaFacturacion(2, volverDesdeConfig) }
+        composable("facturacion_emisor") { pantallaFacturacion(2, volverDesdeConfig) }
 
         // --- CONFIGURACIÓN ---
         val pantallaConfiguracion: @Composable () -> Unit = {
@@ -353,31 +496,90 @@ fun AppNavGraph(
                 onNavigateToUsuarios = { navController.navigate("config_usuarios") },
                 onNavigateToMetodosPago = { navController.navigate("config_metodos_pago") },
                 onNavigateToPosConfig = { navController.navigate("config_pos") },
-                onLogout = onLogout
+                onNavigateToFiado = { navController.navigate("cuentas_por_cobrar") },
+                onNavigateToPuntos = { navController.navigate("config_puntos") },
+                onNavigateToTutoriales = { navController.navigate("config_tutoriales") },
+                onLogout = onLogout,
+                planPermiteMultiSede = planPermiteMultiSede
             )
         }
         composable("config_farmacia") { pantallaConfiguracion() }
         composable("configuracion") { pantallaConfiguracion() }
-        composable("config_metodos_pago") { MetodosPagoScreen(onBack = { navController.popBackStack() }) }
+        composable("config_metodos_pago") {
+            // Guardián de ruta: los medios de pago mueven dinero.
+            if (PermisosSesion.configurarPagos) {
+                MetodosPagoScreen(onBack = { navController.popBackStack() })
+            } else {
+                PantallaMensajeBloqueo(
+                    titulo = "Acceso restringido",
+                    mensaje = "El dueño de la farmacia no te habilitó la configuración de medios de pago.",
+                    textoBoton = "Volver",
+                    onBoton = { navController.popBackStack() }
+                )
+            }
+        }
         val pantallaPosConfig: @Composable () -> Unit = {
             PosConfigScreen(onBack = { navController.popBackStack() })
         }
-        composable("config_pos") { pantallaPosConfig() }
-        composable("reglas_negocio") { pantallaPosConfig() }
-        composable("hardware") { pantallaPosConfig() }
+        val pantallaPosConfigProtegida: @Composable () -> Unit = {
+            // Guardián de ruta: descuentos, comprobantes y reglas de caja.
+            if (PermisosSesion.configurarPos) {
+                pantallaPosConfig()
+            } else {
+                PantallaMensajeBloqueo(
+                    titulo = "Acceso restringido",
+                    mensaje = "El dueño de la farmacia no te habilitó las reglas de venta y caja.",
+                    textoBoton = "Volver",
+                    onBoton = { navController.popBackStack() }
+                )
+            }
+        }
+        composable("config_pos") { pantallaPosConfigProtegida() }
+        composable("config_puntos") {
+            com.app.administradorfarmadon.clientes.ui.ConfiguracionPuntosScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable("config_fiado") {
+            // Guardián de ruta: el fiado lo enciende SOLO el dueño. Apagado
+            // en la sede, el POS jamás ofrece la opción a nadie.
+            if (PermisosSesion.esDueno) {
+                ConfiguracionFiadoScreen(
+                    onBack = { navController.popBackStack() },
+                    onVerCuentasPorCobrar = { navController.navigate("cuentas_por_cobrar") }
+                )
+            } else {
+                PantallaMensajeBloqueo(
+                    titulo = "Acceso restringido",
+                    mensaje = "Solo el dueño puede activar y configurar el fiado de la farmacia.",
+                    textoBoton = "Volver",
+                    onBoton = { navController.popBackStack() }
+                )
+            }
+        }
+        composable("cuentas_por_cobrar") {
+            CuentasPorCobrarScreen(
+                onBack = { navController.popBackStack() },
+                onIrAConfigFiado = { navController.navigate("config_fiado") }
+            )
+        }
+        composable("reglas_negocio") { pantallaPosConfigProtegida() }
+        composable("hardware") { pantallaPosConfigProtegida() }
 
         val pantallaSucursales: @Composable () -> Unit = {
-            val vm: SucursalesViewModel = viewModel()
+            val owner = LocalContext.current as? androidx.lifecycle.ViewModelStoreOwner
+            val vm: SucursalesViewModel =
+                if (owner != null) viewModel(viewModelStoreOwner = owner) else viewModel()
             SucursalesScreen(
                 viewModel = vm,
                 onVolver = { navController.popBackStack() },
-                onIrAConfiguracionFiscal = { navController.navigate("facturacion_electronica") }
+                onIrAConfiguracionFiscal = { navController.navigate("facturacion_emisor") }
             )
         }
         composable("config_sucursales") {
             // Guardián de ruta: dueño + Sede Principal (regla única PermisoSucursales).
             val motivoBloqueo = PermisoSucursales.mensajeBloqueo(
-                esDueno = PuertaDueno.esDueno(rolNombre = SessionManager.rol),
+                esDueno = PermisosSesion.gestionarSedes,
                 esSedePrincipal = SessionManager.sucursalIdEfectiva.equals("principal", true)
             )
             if (motivoBloqueo == null) {
@@ -385,14 +587,16 @@ fun AppNavGraph(
             } else {
                 PantallaMensajeBloqueo(
                     titulo = "Acceso restringido",
-                    mensaje = motivoBloqueo
+                    mensaje = motivoBloqueo,
+                    textoBoton = "Volver",
+                    onBoton = { navController.popBackStack() }
                 )
             }
         }
         composable("sucursales") {
             // Guardián de ruta: dueño + Sede Principal (regla única PermisoSucursales).
             val motivoBloqueo = PermisoSucursales.mensajeBloqueo(
-                esDueno = PuertaDueno.esDueno(rolNombre = SessionManager.rol),
+                esDueno = PermisosSesion.gestionarSedes,
                 esSedePrincipal = SessionManager.sucursalIdEfectiva.equals("principal", true)
             )
             if (motivoBloqueo == null) {
@@ -400,20 +604,37 @@ fun AppNavGraph(
             } else {
                 PantallaMensajeBloqueo(
                     titulo = "Acceso restringido",
-                    mensaje = motivoBloqueo
+                    mensaje = motivoBloqueo,
+                    textoBoton = "Volver",
+                    onBoton = { navController.popBackStack() }
                 )
             }
         }
 
         val pantallaUsuarios: @Composable () -> Unit = {
-            val vm: UsuariosViewModel = viewModel()
+            val owner = LocalContext.current as? androidx.lifecycle.ViewModelStoreOwner
+            val vm: UsuariosViewModel =
+                if (owner != null) viewModel(viewModelStoreOwner = owner) else viewModel()
             UsuariosScreen(
                 viewModel = vm,
                 onVolver = { navController.popBackStack() }
             )
         }
-        composable("config_usuarios") { pantallaUsuarios() }
-        composable("usuarios") { pantallaUsuarios() }
+        val pantallaUsuariosProtegida: @Composable () -> Unit = {
+            // Guardián de ruta: el equipo y sus permisos exigen permiso especial.
+            if (PermisosSesion.gestionarPersonal) {
+                pantallaUsuarios()
+            } else {
+                PantallaMensajeBloqueo(
+                    titulo = "Acceso restringido",
+                    mensaje = "El dueño de la farmacia no te habilitó la administración del personal.",
+                    textoBoton = "Volver",
+                    onBoton = { navController.popBackStack() }
+                )
+            }
+        }
+        composable("config_usuarios") { pantallaUsuariosProtegida() }
+        composable("usuarios") { pantallaUsuariosProtegida() }
 
         val pantallaPlan: @Composable () -> Unit = {
             GestionPlanScreen(
@@ -431,33 +652,33 @@ fun AppNavGraph(
             } else {
                 PantallaMensajeBloqueo(
                     titulo = "Acceso restringido",
-                    mensaje = "Solo la administración puede acceder a este módulo."
+                    mensaje = "Solo la administración puede acceder a este módulo.",
+                    textoBoton = "Volver",
+                    onBoton = { navController.popBackStack() }
                 )
             }
         }
         composable("config_plan") { pantallaPlanProtegida() }
         composable("plan") { pantallaPlanProtegida() }
 
+        composable("config_tutoriales") {
+            com.app.administradorfarmadon.configuracion.tutoriales.ui.TutorialesScreen(
+                onVolver = { navController.popBackStack() },
+                onIrARuta = { ruta ->
+                    if (ruta == "configuracion") {
+                        navController.popBackStack()
+                    } else {
+                        navController.navigate(ruta) { launchSingleTop = true }
+                    }
+                },
+                permisosModulos = permisosModulos
+            )
+        }
+
         // Mapeos de catálogo
         composable("recetas") {
-            com.app.administradorfarmadon.ventas.ui.PuntoVentaScreen(
-                pestanaInicial = "NUEVA VENTA",
-                onVolver = { navController.popBackStack() },
-                onNavigate = { ruta -> navController.navigate(ruta) }
-            )
-        }
-        composable("sustancias_controladas") {
-            com.app.administradorfarmadon.ventas.ui.PuntoVentaScreen(
-                pestanaInicial = "NUEVA VENTA",
-                onVolver = { navController.popBackStack() },
-                onNavigate = { ruta -> navController.navigate(ruta) }
-            )
-        }
-        composable("cupones_campanas") {
-            com.app.administradorfarmadon.ventas.ui.PuntoVentaScreen(
-                pestanaInicial = "NUEVA VENTA",
-                onVolver = { navController.popBackStack() },
-                onNavigate = { ruta -> navController.navigate(ruta) }
+            com.app.administradorfarmadon.ventas.recetas.ui.LibroRecetasScreen(
+                onVolver = { navController.popBackStack() }
             )
         }
         composable("portal_proveedores") { pantallaCompras("PROVEEDORES") }
@@ -490,7 +711,10 @@ fun AppNavGraph(
 private fun navigateToTab(navController: NavHostController, route: String) {
     try {
         navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            popUpTo(navController.graph.findStartDestination().id) {
+                inclusive = true
+                saveState = true
+            }
             launchSingleTop = true
             restoreState = true
         }

@@ -409,10 +409,10 @@ class InventarioLogicaVerdadTest {
         assertEquals(4.0, unicoFormato.unidadesVendidas, 0.01)
         assertEquals(100.0, unicoFormato.porcentajeTotal, 0.01)
 
-        // Verifica que 4 unidades vendidas en el mes se clasifiquen como VENTA SEMANAL (~1 unid/semana), nunca "Clase C / 0.1 al día / hueso"
-        assertEquals(com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica.FrecuenciaDemanda.VENTA_SEMANAL, resumen.frecuenciaDemanda)
-        assertEquals("VENTA SEMANAL", resumen.frecuenciaDemanda.etiqueta)
-        assertTrue("El detalle debe expresar cadencia semanal (~1 unid/semana)", resumen.ritmoDetalle.contains("unid/semana"))
+        // El detalle debe hablar de ventas reales, no de una "frecuencia" que
+        // confunda cajas con tabletas. 4 unidades en 2 ventas se explican así.
+        assertTrue(resumen.ritmoDetalle.contains("2 de 2 ventas"))
+        assertTrue(resumen.ritmoDetalle.contains("venta neta"))
         assertFalse("Prohibido usar términos despectivos o jerga como 'hueso'", resumen.ritmoDetalle.contains("hueso", ignoreCase = true))
     }
 

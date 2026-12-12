@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.soporte.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
@@ -9,15 +10,22 @@ import com.app.administradorfarmadon.soporte.modelo.CanalesSoporteOficial
 import com.app.administradorfarmadon.soporte.modelo.MensajeSoporte
 import com.app.administradorfarmadon.soporte.modelo.SoporteAsignacion
 import com.app.administradorfarmadon.soporte.modelo.SoporteEstado
+import com.app.administradorfarmadon.soporte.modelo.SoporteImagenCodec
 import com.app.administradorfarmadon.soporte.modelo.SoporteTicket
 import com.app.administradorfarmadon.soporte.modelo.SoporteTipoMensaje
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
@@ -67,24 +75,50 @@ class SoporteRepository(
             if (nombreSeguro.isBlank()) return Result.failure(IllegalArgumentException("Nombre de archivo inválido."))
             return Result.success(nombreSeguro)
         }
+
+        /** Indica si la falla corresponde a falta temporal de internet/red para reintentar en cola FIFO. */
+        fun esErrorRecuperableDeRed(err: Throwable): Boolean {
+            var actual: Throwable? = err
+            while (actual != null) {
+                when (actual) {
+                    is FirebaseFirestoreException -> {
+                        if (actual.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                            actual.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+                            actual.code == FirebaseFirestoreException.Code.ABORTED
+                        ) return true
+                    }
+                    is UnknownHostException, is SocketTimeoutException, is IOException -> return true
+                }
+                val msg = actual.message.orEmpty().lowercase(Locale.US)
+                if ("offline" in msg || "unavailable" in msg || "unable to resolve host" in msg ||
+                    "failed to connect" in msg || "network" in msg
+                ) {
+                    return true
+                }
+                actual = actual.cause
+            }
+            return false
+        }
     }
 
     private fun farmaciaId(): String? = SessionManager.clienteIdGarantizado.takeIf { it.isNotBlank() }
 
     // ── LECTURA EN VIVO (R8: verdad vigente, se cancela al salir) ──
 
-    fun observarTickets(): Flow<List<SoporteTicket>> = callbackFlow {
-        val fId = farmaciaId() ?: run {
-            close(IllegalStateException("No hay sesión activa de farmacia."))
-            return@callbackFlow
-        }
+    fun observarTickets(farmaciaIdExplicito: String = ""): Flow<List<SoporteTicket>> = callbackFlow {
+        val fId = farmaciaIdExplicito.trim().ifBlank { farmaciaId().orEmpty() }
+            .takeIf { it.isNotBlank() }
+            ?: run {
+                close(IllegalStateException("No hay sesión activa de farmacia."))
+                return@callbackFlow
+            }
         val ref = FarmadonPaths.soporteTickets(db, fId)
             .orderBy("actualizadoMs", Query.Direction.DESCENDING)
 
         val listener = ref.addSnapshotListener { snap, err ->
             if (err != null) {
                 Log.e(TAG, "Error escuchando tickets de soporte: ${err.message}", err)
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             val tickets = snap?.documents?.mapNotNull { doc ->
@@ -100,11 +134,16 @@ class SoporteRepository(
      * Se combina en la UI con los mensajes legacy (array) del documento padre.
      * Sin orderBy en servidor para no exigir índices nuevos: se ordena en memoria.
      */
-    fun observarMensajes(ticketId: String): Flow<List<MensajeSoporte>> = callbackFlow {
-        val fId = farmaciaId() ?: run {
-            close(IllegalStateException("No hay sesión activa de farmacia."))
-            return@callbackFlow
-        }
+    fun observarMensajes(
+        ticketId: String,
+        farmaciaIdExplicito: String = ""
+    ): Flow<List<MensajeSoporte>> = callbackFlow {
+        val fId = farmaciaIdExplicito.trim().ifBlank { farmaciaId().orEmpty() }
+            .takeIf { it.isNotBlank() }
+            ?: run {
+                close(IllegalStateException("No hay sesión activa de farmacia."))
+                return@callbackFlow
+            }
         if (ticketId.isBlank()) {
             close(IllegalArgumentException("Conversación inválida."))
             return@callbackFlow
@@ -113,12 +152,18 @@ class SoporteRepository(
         val listener = ref.addSnapshotListener { snap, err ->
             if (err != null) {
                 Log.e(TAG, "Error escuchando mensajes $ticketId: ${err.message}", err)
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             val lista = snap?.documents?.mapNotNull { d ->
                 parseMensaje(ticketId, d.id, d.data)
-            }?.sortedWith(compareBy({ it.fechaMs }, { it.id })) ?: emptyList()
+            }?.sortedWith(
+                compareBy<MensajeSoporte>(
+                    { it.fechaMs },
+                    { if (it.secuenciaLocal > 0L) it.secuenciaLocal else Long.MAX_VALUE },
+                    { it.clientMessageId.ifBlank { it.id } }
+                )
+            ) ?: emptyList()
             trySend(lista)
         }
         awaitClose { listener.remove() }
@@ -221,6 +266,8 @@ class SoporteRepository(
                     "deviceInfo" to deviceInfo.trim(),
                     "osVersion" to osVersion.trim(),
                     "ultimoMensaje" to descLimpia.take(140),
+                    "ultimoEmisor" to "FARMACIA",
+                    "ultimoActorId" to SessionManager.idCajera,
                     "mensajesSinLeerFarmacia" to 0,
                     "cerradoMs" to 0L,
                     "cerradoPor" to "",
@@ -250,6 +297,7 @@ class SoporteRepository(
                         "archivoNombre" to "",
                         "archivoTamanoBytes" to 0L,
                         "archivoMime" to "",
+                        "archivoUrl" to "",
                         "errorCodigo" to errorCodigo.trim(),
                         "fechaMs" to ahoraMs,
                         "leido" to false,
@@ -295,7 +343,14 @@ class SoporteRepository(
         tipo: String = SoporteTipoMensaje.TEXT,
         archivoNombre: String = "",
         archivoTamanoBytes: Long = 0L,
-        archivoMime: String = ""
+        archivoMime: String = "",
+        archivoUrl: String = "",
+        fechaOrdenMs: Long = 0L,
+        secuenciaLocal: Long = 0L,
+        replyToMessageId: String = "",
+        replyToAutorNombre: String = "",
+        replyToTexto: String = "",
+        replyToEmisor: String = ""
     ): Result<Unit> {
         val fId = farmaciaId() ?: return Result.failure(IllegalStateException("No hay sesión activa de farmacia."))
         val textoLimpio = texto.trim()
@@ -305,8 +360,17 @@ class SoporteRepository(
         if (tipo == SoporteTipoMensaje.FILE || tipo == SoporteTipoMensaje.IMAGE) {
             val v = validarAdjunto(archivoNombre, archivoTamanoBytes, archivoMime)
             if (v.isFailure) return Result.failure(v.exceptionOrNull()!!)
+            if (archivoUrl.length > SoporteImagenCodec.MAX_LARGO_URL_FIRESTORE) {
+                return Result.failure(IllegalArgumentException("La imagen excede el tamaño seguro para Firestore."))
+            }
         }
         val claveMsg = clientMessageId.trim().ifBlank { "msg_${HoraServidor.ahoraMs()}_${UUID.randomUUID().toString().take(6)}" }
+        val urlLimpia = archivoUrl.trim()
+        val modoAlmacenamiento = when {
+            SoporteImagenCodec.esDataUriImagen(urlLimpia) -> "FIRESTORE_INLINE"
+            urlLimpia.isNotBlank() -> "URL_EXTERNA"
+            else -> ""
+        }
 
         return try {
             db.runTransaction { tx ->
@@ -322,30 +386,40 @@ class SoporteRepository(
                     // Reintento / doble clic: ya quedó guardado, no duplicar.
                     return@runTransaction Unit
                 }
-                val ahoraMs = HoraServidor.ahoraMs()
-                tx.set(
-                    msgRef, mapOf(
-                        "id" to claveMsg,
-                        "clientMessageId" to claveMsg,
-                        "conversationId" to ticketId,
-                        "emisor" to "FARMACIA",
-                        "autorNombre" to SessionManager.nombreUsuario,
-                        "usuarioEmail" to SessionManager.email,
-                        "sucursalId" to SessionManager.sucursalIdEfectiva,
-                        "sucursalNombre" to SessionManager.sucursalNombre,
-                        "clienteId" to fId,
-                        "texto" to textoLimpio,
-                        "tipo" to tipo,
-                        "archivoNombre" to archivoNombre.trim(),
-                        "archivoTamanoBytes" to archivoTamanoBytes,
-                        "archivoMime" to archivoMime.trim(),
-                        "errorCodigo" to "",
-                        "fechaMs" to ahoraMs,
-                        "leido" to false,
-                        "estadoLectura" to "ENTREGADO",
-                        "creadoEl" to FieldValue.serverTimestamp()
-                    )
+                val ahoraMs = maxOf(HoraServidor.ahoraMs(), fechaOrdenMs)
+                val msgMap = mutableMapOf<String, Any>(
+                    "id" to claveMsg,
+                    "clientMessageId" to claveMsg,
+                    "conversationId" to ticketId,
+                    "emisor" to "FARMACIA",
+                    "autorNombre" to SessionManager.nombreUsuario,
+                    "actorId" to SessionManager.idCajera,
+                    "usuarioEmail" to SessionManager.email,
+                    "sucursalId" to SessionManager.sucursalIdEfectiva,
+                    "sucursalNombre" to SessionManager.sucursalNombre,
+                    "clienteId" to fId,
+                    "texto" to textoLimpio,
+                    "tipo" to tipo,
+                    "archivoNombre" to archivoNombre.trim(),
+                    "archivoTamanoBytes" to archivoTamanoBytes,
+                    "archivoMime" to archivoMime.trim(),
+                    "archivoUrl" to urlLimpia,
+                    "almacenamiento" to modoAlmacenamiento,
+                    "errorCodigo" to "",
+                    "fechaMs" to ahoraMs,
+                    "secuenciaCliente" to secuenciaLocal,
+                    "leido" to false,
+                    "estadoLectura" to "ENTREGADO",
+                    "creadoEl" to FieldValue.serverTimestamp()
                 )
+                val citaTexto = replyToTexto.trim().take(280)
+                if (citaTexto.isNotBlank()) {
+                    msgMap["replyToMessageId"] = replyToMessageId.trim().take(128)
+                    msgMap["replyToAutorNombre"] = replyToAutorNombre.trim().take(120)
+                    msgMap["replyToTexto"] = citaTexto
+                    msgMap["replyToEmisor"] = replyToEmisor.trim().take(40)
+                }
+                tx.set(msgRef, msgMap)
                 // La farmacia respondió: si Brixo estaba esperando, el caso vuelve a Brixo.
                 val siguienteEstado = when (estadoActual) {
                     SoporteEstado.OPEN, SoporteEstado.IN_PROGRESS, SoporteEstado.WAITING_CUSTOMER -> SoporteEstado.WAITING_BRIXO
@@ -353,8 +427,13 @@ class SoporteRepository(
                 }
                 val updates = mutableMapOf<String, Any>(
                     "ultimoMensaje" to textoLimpio.take(140),
+                    "ultimoEmisor" to "FARMACIA",
+                    "ultimoActorId" to SessionManager.idCajera,
                     "actualizadoMs" to ahoraMs,
-                    "estado" to siguienteEstado
+                    "estado" to siguienteEstado,
+                    "farmaciaEnLinea" to true,
+                    "farmaciaUltimaActividadMs" to ahoraMs,
+                    "farmaciaEscribiendoMs" to 0L
                 )
                 tx.update(docRef, updates)
             }.await()
@@ -363,6 +442,43 @@ class SoporteRepository(
             Log.e(TAG, "Error agregando mensaje al ticket $ticketId: ${e.message}", e)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Compacta una captura en memoria y la guarda atómicamente en Firestore (subcolección `mensajes`)
+     * sin depender de buckets externos, manteniendo el documento ligero y legible para Farmadon y BrixoPanel.
+     */
+    suspend fun enviarCapturaFirestore(
+        ticketId: String,
+        bytesCrudos: ByteArray,
+        pantallaActual: String,
+        clientMessageId: String = ""
+    ): Result<Unit> {
+        if (farmaciaId() == null) return Result.failure(IllegalStateException("No hay sesión activa de farmacia."))
+        if (ticketId.isBlank()) return Result.failure(IllegalArgumentException("Conversación inválida."))
+
+        val compactados = withContext(Dispatchers.Default) {
+            SoporteImagenCodec.compactarParaFirestore(bytesCrudos)
+        }.getOrElse { return Result.failure(it) }
+
+        val dataUri = withContext(Dispatchers.Default) {
+            SoporteImagenCodec.aDataUriJpeg(compactados)
+        }
+        val ahoraMs = HoraServidor.ahoraMs()
+        val nombreArchivo = "captura_${ahoraMs}.jpg"
+        val clave = clientMessageId.trim().ifBlank { "cap_${ahoraMs}_${UUID.randomUUID().toString().take(6)}" }
+        val leyenda = if (pantallaActual.isNotBlank()) "Captura de $pantallaActual" else "Captura de pantalla"
+
+        return enviarMensaje(
+            ticketId = ticketId,
+            texto = leyenda,
+            clientMessageId = clave,
+            tipo = SoporteTipoMensaje.IMAGE,
+            archivoNombre = nombreArchivo,
+            archivoTamanoBytes = compactados.size.toLong(),
+            archivoMime = "image/jpeg",
+            archivoUrl = dataUri
+        )
     }
 
     /** Valida un adjunto antes de subirlo: tamaño, tipo real, sin confiar solo en la extensión. */
@@ -374,18 +490,48 @@ class SoporteRepository(
     }
 
     /**
-     * Marca los mensajes como leídos (recibo de lectura). No toca el historial,
-     * solo el contador. Si falla, se reintenta al volver a abrir (log, sin
-     * romper el chat: es sincronización de fondo, no una acción del usuario).
+     * Marca los mensajes como leídos (recibo de lectura) y actualiza mensajes entrantes no leídos.
      */
     suspend fun marcarConversacionLeida(ticketId: String) {
         val fId = farmaciaId() ?: return
         if (ticketId.isBlank()) return
         try {
-            FarmadonPaths.soporteTickets(db, fId).document(ticketId)
-                .update("mensajesSinLeerFarmacia", 0).await()
+            val ticketRef = FarmadonPaths.soporteTickets(db, fId).document(ticketId)
+            val msgsSnap = FarmadonPaths.soporteMensajes(db, fId, ticketId)
+                .whereEqualTo("leido", false)
+                .limit(30)
+                .get()
+                .await()
+            val batch = db.batch()
+            batch.update(ticketRef, "mensajesSinLeerFarmacia", 0)
+            msgsSnap.documents.forEach { doc ->
+                val emisor = doc.getString("emisor").orEmpty()
+                if (!emisor.equals("FARMACIA", ignoreCase = true) && !emisor.equals("SISTEMA", ignoreCase = true)) {
+                    batch.update(doc.reference, mapOf("leido" to true, "estadoLectura" to "LEIDO"))
+                }
+            }
+            batch.commit().await()
         } catch (e: Exception) {
             Log.e(TAG, "No se pudo marcar leído $ticketId: ${e.message}", e)
+        }
+    }
+
+    /** Reporta actividad/escritura real de la farmacia hacia BrixoPanel sin bloquear la UI. */
+    suspend fun reportarEstadoEscrituraFarmacia(ticketId: String, escribiendo: Boolean) {
+        val fId = farmaciaId() ?: return
+        if (ticketId.isBlank()) return
+        try {
+            val ahoraMs = HoraServidor.ahoraMs()
+            FarmadonPaths.soporteTickets(db, fId).document(ticketId)
+                .update(
+                    mapOf(
+                        "farmaciaEnLinea" to true,
+                        "farmaciaUltimaActividadMs" to ahoraMs,
+                        "farmaciaEscribiendoMs" to if (escribiendo) ahoraMs else 0L
+                    )
+                )
+                .await()
+        } catch (_: Exception) {
         }
     }
 
@@ -441,6 +587,7 @@ class SoporteRepository(
                         archivoNombre = mData["archivoNombre"] as? String ?: "",
                         archivoTamanoBytes = (mData["archivoTamanoBytes"] as? Number)?.toLong() ?: 0L,
                         archivoMime = mData["archivoMime"] as? String ?: "",
+                        archivoUrl = mData["archivoUrl"] as? String ?: "",
                         errorCodigo = mData["errorCodigo"] as? String ?: "",
                         evento = mData["evento"] as? String ?: "",
                         actorId = mData["actorId"] as? String ?: "",
@@ -491,6 +638,15 @@ class SoporteRepository(
                 respondidoPor = data["respondidoPor"] as? String ?: "",
                 fechaMs = (data["fechaMs"] as? Number)?.toLong() ?: 0L,
                 actualizadoMs = (data["actualizadoMs"] as? Number)?.toLong() ?: 0L,
+                agenteEnLinea = (data["agenteEnLinea"] as? Boolean)
+                    ?: (data["brixoEnLinea"] as? Boolean)
+                    ?: false,
+                agenteUltimaActividadMs = ((data["agenteUltimaActividadMs"] as? Number)
+                    ?: (data["lastSeenBrixoMs"] as? Number))?.toLong() ?: 0L,
+                agenteEscribiendoMs = ((data["agenteEscribiendoMs"] as? Number)
+                    ?: (data["soporteEscribiendoMs"] as? Number)
+                    ?: (data["typingBrixoMs"] as? Number))?.toLong()
+                    ?: if ((data["agenteEscribiendo"] as? Boolean) == true) HoraServidor.ahoraMs() else 0L,
                 mensajes = mListParsed
             )
         } catch (e: Exception) {
@@ -502,6 +658,13 @@ class SoporteRepository(
     private fun parseMensaje(conversationId: String, docId: String, data: Map<String, Any>?): MensajeSoporte? {
         if (data == null) return null
         return try {
+            val leidoReal = data["leido"] as? Boolean ?: false
+            val estadoRaw = data["estadoLectura"] as? String ?: "ENTREGADO"
+            val estadoFinal = if (leidoReal && !estadoRaw.equals("ENVIANDO", true) && !estadoRaw.equals("ERROR", true)) {
+                "LEIDO"
+            } else {
+                estadoRaw
+            }
             MensajeSoporte(
                 id = data["id"] as? String ?: docId,
                 clientMessageId = data["clientMessageId"] as? String ?: docId,
@@ -517,12 +680,20 @@ class SoporteRepository(
                 archivoNombre = data["archivoNombre"] as? String ?: "",
                 archivoTamanoBytes = (data["archivoTamanoBytes"] as? Number)?.toLong() ?: 0L,
                 archivoMime = data["archivoMime"] as? String ?: "",
+                archivoUrl = data["archivoUrl"] as? String ?: "",
                 errorCodigo = data["errorCodigo"] as? String ?: "",
                 evento = data["evento"] as? String ?: "",
                 actorId = data["actorId"] as? String ?: "",
                 fechaMs = (data["fechaMs"] as? Number)?.toLong() ?: 0L,
-                leido = data["leido"] as? Boolean ?: false,
-                estadoLectura = data["estadoLectura"] as? String ?: "ENTREGADO"
+                secuenciaLocal = (data["secuenciaCliente"] as? Number)?.toLong() ?: 0L,
+                leido = leidoReal,
+                estadoLectura = estadoFinal,
+                replyToMessageId = data["replyToMessageId"] as? String ?: "",
+                replyToAutorNombre = data["replyToAutorNombre"] as? String ?: "",
+                replyToTexto = data["replyToTexto"] as? String ?: "",
+                replyToEmisor = data["replyToEmisor"] as? String ?: "",
+                accionRuta = data["accionRuta"] as? String ?: "",
+                accionEtiqueta = data["accionEtiqueta"] as? String ?: ""
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error parseando mensaje $docId: ${e.message}", e)

@@ -18,6 +18,10 @@ data class ExpedienteReclamoProveedor(
     val proveedorId: String = "",
     val proveedorNombre: String = "",
     val facturaOrigen: String = "",
+    /** Condición de pago de la factura original: CONTADO o CREDITO. */
+    val condicionPago: String = "",
+    /** Vencimiento de la factura cuando es al crédito. */
+    val vencimientoPago: String = "",
     val guiaRetiro: String = "",           // N° de Guía de Devolución / Acta firmada por el chofer
     val notaCredito: String = "",          // N° de Nota de Crédito oficial (cuando el proveedor la emita)
     val motivo: String = "",               // Motivo: "Frascos rotos", "Vencimiento corto", etc.
@@ -27,4 +31,21 @@ data class ExpedienteReclamoProveedor(
     val fechaRegistroStr: String = "",
     val fechaResolucionStr: String = "",
     val observacionesResolucion: String = ""
+)
+
+/**
+ * Mercadería de reemplazo elegida para cerrar un canje.
+ *
+ * [cantidad] y [costoUnitario] están en la presentación elegida (1 blíster,
+ * S/ 2.00). La capa de datos los convierte al empaque físico del inventario
+ * antes de registrar la entrada, para que el stock y el costo queden en la
+ * unidad correcta (R13, R25).
+ */
+data class ReemplazoSeleccionado(
+    val producto: MoldeProductos,
+    val presentacion: String,
+    val cantidad: Double,
+    val loteNumero: String,
+    val vencimiento: String,
+    val costoUnitario: Double
 )

@@ -1,7 +1,9 @@
 package com.app.administradorfarmadon.inventario.compartido.ui.apple
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,8 +14,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -30,7 +33,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.aModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.X
 
 /**
  * Campo de texto con el aspecto de iOS: etiqueta arriba, caja gris "inset"
@@ -50,6 +59,7 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
  * @param textoError Error real; cuando existe, sustituye a la ayuda.
  * @param iconoInicio Glifo opcional a la izquierda.
  * @param habilitado false si el campo está bloqueado mientras hay una operación en curso.
+ * @param campoModifier Modificador aplicado directamente sobre el `BasicTextField` interno.
  */
 @Composable
 fun CampoEtiquetaApple(
@@ -62,10 +72,21 @@ fun CampoEtiquetaApple(
     textoAyuda: String? = null,
     textoError: String? = null,
     iconoInicio: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    habilitado: Boolean = true
+    habilitado: Boolean = true,
+    campoModifier: Modifier = Modifier,
+    accionTeclado: ImeAction = ImeAction.Next,
+    alSiguiente: (() -> Unit)? = null,
+    alListo: (() -> Unit)? = null,
+    mostrarLimpiar: Boolean = false
 ) {
+    val controllerViora = LocalVioraKeyboardController.current
+    val estadoTexto = rememberTextoSincronizado(valor, onValorCambio)
+    val textoVisible = estadoTexto.value.text
+    val idCampoEtiqueta = "campo_etiqueta_${etiqueta.hashCode()}"
+    val altoVisibilidadTotal = if (textoError != null || textoAyuda != null) 88.dp else 72.dp
+
     Column(
-        modifier = modifier,
+        modifier = modifier.visibleSobreTeclado(altoVisibilidadTotal),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
@@ -74,9 +95,16 @@ fun CampoEtiquetaApple(
             color = FDColors.TextSecondary
         )
 
-        BasicTextField(
-            value = valor,
-            onValueChange = onValorCambio,
+        BasicTextFieldAutoAjustable(
+            value = estadoTexto.value,
+            onValueChange = { nuevo ->
+                estadoTexto.onValueChange(nuevo)
+                controllerViora?.actualizarCursor(
+                    idCampo = idCampoEtiqueta,
+                    posicion = nuevo.selection.end,
+                    nuevoTexto = nuevo.text
+                )
+            },
             enabled = habilitado,
             singleLine = true,
             textStyle = EstiloApple.cuerpo.copy(
@@ -86,12 +114,29 @@ fun CampoEtiquetaApple(
             cursorBrush = SolidColor(EstiloApple.acento),
             keyboardOptions = KeyboardOptions(
                 keyboardType = teclado,
-                imeAction = ImeAction.Next
+                imeAction = accionTeclado
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { alSiguiente?.invoke() },
+                onDone = { alListo?.invoke() ?: controllerViora?.ocultar() }
             ),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
-                .visibleSobreTeclado(44.dp),
+                .vioraKeyboard(
+                    idCampo = idCampoEtiqueta,
+                    etiqueta = etiqueta,
+                    valorActual = textoVisible,
+                    modo = teclado.aModoTecladoViora(),
+                    habilitado = habilitado,
+                    placeholder = placeholder,
+                    alListo = alListo,
+                    alSiguiente = alSiguiente,
+                    cerrarAlListo = accionTeclado == ImeAction.Done && alSiguiente == null,
+                    cursorInicial = estadoTexto.value.selection.end,
+                    alCambiarValor = { estadoTexto.onTextoDirecto(it) }
+                )
+                .then(campoModifier),
             decorationBox = { campo ->
                 Row(
                     modifier = Modifier
@@ -123,6 +168,26 @@ fun CampoEtiquetaApple(
                             )
                         }
                         campo()
+                    }
+                    if (mostrarLimpiar && habilitado && valor.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(EstiloApple.fondoPista)
+                                .clickable {
+                                    estadoTexto.onTextoDirecto("")
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = FeatherIcons.X,
+                                contentDescription = "Limpiar $etiqueta",
+                                tint = FDColors.TextTertiary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -175,6 +240,9 @@ fun CampoCompactoApple(
     habilitado: Boolean = true,
     alerta: Boolean = false
 ) {
+    val estadoTexto = rememberTextoSincronizado(valor, onValorCambio)
+    val textoVisible = estadoTexto.value.text
+
     Row(
         modifier = modifier
             .heightIn(min = 42.dp)
@@ -192,9 +260,9 @@ fun CampoCompactoApple(
             color = if (alerta) EstiloApple.rojo else FDColors.TextSecondary,
             maxLines = 1
         )
-        BasicTextField(
-            value = valor,
-            onValueChange = onValorCambio,
+        BasicTextFieldAutoAjustable(
+            value = estadoTexto.value,
+            onValueChange = { estadoTexto.onValueChange(it) },
             enabled = habilitado,
             singleLine = true,
             textStyle = EstiloApple.cuerpo.copy(
@@ -209,7 +277,16 @@ fun CampoCompactoApple(
             ),
             modifier = Modifier
                 .weight(1f)
-                .visibleSobreTeclado(42.dp),
+                .visibleSobreTeclado(42.dp)
+                .vioraKeyboard(
+                    idCampo = "campo_compacto_${etiqueta.hashCode()}",
+                    etiqueta = etiqueta,
+                    valorActual = textoVisible,
+                    modo = teclado.aModoTecladoViora(),
+                    habilitado = habilitado,
+                    placeholder = placeholder,
+                    alCambiarValor = { estadoTexto.onTextoDirecto(it) }
+                ),
             decorationBox = { campo ->
                 Box(
                     modifier = Modifier.fillMaxWidth(),

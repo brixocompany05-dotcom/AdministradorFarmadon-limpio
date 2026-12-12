@@ -54,6 +54,9 @@ class CandadosFacturacionF2Test {
                 cajaAbierta = true
             ),
             estadoCaja = EstadoCaja(estado = CajaSesion.ESTADO_ABIERTA, aperturaMs = System.currentTimeMillis()),
+            cajaConsultada = true,
+            cajaLecturaVigente = true,
+            metodosPagoLecturaVigente = true,
             metodosPagoDisponibles = listOf(
                 com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago(
                     id = "inst_efectivo",
@@ -123,6 +126,9 @@ class CandadosFacturacionF2Test {
                 cajaAbierta = true
             ),
             estadoCaja = EstadoCaja(estado = CajaSesion.ESTADO_ABIERTA, aperturaMs = System.currentTimeMillis()),
+            cajaConsultada = true,
+            cajaLecturaVigente = true,
+            metodosPagoLecturaVigente = true,
             metodosPagoDisponibles = listOf(
                 InstanciaPago(
                     id = "inst_efectivo",

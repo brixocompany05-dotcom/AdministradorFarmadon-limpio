@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.navegacion.sidebar.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
@@ -30,7 +31,7 @@ class SidebarRepository(
         val toolsListener = herramientasRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando herramientas_plan: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 

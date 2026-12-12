@@ -3,6 +3,7 @@ package com.app.administradorfarmadon.soporte.ui.componentes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,20 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,18 +34,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.R
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.SegmentoAppleControl
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import com.app.administradorfarmadon.soporte.modelo.SoporteTicket
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.MessageCircle
+import compose.icons.feathericons.MessageSquare
+import compose.icons.feathericons.Plus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,6 +95,7 @@ fun ListaSolicitudesApple(
     onSeleccionar: (SoporteTicket) -> Unit,
     onNuevaConsulta: () -> Unit,
     onReintentarCarga: () -> Unit,
+    embebida: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var busqueda by remember { mutableStateOf("") }
@@ -117,136 +121,70 @@ fun ListaSolicitudesApple(
         }
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border)
-    ) {
+    val contenedor: @Composable (@Composable () -> Unit) -> Unit = { contenido ->
+        if (embebida) {
+            Box(modifier = modifier.fillMaxWidth().wrapContentHeight()) { contenido() }
+        } else {
+            // Sin caja exterior: la bandeja vive directo sobre el lienzo blanco humo
+            // y termina exactamente donde terminan sus conversaciones.
+            Box(modifier = modifier.fillMaxWidth().wrapContentHeight()) { contenido() }
+        }
+    }
+
+    contenedor {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp)
-                .padding(top = 14.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxWidth()
+                .wrapContentHeight()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // ── Encabezado del panel ──
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Solicitudes",
-                    style = EstiloApple.tituloSeccion.copy(fontSize = 17.sp),
-                    color = FDColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                BotonPastilla(
-                    texto = "Nueva",
-                    onClick = onNuevaConsulta,
-                    icono = Icons.Default.Add,
-                    principal = true,
-                    modifier = Modifier.height(40.dp)
-                )
-            }
-
-            // ── Búsqueda y filtro: arriba, a lo ancho, sin competir ──
-            BuscadorApple(
-                texto = busqueda,
-                onTextoCambiado = { busqueda = it },
-                marcador = "Buscar por asunto o código",
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            SegmentoAppleControl(
-                segmentos = listOf(
-                    SegmentoApple(
-                        clave = FiltroSolicitudes.TODAS.clave,
-                        etiqueta = FiltroSolicitudes.TODAS.etiqueta,
-                        conteo = tickets.size
-                    ),
-                    SegmentoApple(
-                        clave = FiltroSolicitudes.ABIERTAS.clave,
-                        etiqueta = FiltroSolicitudes.ABIERTAS.etiqueta,
-                        conteo = abiertas
-                    ),
-                    SegmentoApple(
-                        clave = FiltroSolicitudes.CERRADAS.clave,
-                        etiqueta = FiltroSolicitudes.CERRADAS.etiqueta,
-                        conteo = cerradas
-                    )
-                ),
-                seleccionado = filtro.clave,
-                onSeleccion = { clave ->
-                    filtro = FiltroSolicitudes.entries.firstOrNull { it.clave == clave }
-                        ?: FiltroSolicitudes.TODAS
-                },
-                compacta = true
-            )
-
-            LineaFina()
-
-            // ── Contenido de la bandeja ──
+            // ── Contenido directo de la bandeja (abrazando la altura real de sus ítems) ──
             when {
                 cargando && tickets.isEmpty() -> {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .padding(vertical = 36.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        androidx.compose.material3.CircularProgressIndicator(
+                        com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
                             color = EstiloApple.acento,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(26.dp)
+                            strokeWidth = 2.2.dp,
+                            size = 26.dp
                         )
                     }
                 }
 
                 tickets.isEmpty() && errorCarga != null -> {
                     VacioBandeja(
-                        titulo = "No pudimos cargar tus solicitudes",
-                        detalle = "Revisa tu conexión. Nada se perdió: tus casos siguen guardados.",
+                        titulo = "No pudimos cargar tus chats",
+                        detalle = "Revisa tu conexión. Nada se perdió: tus chats siguen guardados.",
                         textoAccion = "Reintentar",
                         onAccion = onReintentarCarga,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.padding(vertical = 28.dp)
                     )
                 }
 
                 tickets.isEmpty() -> {
                     VacioBandeja(
-                        titulo = "Todavía no tienes solicitudes",
-                        detalle = "Crea una y te atendemos aquí mismo, sin salir de la app.",
-                        textoAccion = "Nueva solicitud",
+                        titulo = "Todavía no tienes chats",
+                        detalle = "Abre una conversación y te atendemos aquí mismo.",
+                        textoAccion = "Iniciar conversación",
                         onAccion = onNuevaConsulta,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                visibles.isEmpty() -> {
-                    VacioBandeja(
-                        titulo = "Sin coincidencias",
-                        detalle = "No hay solicitudes que cumplan el filtro o la búsqueda.",
-                        textoAccion = "Limpiar filtros",
-                        onAccion = {
-                            busqueda = ""
-                            filtro = FiltroSolicitudes.TODAS
-                        },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.padding(vertical = 28.dp)
                     )
                 }
 
                 else -> {
                     LazyColumn(
+                        flingBehavior = com.app.administradorfarmadon.inventario.compartido.ui.apple.recuerdoFlingAppleSuave(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(visibles, key = { it.id }) { ticket ->
+                        items(tickets, key = { it.id }) { ticket ->
                             FilaSolicitud(
                                 ticket = ticket,
                                 esSeleccionada = ticket.id == seleccionado?.id,
@@ -275,130 +213,131 @@ private fun FilaSolicitud(
     onClick: () -> Unit
 ) {
     val fondo by animateColorAsState(
-        targetValue = if (esSeleccionada) EstiloApple.acento.copy(alpha = 0.08f) else Color.Transparent,
-        animationSpec = tween(durationMillis = 180),
+        targetValue = if (esSeleccionada) EstiloApple.acento.copy(alpha = 0.06f) else EstiloApple.fondoLienzoInterior,
+        animationSpec = tween(durationMillis = 160),
         label = "fondoFilaSolicitud"
     )
+    val borde by animateColorAsState(
+        targetValue = if (esSeleccionada) EstiloApple.acento.copy(alpha = 0.35f) else EstiloApple.bordeTarjeta,
+        animationSpec = tween(durationMillis = 160),
+        label = "bordeFilaSolicitud"
+    )
 
-    Column(
+    Surface(
+        color = fondo,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(if (esSeleccionada) 1.dp else 0.5.dp, borde),
         modifier = Modifier
             .fillMaxWidth()
-            .background(fondo)
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 10.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            AvatarSolicitud(categoria = ticket.categoria, esSeleccionada = esSeleccionada)
+            AvatarSolicitud(
+                ticket = ticket,
+                esSeleccionada = esSeleccionada
+            )
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Asunto + what's new
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = ticket.asunto.ifBlank { "Solicitud" },
-                        style = EstiloApple.cuerpo.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FDColors.TextPrimary
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (ticket.mensajesSinLeerFarmacia > 0) {
-                        ContadorSinLeer(cantidad = ticket.mensajesSinLeerFarmacia)
-                    }
-                }
+                // Línea 1: Título completo del chat (nunca aplastado por la fecha/hora)
+                Text(
+                    text = ticket.asunto.ifBlank { "Solicitud" },
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = if (esSeleccionada) FontWeight.SemiBold else FontWeight.Medium,
+                        color = FDColors.TextPrimary
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                // Último mensaje + hora
+                // Línea 2: Último mensaje
+                Text(
+                    text = ultimoResumen(ticket),
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp),
+                    color = FDColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Línea 3: Fecha y hora separadas con aire + contador sin leer
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = ultimoResumen(ticket),
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
-                        color = FDColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
                     Text(
                         text = fechaHumana(ticket),
                         style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
                         color = FDColors.TextTertiary,
                         maxLines = 1
                     )
-                }
-
-                // Estado + código del caso
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = ticket.textoAtencion,
-                        style = EstiloApple.cuerpoPequeno.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colorEstadoSoporte(ticket)
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (ticket.numeroTicket.isNotBlank()) {
-                        Text(
-                            text = "· ${ticket.numeroTicket}",
-                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                            color = FDColors.TextTertiary,
-                            maxLines = 1
-                        )
+                    if (ticket.mensajesSinLeerFarmacia > 0) {
+                        ContadorSinLeer(cantidad = ticket.mensajesSinLeerFarmacia)
                     }
                 }
             }
         }
     }
-
-    LineaFina(modifier = Modifier.padding(start = 50.dp))
 }
 
 /**
- * Avatar sobrio de la solicitud: un círculo con el icono de soporte. No se
- * inventa un retrato ni una presencia.
- *
- * @param categoria Categoría de la solicitud (se reserva para el matiz visual).
- * @param esSeleccionada true si la fila está abierta en el chat.
+ * Avatar moderno 2026: squircle con gradiente sutil, inicial limpia del agente o
+ * asunto y punto de estado integrado en la esquina inferior derecha.
  */
 @Composable
 private fun AvatarSolicitud(
-    categoria: String,
+    ticket: SoporteTicket,
     esSeleccionada: Boolean
 ) {
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(CircleShape)
-            .background(
-                if (esSeleccionada) EstiloApple.acento.copy(alpha = 0.14f) else EstiloApple.fondoPista
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Default.SupportAgent,
-            contentDescription = null,
-            tint = if (esSeleccionada) EstiloApple.acento else FDColors.TextSecondary,
-            modifier = Modifier.size(18.dp)
+    val nombreReferencia = ticket.responsableAgenteNombre.ifBlank {
+        ticket.asunto.ifBlank { "S" }
+    }.trim()
+    val inicial = nombreReferencia.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
+    val fondoAvatar = if (esSeleccionada) {
+        EstiloApple.acento.copy(alpha = 0.12f)
+    } else {
+        EstiloApple.fondoPista
+    }
+    val colorInicial = if (esSeleccionada) EstiloApple.acento else FDColors.TextPrimary
+
+    Box(modifier = Modifier.size(38.dp)) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(fondoAvatar),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = inicial,
+                color = colorInicial,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(EstiloApple.fondoTarjeta)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(colorEstadoSoporte(ticket))
         )
     }
 }
@@ -457,11 +396,11 @@ private fun VacioBandeja(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .background(EstiloApple.fondoPista, CircleShape),
+                    .background(EstiloApple.fondoPista, RoundedCornerShape(13.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.SupportAgent,
+                    imageVector = FeatherIcons.MessageSquare,
                     contentDescription = null,
                     tint = EstiloApple.grisIcono,
                     modifier = Modifier.size(20.dp)
@@ -502,25 +441,28 @@ private fun ultimoResumen(ticket: SoporteTicket): String {
     return texto.ifBlank { "(sin mensajes)" }.take(110)
 }
 
+private val fmtFechaSolicitud = ThreadLocal.withInitial { SimpleDateFormat("dd/MM", Locale.getDefault()) }
+private val fmtHoraSolicitud = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
 /**
- * Fecha corta y humana: hoy con hora, ayer con hora o día/mes con hora.
+ * Fecha corta y humana con fecha y hora claramente separadas: hoy · hora, ayer · hora o día/mes · hora.
  *
  * @param ticket Solicitud real.
  */
 private fun fechaHumana(ticket: SoporteTicket): String {
     val referencia = maxOf(ticket.actualizadoMs, ticket.fechaMs)
     if (referencia <= 0L) return ""
-    val formato = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
     val cal = java.util.Calendar.getInstance()
     val anioHoy = cal.get(java.util.Calendar.YEAR)
     val diaHoy = cal.get(java.util.Calendar.DAY_OF_YEAR)
     cal.timeInMillis = referencia
     val anio = cal.get(java.util.Calendar.YEAR)
     val dia = cal.get(java.util.Calendar.DAY_OF_YEAR)
-    val hora = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(referencia))
+    val fecha = Date(referencia)
+    val hora = fmtHoraSolicitud.get()?.format(fecha).orEmpty()
     return when {
-        anio == anioHoy && dia == diaHoy -> "Hoy $hora"
-        anio == anioHoy && dia == diaHoy - 1 -> "Ayer $hora"
-        else -> formato.format(Date(referencia))
+        anio == anioHoy && dia == diaHoy -> "Hoy · $hora"
+        anio == anioHoy && dia == diaHoy - 1 -> "Ayer · $hora"
+        else -> "${fmtFechaSolicitud.get()?.format(fecha).orEmpty()} · $hora"
     }
 }

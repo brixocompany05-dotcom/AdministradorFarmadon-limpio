@@ -48,6 +48,42 @@ object UsuarioValidador {
                 palabra.lowercase().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
             }
 
+    /**
+     * Genera una sugerencia limpia de correo desde el nombre ingresado
+     * (p. ej. "María José Pérez" -> "maria.perez@gmail.com") para ahorrar tecleo.
+     */
+    fun sugerirCorreoDesdeNombre(nombre: String, dominio: String = "@gmail.com"): String {
+        val palabras = java.text.Normalizer.normalize(nombre.trim().lowercase(), java.text.Normalizer.Form.NFD)
+            .replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
+            .split("\\s+".toRegex())
+            .map { it.filter { c -> c in 'a'..'z' || c in '0'..'9' } }
+            .filter { it.isNotBlank() }
+        if (palabras.isEmpty()) return ""
+        val base = when (palabras.size) {
+            1 -> palabras.first()
+            else -> "${palabras.first()}.${palabras.last()}"
+        }.take(32)
+        val domLimpio = if (dominio.startsWith("@")) dominio else "@$dominio"
+        return "$base$domLimpio"
+    }
+
+    /**
+     * Genera una clave inicial legible y segura (>= 6 caracteres, sin símbolos
+     * ambiguos) para que crear un colaborador tome un solo toque.
+     */
+    fun generarClaveFacil(nombre: String): String {
+        val palabras = java.text.Normalizer.normalize(nombre.trim(), java.text.Normalizer.Form.NFD)
+            .replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
+            .split("\\s+".toRegex())
+            .map { it.filter { c -> c in 'a'..'z' || c in 'A'..'Z' } }
+            .filter { it.isNotBlank() }
+        val prefijoCrudo = (palabras.firstOrNull() ?: "Farma").take(5)
+        val prefijo = prefijoCrudo.lowercase().replaceFirstChar { it.uppercase() }
+            .padEnd(4, 'x')
+        val digitos = kotlin.random.Random.nextInt(100, 999)
+        return "$prefijo$digitos"
+    }
+
     private val CORREO_VALIDO = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$".toRegex()
 
     /**
@@ -293,6 +329,11 @@ object UsuarioValidador {
         val permisosInit = if (usuario.permisosModulos.isNotEmpty()) {
             usuario.permisosModulos
         } else emptyMap()
+        val especialesInit = if (usuario.permisosEspeciales.isNotEmpty()) {
+            usuario.permisosEspeciales
+        } else {
+            PresetPermisosRol.permisosEspecialesPara(usuario.rolNombre, usuario.esDueno)
+        }
         return state.copy(
             formNombre = usuario.nombre,
             formDni = usuario.dni,
@@ -305,7 +346,8 @@ object UsuarioValidador {
             formSucursalNombre = usuario.sucursalNombre,
             formAcceso = usuario.acceso,
             formErrores = emptyMap(),
-            formPermisosModulos = permisosInit
+            formPermisosModulos = permisosInit,
+            formPermisosEspeciales = especialesInit
         )
     }
 

@@ -32,9 +32,10 @@ object ReglaBloqueoTurnoCaja {
     }
 
     /**
-     * Única exigencia. [permiteVencido] solo es true para el ajuste de cierre
-     * (acto del cierre, no del mostrador): vive SOLO en Cierre de Caja y se
-     * permite con turno vigente O vencido, siempre del propio cajero.
+     * Única exigencia. [permiteVencido] solo es true para los actos de
+     * conciliación en Cierre de Caja (ajuste de cierre e ingreso/egreso de
+     * declaración): viven SOLO en Cierre de Caja y se permiten con turno
+     * vigente O vencido con sesión abierta, siempre del propio cajero.
      */
     fun exigirTurnoOperativo(
         estadoCaja: EstadoCaja,

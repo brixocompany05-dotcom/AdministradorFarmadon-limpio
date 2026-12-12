@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.IconoAjusteApple
 
 /**
  * Cabecera de la hoja de Preferencias de la Terminal con el aspecto de iOS:
@@ -46,13 +44,6 @@ fun EncabezadoPreferenciasTerminal(
             .padding(start = 20.dp, end = 14.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconoAjusteApple(
-            icono = Icons.Default.Tune,
-            color = EstiloApple.turquesa
-        )
-
-        Spacer(modifier = Modifier.width(14.dp))
-
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "Preferencias de la Terminal",
@@ -65,7 +56,7 @@ fun EncabezadoPreferenciasTerminal(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Ajustes de comodidad para teclado, impresión y pantalla",
+                text = "Todo se aplica al instante y se guarda solo",
                 style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
                 color = FDColors.TextSecondary,
                 maxLines = 2,

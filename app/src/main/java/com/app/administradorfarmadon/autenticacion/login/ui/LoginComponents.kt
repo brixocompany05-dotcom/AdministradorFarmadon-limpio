@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.autenticacion.login.ui
+package com.app.administradorfarmadon.autenticacion.login.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +41,7 @@ import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.AlertaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonTexto
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.TarjetaVidrioApple
 
@@ -151,10 +151,10 @@ internal fun LoadingOverlay(
                 modifier = Modifier.padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularProgressIndicator(
+                CargaApple(
                     color = EstiloApple.acento,
                     strokeWidth = 3.dp,
-                    modifier = Modifier.size(40.dp)
+                    size = 38.dp
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(

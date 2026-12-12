@@ -24,7 +24,9 @@ object GestorSesionPos {
     ): ChecklistAperturaSede {
         val emisorCompleto = emisor?.estaCompleta == true
         val tieneMetodos = metodosActivos.isNotEmpty()
-        val posConfigGuardado = posConfig.estaVigente
+        // La sede opera desde el primer día con los valores por defecto. Si el
+        // dueño todavía no guardó sus preferencias, eso no bloquea el mostrador.
+        val posConfigGuardado = true
         val cajaAbierta = estadoCaja.estado == CajaSesion.ESTADO_ABIERTA
         val esDeJornadaAnterior = estadoCaja.esDeJornadaAnterior()
         val fechaCajaAnterior = if (esDeJornadaAnterior) estadoCaja.fechaAperturaLegible() else ""
@@ -35,7 +37,11 @@ object GestorSesionPos {
             metodosPagoConfigurados = tieneMetodos,
             cantidadMetodosActivos = metodosActivos.size,
             posConfigGuardado = posConfigGuardado,
-            posConfigDetalle = if (posConfigGuardado) "Guardado por ${posConfig.actualizadoPorNombre}" else "Borrador sin guardar",
+            posConfigDetalle = if (posConfig.estaVigente) {
+                "Guardado por ${posConfig.actualizadoPorNombre.ifBlank { "el dueño" }}"
+            } else {
+                "Valores por defecto; puedes ajustarlos en Configuración"
+            },
             cajaAbierta = cajaAbierta,
             cajaDetalle = if (cajaAbierta) "Abierta (${estadoCaja.abiertoPorNombre})" else "Cerrada",
             cajaPendienteDeCierreAnterior = esDeJornadaAnterior,

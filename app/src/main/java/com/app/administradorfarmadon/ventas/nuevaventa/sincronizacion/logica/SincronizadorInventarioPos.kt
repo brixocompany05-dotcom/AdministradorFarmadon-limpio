@@ -1,9 +1,13 @@
 package com.app.administradorfarmadon.ventas.nuevaventa.sincronizacion.logica
 
+import com.app.administradorfarmadon.inventario.compartido.logica.OrdenLotesFefo
 import com.app.administradorfarmadon.inventario.compartido.logica.UnidadVentaHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.VendibilidadLote
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.DisponibilidadStockPos
+import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.fusionarPresentaciones
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.DisponibilidadItemCarrito
 import com.app.administradorfarmadon.ventas.nuevaventa.logica.NuevaVentaUiState
 import java.util.Locale
@@ -88,7 +92,25 @@ object SincronizadorInventarioPos {
 
                 val loteSugerido: String
                 val loteVencimientoSugerido: String
-                if (presFresca != null) {
+                // Lote elegido a mano en el carrito: si sigue vivo y vendible,
+                // manda sobre FEFO (es el lote físico que la cajera va a
+                // dispensar); un tick en vivo nunca lo borra en silencio.
+                val loteElegidoVivo = item.loteSugerido.takeIf { it.isNotBlank() }?.let { buscado ->
+                    prodFresco.lotes.values.firstOrNull { lote ->
+                        (lote.numero.equals(buscado, ignoreCase = true) ||
+                            lote.loteId.equals(buscado, ignoreCase = true)) &&
+                            lote.cantidad > 0.001 &&
+                            VendibilidadLote.esVendible(
+                                lote = lote,
+                                precioCompraReferencia = prodFresco.precioCompra,
+                                diasAlerta = prodFresco.diasAlertaVencimiento
+                            )
+                    }
+                }
+                if (loteElegidoVivo != null) {
+                    loteSugerido = loteElegidoVivo.numero
+                    loteVencimientoSugerido = loteElegidoVivo.vencimiento
+                } else if (presFresca != null) {
                     val fefoSim = UnidadVentaHelper.calcularDescuentoFEFO(prodFresco, presFresca)
                     val primerLote = fefoSim.getOrNull()?.firstOrNull()
                     loteSugerido = primerLote?.loteNumero ?: item.loteSugerido
@@ -145,20 +167,50 @@ object SincronizadorInventarioPos {
             state.lineasPago
         }
 
+        // El mapa de presentaciones solo crece: las entradas conocidas se conservan y
+        // lo fresco gana en conflicto, sin que un tick parcial encoja la lista (R25).
+        // Se calcula antes del guardado para que un tick que solo cambia presentaciones
+        // (p. ej. se agregó una 2ª en inventario) no se salte y la píldora de
+        // presentación no quede fija en 0/1 (mejora 6).
+        val mapaPresFrescas = productosFrescos
+            .mapNotNull { prod ->
+                val vendibles = prod.presentaciones.filter { !it.esSoloConteo }
+                if (vendibles.isNotEmpty()) prod.indice to vendibles else null
+            }
+            .toMap()
+        val nuevoMapaPres = fusionarPresentaciones(state.presentacionesPorProducto, mapaPresFrescas)
+
+        // Lotes vendibles vivos por producto (FEFO): lo fresco gana por clave,
+        // igual que las presentaciones; un tick parcial no borra lo conocido.
+        val mapaLotesFrescos = productosFrescos
+            .mapNotNull { prod ->
+                val vivos = OrdenLotesFefo.ordenar(
+                    prod.lotes.values.filter { lote ->
+                        lote.cantidad > 0.001 &&
+                            VendibilidadLote.esVendible(
+                                lote = lote,
+                                precioCompraReferencia = prod.precioCompra,
+                                diasAlerta = prod.diasAlertaVencimiento
+                            )
+                    }
+                )
+                if (vivos.isNotEmpty()) prod.indice to vivos else null
+            }
+            .toMap()
+        val nuevoMapaLotes = state.lotesPorProducto + mapaLotesFrescos
+
         val sinCambiosEnResultados = nuevosResultados == state.resultadosBusqueda
         val sinCambiosEnCarrito = nuevoCarrito == state.carrito
-        if (sinCambiosEnResultados && sinCambiosEnCarrito && !huboCambioEnCarrito && nuevoMapaDisponibilidad == state.mapaDisponibilidad && avisoProducto == null) {
+        if (sinCambiosEnResultados && sinCambiosEnCarrito && !huboCambioEnCarrito && nuevoMapaDisponibilidad == state.mapaDisponibilidad && nuevoMapaPres == state.presentacionesPorProducto && nuevoMapaLotes == state.lotesPorProducto && avisoProducto == null) {
             return ResultadoSincronizacion(state, false, null)
         }
-
-        val mapaPresFrescas = productosFrescos.filter { it.presentaciones.isNotEmpty() }.associate { it.indice to it.presentaciones }
-        val nuevoMapaPres = state.presentacionesPorProducto + mapaPresFrescas
 
         val nuevoEstado = state.copy(
             resultadosBusqueda = nuevosResultados,
             carrito = nuevoCarrito,
             mapaDisponibilidad = nuevoMapaDisponibilidad,
             presentacionesPorProducto = nuevoMapaPres,
+            lotesPorProducto = nuevoMapaLotes,
             lineasPago = lineasAjustadas,
             error = state.error
         )

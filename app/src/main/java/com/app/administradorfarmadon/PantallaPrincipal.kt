@@ -9,6 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -49,6 +51,7 @@ import com.app.administradorfarmadon.configuracion.preferencias_sistema.impresio
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.app.administradorfarmadon.autenticacion.compartido.ui.SplashVioraCinematico
 import com.app.administradorfarmadon.autenticacion.navegacion.AuthNavGraph
 import com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel
 import com.app.administradorfarmadon.autenticacion.login.logica.LoginScreenState
@@ -71,8 +74,19 @@ import com.google.firebase.FirebaseNetworkException
 import androidx.camera.core.ExperimentalGetImage
 import com.app.administradorfarmadon.suscripcion.reportepago.logica.ReportarPagoManager
 import com.app.administradorfarmadon.suscripcion.reportepago.ui.ReportarPagoDialog
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.AlertCircle
+import compose.icons.feathericons.RefreshCw
+import compose.icons.feathericons.WifiOff
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Estados de Navegación de la Aplicación (Single-Activity Architecture).
@@ -116,10 +130,31 @@ class PantallaPrincipal : AppCompatActivity() {
         private const val TAG = "PantallaPrincipal"
         private const val MAX_INTENTOS_SINCRONIZACION = 5
         private const val ESPERA_SINCRONIZACION_MS = 1500L
+        /** Marca el reinicio tras cerrar sesión: directo al login, sin splash de bienvenida. */
+        private const val EXTRA_TRAS_CIERRE_SESION = "extra_tras_cierre_sesion"
     }
 
     private val themeViewModel: ThemeViewModel by viewModels()
     private val loginViewModel: LoginViewModel by viewModels()
+
+    /** True solo en el arranque que sigue a un cierre total de sesión. */
+    private var inicioTrasCierreSesion = false
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        val esRatonSecundario = ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) &&
+            ((ev.buttonState and android.view.MotionEvent.BUTTON_SECONDARY) != 0 ||
+                ev.actionButton == android.view.MotionEvent.BUTTON_SECONDARY)
+        if (esRatonSecundario && (
+                ev.actionMasked == android.view.MotionEvent.ACTION_DOWN ||
+                    ev.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                    ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN ||
+                    ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_UP
+                )
+        ) {
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     @androidx.camera.core.ExperimentalGetImage
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,13 +162,24 @@ class PantallaPrincipal : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         ReportarPagoManager.capturarIntent(intent)
+        com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher.capturarIntent(intent)
+        inicioTrasCierreSesion = intent?.getBooleanExtra(EXTRA_TRAS_CIERRE_SESION, false) == true
 
         setContent {
             @androidx.camera.core.ExperimentalGetImage
             @Composable
             fun RootContent() {
                 val esTemaOscuro by themeViewModel.esTemaOscuro.collectAsState()
-                var estadoApp by remember { mutableStateOf<EstadoApp>(EstadoApp.Verificando) }
+                // Tras cerrar sesión el proceso renace directo en el login:
+                // sin cuenta no hay bienvenida que apreciar (el splash queda
+                // solo para el arranque normal con sesión por verificar).
+                val inicioDirectoLogin = inicioTrasCierreSesion &&
+                    FirebaseAuth.getInstance().currentUser == null
+                var estadoApp by remember {
+                    mutableStateOf<EstadoApp>(if (inicioDirectoLogin) EstadoApp.NoAutenticado else EstadoApp.Verificando)
+                }
+                var splashMinimoCumplido by remember { mutableStateOf(inicioDirectoLogin) }
+                var estadoPendienteSplash by remember { mutableStateOf<EstadoApp?>(null) }
                 val uiLoginState by loginViewModel.uiState.collectAsState()
 
                 var reintentoTrigger by remember { mutableIntStateOf(0) }
@@ -143,6 +189,97 @@ class PantallaPrincipal : AppCompatActivity() {
                 fun reiniciarSincronizacion() {
                     intentosSincronizacion = 0
                     mostrarSalidaSincronizacion = false
+                }
+
+                /**
+                 * Cierre TOTAL de sesión (única puerta): primero la presencia
+                 * (aún autenticado), luego se desmonta TODO lo vivo —escuchas,
+                 * trabajos, worker de facturación, notificaciones y memoria
+                 * de cuenta—, recién entonces sale de Firebase y limpia la
+                 * sesión; al final borra la caché local de Firestore y
+                 * reinicia el proceso. Nada de la cuenta que se fue puede
+                 * sobrevivir ni mezclarse con la siguiente en la misma
+                 * tablet compartida.
+                 */
+                fun cerrarSesionTotal() {
+                    val provider = androidx.lifecycle.ViewModelProvider(this@PantallaPrincipal)
+                    val sesionVm = provider[com.app.administradorfarmadon.sesion.logica.SesionViewModel::class.java]
+                    sesionVm.registrarCierreSesionUsuario()
+                    provider[com.app.administradorfarmadon.soporte.logica.SoporteViewModel::class.java].alCerrarSesion()
+                    sesionVm.alCerrarSesion()
+                    provider[com.app.administradorfarmadon.suscripcion.vigencia.logica.SuscripcionViewModel::class.java].alCerrarSesion()
+                    provider[com.app.administradorfarmadon.navegacion.sidebar.logica.SidebarViewModel::class.java].alCerrarSesion()
+                    provider[com.app.administradorfarmadon.suscripcion.alertas.logica.AlertaSuscripcionViewModel::class.java].alCerrarSesion()
+                    provider[com.app.administradorfarmadon.suscripcion.reportepago.logica.ReportarPagoViewModel::class.java].alCerrarSesion()
+                    provider[com.app.administradorfarmadon.configuracion.plan.logica.PlanFacturacionViewModel::class.java].alCerrarSesion()
+                    provider[com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioViewModel::class.java].alCerrarSesion()
+                    com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher.limpiarAlCerrarSesion()
+                    val farmaciaQueCierra = SessionManager.clienteIdGarantizado
+                    if (farmaciaQueCierra.isNotBlank()) {
+                        com.app.administradorfarmadon.facturacion.envio.worker.FacturacionEnvioWorker
+                            .cancelarReintentos(this@PantallaPrincipal, farmaciaQueCierra)
+                    }
+                    com.app.administradorfarmadon.inventario.detallesdelproductoinventario.trabajos.ConfiguracionAutomaticaWorker
+                        .cancelarTodo(this@PantallaPrincipal)
+                    com.app.administradorfarmadon.notificaciones.AlertasInventarioWorker
+                        .cancelarTodo(this@PantallaPrincipal)
+                    FirebaseAuth.getInstance().signOut()
+                    SessionManager.limpiarSesion(this@PantallaPrincipal)
+                    loginViewModel.detenerVigilanciaAcceso()
+                    loginViewModel.volverALogin()
+                    reiniciarSincronizacion()
+                    estadoApp = EstadoApp.NoAutenticado
+                    lifecycleScope.launch {
+                        try {
+                            withTimeoutOrNull(10_000L) {
+                                val firestore = FirebaseFirestore.getInstance()
+                                withContext(Dispatchers.IO) {
+                                    firestore.terminate().await()
+                                    firestore.clearPersistence().await()
+                                }
+                            }
+                        } catch (e: Exception) {
+                            android.util.Log.w(
+                                "PantallaPrincipal",
+                                "No se pudo purgar la caché local al cerrar sesión: ${e.message}"
+                            )
+                        }
+                        val intentReinicio = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                            putExtra(EXTRA_TRAS_CIERRE_SESION, true)
+                            addFlags(
+                                android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
+                            )
+                        }
+                        if (intentReinicio != null) {
+                            startActivity(intentReinicio)
+                            Runtime.getRuntime().exit(0)
+                        }
+                    }
+                }
+
+                fun publicarEstadoConRespetoSplash(destino: EstadoApp) {
+                    if (splashMinimoCumplido || estadoApp != EstadoApp.Verificando) {
+                        estadoPendienteSplash = null
+                        estadoApp = destino
+                    } else {
+                        estadoPendienteSplash = destino
+                    }
+                }
+
+                // Tiempo de aprecio garantizado (1.4s) para que la animación cinematográfica
+                // de VIORA se aprecie completa mientras la sesión se verifica en paralelo.
+                LaunchedEffect(Unit) {
+                    delay(1400L)
+                    splashMinimoCumplido = true
+                }
+
+                LaunchedEffect(splashMinimoCumplido, estadoPendienteSplash) {
+                    val pendiente = estadoPendienteSplash
+                    if (splashMinimoCumplido && pendiente != null && estadoApp == EstadoApp.Verificando) {
+                        estadoPendienteSplash = null
+                        estadoApp = pendiente
+                    }
                 }
 
                 // Sincronizar tema con la barra del sistema y el SidebarTheme
@@ -178,7 +315,7 @@ class PantallaPrincipal : AppCompatActivity() {
                         loginViewModel.verificarSesionInicial()
                     } else {
                         reiniciarSincronizacion()
-                        estadoApp = EstadoApp.NoAutenticado
+                        publicarEstadoConRespetoSplash(EstadoApp.NoAutenticado)
                     }
                 }
 
@@ -188,27 +325,35 @@ class PantallaPrincipal : AppCompatActivity() {
                         is VerificacionInicial.Ok -> {
                             reiniciarSincronizacion()
                             if (FirebaseAuth.getInstance().currentUser != null) {
-                                estadoApp = EstadoApp.Autenticado
+                                // Precarga silenciosa durante la ventana del splash para que
+                                // Inventario y los módulos clave ya estén poblados al entrar.
+                                val provider = androidx.lifecycle.ViewModelProvider(this@PantallaPrincipal)
+                                provider[com.app.administradorfarmadon.sesion.logica.SesionViewModel::class.java]
+                                provider[com.app.administradorfarmadon.navegacion.sidebar.logica.SidebarViewModel::class.java]
+                                provider[com.app.administradorfarmadon.suscripcion.alertas.logica.AlertaSuscripcionViewModel::class.java]
+                                provider[com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.InventarioViewModel::class.java]
+                                provider[com.app.administradorfarmadon.soporte.logica.SoporteViewModel::class.java]
+                                publicarEstadoConRespetoSplash(EstadoApp.Autenticado)
                             } else {
-                                estadoApp = EstadoApp.NoAutenticado
+                                publicarEstadoConRespetoSplash(EstadoApp.NoAutenticado)
                             }
                         }
                         is VerificacionInicial.Denegada -> {
                             // Denegación definitiva: la sesión ya se cerró con su motivo.
                             reiniciarSincronizacion()
-                            estadoApp = EstadoApp.NoAutenticado
+                            publicarEstadoConRespetoSplash(EstadoApp.NoAutenticado)
                         }
                         is VerificacionInicial.NoVerificable -> {
                             // No se pudo verificar: la sesión SIGUE EN PIE.
                             reiniciarSincronizacion()
                             if (EstadoApp.desdeEstadoRed(NetworkHealthMonitor.status.value) != null) {
-                                estadoApp = EstadoApp.SinConexion
+                                publicarEstadoConRespetoSplash(EstadoApp.SinConexion)
                             } else {
-                                estadoApp = EstadoApp.VerificacionCaida(verificacion.causa)
+                                publicarEstadoConRespetoSplash(EstadoApp.VerificacionCaida(verificacion.causa))
                             }
                         }
                         is VerificacionInicial.PerfilEnProceso -> {
-                            estadoApp = EstadoApp.Sincronizando
+                            publicarEstadoConRespetoSplash(EstadoApp.Sincronizando)
                             if (intentosSincronizacion < MAX_INTENTOS_SINCRONIZACION) {
                                 intentosSincronizacion++
                                 delay(ESPERA_SINCRONIZACION_MS)
@@ -222,7 +367,7 @@ class PantallaPrincipal : AppCompatActivity() {
                             // solicitud Brixo: la sesión se conserva y la
                             // pantalla de acceso muestra su estado real.
                             reiniciarSincronizacion()
-                            estadoApp = EstadoApp.NoAutenticado
+                            publicarEstadoConRespetoSplash(EstadoApp.NoAutenticado)
                         }
                         else -> Unit
                     }
@@ -239,6 +384,31 @@ class PantallaPrincipal : AppCompatActivity() {
                         ) {
                             reintentoTrigger++
                         }
+                    }
+                }
+
+                // Reintento periódico mientras se está en pantalla de espera:
+                // si el internet vuelve sin que el monitor cambie de estado
+                // (fallo transitorio justo al despertar la tablet), la
+                // verificación se relanza sola cada 4 s en vez de quedar
+                // pegada en «sin conexión» hasta tocar Reintentar.
+                LaunchedEffect(estadoApp) {
+                    if (estadoApp == EstadoApp.SinConexion || estadoApp is EstadoApp.VerificacionCaida) {
+                        while (true) {
+                            delay(4_000L)
+                            NetworkHealthMonitor.reevaluarInmediato()
+                            reintentoTrigger++
+                        }
+                    }
+                }
+
+                // Al volver a primer plano se re-verifica de inmediato: la
+                // tablet pudo quedarse sin red en segundo plano y el estado
+                // viejo no debe retener la pantalla de espera.
+                androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    if (estadoApp == EstadoApp.SinConexion || estadoApp is EstadoApp.VerificacionCaida) {
+                        NetworkHealthMonitor.reevaluarInmediato()
+                        reintentoTrigger++
                     }
                 }
 
@@ -269,56 +439,35 @@ class PantallaPrincipal : AppCompatActivity() {
                 }
 
                 FarmadonAppTheme(darkTheme = esTemaOscuro) {
-                    when (estadoApp) {
-                        EstadoApp.Verificando -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(TokensFarmadon.colores.fondoBase),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.splash_background),
-                                    contentDescription = "Farmadon Splash",
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
+                    Crossfade(
+                        targetState = estadoApp,
+                        animationSpec = tween(durationMillis = 360),
+                        label = "estadoAppCrossfade"
+                    ) { estadoActual ->
+                        when (estadoActual) {
+                            EstadoApp.Verificando -> {
+                                SplashVioraCinematico()
                             }
-                        }
                         EstadoApp.Sincronizando -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(TokensFarmadon.colores.fondoBase),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                                ) {
-                                    CircularProgressIndicator(color = FDColors.Primary)
-                                    Text(
-                                        text = "Sincronizando datos...",
-                                        style = TokensFarmadon.tipografia.cuerpo,
-                                        color = TokensFarmadon.colores.textoPrincipal
-                                    )
-                                    if (mostrarSalidaSincronizacion) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                SplashVioraCinematico(iniciarCompletado = true)
+                                if (mostrarSalidaSincronizacion) {
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(horizontal = 48.dp, vertical = 48.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
                                         Text(
                                             text = "No pudimos terminar de cargar los datos de tu cuenta. " +
                                                 "Vuelve al inicio e ingresa de nuevo.",
                                             style = TokensFarmadon.tipografia.cuerpo,
-                                            color = TokensFarmadon.colores.textoSecundario,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(horizontal = 48.dp)
+                                            color = ComposeColor(0xFFD6E2F5),
+                                            textAlign = TextAlign.Center
                                         )
                                         Button(
-                                            onClick = {
-                                                FirebaseAuth.getInstance().signOut()
-                                                SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                                loginViewModel.volverALogin()
-                                                reiniciarSincronizacion()
-                                                estadoApp = EstadoApp.NoAutenticado
-                                            },
+                                            onClick = { cerrarSesionTotal() },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = FDColors.Primary,
                                                 contentColor = FDColors.PrimaryText
@@ -332,7 +481,11 @@ class PantallaPrincipal : AppCompatActivity() {
                         }
                         EstadoApp.SinConexion -> {
                             PantallaSinConexionVerdad(
-                                themeViewModel = themeViewModel
+                                themeViewModel = themeViewModel,
+                                onReintentar = {
+                                    NetworkHealthMonitor.reevaluarInmediato()
+                                    reintentoTrigger++
+                                }
                             )
                         }
                         is EstadoApp.VerificacionCaida -> {
@@ -342,13 +495,7 @@ class PantallaPrincipal : AppCompatActivity() {
                             PanelVerificacionCaida(
                                 causa = caida.causa,
                                 onReintentar = { reintentoTrigger++ },
-                                onCerrarSesion = {
-                                    FirebaseAuth.getInstance().signOut()
-                                    SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                    loginViewModel.detenerVigilanciaAcceso()
-                                    loginViewModel.volverALogin()
-                                    estadoApp = EstadoApp.NoAutenticado
-                                }
+                                onCerrarSesion = { cerrarSesionTotal() }
                             )
                         }
                         EstadoApp.NoAutenticado -> {
@@ -362,15 +509,9 @@ class PantallaPrincipal : AppCompatActivity() {
                         EstadoApp.Autenticado -> {
                             VistaAutenticada(
                                 themeViewModel = themeViewModel,
-                                onLogout = {
-                                    FirebaseAuth.getInstance().signOut()
-                                    SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                    loginViewModel.detenerVigilanciaAcceso()
-                                    loginViewModel.volverALogin()
-                                    reiniciarSincronizacion()
-                                    estadoApp = EstadoApp.NoAutenticado
-                                }
+                                onLogout = { cerrarSesionTotal() }
                             )
+                        }
                         }
                     }
 
@@ -383,13 +524,7 @@ class PantallaPrincipal : AppCompatActivity() {
                         PanelVerificacionCaida(
                             causa = vigilancia.causa,
                             onReintentar = { loginViewModel.reintentarVigilanciaAcceso() },
-                            onCerrarSesion = {
-                                FirebaseAuth.getInstance().signOut()
-                                SessionManager.limpiarSesion(this@PantallaPrincipal)
-                                loginViewModel.detenerVigilanciaAcceso()
-                                loginViewModel.volverALogin()
-                                estadoApp = EstadoApp.NoAutenticado
-                            }
+                            onCerrarSesion = { cerrarSesionTotal() }
                         )
                     }
 
@@ -407,7 +542,9 @@ class PantallaPrincipal : AppCompatActivity() {
                     }
                 }
             }
-            RootContent()
+            com.app.administradorfarmadon.compartido.ui.teclado.viora.VioraKeyboardHost {
+                RootContent()
+            }
         }
     }
 
@@ -415,6 +552,7 @@ class PantallaPrincipal : AppCompatActivity() {
         super.onStart()
         NetworkHealthMonitor.notificarPrimerPlano(true)
         ImpresionPrefs.notificarAppEnPrimerPlano(true)
+        com.app.administradorfarmadon.soporte.logica.SoporteNotificadorSistema.cancelar(this)
     }
 
     override fun onStop() {
@@ -427,6 +565,7 @@ class PantallaPrincipal : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         ReportarPagoManager.capturarIntent(intent)
+        com.app.administradorfarmadon.notificaciones.StockNotificationDispatcher.capturarIntent(intent)
     }
 }
 
@@ -443,7 +582,8 @@ class PantallaPrincipal : AppCompatActivity() {
  */
 @Composable
 private fun PantallaSinConexionVerdad(
-    themeViewModel: ThemeViewModel
+    themeViewModel: ThemeViewModel,
+    onReintentar: () -> Unit
 ) {
     val estadoRed by NetworkHealthMonitor.estadoFlow.collectAsState()
 
@@ -459,24 +599,27 @@ private fun PantallaSinConexionVerdad(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.padding(horizontal = 48.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .padding(horizontal = 24.dp)
                 ) {
+                    // Insignia neutra: esperar conexión es calma, no alarma.
+                    // Cero colores de alerta compitiendo (sin ámbar/rojo/azul).
                     Box(
                         modifier = Modifier
-                            .size(88.dp)
+                            .size(72.dp)
                             .background(
-                                color = FDColors.Error.copy(alpha = 0.12f),
-                                shape = CircleShape
+                                color = EstiloApple.fondoPista,
+                                shape = RoundedCornerShape(22.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (estadoRed.status == NetworkStatus.SIN_SALIDA)
-                                Icons.Default.CloudOff else Icons.Default.WifiOff,
+                            imageVector = FeatherIcons.WifiOff,
                             contentDescription = null,
-                            tint = FDColors.Error,
-                            modifier = Modifier.size(40.dp)
+                            tint = TokensFarmadon.colores.textoSecundario,
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                     Text(
@@ -491,26 +634,35 @@ private fun PantallaSinConexionVerdad(
                         color = TokensFarmadon.colores.textoSecundario,
                         textAlign = TextAlign.Center
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = FDColors.Primary
+                    Text(
+                        text = "Última conexión ${estadoRed.horaUltimaConexion}",
+                        style = TokensFarmadon.tipografia.etiqueta,
+                        color = TokensFarmadon.colores.textoTerciario
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    // Reintento manual REAL: fuerza medición y verificación ya,
+                    // sin esperar el ciclo automático. Píldora oscura neutra.
+                    Button(
+                        onClick = onReintentar,
+                        modifier = Modifier
+                            .width(240.dp)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TokensFarmadon.colores.textoPrincipal,
+                            contentColor = TokensFarmadon.colores.fondoBase
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Esperando la conexión…",
-                            style = TokensFarmadon.tipografia.etiqueta,
-                            color = TokensFarmadon.colores.textoTerciario
-                        )
-                    }
-                    // Reintento manual REAL (salida válida): fuerza una medición
-                    // ahora mismo en vez de esperar el sondeo. El resultado lo
-                    // muestra el texto vivo de arriba; nada se declara a ciegas.
-                    OutlinedButton(
-                        onClick = { NetworkHealthMonitor.reevaluarInmediato() }
                     ) {
-                        Text("REINTENTAR CONEXIÓN")
+                        Icon(
+                            imageVector = FeatherIcons.RefreshCw,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Reintentar",
+                            style = TokensFarmadon.tipografia.cuerpo.copy(fontWeight = FontWeight.SemiBold)
+                        )
                     }
                 }
             }
@@ -540,10 +692,8 @@ private fun PanelVerificacionCaida(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = FDColors.SurfaceElevated,
-            border = BorderStroke(1.dp, FDColors.Border),
-            tonalElevation = 12.dp,
-            shadowElevation = 20.dp,
+            color = EstiloApple.fondoTarjeta,
+            shadowElevation = 12.dp,
             modifier = Modifier
                 .padding(24.dp)
                 .widthIn(max = 520.dp)
@@ -553,25 +703,26 @@ private fun PanelVerificacionCaida(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Insignia neutra: es una atención temporal, no un peligro.
                 Box(
                     modifier = Modifier
                         .size(72.dp)
                         .background(
-                            color = FDColors.Error.copy(alpha = 0.12f),
-                            shape = CircleShape
+                            color = EstiloApple.fondoPista,
+                            shape = RoundedCornerShape(22.dp)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.GppMaybe,
+                        imageVector = FeatherIcons.AlertCircle,
                         contentDescription = null,
-                        tint = FDColors.Error,
-                        modifier = Modifier.size(36.dp)
+                        tint = TokensFarmadon.colores.textoSecundario,
+                        modifier = Modifier.size(32.dp)
                     )
                 }
 
                 Text(
-                    text = "No pudimos verificar tu acceso",
+                    text = "No pudimos verificar tu sesión",
                     style = TokensFarmadon.tipografia.titulo1,
                     color = TokensFarmadon.colores.textoPrincipal,
                     textAlign = TextAlign.Center
@@ -584,12 +735,19 @@ private fun PanelVerificacionCaida(
                     textAlign = TextAlign.Center
                 )
 
+                Text(
+                    text = "Tu sesión sigue abierta.",
+                    style = TokensFarmadon.tipografia.etiqueta,
+                    color = TokensFarmadon.colores.textoTerciario,
+                    textAlign = TextAlign.Center
+                )
+
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = TokensFarmadon.colores.fondoBase
+                    shape = RoundedCornerShape(999.dp),
+                    color = EstiloApple.fondoPista
                 ) {
                     Text(
-                        text = "Causa informada por Firebase: ${causa.codigo}",
+                        text = "Firebase informó: ${causa.codigo}",
                         style = TokensFarmadon.tipografia.etiqueta,
                         color = TokensFarmadon.colores.textoTerciario,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -600,24 +758,30 @@ private fun PanelVerificacionCaida(
                     Button(
                         onClick = onReintentar,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
+                            .width(240.dp)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = FDColors.Primary,
-                            contentColor = FDColors.PrimaryText
-                        ),
-                        shape = RoundedCornerShape(12.dp)
+                            containerColor = TokensFarmadon.colores.textoPrincipal,
+                            contentColor = TokensFarmadon.colores.fondoBase
+                        )
                     ) {
+                        Icon(
+                            imageVector = FeatherIcons.RefreshCw,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "REINTENTAR VERIFICACIÓN",
-                            style = TokensFarmadon.tipografia.etiqueta.copy(fontWeight = FontWeight.Bold)
+                            text = "Reintentar",
+                            style = TokensFarmadon.tipografia.cuerpo.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
                 }
 
                 TextButton(onClick = onCerrarSesion) {
                     Text(
-                        text = "CERRAR SESIÓN",
+                        text = "Cerrar sesión",
                         style = TokensFarmadon.tipografia.etiqueta,
                         color = TokensFarmadon.colores.textoTerciario
                     )

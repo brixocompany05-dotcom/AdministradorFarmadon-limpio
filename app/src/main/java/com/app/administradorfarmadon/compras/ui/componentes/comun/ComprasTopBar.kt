@@ -3,19 +3,21 @@ package com.app.administradorfarmadon.compras.ui.componentes.comun
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.WifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -28,8 +30,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
+import com.app.administradorfarmadon.disenotemaapp.ui.componentes.bounceClick
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.AvisoApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
 
 /**
  * Barra superior del módulo de compras con el aspecto de iOS.
@@ -37,8 +41,10 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
  * Responsabilidad única:
  * - Control segmentado de iOS con las cuatro secciones del módulo
  *   (Pedidos, Historial, Proveedores, Facturas).
- * - Avisos de estado (sin conexión al servidor y pedido confirmado) con la
- *   tarjeta de iOS: icono en círculo, texto y una sola acción con nombre.
+ * - Aviso de conexión con la tarjeta de iOS: solo aparece cuando la escucha
+ *   falla de verdad y conserva su acción para reintentar. La confirmación del
+ *   pedido vive en el panel de reposición y en el aviso flotante que se retira
+ *   solo; aquí no queda ningún cartel fijo (R22 / R32).
  *
  * Sin título grande ni subtítulo: la barra de secciones ya dice dónde estás y
  * cada panel identifica su propio contenido. Un encabezado que repite el nombre
@@ -52,14 +58,9 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
  * @param tabSeleccionada Clave de la sección activa.
  * @param pestanasOcultas true cuando una ficha abierta ocupa toda la pantalla.
  * @param errorEscucha Motivo real del fallo de escucha, si lo hay.
- * @param envioExitosoNumeroOrden Número de orden del pedido confirmado, si lo hay.
- * @param envioExitosoProveedor Proveedor del pedido confirmado.
- * @param unidadesExitoEnvio Unidades del pedido confirmado.
- * @param envioExitosoEstado Estado del pedido confirmado.
  * @param medidaAdaptativa Medidas adaptativas de la pantalla.
  * @param onTabSeleccionada Aviso con la sección elegida.
  * @param onReintentarEscuchas Acción para volver a escuchar al servidor.
- * @param onConsumirEnvioExitoso Acción para cerrar el aviso de pedido confirmado.
  * @param modifier Modificador externo opcional.
  */
 @Composable
@@ -67,14 +68,9 @@ fun ComprasTopBar(
     tabSeleccionada: String,
     pestanasOcultas: Boolean,
     errorEscucha: String?,
-    envioExitosoNumeroOrden: String?,
-    envioExitosoProveedor: String?,
-    unidadesExitoEnvio: Int,
-    envioExitosoEstado: String?,
     medidaAdaptativa: MedidaAdaptativa,
     onTabSeleccionada: (String) -> Unit,
     onReintentarEscuchas: () -> Unit,
-    onConsumirEnvioExitoso: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val s = medidaAdaptativa
@@ -95,7 +91,7 @@ fun ComprasTopBar(
 
         errorEscucha?.let { motivo ->
             AvisoApple(
-                icono = Icons.Filled.WifiOff,
+                icono = FeatherIcons.WifiOff,
                 colorIcono = EstiloApple.rojo,
                 titulo = "No se pudo actualizar",
                 texto = motivo,
@@ -104,32 +100,11 @@ fun ComprasTopBar(
                 modifier = Modifier.fillMaxWidth()
             )
         }
-
-        envioExitosoNumeroOrden?.let { numeroOrden ->
-            AvisoApple(
-                icono = Icons.Filled.CheckCircle,
-                colorIcono = EstiloApple.verde,
-                titulo = "¡Pedido confirmado! Orden $numeroOrden",
-                texto = "Proveedor: ${envioExitosoProveedor.orEmpty().ifBlank { "proveedor no confirmado" }}" +
-                    " · $unidadesExitoEnvio unidades" +
-                    " · Estado: ${envioExitosoEstado.orEmpty().ifBlank { "estado no confirmado" }}",
-                accionTexto = "Entendido",
-                onAccion = onConsumirEnvioExitoso,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
     }
 }
 
 /**
- * Secciones del módulo con el control segmentado de iOS.
- *
- * Píldoras compactas fijas con forma completa de píldora (999dp) y contraste
- * adaptativo tanto en tema claro como oscuro, coincidiendo exactamente con el mockup.
- *
- * @param tabSeleccionada Clave de la sección activa.
- * @param onTabSeleccionada Aviso con la sección elegida.
- * @param modifier Modificador externo opcional.
+ * Secciones del módulo con el control segmentado flotante de iPadOS.
  */
 @Composable
 private fun SeccionesComprasApple(
@@ -146,64 +121,66 @@ private fun SeccionesComprasApple(
         )
     }
 
-    val colorPista = if (FDColors.isDark) Color(0xFF1E1E20) else Color(0xFFE2E8F0)
-    val colorBordePista = if (FDColors.isDark) Color(0xFF2E2E32) else Color(0xFFCBD5E1)
+    val tutorialActualId = when (tabSeleccionada) {
+        "REPOSICION" -> "compras_hacer_pedido"
+        "HISTORIAL" -> "compras_historial_ordenes"
+        "PROVEEDORES" -> "compras_crear_proveedor"
+        "CUENTAS" -> "compras_facturas_pagar"
+        else -> "compras_hacer_pedido"
+    }
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Start
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = colorPista,
-            border = BorderStroke(1.dp, colorBordePista)
+            color = EstiloApple.fondoPista,
+            shape = CircleShape,
+            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta)
         ) {
             Row(
-                modifier = Modifier.padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 secciones.forEach { (clave, etiqueta) ->
                     val activo = clave == tabSeleccionada
-                    val fondoPildora by animateColorAsState(
-                        targetValue = when {
-                            activo && FDColors.isDark -> Color(0xFF323236)
-                            activo -> Color.White
-                            else -> Color.Transparent
-                        },
+                    val colorTexto by animateColorAsState(
+                        targetValue = if (activo) EstiloApple.textoTitulo else EstiloApple.textoSecundario,
                         animationSpec = tween(150),
-                        label = "fondoPildoraTab"
+                        label = "colorTextoTab"
                     )
-                    val colorTexto = when {
-                        activo && FDColors.isDark -> Color(0xFFF8FAFC)
-                        activo -> Color(0xFF0F172A)
-                        FDColors.isDark -> Color(0xFF8E8E93)
-                        else -> Color(0xFF64748B)
-                    }
-
                     Surface(
+                        color = if (activo) EstiloApple.segmentoActivo else Color.Transparent,
+                        shape = RoundedCornerShape(15.dp),
+                        shadowElevation = if (activo) 1.dp else 0.dp,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(15.dp))
+                            .bounceClick()
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
-                            ) { onTabSeleccionada(clave) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = fondoPildora,
-                        shadowElevation = if (activo && !FDColors.isDark) 1.dp else 0.dp
+                            ) { onTabSeleccionada(clave) }
                     ) {
                         Text(
                             text = etiqueta,
                             style = EstiloApple.cuerpoPequeno.copy(
                                 fontSize = 13.5.sp,
-                                fontWeight = if (activo) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (activo) FontWeight.SemiBold else FontWeight.Medium,
+                                letterSpacing = (-0.1).sp
                             ),
                             color = colorTexto,
-                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 7.dp)
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp)
                         )
                     }
                 }
             }
+        }
+
+        if (tabSeleccionada != "REPOSICION") {
+            BotonGuiaDirecta(tutorialId = tutorialActualId)
         }
     }
 }

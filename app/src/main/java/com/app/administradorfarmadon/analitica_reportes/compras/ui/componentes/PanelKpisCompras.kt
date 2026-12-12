@@ -39,12 +39,12 @@ fun PanelKpisCompras(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Fila de KPIs Principales de Compras
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricKpiSaaS(
                 titulo = "TOTAL COMPRADO",
                 valor = "${sim} %.2f".format(Locale.US, compras.comprasNetas),
-                tag = "Mercadería Facturada",
-                modifier = Modifier.weight(1.1f)
+                tag = "Contado ${sim} %.2f · Crédito ${sim} %.2f".format(Locale.US, compras.comprasContado, compras.comprasCredito),
+                modifier = Modifier.weight(1.15f)
             )
             MetricKpiSaaS(
                 titulo = "PAGADO REAL",
@@ -62,38 +62,8 @@ fun PanelKpisCompras(
                 titulo = "COMPROBANTES",
                 valor = "${compras.cantidadFacturasCompra}",
                 tag = "Facturas y Boletas",
-                modifier = Modifier.weight(0.9f)
+                modifier = Modifier.weight(0.85f)
             )
-        }
-
-        // Condición comercial pactada: es el dato que las tarjetas no muestran
-        // (lo pagado y la deuda ya están arriba, no se repiten).
-        Surface(
-            color = EstiloApple.fondoPista,
-            shape = RoundedCornerShape(EstiloApple.radioCampo),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Condición pactada",
-                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                    color = FDColors.TextSecondary
-                )
-                Text(
-                    text = "Contado ${sim} %.2f  ·  Crédito ${sim} %.2f".format(
-                        Locale.US, compras.comprasContado, compras.comprasCredito
-                    ),
-                    style = EstiloApple.cuerpo.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = FDColors.TextPrimary
-                    )
-                )
-            }
         }
     }
 }

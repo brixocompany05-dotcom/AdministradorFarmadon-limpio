@@ -3,15 +3,12 @@ package com.app.administradorfarmadon.compras.logica
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compartido.logica.ZonaComercial
-import com.app.administradorfarmadon.compras.modelo.PedidoCompra
-import com.app.administradorfarmadon.compras.modelo.RecepcionEntrega
-import com.app.administradorfarmadon.compras.recepcion.logica.VerdadFactura
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
-import com.app.administradorfarmadon.inventario.compartido.modelo.RevisionConciliacion
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Lógica pura del módulo de Cuentas por Pagar.
@@ -56,10 +53,44 @@ data class ResumenFinancieroCuentas(
 )
 
 /**
- * Parsea una fecha en diversos formatos tolerantes. Devuelve null si la fecha no es legible.
+ * Parsea una fecha a milisegundos usando un análisis numérico directo sin
+ * asignaciones de SimpleDateFormat ni excepciones (R34). Devuelve 0L si no es legible.
  */
-fun parsearFechaFlexible(fechaStr: String): Date? {
-    if (fechaStr.isBlank()) return null
+fun parsearFechaFlexibleMs(fechaStr: String, zona: TimeZone = ZonaComercial.horaria()): Long {
+    val limpia = fechaStr.trim()
+    if (limpia.isBlank()) return 0L
+    try {
+        val partes = limpia.split(" ")
+        val parteFecha = partes[0]
+        val sep = if (parteFecha.contains("/")) "/" else if (parteFecha.contains("-")) "-" else null
+        if (sep != null) {
+            val tokens = parteFecha.split(sep)
+            if (tokens.size == 3) {
+                val p0 = tokens[0].toIntOrNull()
+                val p1 = tokens[1].toIntOrNull()
+                val p2 = tokens[2].toIntOrNull()
+                val (anio, mes, dia) = if (p0 != null && p0 >= 1000) Triple(p0, p1, p2) else Triple(p2, p1, p0)
+                if (anio != null && mes != null && dia != null && mes in 1..12 && dia in 1..31) {
+                    var hora = 0
+                    var min = 0
+                    var seg = 0
+                    if (partes.size > 1) {
+                        val partesHora = partes[1].split(":")
+                        if (partesHora.isNotEmpty()) hora = partesHora[0].toIntOrNull() ?: 0
+                        if (partesHora.size > 1) min = partesHora[1].toIntOrNull() ?: 0
+                        if (partesHora.size > 2) seg = partesHora[2].toIntOrNull() ?: 0
+                    }
+                    val cal = Calendar.getInstance(zona)
+                    cal.clear()
+                    cal.set(anio, mes - 1, dia, hora, min, seg)
+                    cal.set(Calendar.MILLISECOND, 0)
+                    return cal.timeInMillis
+                }
+            }
+        }
+    } catch (_: Exception) {}
+
+    // Fallback tolerante si el formato no fuera estándar
     val formatos = listOf(
         "dd/MM/yyyy",
         "dd/MM/yyyy HH:mm",
@@ -68,16 +99,57 @@ fun parsearFechaFlexible(fechaStr: String): Date? {
         "yyyy-MM-dd HH:mm:ss",
         "dd-MM-yyyy"
     )
-    val limpia = fechaStr.trim()
     for (formato in formatos) {
         try {
             val sdf = SimpleDateFormat(formato, Locale.getDefault())
             sdf.isLenient = false
             val d = sdf.parse(limpia)
-            if (d != null) return d
+            if (d != null) return d.time
         } catch (_: Exception) {}
     }
-    return null
+    return 0L
+}
+
+/**
+ * Parsea una fecha en diversos formatos tolerantes. Devuelve null si la fecha no es legible.
+ */
+fun parsearFechaFlexible(fechaStr: String): Date? {
+    val ms = parsearFechaFlexibleMs(fechaStr)
+    return if (ms > 0L) Date(ms) else null
+}
+
+/**
+ * Fecha real en milisegundos de una factura para filtrar y ordenar (R34).
+ */
+fun fechaRealFacturaMs(factura: FacturaCompra, zona: TimeZone = ZonaComercial.horaria()): Long {
+    val regMs = parsearFechaFlexibleMs(factura.fechaRegistro, zona)
+    if (regMs > 0L) return regMs
+    val emisionMs = parsearFechaFlexibleMs(factura.fechaEmision, zona)
+    if (emisionMs > 0L) return emisionMs
+    return factura.creadoElTimestamp?.toDate()?.time ?: 0L
+}
+
+/**
+ * Fecha real de una factura para filtrar y mostrar: registro, emisión del papel
+ * o creación en el servidor (todas reales). null solo si no hay ninguna.
+ */
+fun fechaRealFactura(factura: FacturaCompra): java.util.Date? {
+    val ms = fechaRealFacturaMs(factura)
+    return if (ms > 0L) Date(ms) else null
+}
+
+/**
+ * ¿La factura cae dentro del mes y año elegidos evaluada contra un rango en ms [inicioMesMs, finMesMs)?
+ * Evita instanciaciones repetidas de Calendar en Compose (R34).
+ */
+fun perteneceAlMes(
+    factura: FacturaCompra,
+    inicioMesMs: Long,
+    finMesMs: Long,
+    zona: TimeZone = ZonaComercial.horaria()
+): Boolean {
+    val ms = fechaRealFacturaMs(factura, zona)
+    return ms in inicioMesMs until finMesMs
 }
 
 /**
@@ -91,22 +163,9 @@ fun parsearFechaFlexible(fechaStr: String): Date? {
  * @param mes0 Mes con base Calendar (0 = enero).
  */
 fun perteneceAlMes(factura: FacturaCompra, anio: Int, mes0: Int): Boolean {
-    // Fecha real en orden de confianza. Ninguna factura se queda sin mes:
-    // si el registro viniera ilegible, se usa la emisión del papel y, como
-    // último respaldo real, la creación en el servidor (nunca una fecha inventada).
-    val fechaFact = fechaRealFactura(factura) ?: return false
-    val calFact = Calendar.getInstance(ZonaComercial.horaria()).apply { time = fechaFact }
-    return calFact.get(Calendar.YEAR) == anio && calFact.get(Calendar.MONTH) == mes0
+    val (inicio, fin) = rangoMesMs(anio, mes0, ZonaComercial.horaria())
+    return perteneceAlMes(factura, inicio, fin, ZonaComercial.horaria())
 }
-
-/**
- * Fecha real de una factura para filtrar y mostrar: registro, emisión del papel
- * o creación en el servidor (todas reales). null solo si no hay ninguna.
- */
-fun fechaRealFactura(factura: FacturaCompra): java.util.Date? =
-    parsearFechaFlexible(factura.fechaRegistro)
-        ?: parsearFechaFlexible(factura.fechaEmision)
-        ?: factura.creadoElTimestamp?.toDate()
 
 /**
  * Calcula el estado de vencimiento humano de una factura.
@@ -130,6 +189,17 @@ fun calcularVencimientoHumano(factura: FacturaCompra): InfoVencimientoHumano {
             esContado = false,
             textoTarjeta = "Sin monto",
             textoDetalle = "Sin total de papel registrado",
+            esVencido = false,
+            esAlertaPronta = false
+        )
+    }
+    if (factura.esSinTotalFijo) {
+        val simbolo = SessionManager.monedaSimboloEfectivo
+        return InfoVencimientoHumano(
+            esContado = factura.esContado,
+            textoTarjeta = "Entrega parcial · Recibido $simbolo " +
+                String.format(Locale.US, "%.2f", factura.totalEfectivo),
+            textoDetalle = "Orden en recepción parcial: el total final se completa al llegar lo faltante",
             esVencido = false,
             esAlertaPronta = false
         )
@@ -179,6 +249,17 @@ fun calcularVencimientoHumano(factura: FacturaCompra): InfoVencimientoHumano {
         }
         val simbolo = SessionManager.monedaSimboloEfectivo
         val saldo = factura.saldoPendienteReal
+        if (factura.totalAbonadoReal > 0.01) {
+            // Pago parcial: el saldo existe, pero no se declara vencido. Puede
+            // corresponder a mercadería que aún no llegó o a un abono legítimo.
+            return InfoVencimientoHumano(
+                esContado = true,
+                textoTarjeta = "Abono parcial · Falta $simbolo " + String.format(Locale.US, "%.2f", saldo),
+                textoDetalle = "Pago parcial registrado; saldo pendiente: $simbolo " + String.format(Locale.US, "%.2f", saldo),
+                esVencido = false,
+                esAlertaPronta = false
+            )
+        }
         return InfoVencimientoHumano(
             esContado = true,
             textoTarjeta = "Contado vencido · Falta $simbolo " + String.format(Locale.US, "%.2f", saldo),
@@ -188,9 +269,9 @@ fun calcularVencimientoHumano(factura: FacturaCompra): InfoVencimientoHumano {
         )
     }
 
-    val fechaVenc = parsearFechaFlexible(factura.fechaVencimientoPago)
+    val fechaVencMs = parsearFechaFlexibleMs(factura.fechaVencimientoPago)
 
-    if (fechaVenc == null) {
+    if (fechaVencMs <= 0L) {
         val estaEnBlanco = factura.fechaVencimientoPago.isBlank()
         return InfoVencimientoHumano(
             esContado = false,
@@ -201,15 +282,16 @@ fun calcularVencimientoHumano(factura: FacturaCompra): InfoVencimientoHumano {
         )
     }
 
-    val calHoy = Calendar.getInstance().apply {
+    val zona = ZonaComercial.horaria()
+    val calHoy = Calendar.getInstance(zona).apply {
         timeInMillis = HoraServidor.ahoraMs()
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }
-    val calVenc = Calendar.getInstance().apply {
-        time = fechaVenc
+    val calVenc = Calendar.getInstance(zona).apply {
+        timeInMillis = fechaVencMs
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
@@ -217,7 +299,7 @@ fun calcularVencimientoHumano(factura: FacturaCompra): InfoVencimientoHumano {
     }
 
     val diferenciaMilisegundos = calVenc.timeInMillis - calHoy.timeInMillis
-    val diferenciaDias = (diferenciaMilisegundos / (1000 * 60 * 60 * 24)).toInt()
+    val diferenciaDias = (diferenciaMilisegundos / 86400000L).toInt()
 
     return when {
         diferenciaDias < 0 -> {
@@ -271,6 +353,9 @@ fun calcularVencimientoHumano(factura: FacturaCompra): InfoVencimientoHumano {
  */
 fun facturaSaldada(factura: FacturaCompra): Boolean {
     if (factura.esAnulada) return false
+    // Un comprobante sin total fijo no está saldado mientras la orden siga abierta:
+    // el importe se completa con cada entrega.
+    if (factura.esSinTotalFijo) return false
     val saldo = factura.saldoPendienteReal
     val hayMonto = factura.totalPapel > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS ||
         factura.totalAbonadoReal > CalculoFinancieroFactura.TOLERANCIA_CENTIMOS
@@ -283,6 +368,7 @@ fun facturaSaldada(factura: FacturaCompra): Boolean {
  */
 fun facturaConEstadoSinRespaldo(factura: FacturaCompra): Boolean {
     if (factura.esAnulada) return false
+    if (factura.esSinTotalFijo) return false
     // Un documento sin monto no tiene deuda que respaldar: su estado es "Sin monto",
     // no una inconsistencia de pago.
     if (factura.totalPapel <= CalculoFinancieroFactura.TOLERANCIA_CENTIMOS &&
@@ -305,18 +391,30 @@ fun calcularResumenFinanciero(
 ): ResumenFinancieroCuentas {
     val facturasVivasPeriodo = facturasDelPeriodo.filter { !it.esAnulada }
 
-    val montoPendientePeriodo = facturasVivasPeriodo.sumOf { it.saldoPendienteReal }
-    val montoPagadoPeriodo = facturasVivasPeriodo.sumOf { it.totalAbonadoReal }
-    val montoVencidoPeriodo = facturasVivasPeriodo
-        .filter { !facturaSaldada(it) && calcularVencimientoHumano(it).esVencido }
-        .sumOf { it.saldoPendienteReal }
+    var montoPendientePeriodo = 0.0
+    var montoPagadoPeriodo = 0.0
+    var montoVencidoPeriodo = 0.0
+    var conteoPendientes = 0
+    var conteoVencidas = 0
+    var conteoPagadas = 0
 
-    val conteoPendientes = facturasVivasPeriodo.count { !facturaSaldada(it) }
-    val conteoVencidas = facturasVivasPeriodo.count {
-        val v = calcularVencimientoHumano(it)
-        !facturaSaldada(it) && v.esVencido
+    for (f in facturasVivasPeriodo) {
+        val saldo = f.saldoPendienteReal
+        val pagado = f.totalAbonadoReal
+        montoPendientePeriodo += saldo
+        montoPagadoPeriodo += pagado
+        val saldada = facturaSaldada(f)
+        if (saldada) {
+            conteoPagadas++
+        } else {
+            conteoPendientes++
+            val v = calcularVencimientoHumano(f)
+            if (v.esVencido) {
+                conteoVencidas++
+                montoVencidoPeriodo += saldo
+            }
+        }
     }
-    val conteoPagadas = facturasVivasPeriodo.count { facturaSaldada(it) }
 
     return ResumenFinancieroCuentas(
         montoPendientePeriodo = montoPendientePeriodo,
@@ -327,6 +425,86 @@ fun calcularResumenFinanciero(
         vencidasDelPeriodo = conteoVencidas,
         pagadasDelPeriodo = conteoPagadas
     )
+}
+
+/** Claves y modos del filtro moderno por proveedor en Facturas / Cuentas por Pagar. */
+object FiltroProveedorFactura {
+    const val TODOS = "TODOS"
+    const val CON_PROVEEDOR = "CON_PROVEEDOR"
+    const val SIN_PROVEEDOR = "SIN_PROVEEDOR"
+    const val PREFIJO_PROVEEDOR = "PROV:"
+}
+
+/** Opción resumida de proveedor dentro del filtro M3E de Facturas. */
+data class OpcionProveedorFactura(
+    val clave: String,
+    val nombre: String,
+    val cantidadFacturas: Int,
+    val esSinProveedor: Boolean = false
+)
+
+/** Indica si una factura carece de proveedor real vinculado. */
+fun facturaEsSinProveedor(factura: FacturaCompra): Boolean =
+    factura.proveedorId.isBlank() || esPlaceholderProveedor(factura.proveedorNombre)
+
+/**
+ * Construye el catálogo limpio de proveedores presentes en el período actual,
+ * separado entre proveedores reales ordenados alfabéticamente y facturas sin proveedor.
+ */
+fun extraerOpcionesProveedorFacturas(
+    facturasDelPeriodo: List<FacturaCompra>
+): List<OpcionProveedorFactura> {
+    val mapaProveedores = linkedMapOf<String, MutableList<FacturaCompra>>()
+    var conteoSinProveedor = 0
+
+    for (factura in facturasDelPeriodo) {
+        if (facturaEsSinProveedor(factura)) {
+            conteoSinProveedor++
+        } else {
+            val provId = factura.proveedorId.trim()
+            val nombre = factura.proveedorNombre.trim().ifBlank { "Proveedor" }
+            val clave = "${FiltroProveedorFactura.PREFIJO_PROVEEDOR}$provId|$nombre"
+            mapaProveedores.getOrPut(clave) { mutableListOf() }.add(factura)
+        }
+    }
+
+    val reales = mapaProveedores.entries
+        .map { (clave, lista) ->
+            OpcionProveedorFactura(
+                clave = clave,
+                nombre = lista.first().proveedorNombre.trim().ifBlank { "Proveedor" },
+                cantidadFacturas = lista.size,
+                esSinProveedor = false
+            )
+        }
+        .sortedBy { it.nombre.lowercase(Locale.ROOT) }
+
+    return if (conteoSinProveedor > 0) {
+        reales + OpcionProveedorFactura(
+            clave = FiltroProveedorFactura.SIN_PROVEEDOR,
+            nombre = "Sin proveedor",
+            cantidadFacturas = conteoSinProveedor,
+            esSinProveedor = true
+        )
+    } else {
+        reales
+    }
+}
+
+/** Filtra facturas por proveedor específico, con proveedor o sin proveedor. */
+fun filtrarFacturasPorProveedor(
+    facturas: List<FacturaCompra>,
+    filtroProveedor: String
+): List<FacturaCompra> = when {
+    filtroProveedor == FiltroProveedorFactura.TODOS || filtroProveedor.isBlank() -> facturas
+    filtroProveedor == FiltroProveedorFactura.SIN_PROVEEDOR -> facturas.filter { facturaEsSinProveedor(it) }
+    filtroProveedor == FiltroProveedorFactura.CON_PROVEEDOR -> facturas.filter { !facturaEsSinProveedor(it) }
+    filtroProveedor.startsWith(FiltroProveedorFactura.PREFIJO_PROVEEDOR) -> {
+        val payload = filtroProveedor.removePrefix(FiltroProveedorFactura.PREFIJO_PROVEEDOR)
+        val provIdObjetivo = payload.substringBefore("|").trim()
+        facturas.filter { !facturaEsSinProveedor(it) && it.proveedorId.trim() == provIdObjetivo }
+    }
+    else -> facturas
 }
 
 /**
@@ -425,7 +603,7 @@ fun generarMensajeWhatsAppEstadoCuenta(
 
     return buildString {
         appendLine("*ESTADO DE CUENTA DE FACTURA*")
-        appendLine("🏪 *Farmacia:* ${sucursalNombre.ifBlank { "Sede Farmadon" }}")
+        appendLine("🏪 *Farmacia:* ${sucursalNombre.ifBlank { "Sede Viora" }}")
         appendLine("📦 *Proveedor:* ${factura.proveedorNombre}")
         appendLine("📄 *Factura N°:* ${factura.numeroFactura}")
         if (factura.fechaEmision.isNotBlank()) appendLine("📅 *Emisión:* ${factura.fechaEmision}")
@@ -449,7 +627,7 @@ fun generarMensajeWhatsAppEstadoCuenta(
             appendLine("⚠️ *Saldo Pendiente:* $simboloMoneda ${String.format(Locale.US, "%.2f", saldoRestante)}")
         }
         appendLine("----------------------------------------")
-        appendLine("_Generado desde Sistema Farmadon_")
+        appendLine("_Generado desde Sistema Viora_")
     }
 }
 
@@ -476,107 +654,4 @@ fun clasificarEstadoVacioDirectorioFacturas(
         else -> EstadoDirectorioFacturasVacio.SIN_RESULTADOS
     }
 }
-
-/**
- * Una factura con diferencia abierta (Fase 3, R3).
- * Sale de la lista cuando se marca revisada o cuando los números cuadran;
- * nunca por no mirarla.
- */
-data class PendienteConciliacion(
-    val factura: FacturaCompra,
-    val recibido: Double,
-    /** > 0 solo si entró más de lo facturado. El caso que pide decisión. */
-    val exceso: Double,
-    /** > 0 solo si el papel supera lo recibido. El pedido sigue a medias. */
-    val faltaPorRecibir: Double,
-    /** Sin total de papel: no hay descuadre medible, es otro pendiente. */
-    val sinTotalPapel: Boolean,
-    /** Causa de la última entrega con causa (vacía si nadie la registró). */
-    val causa: String,
-    val detalle: String,
-    val anotadoPor: String,
-    val fechaAnotado: String
-)
-
-/**
- * Facturas con diferencia abierta para conciliar (lógica pura, sin UI).
- * Fuentes: el documento de la factura (papel y productos) y las recepciones
- * del pedido (causa y atribución). Cubre solo pedidos cargados: una factura
- * vieja cuyo pedido no está en memoria no lista, y eso se declara.
- */
-fun listarPendientesConciliacion(
-    facturas: List<FacturaCompra>,
-    pedidos: List<PedidoCompra>
-): List<PendienteConciliacion> {
-    val recepcionesPorFactura = HashMap<String, MutableList<RecepcionEntrega>>()
-    for (pedido in pedidos) {
-        for (rec in pedido.recepciones) {
-            if (!rec.esEntregaFisica) continue
-            val clave = (rec.facturaId.trim().ifBlank { null }
-                ?: (rec.numeroFactura.trim().uppercase() + "|" + pedido.proveedorId.trim()))
-                .takeIf { it.isNotBlank() } ?: continue
-            recepcionesPorFactura.getOrPut(clave) { mutableListOf() }.add(rec)
-        }
-    }
-    fun recepcionesDe(factura: FacturaCompra): List<RecepcionEntrega> {
-        recepcionesPorFactura[factura.id.trim()]?.let { return it }
-        val claveNumero = factura.numeroFactura.trim().uppercase() + "|" + factura.proveedorId.trim()
-        return recepcionesPorFactura[claveNumero].orEmpty()
-    }
-
-    val resultado = mutableListOf<PendienteConciliacion>()
-    for (factura in facturas) {
-        if (factura.esAnulada) continue
-        val recepciones = recepcionesDe(factura)
-        // La revisión solo tapa la diferencia que existía cuando se marcó.
-        // Si entró mercadería después, la diferencia es nueva y vuelve a la lista.
-        val revision = factura.revision
-        if (revision != null) {
-            val ultimaEntregaMs = recepciones.maxOfOrNull { it.fechaMs } ?: 0L
-            if (revision.cubreLaUltimaEntrega(ultimaEntregaMs)) continue
-        }
-        val sinTotal = factura.montoTotal <= 0.01
-        val verdad = VerdadFactura.calcular(
-            papel = factura.montoTotal.takeIf { it > 0.01 },
-            recibidoPrevio = VerdadFactura.recibidoPrevio(
-                factura.items.map { it.costoTotal },
-                factura.montoAcumulado
-            ),
-            recibidoHoy = 0.0
-        )
-        val descuadreMedible = !sinTotal && kotlin.math.abs(verdad.diferencia) > 0.01
-        if (!sinTotal && !descuadreMedible) continue
-        val ultimaConCausa = recepciones
-            .filter { it.causaDiferencia.isNotBlank() }
-            .maxByOrNull { it.fechaMs }
-        resultado.add(
-            PendienteConciliacion(
-                factura = factura,
-                recibido = verdad.recibido,
-                exceso = if (!sinTotal) (-verdad.diferencia).coerceAtLeast(0.0) else 0.0,
-                faltaPorRecibir = if (!sinTotal) verdad.diferencia.coerceAtLeast(0.0) else 0.0,
-                sinTotalPapel = sinTotal,
-                causa = ultimaConCausa?.causaDiferencia.orEmpty(),
-                detalle = ultimaConCausa?.detalleDiferencia.orEmpty(),
-                anotadoPor = ultimaConCausa?.usuarioNombre.orEmpty(),
-                fechaAnotado = ultimaConCausa?.fechaLegible.orEmpty()
-            )
-        )
-    }
-    // El exceso primero (pide decisión), luego lo que falta, luego sin total.
-    return resultado.sortedWith(
-        compareByDescending<PendienteConciliacion> { it.exceso > 0.01 }
-            .thenByDescending { it.faltaPorRecibir > 0.01 }
-            .thenBy { it.factura.numeroFactura }
-    )
-}
-
-/**
- * La revisión cubre la última entrega si se marcó en ese momento o después.
- * Sin fecha de entrega con qué comparar, la revisión vale (caso normal de
- * una factura de una sola entrega ya asentada).
- */
-private fun RevisionConciliacion.cubreLaUltimaEntrega(
-    ultimaEntregaMs: Long
-): Boolean = ultimaEntregaMs <= 0L || fechaMs >= ultimaEntregaMs
 

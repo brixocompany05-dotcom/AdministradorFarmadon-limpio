@@ -19,9 +19,9 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Resultado estructurado del ingreso de mercadería en almacén/compras (R1, R3, R5.1).
- * Reporta si la transacción fue una aplicación nueva o idempotente, junto con el
- * número de comprobante definitivo (formal o SIN-FACT generado atómicamente).
+ * Resultado estructurado del ingreso de mercaderÃ­a en almacÃ©n/compras (R1, R3, R5.1).
+ * Reporta si la transacciÃ³n fue una aplicaciÃ³n nueva o idempotente, junto con el
+ * nÃºmero de comprobante definitivo (formal o SIN-FACT generado atÃ³micamente).
  */
 data class IngresoResultado(
     val fueNuevo: Boolean,
@@ -29,11 +29,11 @@ data class IngresoResultado(
 )
 
 /**
- * Fuente única de verdad para TODO ingreso de mercadería (R1/R3/R8/R10).
- * Reemplaza la duplicación entre PedidoCompraRepository y StockEntryRepository.
+ * Fuente Ãºnica de verdad para TODO ingreso de mercaderÃ­a (R1/R3/R8/R10).
+ * Reemplaza la duplicaciÃ³n entre PedidoCompraRepository y StockEntryRepository.
  * Un solo runTransaction: producto+lote+stock + kardex + factura INMUTABLE + pedido (si viene pedidoId).
- * Sin arrayUnion en factura — una factura es un papel inmutable, no se edita.
- * Sin conciliar parche — si viene pedidoId es recepción, si no es ingreso suelto.
+ * Sin arrayUnion en factura â€” una factura es un papel inmutable, no se edita.
+ * Sin conciliar parche â€” si viene pedidoId es recepciÃ³n, si no es ingreso suelto.
  */
 class IngresoMercaderiaRepository(
     private val db: FirebaseFirestore = FarmadonFirestore.db
@@ -50,9 +50,9 @@ class IngresoMercaderiaRepository(
     }
 
     /**
-     * Ingreso atómico. Si pedidoId != null → recepción de pedido (valida saldos, factura obligatoria, acta en pedido).
-     * Si pedidoId == null → ingreso directo suelto (S/C permitido, no toca pedidos).
-     * Retorna Result.success(true) si fue una operación nueva, o Result.success(false) si ya estaba aplicada.
+     * Ingreso atÃ³mico. Si pedidoId != null â†’ recepciÃ³n de pedido (valida saldos, factura obligatoria, acta en pedido).
+     * Si pedidoId == null â†’ ingreso directo suelto (S/C permitido, no toca pedidos).
+     * Retorna Result.success(true) si fue una operaciÃ³n nueva, o Result.success(false) si ya estaba aplicada.
      */
     internal suspend fun ingresar(
         pedidoId: String? = null,
@@ -109,7 +109,7 @@ class IngresoMercaderiaRepository(
         val ids = if (cmd.farmaciaIdParam != null && cmd.sucursalIdParam != null) {
             Pair(cmd.farmaciaIdParam, cmd.sucursalIdParam)
         } else {
-            obtenerIds() ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+            obtenerIds() ?: return Result.failure(IllegalStateException("No hay sesiÃ³n de farmacia activa."))
         }
         val (farmaciaId, sucursalId) = ids
 
@@ -117,9 +117,9 @@ class IngresoMercaderiaRepository(
         val numFacturaLimpio = cmd.numeroFactura.trim().uppercase()
 
         // Fase 0: esta puerta solo asienta recepciones contra una orden de compra.
-        // El ingreso suelto sin pedido no tiene llamadores y se retiró.
+        // El ingreso suelto sin pedido no tiene llamadores y se retirÃ³.
         if (!esRecepcionPedido) {
-            return Result.failure(IllegalStateException("El ingreso suelto sin orden de compra no está habilitado. Toda mercadería entra contra una orden de compra."))
+            return Result.failure(IllegalStateException("El ingreso suelto sin orden de compra no estÃ¡ habilitado. Toda mercaderÃ­a entra contra una orden de compra."))
         }
         val ahoraMs = HoraServidor.ahoraMs()
         val itemsConIngreso = cmd.items.filter { it.cantidadTotal > 0 }
@@ -152,13 +152,13 @@ class IngresoMercaderiaRepository(
                 if (opSnap != null && opSnap.exists()) {
                     val huellaOp = opSnap.getString("huella").orEmpty()
                     if (cmd.huella.isNotBlank() && huellaOp != cmd.huella) {
-                        throw IllegalStateException("Existe una operación con el mismo ID '$idEntregaFinal' pero distinto contenido.")
+                        throw IllegalStateException("Existe una operaciÃ³n con el mismo ID '$idEntregaFinal' pero distinto contenido.")
                     }
                     val numDocYaExistente = opSnap.getString("numeroFactura").orEmpty().ifBlank { numFacturaLimpio }
                     return@runTransaction IngresoResultado(fueNuevo = false, numeroComprobanteFinal = numDocYaExistente)
                 }
 
-                // ── Pedido: foto fresca con guardas (estado, versión, presencia, saldos) ──
+                // â”€â”€ Pedido: foto fresca con guardas (estado, versiÃ³n, presencia, saldos) â”€â”€
                 val pedido = when (val lec = FotoFrescaIngreso.leerPedido(
                     tx = tx,
                     db = db,
@@ -179,8 +179,16 @@ class IngresoMercaderiaRepository(
                     is ResultadoLecturaPedido.Fresco -> lec.pedido
                 }
 
-                // ── Foto fresca restante: factura, productos, saldo y contador ──
+                // â”€â”€ Foto fresca restante: factura, productos, saldo y contador â”€â”€
                 // (todas las lecturas antes de cualquier escritura)
+                val esCompraSinProveedor = pedido.proveedorId.isBlank() &&
+                    com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor(pedido.proveedorNombre)
+                if (esCompraSinProveedor && cmd.condicionPago.contains("CrÃ©dito", ignoreCase = true)) {
+                    throw IllegalArgumentException(
+                        "Un pedido sin proveedor no admite crÃ©dito; regÃ­stralo al contado o sin comprobante."
+                    )
+                }
+
                 val foto = FotoFrescaIngreso.leerRestoFoto(
                     tx = tx,
                     db = db,
@@ -189,6 +197,7 @@ class IngresoMercaderiaRepository(
                     sucursalId = sucursalId,
                     esFacturaFormal = esFacturaFormal,
                     cleanFacturaNumero = cleanFacturaNumero,
+                    pedidoId = cmd.pedidoId.orEmpty(),
                     proveedorIdTx = pedido.proveedorId,
                     proveedorNombreTx = pedido.proveedorNombre,
                     itemsConIngreso = itemsConIngreso,
@@ -196,7 +205,7 @@ class IngresoMercaderiaRepository(
                     debeGenerarSinFactura = debeGenerarSinFactura
                 )
 
-                // ── 1. Ítems al inventario: lotes, costo, stock y kardex ──
+                // â”€â”€ 1. Ãtems al inventario: lotes, costo, stock y kardex â”€â”€
                 val items = FaseItemsInventario.aplicar(
                     tx = tx,
                     tiendaRef = tiendaRef,
@@ -217,7 +226,7 @@ class IngresoMercaderiaRepository(
                     fechaLegible = fechaLegible
                 )
 
-                // ── 2. Factura inmutable (crea o reutiliza el papel) ──
+                // â”€â”€ 2. Factura inmutable (crea o reutiliza el papel) â”€â”€
                 val factura = FaseFacturaIngreso.asegurar(
                     tx = tx,
                     db = db,
@@ -233,7 +242,7 @@ class IngresoMercaderiaRepository(
                     fechaLegible = fechaLegible
                 )
 
-                // ── 3. Acta en el pedido ──
+                // â”€â”€ 3. Acta en el pedido â”€â”€
                 FaseActaPedido.asentar(
                     tx = tx,
                     db = db,
@@ -276,7 +285,7 @@ class IngresoMercaderiaRepository(
             Result.success(resIngreso)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            Log.e(TAG, "Error ingresando mercadería pedidoId=$pedidoId factura=$numeroFactura: ${e.message}", e)
+            Log.e(TAG, "Error ingresando mercaderÃ­a pedidoId=$pedidoId factura=$numeroFactura: ${e.message}", e)
             Result.failure(e)
         }
     }

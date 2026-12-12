@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.configuracion.plan.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
@@ -175,7 +176,7 @@ class PlanFacturacionRepository(
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.e(TAG, "Error escuchando suscripción: ${error.message}", error)
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
                 // REGLA ÚNICA (F1): la vigente, no "la primera que aparece".
@@ -206,7 +207,7 @@ class PlanFacturacionRepository(
         val subListener = suscripcionesRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando suscripción para historial: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -263,7 +264,7 @@ class PlanFacturacionRepository(
         val listener = planesRef.addSnapshotListener { snap, err ->
             if (err != null) {
                 Log.e(TAG, "Error escuchando catálogo de planes: ${err.message}", err)
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             val docs = snap?.documents ?: emptyList()

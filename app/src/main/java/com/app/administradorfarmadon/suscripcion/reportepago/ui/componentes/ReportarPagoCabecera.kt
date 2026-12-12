@@ -14,25 +14,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.base_datos.MonedaHelper
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.IconoAjusteApple
 import com.app.administradorfarmadon.suscripcion.reportepago.logica.ReportarPagoUiState
 
 /**
@@ -54,31 +49,40 @@ fun ReportarPagoCabecera(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconoAjusteApple(
-                icono = when {
-                    uiState.confirmacionRecienteEnvio -> Icons.Default.CheckCircle
-                    uiState.esEnRevision -> Icons.Default.HourglassTop
-                    uiState.estaObservada -> Icons.Default.WarningAmber
-                    else -> Icons.Default.Payments
-                },
-                color = when {
-                    uiState.confirmacionRecienteEnvio -> EstiloApple.verde
-                    uiState.estaObservada -> EstiloApple.ambar
-                    else -> EstiloApple.acento
-                }
-            )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f)) {
+            val esFormulario = !uiState.esEnRevision &&
+                !uiState.estaObservada &&
+                !uiState.confirmacionRecienteEnvio
+            if (esFormulario) {
+                Text(
+                    text = "Pago de mensualidad",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
+                    color = FDColors.TextSecondary
+                )
+                Text(
+                    text = uiState.planInfo.planNombre.ifBlank { "Plan contratado" },
+                    style = EstiloApple.tituloSeccion.copy(
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = FDColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${MonedaHelper.formatearSimple(uiState.precioCalculado)} al mes",
+                    style = EstiloApple.cuerpo.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = FDColors.TextSecondary
+                )
+            } else {
                 Text(
                     text = when {
-                        uiState.estaObservada -> "Subsanar comprobante observado por BRIXO"
-                        uiState.esEnRevision -> "Comprobante en revisión"
-                        else -> "Reportar pago de mensualidad a BRIXO"
+                        uiState.estaObservada -> "Corrige tu comprobante"
+                        uiState.esEnRevision -> "Pago en revisión"
+                        else -> "Pago de mensualidad"
                     },
                     style = EstiloApple.cuerpo.copy(
                         fontSize = 17.sp,
@@ -90,11 +94,11 @@ fun ReportarPagoCabecera(
                 )
                 Text(
                     text = when {
-                        uiState.confirmacionRecienteEnvio -> "¡Listo! Tu comprobante ya está con BRIXO"
-                        uiState.esSubsanada -> "Tu constancia corregida está en revisión por BRIXO"
-                        uiState.esPendiente -> "Tu comprobante fue enviado y está pendiente de validación"
-                        uiState.estaObservada -> "Revisa la observación del agente y reenvía tu constancia corregida"
-                        else -> "Envío oficial de constancia de servicio"
+                        uiState.confirmacionRecienteEnvio -> "Tu comprobante fue enviado. BRIXO lo está validando."
+                        uiState.esSubsanada -> "BRIXO está validando la corrección."
+                        uiState.esPendiente -> "BRIXO está validando tu constancia."
+                        uiState.estaObservada -> "Revisa la observación y envía el número correcto."
+                        else -> "Paga a la cuenta oficial y registra tu número de operación."
                     },
                     style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                     color = when {

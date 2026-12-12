@@ -1,21 +1,43 @@
 # Add project specific ProGuard rules here.
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preservar líneas y nombres de archivo para stacktraces legibles en Crashlytics
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Reglas R8 / ProGuard para Farmadon
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Clases o miembros protegidos explícitamente contra ofuscación
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
+
+# Modelos y contratos serializados con Firestore / Moshi / Gson
+-keep class com.app.administradorfarmadon.**.modelo.** { *; }
+-keep class com.app.administradorfarmadon.facturacion.**.datos.** { *; }
+-keep class com.app.administradorfarmadon.configuracion.**.datos.** { *; }
+-keep class com.app.administradorfarmadon.soporte.**.datos.** { *; }
+-keep class com.app.administradorfarmadon.compras.**.datos.** { *; }
+-keep class com.app.administradorfarmadon.analitica_reportes.**.datos.** { *; }
+-keep class com.app.administradorfarmadon.autenticacion.**.datos.** { *; }
+
+# Workers de WorkManager instanciados por reflexión
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# Moshi / Retrofit / OkHttp / Coroutines
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}
+-keepclassmembers class * {
+    @com.squareup.moshi.JsonClass <fields>;
+}
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.osmdroid.**
+-dontwarn com.airbnb.lottie.**

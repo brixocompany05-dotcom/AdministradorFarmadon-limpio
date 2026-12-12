@@ -3,6 +3,8 @@ package com.app.administradorfarmadon.ventas.nuevaventa.logica
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.clientes.datos.ClientesRepository
+import com.app.administradorfarmadon.ventas.compartido.datos.CuentaCorrienteRepository
+import com.app.administradorfarmadon.ventas.compartido.logica.CuentaCorrienteReglas
 import com.app.administradorfarmadon.organizacion.datos.CatalogoPaises
 import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
 import com.app.administradorfarmadon.ventas.nuevaventa.cliente.logica.GestorClientesPos
@@ -20,13 +22,128 @@ internal class CoordinadorClientePos(
     private val leer: () -> NuevaVentaUiState,
     private val actualizar: ((NuevaVentaUiState) -> NuevaVentaUiState) -> Unit,
     private val clientesRepository: ClientesRepository,
-    private val alPersistir: () -> Unit
+    private val alPersistir: () -> Unit,
+    private val cuentaRepository: CuentaCorrienteRepository = CuentaCorrienteRepository()
 ) {
     companion object {
         private const val TAG = "ClientePos"
     }
 
     private var jobConsultaDoc: Job? = null
+    private var jobCuenta: Job? = null
+
+    /**
+     * Carga la cuenta corriente del cliente actual SOLO si el dueño activó
+     * el módulo en esta sede. Apagado o sin cliente real: cero rastro en el
+     * estado (el POS jamás ofrece lo que la sede no activó).
+     */
+    fun recargarCuenta() {
+        jobCuenta?.cancel()
+        val estado = leer()
+        val cli = estado.cliente
+        val docDigitos = cli.numeroDocumento.filter { it.isDigit() }
+        if (!estado.posConfig.fiado.activo || !cli.esReal || docDigitos.isBlank()) {
+            actualizar {
+                it.copy(
+                    cuentaSaldoCentimos = 0L,
+                    cuentaLimiteCentimos = 0L,
+                    cuentaPermiteFiado = false,
+                    cuentaPlazoDias = estado.posConfig.fiado.plazoDiasDefecto,
+                    cuentaProximoVencimientoMs = 0L,
+                    cuentaCargando = false
+                )
+            }
+            return
+        }
+        val ctaId = CuentaCorrienteReglas.ctaIdPorDocumento(cli.numeroDocumento)
+        val nombre = cli.nombre
+        val doc = cli.numeroDocumento
+        actualizar { it.copy(cuentaCargando = true) }
+        jobCuenta = scope.launch {
+            val res = cuentaRepository.leerCuenta(ctaId)
+            // El cliente cambió mientras leía: no pisar con la cuenta ajena.
+            if (leer().cliente.numeroDocumento != doc) return@launch
+            res.fold(
+                onSuccess = { cuentaDoc ->
+                    val ef = CuentaCorrienteReglas.efectiva(
+                        cuenta = cuentaDoc,
+                        limiteDefectoCentimos = leer().posConfig.fiado.limiteDefectoCentimos,
+                        plazoDiasDefecto = leer().posConfig.fiado.plazoDiasDefecto,
+                        nombreCliente = nombre,
+                        numeroDocumento = doc
+                    )
+                    actualizar {
+                        it.copy(
+                            cuentaSaldoCentimos = ef.saldoCentimos,
+                            cuentaLimiteCentimos = ef.limiteCentimos,
+                            cuentaPermiteFiado = ef.permiteFiado,
+                            cuentaPlazoDias = ef.plazoDias,
+                            cuentaProximoVencimientoMs = ef.proximoVencimientoMs,
+                            cuentaCargando = false
+                        )
+                    }
+                },
+                onFailure = {
+                    actualizar { it.copy(cuentaCargando = false) }
+                }
+            )
+        }
+    }
+
+    /** Abono del cliente a su cuenta: entra a la caja del turno que cobra. */
+    suspend fun registrarAbonoCuenta(
+        montoCentimos: Long,
+        metodoTipoId: String,
+        metodoNombre: String
+    ): Result<Unit> {
+        val cli = leer().cliente
+        val ctaId = CuentaCorrienteReglas.ctaIdPorDocumento(cli.numeroDocumento)
+        val operationId = "abono_" + System.currentTimeMillis() + "_" +
+            java.util.UUID.randomUUID().toString().take(8)
+        val res = cuentaRepository.registrarAbono(
+            ctaId = ctaId,
+            numeroDocumento = cli.numeroDocumento,
+            nombreCliente = cli.nombre,
+            montoCentimos = montoCentimos,
+            metodoTipoId = metodoTipoId,
+            metodoNombre = metodoNombre,
+            operationId = operationId
+        )
+        if (res.isSuccess) {
+            recargarCuenta()
+            actualizar {
+                it.copy(mensajeExito = "Abono registrado a la cuenta de ${cli.nombre}.")
+            }
+        } else {
+            actualizar { it.copy(error = res.exceptionOrNull()?.message ?: "No se pudo registrar el abono.") }
+        }
+        return res
+    }
+
+    /** Configuración de crédito del cliente (solo dueño, la valida el repo). */
+    suspend fun guardarConfigCuentaCliente(
+        permiteFiado: Boolean,
+        limiteCentimos: Long,
+        plazoDias: Int
+    ): Result<Unit> {
+        val cli = leer().cliente
+        val ctaId = CuentaCorrienteReglas.ctaIdPorDocumento(cli.numeroDocumento)
+        val res = cuentaRepository.guardarConfigCliente(
+            ctaId = ctaId,
+            numeroDocumento = cli.numeroDocumento,
+            nombreCliente = cli.nombre,
+            permiteFiado = permiteFiado,
+            limiteCentimos = limiteCentimos,
+            plazoDias = plazoDias
+        )
+        if (res.isSuccess) {
+            recargarCuenta()
+            actualizar { it.copy(mensajeExito = "Cuenta de ${cli.nombre} actualizada.") }
+        } else {
+            actualizar { it.copy(error = res.exceptionOrNull()?.message ?: "No se pudo guardar la cuenta.") }
+        }
+        return res
+    }
 
     fun cancelarConsulta() {
         jobConsultaDoc?.cancel()
@@ -44,11 +161,15 @@ internal class CoordinadorClientePos(
         } else ""
 
         actualizar {
-            it.copy(
-                cliente = cliente.copy(clienteId = idEnlazado)
+            com.app.administradorfarmadon.ventas.nuevaventa.cobro.logica.ValidadorCobroPos.autoAjustarLineasPago(
+                it.copy(
+                    cliente = cliente.copy(clienteId = idEnlazado),
+                    canjearPuntosActivos = false
+                )
             )
         }
         alPersistir()
+        recargarCuenta()
     }
 
     fun guardarClienteYEstablecer(cliente: ClienteDeVenta, guardarEnDirectorio: Boolean = true) {
@@ -77,6 +198,7 @@ internal class CoordinadorClientePos(
             )
             actualizar { it.copy(cliente = clienteSaneado) }
             alPersistir()
+            recargarCuenta()
         }
     }
 
@@ -126,6 +248,7 @@ internal class CoordinadorClientePos(
             )
         }
         alPersistir()
+        recargarCuenta()
     }
 
     fun limpiarResultadoConsultaDoc() {
@@ -171,14 +294,18 @@ internal class CoordinadorClientePos(
         val nuevoCliente = resValidacion.getOrThrow()
 
         actualizar {
-            it.copy(
-                cliente = nuevoCliente,
-                consultandoDoc = false,
-                error = null,
-                mensajeExito = "Cliente asignado a la venta: ${nuevoCliente.nombre}"
+            com.app.administradorfarmadon.ventas.nuevaventa.cobro.logica.ValidadorCobroPos.autoAjustarLineasPago(
+                it.copy(
+                    cliente = nuevoCliente,
+                    canjearPuntosActivos = false,
+                    consultandoDoc = false,
+                    error = null,
+                    mensajeExito = "Cliente asignado a la venta: ${nuevoCliente.nombre}"
+                )
             )
         }
         alPersistir()
+        recargarCuenta()
 
         if (guardarEnDirectorio && nuevoCliente.numeroDocumento.isNotBlank()) {
             scope.launch {
@@ -209,18 +336,22 @@ internal class CoordinadorClientePos(
         }
         jobConsultaDoc?.cancel()
         actualizar {
-            it.copy(
-                cliente = ClienteDeVenta(
-                    tipoDocumento = "NINGUNO",
-                    numeroDocumento = "",
-                    nombre = "Consumidor Final",
-                    clienteId = ""
-                ),
-                consultandoDoc = false,
-                resultadoConsultaDoc = null,
-                error = null
+            com.app.administradorfarmadon.ventas.nuevaventa.cobro.logica.ValidadorCobroPos.autoAjustarLineasPago(
+                it.copy(
+                    cliente = ClienteDeVenta(
+                        tipoDocumento = "NINGUNO",
+                        numeroDocumento = "",
+                        nombre = "Consumidor Final",
+                        clienteId = ""
+                    ),
+                    canjearPuntosActivos = false,
+                    consultandoDoc = false,
+                    resultadoConsultaDoc = null,
+                    error = null
+                )
             )
         }
         alPersistir()
+        recargarCuenta()
     }
 }

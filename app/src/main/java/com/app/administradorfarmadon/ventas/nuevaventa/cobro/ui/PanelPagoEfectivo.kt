@@ -2,6 +2,9 @@ package com.app.administradorfarmadon.ventas.nuevaventa.cobro.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -11,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.*
@@ -20,7 +25,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
@@ -37,7 +44,7 @@ import java.util.Locale
  * Sigue la regla Padre-Hijos (R25):
  * 1. [FilaGemelaHeroCobro]: Monto recibido y saldo faltante/vuelto compacto (44dp).
  * 2. [FilaBilletesRapidos]: Exacto y billetes comunes compacto (32dp).
- * 3. [TecladoNumericoApple]: Teclado táctil en posición fija y estable (cero layout shift al tipear).
+ * 3. El monto se escribe en el campo real del hero con el teclado Viora único de la app.
  * 4. [BannerCompletarMixtoInteligente]: Opciones para completar diferencia ubicadas DEBAJO del teclado.
  */
 @Composable
@@ -164,6 +171,19 @@ fun PanelPagoEfectivo(
         sincronizarMonto("")
     }
 
+    // El campo real del hero recibe el texto completo (Viora o teclado físico);
+    // se traduce a la misma lógica de una tecla por vez que usaba el pad fijo.
+    fun aplicarEdicionMonto(nuevo: String) {
+        val anterior = montoInput
+        if (nuevo == anterior) return
+        if (nuevo.length > anterior.length) {
+            val c = nuevo.getOrNull(anterior.length)
+            if (c != null && (c.isDigit() || c == '.')) onTecla(c.toString())
+        } else {
+            onBorrar()
+        }
+    }
+
     fun onSeleccionarExacto() {
         val total = uiState.total
         reemplazarAlEscribir = true
@@ -175,28 +195,22 @@ fun PanelPagoEfectivo(
         sincronizarMonto(String.format(Locale.US, "%.2f", valor))
     }
 
+    val tecladoEnPantallaHabilitado by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(tecladoEnPantallaHabilitado, uiState.total) {
+        if (!tecladoEnPantallaHabilitado) {
+            focusRequester.requestFocus()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    when (event.key) {
-                        Key.Zero, Key.NumPad0 -> { vibrarSuave(); onTecla("0"); true }
-                        Key.One, Key.NumPad1 -> { vibrarSuave(); onTecla("1"); true }
-                        Key.Two, Key.NumPad2 -> { vibrarSuave(); onTecla("2"); true }
-                        Key.Three, Key.NumPad3 -> { vibrarSuave(); onTecla("3"); true }
-                        Key.Four, Key.NumPad4 -> { vibrarSuave(); onTecla("4"); true }
-                        Key.Five, Key.NumPad5 -> { vibrarSuave(); onTecla("5"); true }
-                        Key.Six, Key.NumPad6 -> { vibrarSuave(); onTecla("6"); true }
-                        Key.Seven, Key.NumPad7 -> { vibrarSuave(); onTecla("7"); true }
-                        Key.Eight, Key.NumPad8 -> { vibrarSuave(); onTecla("8"); true }
-                        Key.Nine, Key.NumPad9 -> { vibrarSuave(); onTecla("9"); true }
-                        Key.Period, Key.NumPadDot, Key.Comma -> { vibrarSuave(); onTecla("."); true }
-                        Key.Backspace -> { vibrarSuave(); onBorrar(); true }
-                        Key.Delete -> { vibrarSuave(); onLimpiar(); true }
-                        else -> false
-                    }
-                } else false
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                focusRequester.requestFocus()
             },
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -207,6 +221,9 @@ fun PanelPagoEfectivo(
             etiquetaMetodo = "RECIBIDO",
             montoInput = montoInput,
             esEfectivo = true,
+            idCampoMonto = "cobro_efectivo_monto",
+            onMontoTextoCambiado = ::aplicarEdicionMonto,
+            focusRequesterMonto = focusRequester,
             onLimpiar = {
                 vibrarSuave()
                 onLimpiar()
@@ -228,24 +245,18 @@ fun PanelPagoEfectivo(
             }
         )
 
-        // 3. Teclado Numérico Apple FIJO (Cero movimiento ni saltos mientras se digita)
-        TecladoNumericoApple(
-            permiteDecimal = true,
-            mostrarCabecera = false,
-            alturaTecla = 30.dp,
-            onTecla = { char ->
-                vibrarSuave()
-                onTecla(char)
-            },
-            onBorrar = {
-                vibrarSuave()
-                onBorrar()
-            },
-            onLimpiar = {
-                vibrarSuave()
-                onLimpiar()
-            }
-        )
+        if (!tecladoEnPantallaHabilitado) {
+            Text(
+                text = "Digita el monto con tu teclado físico",
+                style = TextStyle(
+                    fontFamily = InterPremium,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = EstiloApple.textoSecundario,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
     }
 }
 

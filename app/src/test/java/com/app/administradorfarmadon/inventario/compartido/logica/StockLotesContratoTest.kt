@@ -46,6 +46,21 @@ class StockLotesContratoTest {
     }
 
     @Test
+    fun `lote que llega a cero desaparece del paquete y el retenido se conserva`() {
+        val lotes = mapOf(
+            "L1" to mapOf("cantidad" to 0.0, "vencimiento" to "01/2029"),
+            "L2" to mapOf("cantidad" to 0.0, "cantidadBloqueada" to 3.0, "vencimiento" to "02/2029"),
+            "L3" to mapOf("cantidad" to 4.0, "vencimiento" to "03/2029")
+        )
+        val paquete = StockLotesContrato.paqueteStock(lotes)
+        val guardados = paquete["lotes"] as Map<*, *>
+        assertEquals(setOf("L2", "L3"), guardados.keys)
+        assertEquals(4.0, paquete["stock"])
+        assertEquals(7.0, paquete["stockTotal"])
+        assertEquals("03/2029", paquete["vencimientoMasCercano"])
+    }
+
+    @Test
     fun `fijar prioridad escribe el trio entero`() {
         val updates = mutableMapOf<String, Any>(
             "lotePrioritarioId" to "VIEJO",

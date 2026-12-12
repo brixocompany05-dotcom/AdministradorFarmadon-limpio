@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.ui.componentes
 
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import java.util.Locale
 
@@ -41,23 +42,8 @@ internal fun formatearCantidadPresentacion(valor: Double): String {
  * Resuelve el plural gramatical y comercial del empaque/unidad en farmacia.
  * Respeta perfiles como Caja -> Cajas, Blíster -> Blísteres, Frasco -> Frascos.
  */
-internal fun pluralizarUnidad(singular: String): String {
-    val s = singular.trim()
-    if (s.isEmpty()) return "unidades"
-    val lower = s.lowercase()
-    return when {
-        lower.endsWith("s") -> s
-        lower == "blíster" || lower == "blister" -> if (s.first().isUpperCase()) "Blísteres" else "blísteres"
-        lower in listOf("caja", "frasco", "botella", "tubo", "sobre", "gotero", "spray", "lata", "bolsa", "pote", "sachet", "tira", "paquete", "dosis", "ampolla", "cápsula", "capsula", "tableta", "pastilla") -> "${s}s"
-        lower in listOf("unidad", "par", "inhalador") -> "${s}es"
-        lower in listOf("und", "un") -> if (s.first().isUpperCase()) "Unidades" else "unidades"
-        lower in listOf("tab", "cáp", "cap", "sob") -> "${s}s"
-        lower in listOf("ml", "l", "lt", "g", "gr", "kg", "mg", "mcg", "ui") -> s
-        s.endsWith("r", ignoreCase = true) || s.endsWith("l", ignoreCase = true) || s.endsWith("d", ignoreCase = true) -> "${s}es"
-        s.endsWith("z", ignoreCase = true) -> "${s.dropLast(1)}ces"
-        else -> "${s}s"
-    }
-}
+internal fun pluralizarUnidad(singular: String): String =
+    FormatoCantidadInventario.pluralizarUnidad(singular)
 
 /**
  * Resuelve la tupla (singular, plural) de la unidad de inventario para un producto.

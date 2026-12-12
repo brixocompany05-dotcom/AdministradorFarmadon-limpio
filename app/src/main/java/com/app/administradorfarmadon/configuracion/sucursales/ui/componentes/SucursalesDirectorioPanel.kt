@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,7 +61,7 @@ fun SucursalesDirectorioPanel(
 ) {
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(0.5.dp, FDColors.Border),
         modifier = modifier
     ) {
@@ -74,15 +75,13 @@ fun SucursalesDirectorioPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Directorio de sedes",
+                    text = if (state.planPermiteMultiSede) "Directorio de sedes" else "Tu sede",
                     style = EstiloApple.tituloGrupo,
                     modifier = Modifier.weight(1f)
                 )
 
-                // Visible también con cupo lleno: al tocarlo se abre el diálogo
-                // que explica el tope (ocultarlo dejaba la puerta sin letrero).
-                // Solo se oculta si BRIXO no configuró el límite (el banner lo avisa).
-                if (!isWide && !state.limiteNoConfigurado) {
+                // Visible solo si el plan permite varias sedes (también con cupo lleno para explicar el tope).
+                if (!isWide && state.planPermiteMultiSede && !state.limiteNoConfigurado) {
                     BotonPastilla(
                         texto = "Nueva",
                         onClick = onIniciarNuevaSucursal,
@@ -95,24 +94,37 @@ fun SucursalesDirectorioPanel(
             // Banner de Plan de Capacidad
             PlanCapacidadBanner(
                 planNombre = state.planNombre,
-                sedesActivas = state.sedesActivas,
+                sedesOcupadas = state.sedesOcupadas,
                 maxSucursales = state.maxSucursales,
                 porcentaje = state.porcentajeOcupado,
                 puedeCrearMas = state.puedeCrearMas,
                 limiteNoConfigurado = state.limiteNoConfigurado,
+                planPermiteMultiSede = state.planPermiteMultiSede,
                 s = s
             )
 
             // Lista de Sedes
             if (state.cargando) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = EstiloApple.acento, strokeWidth = 3.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple(
+                        size = 22.dp,
+                        strokeWidth = 2.8.dp,
+                        color = EstiloApple.acento
+                    )
                 }
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
+                    flingBehavior = com.app.administradorfarmadon.inventario.compartido.ui.apple.recuerdoFlingAppleSuave(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (state.esModoCreacion) {
                         item(key = "creacion_activa") {
@@ -156,25 +168,19 @@ fun SucursalesDirectorioPanel(
                         }
                     }
 
-                    itemsIndexed(state.sucursalesFiltradas, key = { _, sede -> sede.id }) { indice, sede ->
+                    itemsIndexed(state.sucursalesFiltradas, key = { _, sede -> sede.id }) { _, sede ->
                         val seleccionada = !state.esModoCreacion && state.sucursalSeleccionada?.id == sede.id
-                        Column {
-                            if (indice > 0) {
-                                SeparadorFino()
-                            }
-                            SucursalItemCard(
-                                sucursal = sede,
-                                estaSeleccionada = seleccionada,
-                                onClick = { onSeleccionarSucursal(sede) }
-                            )
-                        }
+                        SucursalItemCard(
+                            sucursal = sede,
+                            estaSeleccionada = seleccionada,
+                            onClick = { onSeleccionarSucursal(sede) }
+                        )
                     }
                 }
             }
 
-            // Botón para Crear Nueva Sede en pantalla ancha. Visible también con
-            // cupo lleno: al tocarlo se abre el diálogo que explica el tope.
-            if (isWide && !state.limiteNoConfigurado) {
+            // Botón para Crear Nueva Sede en pantalla ancha: solo si el plan permite múltiples sedes.
+            if (isWide && state.planPermiteMultiSede && !state.limiteNoConfigurado) {
                 BotonPastilla(
                     texto = if (state.esModoCreacion) "Registrando sede..." else "Crear Nueva Sede",
                     onClick = onIniciarNuevaSucursal,

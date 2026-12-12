@@ -59,32 +59,19 @@ object ProveedorContrato {
         .replace(Regex("\\s+"), " ")
         .uppercase()
 
-    /** Llaves de la ficha en creación, en orden. */
-    val LLAVES_FICHA_CREACION: List<String> = listOf(
-        "id",
-        "nombre",
-        "nombreKey",
-        "idFiscal",
-        "contacto",
-        "telefono",
-        "email",
-        "direccion",
+    /**
+     * Llaves de la ficha local (hija) al nacer.
+     *
+     * La ficha de la sucursal solo guarda operación y dinero. La identidad
+     * (nombre, RUC, contacto, teléfono, email y dirección) vive únicamente en
+     * la ficha maestra de la farmacia (R25).
+     */
+    val LLAVES_FICHA_LOCAL_CREACION: List<String> = listOf(
+        "maestroId",
         "montoMinimoPedido",
-        "actualizadoEl",
-        "activo"
-    )
-
-    /** Llaves de la ficha en edición, en orden (el saldo y el estado se conservan). */
-    val LLAVES_FICHA_EDICION: List<String> = listOf(
-        "id",
-        "nombre",
-        "nombreKey",
-        "idFiscal",
-        "contacto",
-        "telefono",
-        "email",
-        "direccion",
-        "montoMinimoPedido",
+        "saldoAFavor",
+        "historialSaldoAFavor",
+        "activo",
         "actualizadoEl"
     )
 
@@ -114,96 +101,45 @@ object ProveedorContrato {
         "actualizadoEl"
     )
 
-    private fun baseFicha(
-        provId: String,
-        nomLimpio: String,
-        nomKey: String,
-        rucLimpio: String,
-        contacto: String,
-        telefono: String,
-        email: String,
-        direccion: String,
-        montoMinimo: Double
-    ): MutableMap<String, Any> = mutableMapOf(
-        "id" to provId,
-        "nombre" to nomLimpio,
-        "nombreKey" to nomKey,
-        "idFiscal" to rucLimpio,
-        "contacto" to contacto,
-        "telefono" to telefono,
-        "email" to email,
-        "direccion" to direccion,
+    /**
+     * Ficha local (hija) al nacer: solo operación, saldo en cero y estado activo.
+     *
+     * @param provId Identificador de la ficha maestra; es el mismo ID de la hija.
+     * @param montoMinimo Mínimo de pedido propio de esta sede.
+     * @return Mapa listo para set.
+     */
+    fun fichaLocalCreacion(provId: String, montoMinimo: Double): Map<String, Any> = mapOf(
+        "maestroId" to provId,
         "montoMinimoPedido" to montoMinimo,
+        "saldoAFavor" to 0.0,
+        "historialSaldoAFavor" to emptyList<Any>(),
+        "activo" to true,
         "actualizadoEl" to FieldValue.serverTimestamp()
     )
 
     /**
-     * Ficha completa al registrar (nace activo).
+     * Ficha local al editar: solo viaja el mínimo de pedido si la persona lo cambió.
+     * El saldo, el historial y el estado local nunca se tocan aquí.
      *
-     * @return Mapa listo para set con merge.
+     * @param provId Identificador de la ficha maestra.
+     * @param montoMinimo Mínimo escrito en el formulario.
+     * @param fotoOriginal Foto con la que se abrió el formulario.
+     * @return Mapa parcial listo para set con merge.
      */
-    @Suppress("LongParameterList")
-    fun fichaCreacion(
+    fun fichaLocalEdicionParcial(
         provId: String,
-        nomLimpio: String,
-        nomKey: String,
-        rucLimpio: String,
-        contacto: String,
-        telefono: String,
-        email: String,
-        direccion: String,
-        montoMinimo: Double
-    ): Map<String, Any> = baseFicha(
-        provId, nomLimpio, nomKey, rucLimpio, contacto, telefono, email, direccion, montoMinimo
-    ).apply { put("activo", true) }
-
-    /**
-     * Ficha al editar (saldo, historial y estado se conservan por merge).
-     *
-     * @return Mapa listo para set con merge.
-     */
-    @Suppress("LongParameterList")
-    fun fichaEdicion(
-        provId: String,
-        nomLimpio: String,
-        nomKey: String,
-        rucLimpio: String,
-        contacto: String,
-        telefono: String,
-        email: String,
-        direccion: String,
-        montoMinimo: Double
-    ): Map<String, Any> = baseFicha(
-        provId, nomLimpio, nomKey, rucLimpio, contacto, telefono, email, direccion, montoMinimo
-    )
-
-    /** Llaves de negocio comparables para reconocer un reintento (el sello del servidor nunca se compara). */
-    private val LLAVES_COMPARABLES_FICHA = listOf(
-        "id", "nombre", "nombreKey", "idFiscal", "contacto", "telefono",
-        "email", "direccion", "montoMinimoPedido", "activo"
-    )
-
-    /**
-     * ¿Este documento ya contiene exactamente la ficha que se intentó guardar?
-     *
-     * Resuelve el corte de internet del trabajo diario: la persona toca *Guardar*,
-     * el proveedor queda registrado, pero la respuesta se pierde y la app lo toma
-     * como fallo. Al volver a tocar *Guardar*, este reconocedor devuelve éxito
-     * honesto en lugar del falso "ya existe" —igual que un pago que se reintenta
-     * y el sistema sabe que es el mismo intento—. Si cambia UN solo dato deja de
-     * ser el mismo intento y quien llama debe rechazarlo con la verdad (R9, F10).
-     *
-     * @param actual Contenido que hoy tiene el documento en Firebase.
-     * @param nueva Ficha que se intentó crear en este intento.
-     * @return true solo cuando ambos mapas son la misma ficha de negocio.
-     */
-    fun esMismaFichaCreacion(actual: Map<String, Any?>?, nueva: Map<String, Any?>): Boolean {
-        val contenidoActual = actual ?: return false
-        return LLAVES_COMPARABLES_FICHA.all { clave ->
-            val valorActual = contenidoActual[clave] ?: return false
-            val valorNuevo = nueva[clave] ?: return false
-            sonElMismoDato(valorActual, valorNuevo)
+        montoMinimo: Double,
+        fotoOriginal: Map<String, Any?>?
+    ): Map<String, Any> {
+        val cambios = mutableMapOf<String, Any>(
+            "maestroId" to provId,
+            "actualizadoEl" to FieldValue.serverTimestamp()
+        )
+        val minimoOriginal = fotoOriginal?.get("montoMinimoPedido")
+        if (fotoOriginal == null || !esSinCambioRespectoALaFoto(minimoOriginal, montoMinimo)) {
+            cambios["montoMinimoPedido"] = montoMinimo
         }
+        return cambios
     }
 
     /**
@@ -215,16 +151,14 @@ object ProveedorContrato {
         else -> actual.toString().trim() == nuevo.toString().trim()
     }
 
-    /** Llaves que la persona puede editar en el formulario; el resto se conservan o derivan. */
-    private val LLAVES_EDITABLES_FICHA = listOf(
-        "nombre", "idFiscal", "contacto", "telefono", "email", "direccion", "montoMinimoPedido"
-    )
-
     /**
-     * Foto fiel de los campos editables de la ficha tal como la vio la persona al abrir
-     * el formulario. Es la base para guardar solo lo realmente cambiado (R26).
+     * Foto fiel de los campos editables del formulario tal como la vio la persona
+     * al abrirlo. Es la base para guardar solo lo realmente cambiado (R26).
+     *
+     * Incluye la identidad compartida y el mínimo de pedido local; cada escritura
+     * toma de aquí solo las llaves que le pertenecen.
      */
-    fun fotoFichaEditable(proveedor: Proveedor): Map<String, Any?> = mapOf(
+    fun fotoEditableFormulario(proveedor: Proveedor): Map<String, Any?> = mapOf(
         "nombre" to proveedor.nombre.trim(),
         "idFiscal" to proveedor.idFiscal.trim(),
         "contacto" to proveedor.contacto.trim(),
@@ -237,45 +171,6 @@ object ProveedorContrato {
     /** ¿El valor quedó igual a la foto? Tolerante a nulos y a tipos de número distintos. */
     private fun esSinCambioRespectoALaFoto(original: Any?, nuevo: Any?): Boolean =
         sonElMismoDato(original ?: "", nuevo ?: "")
-
-    /**
-     * Ficha al editar con SOLO los campos que la persona realmente modificó respecto a
-     * la foto con la que abrió el formulario (R26: el segundo guardado no aplasta al
-     * primero). Los campos que nadie tocó no viajan: con `SetOptions.merge()` el
-     * servidor conserva el valor vigente que otro compañero haya guardado mientras
-     * la ficha estaba abierta. Si AMBOS cambiaron la misma llave, gana quien guarda
-     * último en esa llave (edición simultánea del mismo campo, aviso aparte).
-     *
-     * @param fichaOriginal Foto con la que se abrió el formulario; null = sin foto, se envía la ficha completa (comportamiento anterior).
-     * @return Mapa parcial listo para set con merge.
-     */
-    @Suppress("LongParameterList")
-    fun fichaEdicionParcial(
-        provId: String,
-        nomLimpio: String,
-        nomKey: String,
-        rucLimpio: String,
-        contacto: String,
-        telefono: String,
-        email: String,
-        direccion: String,
-        montoMinimo: Double,
-        fichaOriginal: Map<String, Any?>?
-    ): Map<String, Any> {
-        val completa = fichaEdicion(
-            provId, nomLimpio, nomKey, rucLimpio, contacto, telefono, email, direccion, montoMinimo
-        )
-        val foto = fichaOriginal ?: return completa
-        val llavesEditadas = LLAVES_EDITABLES_FICHA.filter { clave ->
-            !esSinCambioRespectoALaFoto(foto[clave], completa[clave])
-        }.toSet()
-        return completa.filterKeys { it == "id" || it == "actualizadoEl" || it in llavesEditadas }
-            .toMutableMap()
-            .apply {
-                // La llave de búsqueda sigue al nombre: solo viaja si el nombre cambió.
-                if ("nombre" in llavesEditadas) put("nombreKey", nomKey)
-            }
-    }
 
     /**
      * Reserva única de nombre (una sola dueña para crear y editar).
@@ -409,6 +304,156 @@ object ProveedorContrato {
                 ahoraMs = ahoraMs
             )
         ),
+        "actualizadoEl" to FieldValue.serverTimestamp()
+    )
+
+    // ── AGENDA MAESTRA POR FARMACIA (R25) ────────────────────────────────────
+
+    /** Campos editables de la identidad compartida; el mínimo de pedido es local. */
+    private val LLAVES_EDITABLES_IDENTIDAD = listOf(
+        "nombre", "idFiscal", "contacto", "telefono", "email", "direccion"
+    )
+
+    /** Ficha base de la identidad compartida (sin dinero ni estado local). */
+    private fun baseFichaMaestra(
+        provId: String,
+        nomLimpio: String,
+        nomKey: String,
+        rucLimpio: String,
+        contacto: String,
+        telefono: String,
+        email: String,
+        direccion: String
+    ): MutableMap<String, Any> = mutableMapOf(
+        "id" to provId,
+        "nombre" to nomLimpio,
+        "nombreKey" to nomKey,
+        "idFiscal" to rucLimpio,
+        "contacto" to contacto,
+        "telefono" to telefono,
+        "email" to email,
+        "direccion" to direccion,
+        "actualizadoEl" to FieldValue.serverTimestamp()
+    )
+
+    /**
+     * Entrada de una sede dentro del mapa `sedes` de la identidad maestra.
+     *
+     * @param sedeNombre Nombre visible de la sede.
+     * @param activo true si la sede puede seguir pidiendo a este proveedor.
+     * @return Mapa anidado listo para merge.
+     */
+    fun entradaSede(sedeNombre: String, activo: Boolean): Map<String, Any> = mapOf(
+        "nombre" to sedeNombre.trim(),
+        "activo" to activo,
+        "actualizadoEl" to FieldValue.serverTimestamp()
+    )
+
+    /**
+     * Identidad maestra al registrarla por primera vez.
+     *
+     * @param sedeId Sede donde nace la ficha.
+     * @param sedeNombre Nombre visible de esa sede.
+     * @return Mapa completo listo para set con merge.
+     */
+    @Suppress("LongParameterList")
+    fun fichaMaestraCreacion(
+        provId: String,
+        nomLimpio: String,
+        nomKey: String,
+        rucLimpio: String,
+        contacto: String,
+        telefono: String,
+        email: String,
+        direccion: String,
+        sedeId: String,
+        sedeNombre: String
+    ): Map<String, Any> = baseFichaMaestra(
+        provId, nomLimpio, nomKey, rucLimpio, contacto, telefono, email, direccion
+    ).apply {
+        put("activo", true)
+        put("sedes", mapOf(sedeId.trim() to entradaSede(sedeNombre, true)))
+        put("creadoEl", FieldValue.serverTimestamp())
+    }
+
+    /**
+     * Identidad maestra al editarla: viajan SOLO los campos que la persona cambió.
+     *
+     * El mínimo de pedido, el saldo y el historial no son parte de la identidad
+     * y nunca se escriben aquí.
+     *
+     * @param fichaOriginal Foto con la que se abrió el formulario; null = completa.
+     * @return Mapa parcial (o completo) listo para set con merge.
+     */
+    @Suppress("LongParameterList")
+    fun fichaMaestraEdicionParcial(
+        provId: String,
+        nomLimpio: String,
+        nomKey: String,
+        rucLimpio: String,
+        contacto: String,
+        telefono: String,
+        email: String,
+        direccion: String,
+        fichaOriginal: Map<String, Any?>?
+    ): Map<String, Any> {
+        val completa = baseFichaMaestra(
+            provId, nomLimpio, nomKey, rucLimpio, contacto, telefono, email, direccion
+        )
+        val foto = fichaOriginal ?: return completa
+        val editadas = LLAVES_EDITABLES_IDENTIDAD.filter { clave ->
+            !esSinCambioRespectoALaFoto(foto[clave], completa[clave])
+        }.toSet()
+        return completa.filterKeys { it == "id" || it == "actualizadoEl" || it in editadas }
+            .toMutableMap()
+            .apply {
+                if ("nombre" in editadas) put("nombreKey", nomKey)
+            }
+    }
+
+    /**
+     * Pausa la identidad en UNA sede y, si era la última, la archiva para toda
+     * la farmacia. Las demás sedes conservan su propia ficha y su dinero.
+     *
+     * @param sedeId Sede que deja de usar al proveedor.
+     * @param sedeNombre Nombre visible de esa sede.
+     * @param quedanOtrasSedes true si otra sede sigue activa.
+     * @return Mapa listo para set con merge.
+     */
+    fun fichaMaestraBajaEnSede(
+        sedeId: String,
+        sedeNombre: String,
+        quedanOtrasSedes: Boolean,
+        ahoraMs: Long,
+        usuarioEmail: String
+    ): Map<String, Any> {
+        val cambios = mutableMapOf<String, Any>(
+            "sedes" to mapOf(sedeId.trim() to entradaSede(sedeNombre, false)),
+            "actualizadoEl" to FieldValue.serverTimestamp()
+        )
+        if (!quedanOtrasSedes) {
+            cambios["activo"] = false
+            cambios["archivadoElMs"] = ahoraMs
+            cambios["archivadoPorEmail"] = usuarioEmail.trim()
+        }
+        return cambios
+    }
+
+    /**
+     * Reactiva la identidad en una sede y, con ella, la agenda global.
+     *
+     * @param sedeId Sede que vuelve a usar al proveedor.
+     * @param sedeNombre Nombre visible de esa sede.
+     * @return Mapa listo para set con merge.
+     */
+    fun fichaMaestraReactivarEnSede(
+        sedeId: String,
+        sedeNombre: String
+    ): Map<String, Any> = mapOf(
+        "activo" to true,
+        "archivadoElMs" to FieldValue.delete(),
+        "archivadoPorEmail" to FieldValue.delete(),
+        "sedes" to mapOf(sedeId.trim() to entradaSede(sedeNombre, true)),
         "actualizadoEl" to FieldValue.serverTimestamp()
     )
 }

@@ -53,6 +53,8 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
  * @param error Causa real de un fallo, visible sin cerrar la alerta (opcional).
  * @param habilitada false mientras una operación está en curso: bloquea las
  *   acciones y el cierre para no duplicar ni perder el trabajo escrito.
+ * @param cargando true mientras la acción principal está en curso: muestra el
+ *   indicador de actividad en el botón principal y bloquea el cierre.
  */
 @Composable
 fun AlertaApple(
@@ -67,13 +69,15 @@ fun AlertaApple(
     destructiva: Boolean = false,
     detalle: String? = null,
     error: String? = null,
-    habilitada: Boolean = true
+    habilitada: Boolean = true,
+    cargando: Boolean = false
 ) {
     val colorAccion = if (destructiva) EstiloApple.rojo else EstiloApple.acento
+    val puedeInteractuar = habilitada && !cargando
 
     Dialog(
         onDismissRequest = {
-            if (habilitada) {
+            if (puedeInteractuar) {
                 onSecundario?.invoke() ?: onPrimario()
             }
         },
@@ -160,6 +164,7 @@ fun AlertaApple(
                         onClick = onPrimario,
                         principal = true,
                         habilitado = habilitada,
+                        cargando = cargando,
                         colorFondo = if (destructiva) EstiloApple.rojo else null,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -168,7 +173,7 @@ fun AlertaApple(
                         BotonPastilla(
                             texto = textoSecundario,
                             onClick = onSecundario,
-                            habilitado = habilitada,
+                            habilitado = puedeInteractuar,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

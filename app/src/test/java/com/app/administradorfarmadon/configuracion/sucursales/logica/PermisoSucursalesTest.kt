@@ -24,15 +24,15 @@ class PermisoSucursalesTest {
     }
 
     @Test
-    fun colaboradorEnPrincipal_seBloqueaPorRol() {
+    fun colaboradorEnPrincipal_seBloqueaPorPermiso() {
         assertFalse(PermisoSucursales.puedeGestionar(esDueno = false, esSedePrincipal = true))
-        assertEquals("Solo Dueño", PermisoSucursales.etiquetaBloqueo(esDueno = false, esSedePrincipal = true))
+        assertEquals("Sin permiso", PermisoSucursales.etiquetaBloqueo(esDueno = false, esSedePrincipal = true))
         assertEquals(
-            "Solo el dueño puede gestionar sucursales. Si necesitas un cambio, pídelo a tu administrador.",
+            "El dueño de la farmacia no te habilitó la gestión de sucursales. Pídele que active «Sedes y sucursales» en tu perfil.",
             PermisoSucursales.mensajeBloqueo(esDueno = false, esSedePrincipal = true)
         )
         assertEquals(
-            "Acceso denegado: solo el dueño puede borrar sucursales.",
+            "Acceso denegado: no tienes permiso para borrar sucursales.",
             PermisoSucursales.mensajeDenegacion("borrar sucursales", esDueno = false, esSedePrincipal = true)
         )
     }
@@ -52,12 +52,12 @@ class PermisoSucursalesTest {
     }
 
     @Test
-    fun colaboradorEnOtraSede_elRolMandaPrimero() {
+    fun colaboradorEnOtraSede_elPermisoMandaPrimero() {
         assertFalse(PermisoSucursales.puedeGestionar(esDueno = false, esSedePrincipal = false))
-        assertEquals("Solo Dueño", PermisoSucursales.etiquetaBloqueo(esDueno = false, esSedePrincipal = false))
+        assertEquals("Sin permiso", PermisoSucursales.etiquetaBloqueo(esDueno = false, esSedePrincipal = false))
         assertTrue(
             PermisoSucursales.mensajeBloqueo(esDueno = false, esSedePrincipal = false)!!
-                .startsWith("Solo el dueño")
+                .startsWith("El dueño")
         )
     }
 }

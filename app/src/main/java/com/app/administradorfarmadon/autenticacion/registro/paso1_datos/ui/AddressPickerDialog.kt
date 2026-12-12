@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.autenticacion.registro.paso1_datos.ui
+package com.app.administradorfarmadon.autenticacion.registro.paso1_datos.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.TokensFarmadon
 import com.google.android.gms.location.LocationServices
@@ -181,14 +181,12 @@ fun AddressPickerDialog(
             usePlatformDefaultWidth = false
         )
     ) {
-        // Regla "Bloquear Teclado": este diálogo tampoco abre el teclado si está activada.
-        AplicarBloqueoTecladoVentana()
+        ContenedorVentanaConTecladoViora(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Surface(
             modifier = Modifier
                 .widthIn(max = 540.dp)
                 .fillMaxWidth(0.85f)
-                .padding(vertical = 24.dp)
-                .imePadding(),
+                .padding(vertical = 24.dp),
             color = colores.cardBase,
             shape = RoundedCornerShape(20.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, colores.cardBorde),
@@ -256,6 +254,7 @@ fun AddressPickerDialog(
                     }
                 }
             }
+        }
         }
     }
 }

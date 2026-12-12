@@ -107,6 +107,18 @@ data class SolicitudEstadoUi(
  * @property vigilanciaAcceso Estado de la escucha activa en vivo sobre los permisos y vigencia de la farmacia.
  * @property verificacionInicial Resultado de la validación inicial de sesión al abrir la aplicación.
  */
+data class EstadoChatRecuperacion(
+    val ticketId: String = "",
+    val email: String = "",
+    val nombre: String = "",
+    val borrador: String = "",
+    val enviando: Boolean = false,
+    val error: String? = null,
+    val mensajes: List<com.app.administradorfarmadon.soporte.modelo.MensajeSoporte> = emptyList(),
+    val estadoTicket: com.app.administradorfarmadon.autenticacion.login.datos.EstadoTicketRecuperacion =
+        com.app.administradorfarmadon.autenticacion.login.datos.EstadoTicketRecuperacion()
+)
+
 data class LoginUiState(
     val estadoPantalla: LoginScreenState = LoginScreenState.LOGIN,
     val sesionInicialResuelta: Boolean = false,
@@ -118,6 +130,7 @@ data class LoginUiState(
     val mensajeRestringido: String? = null,
     val tituloRestringido: String = "Acceso Restringido",
     val mensajeDialogo: Pair<String, String>? = null,
+    val chatRecuperacion: EstadoChatRecuperacion? = null,
     val loginExitoso: Boolean = false,
     val usuarioAutenticadoEmail: String? = null,
     val loginExitosoReciente: Boolean = false,

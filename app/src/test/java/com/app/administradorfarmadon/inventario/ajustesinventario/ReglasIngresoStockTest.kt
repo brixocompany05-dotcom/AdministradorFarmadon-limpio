@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.inventario.ajustesinventario
 
 import com.app.administradorfarmadon.inventario.ajustesinventario.ui.componentes.obtenerLoteComercialConflicto
 import com.app.administradorfarmadon.inventario.ajustesinventario.ui.componentes.sugerirLoteNoComercialUnico
+import com.app.administradorfarmadon.inventario.ajustesinventario.ui.componentes.buscarLotePorNumero
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -38,7 +39,7 @@ class ReglasIngresoStockTest {
 
     @Test
     fun `lote con factura comercial da conflicto`() {
-        val existentes = mapOf("L-1" to lote("L-1", nroFactura = "F-001"))
+        val existentes = mapOf("L-1" to lote("L-1", nroFactura = "F001-0001"))
         val conflicto = obtenerLoteComercialConflicto("L-1", existentes)
         assertNotNull("Un lote con factura debe avisar", conflicto)
         assertEquals("L-1", conflicto?.numero)
@@ -63,7 +64,7 @@ class ReglasIngresoStockTest {
 
     @Test
     fun `busqueda ignora mayusculas y espacios`() {
-        val existentes = mapOf("L-5" to lote("L-5", nroFactura = "F-005"))
+        val existentes = mapOf("L-5" to lote("L-5", nroFactura = "F005-0001"))
         assertNotNull(obtenerLoteComercialConflicto("  l-5 ", existentes))
     }
 
@@ -97,5 +98,20 @@ class ReglasIngresoStockTest {
     fun `sin prefijo la sugerencia usa un nombre generico`() {
         val sugerida = sugerirLoteNoComercialUnico("", emptyMap())
         assertTrue("La sugerencia nunca va vacia: $sugerida", sugerida.isNotBlank())
+    }
+
+    @Test
+    fun `el mismo lote se reconoce sin importar mayusculas ni espacios`() {
+        val existentes = mapOf("L-7" to lote("LOT-7"))
+
+        assertEquals("LOT-7", buscarLotePorNumero("  lot-7 ", existentes)?.numero)
+    }
+
+    @Test
+    fun `un lote nuevo no coincide con ninguno`() {
+        val existentes = mapOf("L-8" to lote("LOT-8"))
+
+        assertNull(buscarLotePorNumero("LOT-9", existentes))
+        assertNull(buscarLotePorNumero("", existentes))
     }
 }

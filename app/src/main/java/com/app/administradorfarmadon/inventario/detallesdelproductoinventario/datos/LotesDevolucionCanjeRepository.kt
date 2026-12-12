@@ -6,9 +6,13 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compras.datos.handlers.ClasificadorErrorFirestore
+import com.app.administradorfarmadon.compras.saldoafavor.datos.ContratoSaldoProveedor
+import com.app.administradorfarmadon.compras.saldoafavor.datos.SaldoAFavorFirestore
 import com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
+import com.app.administradorfarmadon.compras.logica.CalculoFinancieroFactura
+import com.app.administradorfarmadon.inventario.compartido.logica.EstadoReclamoProveedor
 import com.app.administradorfarmadon.inventario.compartido.modelo.ExpedienteReclamoProveedor
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.logica.StockLotesContrato
@@ -65,12 +69,6 @@ class LotesDevolucionCanjeRepository(
                 "Datos insuficientes para procesar el canje de producto."
             )
         }
-        if ((cantidadCanjeada % 1.0) != 0.0) {
-            return ResultadoOperacionFinanciera.ErrorPermanente(
-                IllegalArgumentException("La cantidad canjeada debe ser un número entero (no se admiten fracciones: $cantidadCanjeada)."),
-                "La cantidad canjeada debe ser un número entero."
-            )
-        }
         if (motivo.trim().isBlank()) {
             return ResultadoOperacionFinanciera.ErrorPermanente(
                 IllegalArgumentException("El motivo de canje es obligatorio."),
@@ -119,6 +117,22 @@ class LotesDevolucionCanjeRepository(
 
                 val snap = tx.get(productRef)
                 if (!snap.exists()) throw IllegalStateException("El producto no existe en inventario.")
+
+                // La unidad física del inventario manda: Caja/Blíster/Tableta se
+                // canjean por piezas completas; kg/ml/L admiten decimales. La
+                // decisión sale de PerfilUnidades, no de una lista fija (R13).
+                val empaqueProducto = (snap.getString("empaque")
+                    ?: snap.getString("unidadVisualInventario") ?: "").trim()
+                if ((empaqueProducto.isBlank() ||
+                        CalculoFinancieroFactura.esPresentacionDiscreta(empaqueProducto)) &&
+                    kotlin.math.abs(cantidadCanjeada - kotlin.math.round(cantidadCanjeada)) > 0.001
+                ) {
+                    throw IllegalArgumentException(
+                        "La cantidad a canjear debe ser un número entero de " +
+                            "${empaqueProducto.ifBlank { "unidad" }}."
+                    )
+                }
+
                 if (tx.get(movimientoSalidaRef).exists()) {
                     return@runTransaction ResultadoOperacionFinanciera.YaAplicada("El canje ya fue aplicado.")
                 }
@@ -376,16 +390,93 @@ class LotesDevolucionCanjeRepository(
      * @param sucursalId Sucursal activa de la sesión.
      * @return Éxito vacío, o la falla con el aviso para la persona.
      */
+    /**
+     * Verifica antes de descontar stock si el número de Nota de Crédito ya fue usado
+     * en la factura de origen o en otro reclamo resuelto de la sede.
+     */
+    internal suspend fun verificarNotaCreditoDuplicada(
+        clienteId: String,
+        sucursalId: String,
+        numeroNota: String,
+        facturaNumero: String
+    ): String? {
+        val numero = numeroNota.trim()
+        if (numero.isBlank() || clienteId.isBlank() || sucursalId.isBlank()) return null
+        return try {
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
+            if (facturaNumero.isNotBlank()) {
+                val factSnap = FarmadonPaths.comprasFacturas(db, clienteId, sucursalId)
+                    .whereEqualTo("numeroFactura", facturaNumero.trim())
+                    .limit(1)
+                    .get()
+                    .await()
+                    .documents
+                    .firstOrNull()
+                @Suppress("UNCHECKED_CAST")
+                val ajustes = (factSnap?.get("ajustesFactura") as? List<*>)
+                    ?.filterIsInstance<Map<String, Any>>()
+                    .orEmpty()
+                if (ajustes.any { (it["numeroDocumento"] as? String)?.trim()?.equals(numero, true) == true }) {
+                    return "La nota de crédito $numero ya está registrada en la factura $facturaNumero."
+                }
+            }
+            val reclamosSnap = tiendaRef.collection("reclamos_proveedores")
+                .whereEqualTo("resolucion", EstadoReclamoProveedor.RESOLUCION_NOTA_CREDITO)
+                .limit(50)
+                .get()
+                .await()
+            val repetidaEnReclamo = reclamosSnap.documents.any { doc ->
+                val nc = doc.getString("notaCreditoNumero")?.trim().orEmpty()
+                val detalle = doc.getString("resolucionDetalle")?.trim().orEmpty()
+                nc.equals(numero, ignoreCase = true) ||
+                    detalle.contains("Nota de crédito $numero", ignoreCase = true)
+            }
+            if (repetidaEnReclamo) {
+                "La nota de crédito $numero ya fue aplicada en otro reclamo anterior."
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     internal suspend fun resolverReclamo(
         productId: String,
         reclamo: ExpedienteReclamoProveedor,
         resolucion: String,
         detalle: String,
         clienteId: String,
-        sucursalId: String
+        sucursalId: String,
+        facturaId: String = "",
+        notaCreditoNumero: String = "",
+        montoNota: Double = 0.0,
+        productoNombre: String = "",
+        loteNumero: String = "",
+        cantidad: Double = 0.0,
+        cantidadTexto: String = "",
+        usuarioNombre: String = "",
+        usuarioEmail: String = ""
     ): Result<Unit> {
         val aviso = validarResolucionReclamo(reclamo.id, resolucion, clienteId, sucursalId)
         if (aviso != null) return Result.failure(IllegalArgumentException(aviso))
+        // Cerrar como nota de crédito sin número o sin monto deja el dinero en
+        // el aire: el documento se exige antes de tocar la factura (R3, R30).
+        if (resolucion == EstadoReclamoProveedor.RESOLUCION_NOTA_CREDITO) {
+            if (notaCreditoNumero.trim().isBlank()) {
+                return Result.failure(
+                    IllegalArgumentException("Escribe el número de la nota de crédito del proveedor.")
+                )
+            }
+            if (montoNota <= 0.0) {
+                return Result.failure(
+                    IllegalArgumentException(
+                        "El monto de la nota no puede ser cero. Corrige el costo del lote " +
+                            "o de la factura antes de cerrar el reclamo."
+                    )
+                )
+            }
+        }
         return try {
             val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
             val ref = tiendaRef.collection("reclamos_proveedores").document(reclamo.id.trim())
@@ -396,7 +487,286 @@ class LotesDevolucionCanjeRepository(
                     throw IllegalStateException("El reclamo ya no existe. Cierra y vuelve a abrir la lista.")
                 }
                 if (snap.getString("estado") == "RESUELTO") return@runTransaction
-                tx.update(ref, updates)
+
+                // ── LECTURAS PRIMERO ──
+                // Firestore exige leer todo antes de escribir dentro de una
+                // transacción; leer después de escribir la aborta.
+                val esNota = resolucion == EstadoReclamoProveedor.RESOLUCION_NOTA_CREDITO &&
+                    facturaId.isNotBlank()
+                val factRef = if (esNota) {
+                    FarmadonPaths.comprasFacturas(db, clienteId, sucursalId)
+                        .document(facturaId.trim())
+                } else {
+                    null
+                }
+                val factSnap = factRef?.let { tx.get(it) }
+                if (esNota && (factSnap == null || !factSnap.exists())) {
+                    throw IllegalStateException(
+                        "La factura del reclamo ya no existe. El reclamo no se cerró."
+                    )
+                }
+
+                // El proveedor es la otra mitad del dinero: si la nota deja la
+                // factura pagada de más, ese excedente queda a favor de la
+                // farmacia. Se lee aquí (antes de escribir) para respetar el
+                // orden de Firestore.
+                val refSaldoProveedor = if (esNota && reclamo.proveedorId.isNotBlank()) {
+                    SaldoAFavorFirestore.refSaldo(
+                        db = db,
+                        clienteId = clienteId,
+                        sucursalId = sucursalId,
+                        proveedorId = reclamo.proveedorId.trim()
+                    )
+                } else {
+                    null
+                }
+                val saldoProveedorSnap = refSaldoProveedor?.let { tx.get(it) }
+
+                // Una nota de crédito no puede quedar solo en el expediente: la
+                // factura es la única fuente del saldo. Se prepara el ajuste y se
+                // escribe junto con el cierre, sin duplicar si el número ya existe.
+                var factUpdate: Map<String, Any>? = null
+                var saldoProveedorUpdate: Map<String, Any>? = null
+                if (esNota && factSnap != null) {
+                    val ajustesPrevios = (factSnap.get("ajustesFactura") as? List<*>)
+                        ?.filterIsInstance<Map<String, Any>>()?.toMutableList() ?: mutableListOf()
+                    val numero = notaCreditoNumero.trim()
+                    val yaRegistrada = ajustesPrevios.any {
+                        (it["numeroDocumento"] as? String)?.trim()?.equals(numero, true) == true
+                    }
+                    if (yaRegistrada) {
+                        throw IllegalStateException(
+                            "La nota de crédito $numero ya fue registrada en esta factura. Usa otro número."
+                        )
+                    }
+                    if (numero.isNotBlank() && montoNota > 0.0) {
+                        val ahoraMs = HoraServidor.ahoraMs()
+                        ajustesPrevios.add(
+                            mapOf(
+                                "id" to "RECLAMO-${reclamo.id}",
+                                "tipo" to "NOTA_CREDITO",
+                                "numeroDocumento" to numero,
+                                "monto" to CalculoFinancieroFactura.redondear2(montoNota),
+                                "motivo" to detalle.trim(),
+                                "fechaLegible" to SimpleDateFormat(
+                                    "dd/MM/yyyy HH:mm",
+                                    Locale.getDefault()
+                                ).format(Date(ahoraMs)),
+                                "fechaMs" to ahoraMs,
+                                "usuarioNombre" to usuarioNombre,
+                                "usuarioEmail" to usuarioEmail,
+                                "productoId" to productId,
+                                "productoNombre" to productoNombre,
+                                "loteNumero" to loteNumero,
+                                "cantidad" to cantidad,
+                                "cantidadTexto" to cantidadTexto.trim(),
+                                "huella" to "RECLAMO-${reclamo.id}"
+                            )
+                        )
+                        // El total del papel vive en `montoTotal`/`montoAcumulado`
+                        // (o en la suma de ítems), no en un campo "totalPapel".
+                        @Suppress("UNCHECKED_CAST")
+                        val itemsRaw = (factSnap.get("items") as? List<*>)
+                            ?.filterIsInstance<Map<String, Any>>().orEmpty()
+                        val totalPapel = CalculoFinancieroFactura.calcularTotalPapel(
+                            montoTotal = factSnap.getDouble("montoTotal") ?: 0.0,
+                            montoAcumulado = factSnap.getDouble("montoAcumulado") ?: 0.0,
+                            itemsCostoTotal = itemsRaw.sumOf {
+                                (it["costoTotal"] as? Number)?.toDouble() ?: 0.0
+                            }
+                        )
+                        // Lo pagado vive en `abonos` (y `montoPagado` como
+                        // respaldo). Se usa el desglose canónico para no leer
+                        // un campo inexistente y creer que no se pagó nada.
+                        @Suppress("UNCHECKED_CAST")
+                        val abonosRaw = (factSnap.get("abonos") as? List<*>)
+                            ?.filterIsInstance<Map<String, Any>>()
+                        val totalAbonado = CalculoFinancieroFactura
+                            .desglosarPagosRaw(
+                                abonosRaw = abonosRaw,
+                                montoPagadoFallback = factSnap.getDouble("montoPagado") ?: 0.0
+                            )
+                            .totalAbonado
+                        val esAnulada = factSnap.getBoolean("esAnulada") ?: false
+                        val totalAjustes = CalculoFinancieroFactura.redondear2(
+                            ajustesPrevios.sumOf { (it["monto"] as? Number)?.toDouble() ?: 0.0 }
+                        )
+                        val totalEfectivo = CalculoFinancieroFactura
+                            .calcularTotalEfectivo(totalPapel, totalAjustes)
+                        val saldoPendiente = CalculoFinancieroFactura
+                            .calcularSaldoPendiente(totalEfectivo, totalAbonado, esAnulada)
+                        val nuevoEstado = CalculoFinancieroFactura.clasificarEstadoPago(
+                            saldoPendiente = saldoPendiente,
+                            totalAbonadoVigente = totalAbonado,
+                            esAnulada = esAnulada,
+                            totalPapel = totalPapel,
+                            totalAjustes = totalAjustes,
+                            dineroReal = totalAbonado,
+                            creditoAplicado = 0.0
+                        )
+                        factUpdate = mapOf(
+                            "ajustesFactura" to ajustesPrevios,
+                            "estadoPago" to nuevoEstado,
+                            "actualizadoEl" to FieldValue.serverTimestamp()
+                        )
+
+                        // El crédito del proveedor debe ser exactamente el
+                        // excedente pagado (lo pagado que ya no cabe en la
+                        // factura). Se recalcula con los hechos y se ajusta la
+                        // diferencia: nunca duplica y repara un crédito viejo
+                        // que no cuadre (R25/R30).
+                        if (refSaldoProveedor != null &&
+                            saldoProveedorSnap != null &&
+                            saldoProveedorSnap.exists()
+                        ) {
+                            val idBase = "RECLAMO-${reclamo.id}"
+                            @Suppress("UNCHECKED_CAST")
+                            val historial = (saldoProveedorSnap.get("historialSaldoAFavor") as? List<*>)
+                                ?.filterIsInstance<Map<String, Any>>()?.toMutableList()
+                                ?: mutableListOf()
+                            val yaAcreditado = CalculoFinancieroFactura.redondear2(
+                                historial.filter {
+                                    val tipo = (it["tipo"] as? String).orEmpty()
+                                    (it["facturaId"] as? String)?.trim() == facturaId.trim() &&
+                                        (tipo.startsWith("SALDO_A_FAVOR") ||
+                                            tipo.startsWith("RECONCILIACION"))
+                                }.sumOf { (it["monto"] as? Number)?.toDouble() ?: 0.0 }
+                            )
+                            val creditoCorrecto = CalculoFinancieroFactura.redondear2(
+                                (totalAbonado - totalEfectivo).coerceAtLeast(0.0)
+                            )
+                            val diferencia = CalculoFinancieroFactura.redondear2(
+                                creditoCorrecto - yaAcreditado
+                            )
+                            val idMovimiento = if (diferencia >= 0.0) {
+                                idBase
+                            } else {
+                                "$idBase-reconciliacion"
+                            }
+                            val yaExiste = historial.any {
+                                (it["id"] as? String)?.trim() == idMovimiento
+                            }
+                            if (!yaExiste &&
+                                kotlin.math.abs(diferencia) >
+                                CalculoFinancieroFactura.TOLERANCIA_CENTIMOS
+                            ) {
+                                val saldoActual = saldoProveedorSnap.getDouble("saldoAFavor") ?: 0.0
+                                val nuevoSaldo = CalculoFinancieroFactura.redondear2(
+                                    (saldoActual + diferencia).coerceAtLeast(0.0)
+                                )
+                                val numeroLegible = factSnap.getString("numeroFactura")
+                                    ?: facturaId
+                                val esIngreso = diferencia >= 0.0
+                                // Un ajuste negativo pertenece a la nota que
+                                // corrige: así el detalle del proveedor resta
+                                // el consumo de ESA nota y no inventa un saldo.
+                                val creditoOrigen = if (!esIngreso) {
+                                    historial
+                                        .filter {
+                                            (it["tipo"] as? String) == "SALDO_A_FAVOR_NOTA_CREDITO" &&
+                                                (it["facturaId"] as? String)?.trim() ==
+                                                facturaId.trim() &&
+                                                ((it["monto"] as? Number)?.toDouble() ?: 0.0) > 0.0
+                                        }
+                                        .maxByOrNull {
+                                            (it["monto"] as? Number)?.toDouble() ?: 0.0
+                                        }
+                                        ?.get("creditoId") as? String
+                                } else {
+                                    null
+                                }
+                                val creditoDestino = creditoOrigen
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: idMovimiento
+                                historial.add(
+                                    ContratoSaldoProveedor.crearMovimientoHistorialSaldo(
+                                        id = idMovimiento,
+                                        tipo = if (esIngreso) {
+                                            "SALDO_A_FAVOR_NOTA_CREDITO"
+                                        } else {
+                                            "RECONCILIACION_SALDO_A_FAVOR"
+                                        },
+                                        monto = diferencia,
+                                        facturaId = facturaId.trim(),
+                                        facturaNumero = numeroLegible,
+                                        creditoId = creditoDestino,
+                                        notaCreditoId = creditoDestino,
+                                        numeroDocumento = numero,
+                                        documento = numero,
+                                        origenNota = numero,
+                                        motivo = if (esIngreso) {
+                                            "Nota de crédito por devolución al proveedor"
+                                        } else {
+                                            "Reconciliación: el crédito registrado no " +
+                                                "coincidía con el excedente real de la factura"
+                                        },
+                                        fechaLegible = SimpleDateFormat(
+                                            "dd/MM/yyyy HH:mm",
+                                            Locale.getDefault()
+                                        ).format(Date(ahoraMs)),
+                                        fechaMs = ahoraMs,
+                                        usuarioNombre = usuarioNombre,
+                                        usuarioEmail = usuarioEmail,
+                                        creditoAnterior = saldoActual,
+                                        creditoNuevo = nuevoSaldo
+                                    )
+                                )
+                                saldoProveedorUpdate = mapOf(
+                                    "saldoAFavor" to nuevoSaldo,
+                                    "historialSaldoAFavor" to historial,
+                                    "actualizadoEl" to FieldValue.serverTimestamp()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ── ESCRITURAS DESPUÉS DE TODAS LAS LECTURAS ──
+                val updatesFinales = if (resolucion == EstadoReclamoProveedor.RESOLUCION_REEMBOLSO) {
+                    updates + mapOf(
+                        "montoReembolsado" to CalculoFinancieroFactura.redondear2(montoNota),
+                        "resueltoPorNombre" to usuarioNombre,
+                        "resueltoPorEmail" to usuarioEmail
+                    )
+                } else {
+                    updates
+                }
+                tx.update(ref, updatesFinales)
+                if (resolucion == EstadoReclamoProveedor.RESOLUCION_REEMBOLSO) {
+                    val ahoraMovMs = HoraServidor.ahoraMs()
+                    val movRef = tiendaRef.collection("movimientos").document("REEMBOLSO-${reclamo.id}")
+                    tx.set(
+                        movRef,
+                        mapOf(
+                            "id" to "REEMBOLSO-${reclamo.id}",
+                            "productId" to productId,
+                            "productoId" to productId,
+                            "productoNombre" to productoNombre,
+                            "lote" to loteNumero,
+                            "loteNumero" to loteNumero,
+                            "tipo" to "REEMBOLSO_PROVEEDOR",
+                            "cantidad" to 0.0,
+                            "monto" to CalculoFinancieroFactura.redondear2(montoNota),
+                            "motivo" to detalle.trim(),
+                            "observacion" to detalle.trim(),
+                            "usuario" to usuarioNombre,
+                            "usuarioNombre" to usuarioNombre,
+                            "usuarioEmail" to usuarioEmail,
+                            "fechaMs" to ahoraMovMs,
+                            "fecha" to SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+                                .format(Date(ahoraMovMs)),
+                            "referenciaId" to reclamo.id
+                        )
+                    )
+                }
+                val factFinal = factUpdate
+                if (factRef != null && factFinal != null) {
+                    tx.update(factRef, factFinal)
+                }
+                val saldoFinal = saldoProveedorUpdate
+                if (refSaldoProveedor != null && saldoFinal != null) {
+                    tx.update(refSaldoProveedor, saldoFinal)
+                }
             }.await()
             Result.success(Unit)
         } catch (e: IllegalStateException) {

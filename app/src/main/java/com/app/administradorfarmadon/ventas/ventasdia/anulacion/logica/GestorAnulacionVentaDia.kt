@@ -1,9 +1,11 @@
 package com.app.administradorfarmadon.ventas.ventasdia.anulacion.logica
 
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.logica.ConfigNacional
 import com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository
 import com.app.administradorfarmadon.ventas.compartido.logica.CatalogoMotivosCaja
 import com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja
+import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +71,55 @@ class GestorAnulacionVentaDia(
         ventasRepository.anularVenta(
             ventaId = ventaId,
             motivo = motivo.trim()
+        )
+    }
+
+    /**
+     * Valida en memoria la combinación de corrección ANTES de abrir la
+     * transacción: tipo pedido contra la regla nacional del documento del
+     * cliente final. Devuelve null cuando la combinación es válida.
+     *
+     * Es una guía, no la autoridad: el repositorio repite esta validación
+     * dentro de la transacción con el estado vivo de la sede.
+     */
+    fun errorCorreccion(tipoNuevo: String, clienteFinal: ClienteDeVenta, paisIso: String): String? {
+        val tipo = tipoNuevo.trim().uppercase()
+        if (tipo.isNotBlank() && tipo != "BOLETA" && tipo != "FACTURA") {
+            return "Tipo de comprobante no válido."
+        }
+        val requerido = ConfigNacional.tipoComprobanteVenta(
+            clienteFinal.tipoDocumento, clienteFinal.numeroDocumento, paisIso
+        )
+        val pedido = tipo.ifBlank { requerido }
+        if (pedido != requerido) {
+            return if (requerido == "FACTURA") {
+                "El cliente tiene RUC (empresa): su comprobante es FACTURA."
+            } else {
+                "Para emitir FACTURA el cliente necesita RUC válido de empresa."
+            }
+        }
+        return null
+    }
+
+    /**
+     * Ejecuta la corrección atómica (NC/baja + nuevo comprobante) con
+     * idempotencia determinista: un doble toque o reintento devuelve la misma
+     * venta corregida, nunca duplica.
+     */
+    suspend fun ejecutarCorreccion(
+        ventaId: String,
+        motivo: String,
+        nuevoTipoComprobante: String,
+        nuevoCliente: ClienteDeVenta?,
+        nuevoDescuento: Double?
+    ): Result<Venta> = withContext(Dispatchers.IO) {
+        ventasRepository.corregirComprobante(
+            ventaId = ventaId,
+            motivo = motivo.trim(),
+            nuevoTipoComprobante = nuevoTipoComprobante,
+            nuevoCliente = nuevoCliente,
+            nuevoDescuento = nuevoDescuento,
+            idempotenciaId = "corregir_$ventaId"
         )
     }
 }

@@ -69,7 +69,7 @@ fun TarjetaMiImpresora(vm: MiImpresoraViewModel = viewModel()) {
         } catch (e: Exception) {
             Log.w("MiImpresora", "No se pudo abrir Ajustes: ${e.message}")
             vm.mostrarError(
-                "No pudimos abrir Ajustes. Ábrelos a mano: Ajustes de la tablet > Aplicaciones > Farmadon > Permisos, activa el permiso y vuelve."
+                "No pudimos abrir Ajustes. Ábrelos a mano: Ajustes de la tablet > Aplicaciones > Viora > Permisos, activa el permiso y vuelve."
             )
         }
     }

@@ -27,13 +27,31 @@ data class LoteProducto(
     val proveedorNombre: String = "",
     val loteId: String = "",
     val noValorizado: Boolean = false,
+    /** Origen del lote: CANJE, RECEPCION_PEDIDO, INGRESO_DIRECTO, MUESTRA... */
+    val origen: String = "",
+    /** Verdadero cuando el lote nació como reposición de un reclamo. */
+    val esCanje: Boolean = false,
+    /** Expediente de reclamo que originó esta reposición. */
+    val reclamoId: String = "",
     /**
      * Nº de unidades de este lote que ya fueron vendidas/dispensadas.
      * Lo actualiza la caja (POS) dentro de la MISMA transacción de la venta.
      * Permite que anularIngresoLote verifique "¿ya vendió?" DENTRO de su transacción
      * (Firestore no permite consultas adentro), cerrando la carrera con la venta.
      */
-    val ventasRegistradas: Double = 0.0
+    val ventasRegistradas: Double = 0.0,
+    /** Retiro compartido que bloquea este lote (vacío = sin retiro). */
+    val retiroLoteId: String = "",
+    /** Verdadero mientras el retiro está ACTIVO. */
+    val retiroLoteActivo: Boolean = false,
+    /** Motivo visible del retiro. */
+    val retiroLoteMotivo: String = "",
+    /** Momento del retiro (reloj del servidor). */
+    val retiroLoteEnMs: Long = 0L,
+    /** Quién marcó el retiro. */
+    val retiroLotePor: String = "",
+    /** Estado del retiro: ACTIVO o LIBERADO. */
+    val retiroLoteEstado: String = ""
 ) {
     /**
      * Clave estable para reconocer ESTE lote aunque cambie su stock.

@@ -7,6 +7,7 @@ import com.app.administradorfarmadon.inventario.compartido.logica.AlertaVencimie
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.RotacionStockHelper
 import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
+import com.app.administradorfarmadon.inventario.compartido.modelo.CostoCompraPresentacion
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 
@@ -19,7 +20,11 @@ data class PresentacionResumen(
     val unidades: Int = 1,
     // Unidad en la que habla [unidades] (la base del perfil: ml, g, Tab…).
     // Vacía = sin dato: quien compare debe asumir la unidad base del producto.
-    val unidadMedida: String = ""
+    val unidadMedida: String = "",
+    // Envase que la contiene; vacío para el envase principal.
+    val presentacionPadreId: String = "",
+    // Verdadero si la presentación solo sirve para contar, no para vender.
+    val esSoloConteo: Boolean = false
 )
 
 @Immutable
@@ -45,6 +50,11 @@ data class PharmProduct(
     val stockPorRetirar: Double = 0.0, // unidades vencidas físicas por retirar del anaquel
     val stockFechaIlegible: Double = 0.0, // unidades con fecha mal escrita / por revisar
     val minStock: Int,
+    /** Foto derivada de ventas y pedidos; 0 si todavía no se midió. */
+    val demandaDiariaFisica: Double = 0.0,
+    val tiempoReposicionDias: Int = 0,
+    val cicloCompraDias: Int = 0,
+    val reposicionActualizadaMs: Long = 0L,
     val expiryDate: String,
     val status: String, // "Disponible", "Stock bajo", "Por vencer"
     val purchasePrice: Double = 0.0,
@@ -79,7 +89,15 @@ data class PharmProduct(
     val consumo30Dias: Double = 0.0,
     // Resumen de presentaciones para verdad por presentación (precio y alcance).
     // Vacío = sin dato: jamás se afirma nada por presentación.
-    val presentaciones: List<PresentacionResumen> = emptyList()
+    val presentaciones: List<PresentacionResumen> = emptyList(),
+    val presentacionConteoId: String = "",
+    /**
+     * Último costo real por proveedor + presentación, capturado de la factura
+     * en recepción. Clave `proveedor|presentacionId`. Vacío = nunca se compró
+     * esa presentación con ese proveedor; el pedido solo puede mostrar la
+     * referencia estimada y la recepción exigirá el costo real.
+     */
+    val costosCompraPresentacion: Map<String, CostoCompraPresentacion> = emptyMap()
 )
 
 /**

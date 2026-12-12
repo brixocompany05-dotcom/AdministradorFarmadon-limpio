@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.ventas.compartido.ui
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +58,11 @@ import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.aModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.visibleSobreTeclado
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +80,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -87,6 +97,24 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.TipoEstadoFarmadon
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import java.util.Locale
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.LockClock
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Schedule
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
+import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
+import com.app.administradorfarmadon.ventas.compartido.logica.esTurnoVencido
+import com.app.administradorfarmadon.ventas.compartido.logica.descripcionTurnoVencido
 
 /**
  * Estado vacío estándar del POS: mismo aviso en todas las pestañas.
@@ -156,6 +184,7 @@ fun POSSideSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .background(FDColors.Scrim.copy(alpha = 0.4f))
+                .despejarTecladoViora()
                 .clickable(onClick = { if (cerrable) onClose() }),
             contentAlignment = Alignment.CenterEnd
         ) {
@@ -163,7 +192,10 @@ fun POSSideSheet(
                 modifier = Modifier
                     .fillMaxHeight()
                     .width(ancho)
-                    .clickable(enabled = false, onClick = {}),
+                    // Consume los toques sobre el panel sin ripple: solo el fondo
+                    // atenuado (Box padre) y Cerrar cierran la hoja. Con
+                    // enabled=false el toque atravesaba el panel y lo cerraba.
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
                 color = FDColors.Surface,
                 tonalElevation = 0.dp,
                 border = BorderStroke(1.dp, FDColors.Border)
@@ -377,7 +409,18 @@ fun FDSearchField(
                     )
                 }
 
-                var tfModifier = Modifier.fillMaxWidth()
+                var tfModifier = Modifier
+                    .fillMaxWidth()
+                    .vioraKeyboard(
+                        idCampo = remember(placeholder) { "fd_search_${placeholder.hashCode()}" },
+                        etiqueta = placeholder.removeSuffix("...").removeSuffix("…").ifBlank { "Buscar" },
+                        valorActual = busqueda,
+                        modo = ModoTecladoViora.ALFANUMERICO,
+                        habilitado = enabled,
+                        placeholder = placeholder,
+                        alCambiarValor = onBusquedaChange,
+                        alListo = onEnterPressed
+                    )
                 if (focusRequester != null) {
                     tfModifier = tfModifier.focusRequester(focusRequester)
                 }
@@ -392,7 +435,7 @@ fun FDSearchField(
                     }
                 }
 
-                BasicTextField(
+                BasicTextFieldAutoAjustable(
                     value = busqueda,
                     onValueChange = onBusquedaChange,
                     enabled = enabled,
@@ -434,12 +477,28 @@ fun FDTextField(
     singleLine: Boolean = true,
     minLines: Int = 1,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    focusRequester: FocusRequester? = null,
+    alSiguiente: (() -> Unit)? = null,
+    alListo: (() -> Unit)? = null,
+    cerrarAlListo: Boolean = true,
+    mostrarLimpiar: Boolean = false
 ) {
     val s = recordarMedidaAdaptativa()
     val interactionSource = remember { MutableInteractionSource() }
+    val estadoTexto = rememberTextoSincronizado(value, onValueChange)
+    val textoVisible = estadoTexto.value.text
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val altoReservaVisibilidad = if (singleLine) {
+        s.inputMinH + if (label != null) 28.dp else 12.dp
+    } else {
+        118.dp
+    }
+
+    Column(
+        modifier = modifier.visibleSobreTeclado(altoReservaVisibilidad),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         if (label != null) {
             Text(text = label.uppercase(), style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp), color = FDColors.TextTertiary)
         }
@@ -458,15 +517,15 @@ fun FDTextField(
                 prefix?.invoke()
 
                 Box(modifier = Modifier.weight(1f), contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
-                    if (value.isEmpty() && placeholder.isNotEmpty()) {
+                    if (textoVisible.isEmpty() && placeholder.isNotEmpty()) {
                         Text(
                             text = placeholder,
                             style = FDType.Body.copy(color = FDColors.TextTertiary, fontSize = s.textBody.value.sp)
                         )
                     }
-                    BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
+                    BasicTextFieldAutoAjustable(
+                        value = estadoTexto.value,
+                        onValueChange = { estadoTexto.onValueChange(it) },
                         enabled = enabled,
                         interactionSource = interactionSource,
                         textStyle = FDType.Body.copy(color = if (enabled) FDColors.TextPrimary else FDColors.TextTertiary, fontSize = s.textBody.value.sp),
@@ -474,10 +533,49 @@ fun FDTextField(
                         singleLine = singleLine,
                         minLines = minLines,
                         keyboardOptions = keyboardOptions,
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardActions = KeyboardActions(
+                            onNext = { alSiguiente?.invoke() },
+                            onDone = { alListo?.invoke() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (focusRequester != null) Modifier.focusRequester(focusRequester)
+                                else Modifier
+                            )
+                            .vioraKeyboard(
+                                idCampo = remember(label, placeholder) { "fd_text_${(label ?: placeholder).hashCode()}" },
+                                etiqueta = label ?: placeholder.ifBlank { "Campo" },
+                                valorActual = textoVisible,
+                                modo = keyboardOptions.keyboardType.aModoTecladoViora(),
+                                habilitado = enabled,
+                                placeholder = placeholder,
+                                longitudMaxima = if (singleLine) 120 else 300,
+                                alListo = alListo,
+                                alSiguiente = alSiguiente,
+                                cerrarAlListo = cerrarAlListo && alSiguiente == null,
+                                alCambiarValor = { estadoTexto.onTextoDirecto(it) }
+                            )
                     )
                 }
 
+                if (mostrarLimpiar && enabled && textoVisible.isNotEmpty() && suffix == null) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(FDColors.TextTertiary.copy(alpha = 0.14f))
+                            .clickable { estadoTexto.onTextoDirecto("") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Limpiar ${label ?: ""}",
+                            tint = FDColors.TextTertiary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
                 suffix?.invoke()
             }
         }
@@ -498,7 +596,11 @@ fun FDMotivoDropdown(
     modifier: Modifier = Modifier
 ) {
     var expandido by remember { mutableStateOf(false) }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Text(
             text = label.uppercase(),
             style = FDType.Label.copy(fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp),
@@ -509,7 +611,7 @@ fun FDMotivoDropdown(
                 onClick = { if (enabled) expandido = true },
                 enabled = enabled,
                 color = if (enabled) FDColors.InputBackground else FDColors.InputBackground.copy(alpha = 0.5f),
-                shape = FDShapes.Small,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -565,10 +667,11 @@ fun FDMotivoDropdown(
 }
 
 /**
- * Puerta única visual de caja cerrada (una sola verdad):
- * el mismo aviso y el mismo botón en todas las pestañas del POS.
- * Cada pestaña solo aporta su descripción; el camino de salida
- * (abrir turno) es el mismo para no inventar estados por pantalla.
+ * Hoja de estado de caja estilo iPadOS.
+ *
+ * Una sola sheet centrada que explica qué pasó y qué sigue, sin adornos:
+ * título, una línea de contexto con la regla de pelo, glifo en pista gris,
+ * métricas con separadores de pelo y una acción en cápsula de acento.
  */
 @Composable
 fun PanelCajaCerrada(
@@ -577,69 +680,308 @@ fun PanelCajaCerrada(
     onAbrirCaja: () -> Unit = {},
     modifier: Modifier = Modifier,
     titulo: String = "Caja cerrada",
-    icono: ImageVector = Icons.Default.Lock
+    icono: ImageVector = Icons.Outlined.LockClock,
+    estadoCaja: EstadoCaja? = null,
+    badgeTexto: String? = null,
+    simboloMoneda: String = "S/",
+    onAccionSecundaria: (() -> Unit)? = null,
+    textoAccionSecundaria: String? = null
 ) {
-    Surface(
-        color = FDColors.Surface,
-        shape = FDShapes.Medium,
-        border = BorderStroke(1.dp, FDColors.Border),
-        modifier = modifier.fillMaxWidth()
+    val esVencido = titulo.contains("vencid", ignoreCase = true) || estadoCaja?.esTurnoVencido == true
+    val esCerrado = titulo.contains("cerrad", ignoreCase = true)
+    val esConsultando = titulo.contains("consult", ignoreCase = true) || titulo.contains("sincroniz", ignoreCase = true)
+
+    // Normalización de copys agresivos heredados (R22 / Apple HIG)
+    val tituloLimpio = when {
+        esVencido && (titulo.equals("TURNO VENCIDO", ignoreCase = true) || titulo.equals("Turno vencido", ignoreCase = true)) ->
+            "Turno previo por conciliar"
+        esCerrado && (titulo.equals("TURNO CERRADO", ignoreCase = true) || titulo.equals("Turno cerrado", ignoreCase = true) || titulo.equals("Caja cerrada", ignoreCase = true)) ->
+            "Caja sin turno activo"
+        esConsultando && titulo.equals("CONSULTANDO TURNO", ignoreCase = true) ->
+            "Sincronizando turno de caja"
+        else -> titulo
+    }
+
+    val textoBotonLimpio = when {
+        esVencido && (textoBoton.equals("IR AL CIERRE", ignoreCase = true) || textoBoton.equals("Ir al cierre", ignoreCase = true)) ->
+            "Resolver cierre de turno"
+        esCerrado && (textoBoton.equals("ABRIR TURNO", ignoreCase = true) || textoBoton.equals("Abrir turno", ignoreCase = true) || textoBoton.equals("Ir a abrir turno", ignoreCase = true)) ->
+            "Abrir turno de caja"
+        esConsultando && textoBoton.equals("REINTENTAR", ignoreCase = true) ->
+            "Reintentar conexión"
+        else -> textoBoton
+    }
+
+    val badgeLabel = badgeTexto ?: when {
+        esVencido -> "Control de caja"
+        esCerrado -> "Punto de venta"
+        esConsultando -> "Estado de caja"
+        else -> "Gestión de turno"
+    }
+
+    // Color semántico Apple: ámbar para conciliar, azul para abrir sesión.
+    val colorAcento = when {
+        esVencido -> EstiloApple.ambar
+        esConsultando -> EstiloApple.indigo
+        else -> EstiloApple.acento
+    }
+
+    val iconoFinal = when {
+        esVencido && (icono == Icons.Default.Lock || icono == Icons.Outlined.LockClock) -> Icons.Outlined.LockClock
+        esCerrado && icono == Icons.Default.Lock -> Icons.Outlined.AccountBalanceWallet
+        esConsultando && icono == Icons.Default.Lock -> Icons.Outlined.Schedule
+        else -> icono
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Column(
+        Surface(
+            color = EstiloApple.fondoTarjeta,
+            shape = RoundedCornerShape(EstiloApple.radioPanel),
+            shadowElevation = if (FDColors.isDark) 0.dp else 12.dp,
             modifier = Modifier
+                .widthIn(max = 500.dp)
                 .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // 1. Contexto: una sola línea discreta, sin pastilla ni pulso
+                Text(
+                    text = badgeLabel,
+                    fontFamily = InterPremium,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EstiloApple.textoSecundario,
+                    maxLines = 1,
+                    softWrap = false
+                )
+
+                // 2. Glifo en pista gris iOS
                 Surface(
-                    color = FDColors.ErrorSubtle,
-                    shape = CircleShape,
-                    modifier = Modifier.size(48.dp)
+                    color = EstiloApple.fondoPista,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.size(64.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            icono,
+                            imageVector = iconoFinal,
                             contentDescription = null,
-                            tint = FDColors.Error,
-                            modifier = Modifier.size(24.dp)
+                            tint = colorAcento,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f)
+
+                // 3. Título y causa en una línea: el resto vive en el widget
+                Text(
+                    text = tituloLimpio,
+                    fontFamily = InterPremium,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    color = EstiloApple.textoTitulo,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = descripcion,
+                    fontFamily = InterPremium,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    color = EstiloApple.textoSecundario,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3
+                )
+
+                // 4. Widget del turno: recorrido visual + datos en losetas
+                if (estadoCaja != null && (estadoCaja.aperturaMs > 0L || estadoCaja.abiertoPorNombre.isNotBlank() || estadoCaja.cantidadVentas > 0)) {
+                    val responsable = estadoCaja.abiertoPorNombre.ifBlank { estadoCaja.cajaIdentificador }
+                    val fechaCorta = estadoCaja.fechaAperturaLegible().ifBlank { "—" }
+                    Surface(
+                        color = EstiloApple.fondoSubbloque,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                NodoTurnoApple(etiqueta = "Apertura", hecho = estadoCaja.aperturaMs > 0L)
+                                LineaTurnoApple(modifier = Modifier.weight(1f))
+                                NodoTurnoApple(etiqueta = "Ventas", hecho = estadoCaja.cantidadVentas > 0)
+                                LineaTurnoApple(modifier = Modifier.weight(1f))
+                                NodoTurnoApple(etiqueta = "Cierre", hecho = false, pendiente = true)
+                            }
+                            HorizontalDivider(color = EstiloApple.separador.copy(alpha = 0.5f), thickness = 0.5.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                LosetaTurnoApple(
+                                    etiqueta = "Apertura",
+                                    valor = fechaCorta,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                LosetaTurnoApple(
+                                    etiqueta = "Responsable",
+                                    valor = responsable.ifBlank { "—" },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                LosetaTurnoApple(
+                                    etiqueta = "Ventas",
+                                    valor = "${estadoCaja.cantidadVentas}",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 5. Acción principal en cápsula iOS
+                Surface(
+                    onClick = onAbrirCaja,
+                    interactionSource = remember { MutableInteractionSource() },
+                    shape = RoundedCornerShape(24.dp),
+                    color = colorAcento,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
                 ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = textoBotonLimpio,
+                            fontFamily = InterPremium,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                // 6. Acción secundaria sutil (si existe)
+                if (onAccionSecundaria != null && !textoAccionSecundaria.isNullOrBlank()) {
                     Text(
-                        titulo,
-                        style = FDType.Heading2.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                        color = FDColors.TextPrimary
-                    )
-                    Text(
-                        descripcion,
-                        style = FDType.Body.copy(fontSize = 12.5.sp),
-                        color = FDColors.TextSecondary
+                        text = textoAccionSecundaria,
+                        fontFamily = InterPremium,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = EstiloApple.acento,
+                        modifier = Modifier
+                            .clickable(onClick = onAccionSecundaria)
+                            .padding(vertical = 2.dp)
                     )
                 }
             }
-            Button(
-                onClick = onAbrirCaja,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = FDShapes.Small,
-                colors = ButtonDefaults.buttonColors(containerColor = FDColors.Primary)
-            ) {
-                Icon(Icons.Default.VpnKey, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    textoBoton,
-                    style = FDType.Label.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/**
+ * Nodo del recorrido visual del turno: verde hecho, ámbar pendiente.
+ *
+ * @param etiqueta paso del recorrido.
+ * @param hecho el paso ya ocurrió.
+ * @param pendiente es el paso que falta (solo Cierre).
+ */
+@Composable
+private fun NodoTurnoApple(etiqueta: String, hecho: Boolean, pendiente: Boolean = false) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .background(
+                    when {
+                        hecho -> EstiloApple.verde
+                        pendiente -> EstiloApple.ambar
+                        else -> EstiloApple.grisIcono.copy(alpha = 0.4f)
+                    },
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (hecho) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(9.dp)
                 )
             }
         }
+        Text(
+            text = etiqueta,
+            fontFamily = InterPremium,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = EstiloApple.textoSecundario,
+            maxLines = 1
+        )
+    }
+}
+
+/** Línea de pelo entre nodos del recorrido. */
+@Composable
+private fun LineaTurnoApple(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .padding(horizontal = 6.dp)
+            .height(2.dp)
+            .background(EstiloApple.separador.copy(alpha = 0.6f), RoundedCornerShape(1.dp))
+    )
+}
+
+/**
+ * Loseta de dato vivo del turno.
+ *
+ * @param etiqueta dato (Apertura, Responsable, Ventas).
+ * @param valor valor real del estado.
+ */
+@Composable
+private fun LosetaTurnoApple(etiqueta: String, valor: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = etiqueta.uppercase(),
+            fontFamily = InterPremium,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.5.sp,
+            color = EstiloApple.textoSecundario,
+            maxLines = 1
+        )
+        Text(
+            text = valor,
+            fontFamily = InterPremium,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = EstiloApple.textoTitulo,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

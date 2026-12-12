@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica
 
+import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -12,14 +14,68 @@ class DetalleAltasTest {
 
     @Test
     fun `cuarentena anuncia dos y medio sin recortar a dos`() {
-        assertEquals("2.5 unidades en cuarentena", AyudasDetalleProducto.mensajeCuarentena(2.5, true))
-        assertEquals("2.5 unidades liberadas", AyudasDetalleProducto.mensajeCuarentena(2.5, false))
+        assertEquals(
+            "2.5 unidades en cuarentena",
+            AyudasDetalleProducto.mensajeCuarentena(2.5, ponerEnCuarentena = true)
+        )
+        assertEquals(
+            "2.5 unidades liberadas",
+            AyudasDetalleProducto.mensajeCuarentena(2.5, ponerEnCuarentena = false)
+        )
     }
 
     @Test
     fun `cuarentena muestra entero sin decimales sobrantes`() {
-        assertEquals("3 unidades en cuarentena", AyudasDetalleProducto.mensajeCuarentena(3.0, true))
-        assertEquals("3 unidades liberadas", AyudasDetalleProducto.mensajeCuarentena(3.0, false))
+        assertEquals(
+            "3 unidades en cuarentena",
+            AyudasDetalleProducto.mensajeCuarentena(3.0, ponerEnCuarentena = true)
+        )
+        assertEquals(
+            "3 unidades liberadas",
+            AyudasDetalleProducto.mensajeCuarentena(3.0, ponerEnCuarentena = false)
+        )
+    }
+
+    @Test
+    fun `cuarentena de una tableta habla en su presentacion real`() {
+        val paracetamol = MoldeProductos().apply {
+            empaque = "Caja"
+            contenido = "100"
+            contenidoUnidad = "Tab"
+            presentaciones = mutableListOf(
+                PresentacionProducto(
+                    presentacionId = "CAJA",
+                    nombre = "Caja x 100 Tab",
+                    empaque = "Caja",
+                    cantidad = 100.0,
+                    unidadMedida = "Tab"
+                ),
+                PresentacionProducto(
+                    presentacionId = "BLISTER",
+                    nombre = "Blíster x 10 Tab",
+                    empaque = "Blíster",
+                    cantidad = 10.0,
+                    unidadMedida = "Tab"
+                )
+            )
+        }
+
+        assertEquals(
+            "1 tableta en cuarentena",
+            AyudasDetalleProducto.mensajeCuarentena(0.01, paracetamol, true)
+        )
+        assertEquals(
+            "1 tableta liberada",
+            AyudasDetalleProducto.mensajeCuarentena(0.01, paracetamol, false)
+        )
+        assertEquals(
+            "2 tabletas en cuarentena",
+            AyudasDetalleProducto.mensajeCuarentena(0.02, paracetamol, true)
+        )
+        assertEquals(
+            "1 blíster en cuarentena",
+            AyudasDetalleProducto.mensajeCuarentena(0.1, paracetamol, true)
+        )
     }
 
     @Test

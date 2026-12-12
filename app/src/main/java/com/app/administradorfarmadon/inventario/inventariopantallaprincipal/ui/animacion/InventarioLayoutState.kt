@@ -37,26 +37,23 @@ fun rememberInventarioLayoutState(
     // siempre todo el ancho del contenido de la app.
     val anchoTabla = screenWidth.coerceAtLeast(1.dp)
 
-    // ── COLUMNAS VISIBLES (se retiran de menos a más) ──
-    val mostrarCodigo = anchoTabla >= 940.dp
-    val mostrarMinimo = anchoTabla >= 790.dp
-    val mostrarEmpaque = anchoTabla >= 660.dp
+    // ── COLUMNAS VISIBLES (PRODUCTO | STOCK | MÍN. | VENCE) ──
+    val mostrarCodigo = false
+    val mostrarMinimo = anchoTabla >= 740.dp
 
     // ── ANCHOS DE COLUMNAS DE TABLA ──
-    // Con espacio de sobra se conservan las medidas originales; con poco
-    // espacio, las columnas de apoyo se estrechan un poco para que el nombre
-    // del producto siga siendo legible.
     val hayEspacio = anchoTabla >= 950.dp
 
     val cols = InventoryColumns(
-        codigo = 110.dp,
-        content = if (hayEspacio) 220.dp else 180.dp,
-        stock = if (anchoTabla >= 700.dp) 140.dp else 125.dp,
-        min = 120.dp,
-        vence = 100.dp,
+        codigo = if (hayEspacio) 135.dp else 115.dp,
+        precio = if (hayEspacio) 124.dp else 108.dp,
+        stock = if (anchoTabla >= 700.dp) 145.dp else 125.dp,
+        min = 104.dp,
+        vence = 115.dp,
         mostrarCodigo = mostrarCodigo,
-        mostrarEmpaque = mostrarEmpaque,
-        mostrarMinimo = mostrarMinimo
+        mostrarPrecio = anchoTabla >= 700.dp,
+        mostrarMinimo = mostrarMinimo,
+        mostrarVence = true
     )
 
     return InventarioLayoutState(

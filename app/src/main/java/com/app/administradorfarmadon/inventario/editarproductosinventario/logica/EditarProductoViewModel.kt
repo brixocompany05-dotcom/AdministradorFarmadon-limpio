@@ -20,9 +20,11 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.EstadoCatalogo
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoGlobal
 import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoProducto
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CondicionVenta
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.GuardasCrearProducto
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.logica.CondicionVenta
+import com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
+import com.app.administradorfarmadon.inventario.compartido.logica.CampoFichaFarmaceutica
+import com.app.administradorfarmadon.inventario.compartido.logica.ValidadorFichaFarmaceutica
 import com.app.administradorfarmadon.inventario.editarproductosinventario.datos.ConflictoEdicionException
 import com.app.administradorfarmadon.inventario.editarproductosinventario.datos.EditarProductoRepository
 import kotlinx.coroutines.Job
@@ -51,6 +53,45 @@ class EditarProductoViewModel(
     private var correlativoCarga: Int = 0
     // Turno creciente para descartar verificaciones de código viejas al teclear rápido.
     private var correlativoVerificacionCodigo: Int = 0
+
+    /**
+     * La ficha clínica solo se edita cuando el producto no tiene stock ni
+     * historial, o cuando es una ficha antigua incompleta que se está
+     * completando. El tipo y los principios existentes siguen protegidos.
+     */
+    private fun puedeEditarFichaClinica(): Boolean =
+        !_uiState.value.hasStockOrHistory || _uiState.value.fichaClinicaPorCompletar
+
+    /**
+     * En medicamentos con stock o historial, se permite agregar principios
+     * adicionales faltantes sin alterar los ya guardados.
+     */
+    private fun puedeAgregarPrincipioAdicional(): Boolean =
+        _uiState.value.modoMedicamento
+
+    /**
+     * Cantidad de principios adicionales que ya venían guardados y quedan
+     * protegidos cuando el producto tiene stock o historial.
+     */
+    private fun cantidadPrincipiosAdicionalesProtegidos(estado: EditarProductoUiState): Int {
+        if (!estado.hasStockOrHistory) return 0
+        val base = estado.baselineSnapshot ?: return 0
+        val adicionalesBase = base.principiosActivos.count { !it.principal }
+        return if (adicionalesBase > 0) adicionalesBase else (base.principiosActivos.size - 1).coerceAtLeast(0)
+    }
+
+    /**
+     * Permite editar la dosis de un principio adicional si la ficha es editable,
+     * si fue agregado en esta sesión o si su dosis original estaba vacía.
+     */
+    private fun puedeEditarDosisAdicional(indice: Int): Boolean {
+        val estado = _uiState.value
+        if (puedeEditarFichaClinica()) return true
+        val protegidos = cantidadPrincipiosAdicionalesProtegidos(estado)
+        if (indice >= protegidos) return true
+        val baseAdicionales = estado.baselineSnapshot?.principiosActivos?.filterNot { it.principal }.orEmpty()
+        return baseAdicionales.getOrNull(indice)?.concentracion.isNullOrBlank()
+    }
 
     init {
         SessionManager.init(application)
@@ -177,7 +218,7 @@ class EditarProductoViewModel(
                         CatalogoEmpaques.EMPAQUES_VALIDOS
                     }
                     val uniCompatibles = if (p.tipoProducto.equals("MEDICAMENTO", ignoreCase = true) || p.principioActivo.isNotBlank()) {
-                        CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(p.formaFarmaceutica, CatalogoEmpaques.obtenerUnidadesPorEmpaque(empFinal))
+                        CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(p.formaFarmaceutica, empFinal, CatalogoEmpaques.obtenerUnidadesPorEmpaque(empFinal))
                     } else {
                         CatalogoEmpaques.obtenerUnidadesPorEmpaque(empFinal)
                     }
@@ -244,18 +285,21 @@ class EditarProductoViewModel(
                             clasificacionControl = clasificacionControlDoc,
                             avisoCategoriaParecida = null,
                             estadoGuardado = EstadoGuardadoEdicion.IDLE,
-                            mensajeErrorGuardado = null
+                            mensajeErrorGuardado = null,
+                            errorReintentable = false
                         ).reaplicarLoEscrito(previo).conAvisoTrasCarga(avisoTrasCarga)
                     }
                 }
                 .onFailure { e ->
                     // Error tardío: no mancha al producto que ahora se está cargando.
                     if (!esCargaVigente(turno, correlativoCarga, _uiState.value.productoId, productoId)) return@launch
+                    val error = e as? Exception ?: Exception(e.message)
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                            mensajeErrorGuardado = ErrorNube.mensaje(e as? Exception ?: Exception(e.message), "cargar la ficha"),
+                            mensajeErrorGuardado = ErrorNube.mensaje(error, "cargar la ficha"),
+                            errorReintentable = ErrorNube.esReintentable(error)
                         )
                     }
                 }
@@ -269,7 +313,7 @@ class EditarProductoViewModel(
      */
     fun onNombreChanged(nuevo: String) {
         val anterior = _uiState.value.nombre
-        if (GuardasCrearProducto.esCodigoBarrasEscaneadoEnNombre(nuevo, anterior)) {
+        if (GuardasFichaProducto.esCodigoBarrasEscaneadoEnNombre(nuevo, anterior)) {
             onCodigoBarrasChanged(nuevo.trim())
             return
         }
@@ -311,27 +355,43 @@ class EditarProductoViewModel(
      */
     fun onCambiarModoMedicamento(esMedicamento: Boolean) {
         _uiState.update { state ->
-            if (!esMedicamento) {
+            if (state.hasStockOrHistory) return@update state
+            if (esMedicamento) {
                 state.copy(
-                    tipoProducto = "GENERAL",
-                    principioActivo = "",
-                    principioActivoId = "",
-                    principiosActivosAdicionales = emptyList(),
-                    concentracionFarmaceutica = "",
-                    formaFarmaceutica = "",
-                    registroSanitario = "",
-                    condicionComercial = "",
-                    clasificacionControl = "VENTA_LIBRE",
-                    requiereReceta = false,
-                    esRefrigerado = false,
-                    fieldErrors = state.fieldErrors - "principioActivo" - "concentracionFarmaceutica" - "formaFarmaceutica" - "registroSanitario" - "condicionComercial" - "condicionVenta" - "principiosAdicionales"
+                    tipoProducto = "MEDICAMENTO",
+                    confirmarCambioAGeneral = false
                 ).limpiarEstadoGuardado()
+            } else if (state.esMedicamento || state.principiosActivosAdicionales.isNotEmpty()) {
+                // No se borra nada de un toque: primero se confirma.
+                state.copy(confirmarCambioAGeneral = true)
             } else {
                 state.copy(
-                    tipoProducto = "MEDICAMENTO"
+                    tipoProducto = "GENERAL",
+                    confirmarCambioAGeneral = false
                 ).limpiarEstadoGuardado()
             }
         }
+    }
+
+    /**
+     * Confirma la conversión a producto general: borra la ficha clínica y deja
+     * el producto listo para guardar como general. El stock no se toca.
+     */
+    fun confirmarCambioAGeneral() {
+        _uiState.update { state ->
+            if (state.hasStockOrHistory) {
+                state.copy(confirmarCambioAGeneral = false)
+            } else {
+                state.limpiarAProductoGeneral()
+                    .copy(confirmarCambioAGeneral = false)
+                    .limpiarEstadoGuardado()
+            }
+        }
+    }
+
+    /** Cancela la conversión: la ficha clínica queda intacta. */
+    fun cancelarCambioAGeneral() {
+        _uiState.update { it.copy(confirmarCambioAGeneral = false) }
     }
 
     /**
@@ -339,21 +399,18 @@ class EditarProductoViewModel(
      * permite la transición limpia a producto general.
      */
     fun onPrincipioActivoChanged(nuevo: String) {
+        if (!puedeEditarFichaClinica()) return
         val limpio = nuevo.take(100)
         _uiState.update { state ->
-            val esVacio = limpio.trim().isBlank()
-            val sinAdicionales = state.principiosActivosAdicionales.isEmpty()
-            val base = state.copy(
+            // Borrar el texto no borra la ficha clínica: el modo sigue siendo
+            // Médico y la persona puede escribir otro principio. Convertir a
+            // General es una acción explícita con confirmación.
+            state.copy(
                 principioActivo = limpio,
-                principioActivoId = if (esVacio) "" else state.principioActivoId,
-                tipoProducto = if (esVacio && sinAdicionales) "GENERAL" else "MEDICAMENTO",
+                principioActivoId = if (limpio.trim().isBlank()) "" else state.principioActivoId,
+                tipoProducto = "MEDICAMENTO",
                 fieldErrors = state.fieldErrors - "principioActivo"
-            )
-            if (esVacio && sinAdicionales) {
-                base.limpiarAProductoGeneral().limpiarEstadoGuardado()
-            } else {
-                base.limpiarEstadoGuardado()
-            }
+            ).limpiarEstadoGuardado()
         }
     }
 
@@ -362,24 +419,25 @@ class EditarProductoViewModel(
      * los datos clínicos para que el producto vuelva a ser general sin dejar ramas huérfanas (R25).
      */
     fun onLimpiarPrincipioActivoPrincipal() {
+        if (_uiState.value.hasStockOrHistory) return
         _uiState.update { state ->
-            val sinAdicionales = state.principiosActivosAdicionales.isEmpty()
-            val base = state.copy(
-                principioActivo = "",
-                principioActivoId = "",
-                tipoProducto = if (sinAdicionales) "GENERAL" else state.tipoProducto,
-                fieldErrors = state.fieldErrors - "principioActivo"
-            )
-            if (sinAdicionales) {
-                base.limpiarAProductoGeneral().limpiarEstadoGuardado()
+            if (state.principiosActivosAdicionales.isEmpty()) {
+                // Quitar el último principio convierte el producto en general:
+                // se confirma antes de borrar la ficha clínica.
+                state.copy(confirmarCambioAGeneral = true)
             } else {
-                base.limpiarEstadoGuardado()
+                state.copy(
+                    principioActivo = "",
+                    principioActivoId = "",
+                    fieldErrors = state.fieldErrors - "principioActivo"
+                ).limpiarEstadoGuardado()
             }
         }
     }
 
     /** Elige el primer principio activo del catálogo global. */
     fun onPrincipioActivoGlobalSelected(principio: PrincipioActivoGlobal) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update {
             it.copy(
                 tipoProducto = "MEDICAMENTO",
@@ -393,6 +451,7 @@ class EditarProductoViewModel(
 
     /** Agrega un principio adicional; el primero sigue siendo el principal. */
     fun onAgregarPrincipioActivo(principio: PrincipioActivoGlobal) {
+        if (!puedeAgregarPrincipioAdicional()) return
         val nombre = principio.nombre.trim()
         if (nombre.isBlank()) return
         _uiState.update { estado ->
@@ -400,6 +459,8 @@ class EditarProductoViewModel(
                 estado.principiosActivosAdicionales.any { it.nombre.equals(nombre, ignoreCase = true) }
             if (yaEsta) {
                 estado.copy(errorPrincipioActivoGlobal = "\"$nombre\" ya está en esta ficha.")
+            } else if (estado.principiosActivosAdicionales.size >= 4) {
+                estado.copy(errorPrincipioActivoGlobal = "Máximo 5 principios activos por ficha.")
             } else {
                 estado.copy(
                     tipoProducto = "MEDICAMENTO",
@@ -415,27 +476,59 @@ class EditarProductoViewModel(
         }
     }
 
-    /** Quita un principio adicional de la edición. Si se queda sin principios, pasa a GENERAL en cascada. */
-    fun onQuitarPrincipioActivoAdicional(indice: Int) {
+    /** Quita el principio principal cuando la ficha aún es editable (promueve el siguiente si existe). */
+    fun onQuitarPrincipioActivoPrincipal() {
+        if (_uiState.value.hasStockOrHistory) return
         _uiState.update { estado ->
-            val lista = estado.principiosActivosAdicionales.toMutableList()
-            if (indice in lista.indices) lista.removeAt(indice)
-            val sinPrincipios = estado.principioActivo.isBlank() && lista.isEmpty()
-            val base = estado.copy(
-                principiosActivosAdicionales = lista,
-                tipoProducto = if (sinPrincipios) "GENERAL" else estado.tipoProducto,
-                fieldErrors = estado.fieldErrors - "principiosAdicionales"
-            )
-            if (sinPrincipios) {
-                base.limpiarAProductoGeneral().limpiarEstadoGuardado()
+            val adicionales = estado.principiosActivosAdicionales
+            if (adicionales.isNotEmpty()) {
+                val nuevoPrincipal = adicionales.first()
+                estado.copy(
+                    principioActivo = nuevoPrincipal.nombre,
+                    principioActivoId = nuevoPrincipal.principioId,
+                    concentracionFarmaceutica = nuevoPrincipal.concentracion,
+                    principiosActivosAdicionales = adicionales.drop(1),
+                    errorPrincipioActivoGlobal = null,
+                    fieldErrors = estado.fieldErrors - "principioActivo" - "concentracionFarmaceutica" - "principiosAdicionales"
+                ).limpiarEstadoGuardado()
             } else {
-                base.limpiarEstadoGuardado()
+                estado.copy(
+                    principioActivo = "",
+                    principioActivoId = "",
+                    concentracionFarmaceutica = "",
+                    errorPrincipioActivoGlobal = null,
+                    fieldErrors = estado.fieldErrors - "principioActivo" - "concentracionFarmaceutica"
+                ).limpiarEstadoGuardado()
             }
         }
     }
 
-    /** Actualiza la concentración de un principio adicional. */
+    /** Quita un principio adicional de la edición. Con stock/historial solo permite quitar los recién agregados. */
+    fun onQuitarPrincipioActivoAdicional(indice: Int) {
+        val estadoActual = _uiState.value
+        val esNuevoEnEstaSesion = indice >= cantidadPrincipiosAdicionalesProtegidos(estadoActual)
+        if (estadoActual.hasStockOrHistory && !esNuevoEnEstaSesion) return
+        _uiState.update { estado ->
+            val lista = estado.principiosActivosAdicionales.toMutableList()
+            if (indice !in lista.indices) return@update estado
+            val seriaUltimo = estado.principioActivo.isBlank() && lista.size == 1
+            if (seriaUltimo) {
+                // Quitar el último principio convierte el producto en general:
+                // no se borra nada hasta que la persona confirme.
+                estado.copy(confirmarCambioAGeneral = true)
+            } else {
+                lista.removeAt(indice)
+                estado.copy(
+                    principiosActivosAdicionales = lista,
+                    fieldErrors = estado.fieldErrors - "principiosAdicionales"
+                ).limpiarEstadoGuardado()
+            }
+        }
+    }
+
+    /** Actualiza la concentración de un principio adicional (permite completar dosis nuevas o vacías). */
     fun onConcentracionPrincipioAdicionalChanged(indice: Int, valor: String) {
+        if (!puedeEditarDosisAdicional(indice)) return
         _uiState.update { estado ->
             val lista = estado.principiosActivosAdicionales.toMutableList()
             if (indice !in lista.indices) return@update estado
@@ -449,6 +542,7 @@ class EditarProductoViewModel(
 
     /** Actualiza el valor numérico de la dosis de un principio adicional conservando su unidad. */
     fun onConcentracionAdicionalValorChanged(indice: Int, valor: String) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update { estado ->
             val lista = estado.principiosActivosAdicionales.toMutableList()
             if (indice !in lista.indices) return@update estado
@@ -464,6 +558,7 @@ class EditarProductoViewModel(
 
     /** Actualiza la unidad de medida de la concentración de un principio adicional. */
     fun onConcentracionAdicionalUnidadChanged(indice: Int, unidad: String) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update { estado ->
             val lista = estado.principiosActivosAdicionales.toMutableList()
             if (indice !in lista.indices) return@update estado
@@ -479,6 +574,8 @@ class EditarProductoViewModel(
 
     /** Crea un principio en el catálogo global y lo aplica (primero o adicional). */
     fun crearPrincipioActivoGlobal(nombre: String, agregar: Boolean = false, requiereRevision: Boolean = false) {
+        val permitido = if (agregar) puedeAgregarPrincipioAdicional() else puedeEditarFichaClinica()
+        if (!permitido) return
         val canonico = IdentidadPrincipioActivo.canonizar(nombre)
         if (!canonico.esValido) {
             _uiState.update { it.copy(errorPrincipioActivoGlobal = canonico.invalido) }
@@ -517,8 +614,19 @@ class EditarProductoViewModel(
         }
     }
 
+    /**
+     * Borra el aviso del último intento de crear un principio activo.
+     *
+     * La pantalla lo llama al abrir el catálogo: el error de un intento
+     * anterior no debe verse como si fuera de este (R19).
+     */
+    fun onDescartarErrorPrincipioActivoGlobal() {
+        _uiState.update { it.copy(errorPrincipioActivoGlobal = null) }
+    }
+
     /** Actualiza la concentración farmacéutica completa. */
     fun onConcentracionFarmaceuticaChanged(nuevo: String) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update {
             it.copy(
                 concentracionFarmaceutica = nuevo.take(100),
@@ -529,6 +637,7 @@ class EditarProductoViewModel(
 
     /** Actualiza el valor numérico de la dosis farmacéutica principal. */
     fun onConcentracionDosisValorChanged(nuevoValor: String) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update { estado ->
             val (_, dosisUni) = CatalogoFarmaceutico.separarDosis(estado.concentracionFarmaceutica)
             val nuevaDosis = CatalogoFarmaceutico.unirDosis(nuevoValor.filter { it.isDigit() || it == '.' || it == '/' }.take(15), dosisUni)
@@ -541,6 +650,7 @@ class EditarProductoViewModel(
 
     /** Actualiza la unidad de dosis del catálogo farmacéutico principal. */
     fun onConcentracionDosisUnidadChanged(nuevaUnidad: String) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update { estado ->
             val (dosisVal, _) = CatalogoFarmaceutico.separarDosis(estado.concentracionFarmaceutica)
             val nuevaDosis = CatalogoFarmaceutico.unirDosis(dosisVal, nuevaUnidad)
@@ -553,6 +663,7 @@ class EditarProductoViewModel(
 
     /** Actualiza la forma farmacéutica y reconcilia envase, unidad y concentración cuando no hay existencias físicas. */
     fun onFormaFarmaceuticaChanged(nuevo: String) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update { estado ->
             val nuevaForma = nuevo.take(60)
             if (estado.hasStockOrHistory) {
@@ -563,8 +674,15 @@ class EditarProductoViewModel(
             } else {
                 val empValido = CatalogoFarmaceutico.errorFormaYEmpaque(nuevaForma, estado.empaque) == null
                 val empaqueFinal = if (empValido) estado.empaque else ""
-                val uniValida = CatalogoFarmaceutico.errorFormaYUnidad(nuevaForma, estado.unidadMedida) == null &&
-                    CatalogoEmpaques.combinaEnvaseYUnidad(empaqueFinal, estado.unidadMedida)
+                val uniValida = if (empaqueFinal.isNotBlank() && estado.unidadMedida.isNotBlank()) {
+                    CatalogoFarmaceutico.errorFormaEmpaqueYUnidad(
+                        nuevaForma,
+                        empaqueFinal,
+                        estado.unidadMedida
+                    ) == null
+                } else {
+                    CatalogoFarmaceutico.errorFormaYUnidad(nuevaForma, estado.unidadMedida) == null
+                }
                 val unidadFinal = if (uniValida) estado.unidadMedida else ""
                 val cantidadFinal = CatalogoEmpaques.normalizarCantidad(estado.cantidadContenido, unidadFinal)
                 val (dosisVal, dosisUni) = CatalogoFarmaceutico.separarDosis(estado.concentracionFarmaceutica)
@@ -577,7 +695,7 @@ class EditarProductoViewModel(
                     prin.copy(concentracion = concAdiFinal)
                 }
                 val empCompatibles = CatalogoFarmaceutico.obtenerEmpaquesPorForma(nuevaForma, CatalogoEmpaques.EMPAQUES_VALIDOS)
-                val uniCompatibles = CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(nuevaForma, CatalogoEmpaques.obtenerUnidadesPorEmpaque(empaqueFinal))
+                val uniCompatibles = CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(nuevaForma, empaqueFinal, CatalogoEmpaques.obtenerUnidadesPorEmpaque(empaqueFinal))
                 val fraccionarValido = CatalogoEmpaques.permiteFraccionarPresentacion(empaqueFinal, unidadFinal, cantidadFinal)
                 estado.copy(
                     formaFarmaceutica = nuevaForma,
@@ -597,6 +715,7 @@ class EditarProductoViewModel(
 
     /** Actualiza el registro sanitario del medicamento. */
     fun onRegistroSanitarioChanged(nuevo: String) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update {
             it.copy(
                 registroSanitario = nuevo.take(80),
@@ -607,6 +726,7 @@ class EditarProductoViewModel(
 
     /** Actualiza el laboratorio/fabricante. */
     fun onLaboratorioChanged(nuevo: String) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update {
             it.copy(
                 laboratorio = nuevo.take(80),
@@ -642,8 +762,8 @@ class EditarProductoViewModel(
         if (_uiState.value.hasStockOrHistory) return // BLOQUEADO: Envase protegido por existencias físicas
         val empNormalizado = CatalogoEmpaques.normalizarEmpaque(nuevo)
         val s = _uiState.value
-        val uniCompatibles = if (s.esMedicamento) {
-            CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(s.formaFarmaceutica, CatalogoEmpaques.obtenerUnidadesPorEmpaque(empNormalizado))
+        val uniCompatibles = if (s.modoMedicamento) {
+            CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(s.formaFarmaceutica, empNormalizado, CatalogoEmpaques.obtenerUnidadesPorEmpaque(empNormalizado))
         } else {
             CatalogoEmpaques.obtenerUnidadesPorEmpaque(empNormalizado)
         }
@@ -685,7 +805,7 @@ class EditarProductoViewModel(
         if (_uiState.value.hasStockOrHistory) return // BLOQUEADO: Unidad protegida por existencias físicas
         val unitNormalizada = CatalogoEmpaques.normalizarUnidad(nueva)
         val s = _uiState.value
-        val empCompatibles = if (s.esMedicamento) {
+        val empCompatibles = if (s.modoMedicamento) {
             CatalogoFarmaceutico.obtenerEmpaquesPorForma(s.formaFarmaceutica, CatalogoEmpaques.obtenerEmpaquesPorUnidad(unitNormalizada))
         } else {
             CatalogoEmpaques.obtenerEmpaquesPorUnidad(unitNormalizada)
@@ -702,7 +822,7 @@ class EditarProductoViewModel(
                 empaque = empFinal,
                 cantidadContenido = cantNormalizada,
                 empaquesDisponibles = empCompatibles,
-                unidadesDisponibles = if (it.esMedicamento) CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(it.formaFarmaceutica, CatalogoEmpaques.obtenerUnidadesPorEmpaque(empFinal)) else CatalogoEmpaques.UNIDADES_MEDIDA_VALIDAS,
+                unidadesDisponibles = if (it.esMedicamento) CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(it.formaFarmaceutica, empFinal, CatalogoEmpaques.obtenerUnidadesPorEmpaque(empFinal)) else CatalogoEmpaques.obtenerUnidadesPorEmpaque(empFinal),
                 permiteFraccionar = if (!fraccionarValido) false else it.permiteFraccionar,
                 fieldErrors = errors,
                 parecidoPorConfirmar = null
@@ -741,7 +861,7 @@ class EditarProductoViewModel(
                 try {
                     delay(300)
                     val existente = repository.buscarProductoPorCodigoBarras(cid, limpio, s.productoId)
-                    if (!GuardasCrearProducto.esRespuestaVerificacionVigente(turnoCodigo, correlativoVerificacionCodigo)) return@launch
+                    if (!GuardasFichaProducto.esRespuestaVerificacionVigente(turnoCodigo, correlativoVerificacionCodigo)) return@launch
                     _uiState.update { state ->
                         if (existente != null) {
                             val errors = state.fieldErrors.toMutableMap().apply {
@@ -771,6 +891,7 @@ class EditarProductoViewModel(
      * nacen de una sola decisión canónica.
      */
     fun onCondicionVentaChanged(condicion: CondicionVenta) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update {
             it.copy(
                 clasificacionControl = condicion.clave,
@@ -781,6 +902,7 @@ class EditarProductoViewModel(
     }
 
     fun onRequiereRecetaChanged(nuevo: Boolean) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update {
             it.copy(
                 requiereReceta = nuevo,
@@ -791,6 +913,7 @@ class EditarProductoViewModel(
 
     fun onPermiteFraccionarChanged(nuevo: Boolean) {
         _uiState.update {
+            if (nuevo && !it.permiteFraccionarFicha) return@update it
             it.copy(
                 permiteFraccionar = nuevo
             ).limpiarEstadoGuardado()
@@ -798,6 +921,7 @@ class EditarProductoViewModel(
     }
 
     fun onEsRefrigeradoChanged(nuevo: Boolean) {
+        if (!puedeEditarFichaClinica()) return
         _uiState.update {
             it.copy(
                 esRefrigerado = nuevo
@@ -806,12 +930,32 @@ class EditarProductoViewModel(
     }
 
     fun onCondicionComercialChanged(condicion: String) {
+        if (!puedeEditarFichaClinica()) return
         val normalizada = CatalogoFarmaceutico.normalizarCondicionComercial(condicion)
         _uiState.update {
             it.copy(
                 condicionComercial = normalizada,
                 fieldErrors = it.fieldErrors - "condicionComercial"
             ).limpiarEstadoGuardado()
+        }
+    }
+
+    /**
+     * Vuelve a la ficha desde un error de negocio, sin borrar lo escrito.
+     *
+     * El error ya explicó qué corregir. La persona vuelve al formulario con
+     * sus datos intactos; no se reintenta a ciegas ni se pierde el borrador.
+     */
+    fun volverALaFicha() {
+        _uiState.update {
+            it.copy(
+                estadoGuardado = EstadoGuardadoEdicion.IDLE,
+                mensajeErrorGuardado = null,
+                errorReintentable = false,
+                faseVerificacionActual = null,
+                fasesCompletadas = emptyList(),
+                faseFallida = null
+            )
         }
     }
 
@@ -853,8 +997,38 @@ class EditarProductoViewModel(
         val s = _uiState.value
         if (s.estadoGuardado == EstadoGuardadoEdicion.GUARDANDO) return
         if (s.isLoading) return
+        // Sin la ficha cargada no se puede guardar: el formulario estaría
+        // incompleto y pisaría datos reales del producto. Primero se reintenta
+        // la carga, que conserva lo que la persona haya escrito.
+        if (s.baselineSnapshot == null) {
+            _uiState.update {
+                it.copy(
+                    estadoGuardado = EstadoGuardadoEdicion.ERROR,
+                    mensajeErrorGuardado = "La ficha no se cargó completa. Vuelve a cargarla antes de guardar.",
+                    errorReintentable = true
+                )
+            }
+            return
+        }
+        // Un reintento sin cambios no debe subir la versión ni escribir una
+        // auditoría vacía (por ejemplo, después de un conflicto ya recargado).
+        if (!s.isAnyFieldChanged) {
+            _uiState.update {
+                it.copy(
+                    estadoGuardado = EstadoGuardadoEdicion.IDLE,
+                    mensajeErrorGuardado = null,
+                    errorReintentable = false
+                )
+            }
+            return
+        }
         val permitirParecido = s.permitirParecidoPendiente
-        _uiState.update { it.copy(permitirParecidoPendiente = false) }
+        _uiState.update {
+            it.copy(
+                permitirParecidoPendiente = false,
+                errorReintentable = false
+            )
+        }
 
         if (s.nombre.trim().isBlank()) {
             _uiState.update {
@@ -867,7 +1041,7 @@ class EditarProductoViewModel(
             return
         }
 
-        if (com.app.administradorfarmadon.inventario.crearproductogeneral.logica.StructuralProductValidator.detectarBasuraEvidente(s.nombre.trim())) {
+        if (com.app.administradorfarmadon.inventario.compartido.logica.StructuralProductValidator.detectarBasuraEvidente(s.nombre.trim())) {
             _uiState.update {
                 it.copy(
                     fieldErrors = it.fieldErrors + ("nombre" to "Nombre no válido: verifica el nombre del producto."),
@@ -879,19 +1053,17 @@ class EditarProductoViewModel(
         }
 
         // Validación clínica y farmacéutica de coherencia canónica
-        val erroresCoherencia = GuardasCrearProducto.erroresDeCoherencia(
-            esMedicamento = s.esMedicamento,
+        val erroresCoherencia = GuardasFichaProducto.erroresDeCoherencia(
+            esMedicamento = s.modoMedicamento,
             formaFarmaceutica = s.formaFarmaceutica,
             unidadMedida = s.unidadMedida,
             concentracionFarmaceutica = s.concentracionFarmaceutica,
-            empaque = s.empaque
+            empaque = s.empaque,
+            permitirParejaHeredada = s.parejaFisicaHeredada
         )
-        val erroresFicha = GuardasCrearProducto.erroresDeFicha(
-            esMedicamento = s.esMedicamento,
-            condicionComercial = s.condicionComercial,
-            codigoBarras = s.codigoBarras,
+        val erroresFicha = GuardasFichaProducto.erroresDeFicha(
             laboratorio = s.laboratorio,
-            registroSanitario = s.registroSanitario,
+            codigoBarras = s.codigoBarras,
             cantidadContenido = s.cantidadContenido,
             unidadMedida = s.unidadMedida
         )
@@ -907,84 +1079,37 @@ class EditarProductoViewModel(
             return
         }
 
-        if (s.esMedicamento) {
-            val (dosisValor, dosisUnidad) = CatalogoFarmaceutico.separarDosis(s.concentracionFarmaceutica.trim())
-            val dosisUnidadNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(dosisUnidad)
-            if (s.principioActivo.isBlank()) {
-                _uiState.update {
-                    it.copy(
-                        fieldErrors = it.fieldErrors + ("principioActivo" to "Indica el principio activo del medicamento."),
-                        estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                        mensajeErrorGuardado = "Indica el principio activo del medicamento."
-                    )
-                }
-                return
-            }
-            if (s.concentracionFarmaceutica.isBlank() || !CatalogoFarmaceutico.esDosisValida(dosisValor, dosisUnidadNorm)) {
-                _uiState.update {
-                    it.copy(
-                        fieldErrors = it.fieldErrors + ("concentracionFarmaceutica" to "Escribe la concentración con su unidad (ej. 500 mg, 500/125 mg, 1 mg/5 mL)."),
-                        estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                        mensajeErrorGuardado = "Escribe la concentración con su unidad (ej. 500 mg)."
-                    )
-                }
-                return
-            }
-            val errDosisForma = CatalogoFarmaceutico.errorFormaYConcentracion(s.formaFarmaceutica, dosisUnidadNorm)
-            if (errDosisForma != null) {
-                _uiState.update {
-                    it.copy(
-                        fieldErrors = it.fieldErrors + ("concentracionFarmaceutica" to errDosisForma),
-                        estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                        mensajeErrorGuardado = errDosisForma
-                    )
-                }
-                return
-            }
-
-            for (adi in s.principiosActivosAdicionales) {
-                val (valAdi, uniAdi) = CatalogoFarmaceutico.separarDosis(adi.concentracion)
-                val uniAdiNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(uniAdi)
-                if (adi.concentracion.trim().isBlank() || !CatalogoFarmaceutico.esDosisValida(valAdi, uniAdiNorm)) {
-                    _uiState.update {
-                        it.copy(
-                            fieldErrors = it.fieldErrors + ("principiosAdicionales" to "Completa la concentración de ${adi.nombre} con su unidad (ej. 125 mg)."),
-                            estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                            mensajeErrorGuardado = "Completa la concentración de ${adi.nombre} con su unidad."
-                        )
+        // Ficha farmacéutica con su dueño único (el mismo validador que usa la
+        // puerta de crear como última barrera): el error se ve en su campo
+        // ANTES de tocar la nube (R28). El medicamento nace con lo esencial;
+        // lo opcional que la persona escribió se valida de verdad.
+        if (s.modoMedicamento) {
+            val (dosisValor, dosisUnidadCruda) = CatalogoFarmaceutico.separarDosis(s.concentracionFarmaceutica)
+            val erroresFicha = ValidadorFichaFarmaceutica.validar(
+                esMedicamento = true,
+                principioActivo = s.principioActivo,
+                concentracion = dosisValor,
+                concentracionUnidad = CatalogoFarmaceutico.normalizarUnidadConcentracion(dosisUnidadCruda),
+                condicionComercial = s.condicionComercial,
+                registroSanitario = s.registroSanitario,
+                principiosAdicionales = s.principiosActivosAdicionales
+            )
+            if (erroresFicha.isNotEmpty()) {
+                val erroresPorCampo = erroresFicha.associate { errorFicha ->
+                    val clave = when (errorFicha.campo) {
+                        CampoFichaFarmaceutica.PRINCIPIO_ACTIVO -> "principioActivo"
+                        CampoFichaFarmaceutica.CONCENTRACION -> "concentracionFarmaceutica"
+                        CampoFichaFarmaceutica.PRINCIPIOS_ADICIONALES -> "principiosAdicionales"
+                        CampoFichaFarmaceutica.CONDICION_COMERCIAL -> "condicionComercial"
+                        CampoFichaFarmaceutica.REGISTRO_SANITARIO -> "registroSanitario"
                     }
-                    return
+                    clave to errorFicha.mensaje
                 }
-                val errAdiForma = CatalogoFarmaceutico.errorFormaYConcentracion(s.formaFarmaceutica, uniAdiNorm)
-                if (errAdiForma != null) {
-                    _uiState.update {
-                        it.copy(
-                            fieldErrors = it.fieldErrors + ("principiosAdicionales" to errAdiForma),
-                            estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                            mensajeErrorGuardado = errAdiForma
-                        )
-                    }
-                    return
-                }
-            }
-
-            if (s.formaFarmaceutica.isBlank()) {
                 _uiState.update {
                     it.copy(
-                        fieldErrors = it.fieldErrors + ("formaFarmaceutica" to "Indica la forma farmacéutica del medicamento."),
+                        fieldErrors = it.fieldErrors + erroresPorCampo,
                         estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                        mensajeErrorGuardado = "Indica la forma farmacéutica del medicamento."
-                    )
-                }
-                return
-            }
-
-            if (CondicionVenta.desdeClave(s.clasificacionControl) == null) {
-                _uiState.update {
-                    it.copy(
-                        fieldErrors = it.fieldErrors + ("condicionVenta" to "Elige la condición de venta del medicamento."),
-                        estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                        mensajeErrorGuardado = "Elige la condición de venta del medicamento."
+                        mensajeErrorGuardado = erroresFicha.first().mensaje
                     )
                 }
                 return
@@ -1093,14 +1218,12 @@ class EditarProductoViewModel(
             return
         }
 
-        val famE = CatalogoEmpaques.detectarFamiliaFisica(empTrimE, uniTrimE)
-        val empOkE = famE.empaquesCompatibles.any { it.equals(empTrimE, ignoreCase = true) }
-        val uniOkE = famE.unidadesCompatibles.any { it.equals(uniTrimE, ignoreCase = true) }
-        if (!empOkE || !uniOkE) {
+        if (!s.parejaFisicaHeredada && !CatalogoEmpaques.combinaEnvaseYUnidad(empTrimE, uniTrimE)) {
+            val empaques = CatalogoEmpaques.obtenerEmpaquesPorUnidad(uniTrimE).take(3).joinToString(", ")
             _uiState.update {
                 it.copy(
                     estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                    mensajeErrorGuardado = "Envase y unidad no combinan. Para $uniTrimE usa: ${famE.empaquesCompatibles.take(3).joinToString(", ")}"
+                    mensajeErrorGuardado = "Envase y unidad no combinan. Para $uniTrimE usa: $empaques"
                 )
             }
             return
@@ -1112,7 +1235,7 @@ class EditarProductoViewModel(
             _uiState.update {
                 it.copy(
                     estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                    mensajeErrorGuardado = "Sesión no válida. Inicia sesión en Farmadon."
+                    mensajeErrorGuardado = "Sesión no válida. Inicia sesión en Viora."
                 )
             }
             return
@@ -1129,7 +1252,7 @@ class EditarProductoViewModel(
         }
 
         // Tipo canónico derivado de la regla clínica
-        val tipoFinal = if (s.esMedicamento) "MEDICAMENTO" else "GENERAL"
+        val tipoFinal = if (s.modoMedicamento) "MEDICAMENTO" else "GENERAL"
         val fraccionarFinal = if (!CatalogoEmpaques.permiteFraccionarPresentacion(empTrimE, uniTrimE, cantTrimE)) false else s.permiteFraccionar
         val categoriaFinal = categoriaCanonica ?: CatalogoEmpaques.limpiarCategoria(categoriaResuelta)
 
@@ -1137,7 +1260,7 @@ class EditarProductoViewModel(
             repository.guardarEdicionProducto(
                 clienteId = cid,
                 productoId = s.productoId,
-                nombre = s.nombre.trim(),
+                nombre = GuardasFichaProducto.nombreParaGuardar(s.nombre),
                 principioActivo = s.principioActivo.trim(),
                 laboratorio = laboratorioFinal,
                 principiosActivos = s.principiosActivosParaGuardar,
@@ -1175,7 +1298,7 @@ class EditarProductoViewModel(
                 }
             ).onSuccess {
                 val newSnapshot = ProductoFichaSnapshot(
-                    nombre = s.nombre.trim(),
+                    nombre = GuardasFichaProducto.nombreParaGuardar(s.nombre),
                     principioActivo = s.principioActivo.trim(),
                     laboratorio = laboratorioFinal,
                     principiosActivos = s.principiosActivosParaGuardar,
@@ -1219,6 +1342,7 @@ class EditarProductoViewModel(
                         it.copy(
                             estadoGuardado = EstadoGuardadoEdicion.ERROR,
                             mensajeErrorGuardado = aviso,
+                            errorReintentable = false,
                             faseFallida = it.faseVerificacionActual,
                             faseVerificacionActual = null
                         )
@@ -1229,6 +1353,7 @@ class EditarProductoViewModel(
                         it.copy(
                             estadoGuardado = EstadoGuardadoEdicion.IDLE,
                             mensajeErrorGuardado = null,
+                            errorReintentable = false,
                             faseVerificacionActual = null,
                             fasesCompletadas = emptyList(),
                             faseFallida = null,
@@ -1236,10 +1361,12 @@ class EditarProductoViewModel(
                         )
                     }
                 } else {
+                    val error = e as? Exception ?: Exception(e.message)
                     _uiState.update {
                         it.copy(
                             estadoGuardado = EstadoGuardadoEdicion.ERROR,
-                            mensajeErrorGuardado = ErrorNube.mensaje(e as? Exception ?: Exception(e.message), "guardar los cambios"),
+                            mensajeErrorGuardado = ErrorNube.mensaje(error, "guardar los cambios"),
+                            errorReintentable = ErrorNube.esReintentable(error),
                             faseFallida = it.faseVerificacionActual,
                             faseVerificacionActual = null
                         )

@@ -353,5 +353,19 @@ class ContratoFinancieroFacturaTest {
         )
         assertEquals("CUBIERTA POR NC", estado)
     }
+
+    @Test
+    fun `nota de credito parcial sin pagos se clasifica como ajuste parcial y no como abono`() {
+        val estado = CalculoFinancieroFactura.clasificarEstadoPago(
+            saldoPendiente = 80.0,
+            totalAbonadoVigente = 0.0,
+            esAnulada = false,
+            totalPapel = 100.0,
+            totalAjustes = 20.0,
+            dineroReal = 0.0,
+            creditoAplicado = 0.0
+        )
+        assertEquals("AJUSTE PARCIAL", estado)
+    }
 }
 

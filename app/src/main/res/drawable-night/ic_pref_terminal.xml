@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="40dp"
+    android:height="40dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+
+    <!-- Contact Shadow Bottom -->
+    <path
+        android:pathData="M9,34 C9,32 31,32 31,34 C31,36 9,36 9,34 Z"
+        android:fillColor="#500F172A" />
+
+    <!-- Metal Stand Base Plate -->
+    <path
+        android:pathData="M9,30 h22 a2,2 0 0,1 2,2 v1 a2,2 0 0,1 -2,2 H9 a2,2 0 0,1 -2,-2 v-1 a2,2 0 0,1 2,-2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="20"
+                android:startY="30"
+                android:endX="20"
+                android:endY="35"
+                android:type="linear">
+                <item android:color="#FFE2E8F0" android:offset="0.0" />
+                <item android:color="#FF94A3B8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Metal Stand Stem / Neck -->
+    <path
+        android:pathData="M16,21 h8 v10 h-8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="20"
+                android:startY="21"
+                android:endX="20"
+                android:endY="31"
+                android:type="linear">
+                <item android:color="#FFCBD5E1" android:offset="0.0" />
+                <item android:color="#FF64748B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Tablet Housing Tilted (Pearl Silver 3D Body) -->
+    <group
+        android:rotation="-8"
+        android:pivotX="20"
+        android:pivotY="15">
+        <path
+            android:pathData="M6,5 h28 a4,4 0 0,1 4,4 v12 a4,4 0 0,1 -4,4 H6 a4,4 0 0,1 -4,-4 V9 a4,4 0 0,1 4,-4 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="20"
+                    android:startY="5"
+                    android:endX="20"
+                    android:endY="25"
+                    android:type="linear">
+                    <item android:color="#FFFFFFFF" android:offset="0.0" />
+                    <item android:color="#FFCBD5E1" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Top Bevel Highlight -->
+        <path
+            android:pathData="M6,5 h28 a4,4 0 0,1 4,4 v1 H2 V9 a4,4 0 0,1 4,-4 Z"
+            android:fillColor="#E0FFFFFF" />
+
+        <!-- Screen Area (Dark Inset) -->
+        <path
+            android:pathData="M9,8 h22 a2,2 0 0,1 2,2 v10 a2,2 0 0,1 -2,2 H9 a2,2 0 0,1 -2,-2 V10 a2,2 0 0,1 2,-2 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="20"
+                    android:startY="8"
+                    android:endX="20"
+                    android:endY="22"
+                    android:type="linear">
+                    <item android:color="#FF64748B" android:offset="0.0" />
+                    <item android:color="#FF334155" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Screen Lines -->
+        <path
+            android:pathData="M12,12 h10 v2 H12 Z"
+            android:fillColor="#FFF8FAFC" />
+        <path
+            android:pathData="M12,16 h14 v2 H12 Z"
+            android:fillColor="#FF38BDF8" />
+    </group>
+</vector>

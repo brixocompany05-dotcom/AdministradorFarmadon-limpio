@@ -2,14 +2,18 @@ package com.app.administradorfarmadon.ventas.nuevaventa.logica
 
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.datos.InventarioFirestoreRepository
+import com.app.administradorfarmadon.ventas.compartido.datos.BorradorVentaLocal
 import com.app.administradorfarmadon.ventas.compartido.datos.VentaBorradorLocalStore
 import com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository
 import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
+import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.RENOVACION_RECLAMO_VENTA_SUSPENDIDA_MS
 import com.app.administradorfarmadon.ventas.compartido.modelo.REINTENTO_RENOVACION_RECLAMO_VENTA_SUSPENDIDA_MS
 import com.app.administradorfarmadon.ventas.compartido.modelo.VentaSuspendida
+import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.DetectorDuplicidadTerapeuticaPos
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.DisponibilidadStockPos
 import com.app.administradorfarmadon.ventas.nuevaventa.cobro.logica.ValidadorCobroPos
+import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.logica.FusionSuspendidaPos
 import com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.logica.GestorVentasSuspendidasPos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -42,8 +46,23 @@ internal class CoordinadorSuspendidasPos(
     private var huellaSuspensionActual: String = ""
     private var huellaGuardadoReanudacion: String = ""
 
+    /**
+     * Suspende (pausa) la venta en SEGUNDO PLANO.
+     *
+     * Al tocar Pausar:
+     * 1. Se guarda un rescate local ANTES de tocar la pantalla (hoja aparte del
+     *    borrador normal). Si el disco no responde, no se toca nada.
+     * 2. La pantalla se limpia AL INSTANTE y la cajera sigue atendiendo mientras
+     *    el servidor guarda la pausa (transacción atómica en la nube).
+     * 3. Si el guardado falla, la venta vuelve al carrito fusionada (nada
+     *    inventado, nada perdido) y el rescate se descarta.
+     *
+     * Si la tablet muere en pleno guardado, al reabrir la app el rescate se
+     * resuelve por la huella: si la pausa llegó, se descarta; si no llegó,
+     * la venta se restaura en el carrito.
+     */
     fun suspenderVentaDirecta() {
-        if (suspensionEnCurso || leer().estaOcupado() || leer().ventaEnDuda) {
+        if (suspensionEnCurso || leer().ventaEnDuda) {
             if (leer().ventaEnDuda) actualizar { it.copy(error = "Esta venta está en verificación. Resuélvela antes de suspender.") }
             return
         }
@@ -60,77 +79,161 @@ internal class CoordinadorSuspendidasPos(
             return
         }
 
+        // 1. Rescate local ANTES de tocar nada: si el disco no responde, el
+        //    carrito queda intacto y el botón reporta, sin inventar nada.
+        val huella = huellaSuspensionActual
+        val rescate = BorradorVentaLocal(
+            idempotenciaId = huella,
+            items = estado.carrito,
+            cliente = estado.cliente,
+            tipoComprobante = com.app.administradorfarmadon.compartido.logica.ConfigNacional.tipoComprobanteVenta(
+                estado.cliente.tipoDocumento, estado.cliente.numeroDocumento,
+                com.app.administradorfarmadon.autenticacion.login.datos.SessionManager.paisIso
+            ),
+            descuento = estado.descuento,
+            confirmoReceta = estado.recetaTodoVerificado,
+            timestamp = System.currentTimeMillis(),
+            pausaOrigenId = estado.pausaOrigenId
+        )
+        if (!VentaBorradorLocalStore.guardarRescateSuspendida(
+                farmaciaId = SessionManager.clienteIdGarantizado,
+                sucursalId = SessionManager.sucursalIdEfectiva,
+                cajeroId = SessionManager.idCajera,
+                borrador = rescate
+            )
+        ) {
+            actualizar { it.copy(error = "No se pudo guardar la copia de seguridad en esta tablet. Intente de nuevo.") }
+            return
+        }
+
         suspensionEnCurso = true
+
+        // 2. Pantalla limpia AL INSTANTE (igual que una pausa exitosa de antes).
         actualizar {
             it.copy(
                 suspendiendoVenta = true,
+                carrito = emptyList(),
+                mapaDisponibilidad = emptyMap(),
+                alertaItemProducto = null,
+                cliente = ClienteDeVenta(),
+                descuento = 0.0,
+                resultadoConsultaDoc = null,
+                mostrarDialogoDescuento = false,
+                lineasPago = emptyList(),
+                idempotenciaIdActual = "",
+                pausaOrigenId = "",
+                busquedaTexto = "",
+                buscando = false,
+                resultadosBusqueda = emptyList(),
+                busquedaTruncada = false,
+                busquedaSinResultados = false,
+                itemEliminadoParaDeshacer = null,
+                tokenDeshacerItem = 0L,
                 error = null
             )
         }
+
+        // El borrador de esta tablet debe confirmar su limpieza; si el disco
+        // falla, volvemos atrás ahora y nada se pierde.
+        if (!alLimpiarBorrador()) {
+            suspensionEnCurso = false
+            VentaBorradorLocalStore.limpiarRescateSuspendida(
+                farmaciaId = SessionManager.clienteIdGarantizado,
+                sucursalId = SessionManager.sucursalIdEfectiva,
+                cajeroId = SessionManager.idCajera
+            )
+            // Restauramos exactamente lo que había.
+            val mapaRestaurado = DisponibilidadStockPos.calcularMapaDisponibilidad(
+                carrito = estado.carrito,
+                mapaProductos = frescura.mapaMoldes
+            )
+            actualizar {
+                it.copy(
+                    suspendiendoVenta = false,
+                    carrito = estado.carrito,
+                    mapaDisponibilidad = mapaRestaurado,
+                    cliente = estado.cliente,
+                    descuento = estado.descuento,
+                    error = "No se pudo guardar en esta tablet (espacio o disco). Tu venta sigue intacta."
+                )
+            }
+            return
+        }
+        alPersistir()
+        frescura.cancelar()
+
+        // 3. La pausa viaja por la red mientras la cajera sigue atendiendo.
         scope.launch {
             val res = ventasRepository.suspenderVenta(
                 items = estado.carrito,
                 cliente = estado.cliente,
                 descuento = estado.descuento,
-                idempotenciaId = huellaSuspensionActual
+                idempotenciaId = huella
             )
             suspensionEnCurso = false
             res.onSuccess { ventaCreada ->
-                // Primero se confirma que el borrador local quedó realmente limpio.
-                // Si el disco no lo confirma, no se vacía el carrito: se conserva y
-                // se marca la pausa como su origen para que no aparezca dos veces ni
-                // se pierda el trabajo escrito (R9/R14).
-                if (!alLimpiarBorrador()) {
-                    actualizar {
-                        it.copy(
-                            suspendiendoVenta = false,
-                            pausaOrigenId = ventaCreada.id,
-                            mensajeExito = null,
-                            error = "La pausa quedó guardada como ${ventaCreada.nota}, pero no pudimos borrar el borrador de esta tablet. Tu carrito sigue aquí; no lo cobres dos veces."
-                        )
-                    }
-                    // Se guarda la canasta con su origen para que, si se reinicia,
-                    // no aparezca a la vez como carrito y como pausa.
-                    alPersistir()
-                    return@onSuccess
-                }
                 huellaSuspensionActual = ""
+                VentaBorradorLocalStore.limpiarRescateSuspendida(
+                    farmaciaId = SessionManager.clienteIdGarantizado,
+                    sucursalId = SessionManager.sucursalIdEfectiva,
+                    cajeroId = SessionManager.idCajera
+                )
                 alCancelarBusqueda()
                 alCancelarDeshacer()
                 frescura.limpiarCache()
-                frescura.cancelar()
                 actualizar {
                     it.copy(
                         suspendiendoVenta = false,
-                        carrito = emptyList(),
-                        mapaDisponibilidad = emptyMap(),
-                        alertaItemProducto = null,
-                        cliente = ClienteDeVenta(),
-                        descuento = 0.0,
-                        resultadoConsultaDoc = null,
-                        mostrarDialogoDescuento = false,
-                        lineasPago = emptyList(),
-                        idempotenciaIdActual = "",
-                        pausaOrigenId = "",
-                        busquedaTexto = "",
-                        buscando = false,
-                        resultadosBusqueda = emptyList(),
-                        itemEliminadoParaDeshacer = null,
-                        tokenDeshacerItem = 0L,
                         mensajeExito = "Venta pausada como ${ventaCreada.nota}."
+                    )
+                }
+                frescura.sincronizar()
+            }.onFailure { err ->
+                // Recupera: la venta vuelve al carrito fusionada con lo que haya hoy.
+                val fusion = fusionarRescateEnCarrito(itemsRescatados = estado.carrito)
+                val hayQueDevolverCliente = fusion.restaurarPersonalizacion
+                VentaBorradorLocalStore.limpiarRescateSuspendida(
+                    farmaciaId = SessionManager.clienteIdGarantizado,
+                    sucursalId = SessionManager.sucursalIdEfectiva,
+                    cajeroId = SessionManager.idCajera
+                )
+                actualizar {
+                    it.copy(
+                        suspendiendoVenta = false,
+                        carrito = fusion.items,
+                        mapaDisponibilidad = fusion.mapaDisponibilidad,
+                        cliente = if (hayQueDevolverCliente) estado.cliente else it.cliente,
+                        descuento = if (hayQueDevolverCliente) estado.descuento else it.descuento,
+                        mensajeExito = null,
+                        error = "No se pudo pausar (${mensajeHumano(err, "pausar la venta")}). Recuperamos tu venta al carrito."
                     )
                 }
                 alPersistir()
                 frescura.sincronizar()
-            }.onFailure { err ->
-                actualizar {
-                    it.copy(
-                        suspendiendoVenta = false,
-                        error = mensajeHumano(err, "pausar la venta")
-                    )
-                }
             }
         }
+    }
+
+    /**
+     * Fusiona los items rescatados con lo que haya en el carrito en este
+     * instante (por si la cajera ya empezó otra venta mientras la pausa se
+     * guardaba en segundo plano). No se crean líneas duplicadas: lo que ya
+     * estaba suma cantidades sobre la misma presentación.
+     *
+     * @param itemsRescatados Items de la venta que se estaba pausando.
+     */
+    private fun fusionarRescateEnCarrito(itemsRescatados: List<ItemVenta>): ResultadoFusion {
+        val actuales = leer().carrito
+        val fusion = FusionSuspendidaPos.fusionar(itemsRescatados = itemsRescatados, carritoActual = actuales)
+        val mapa = DisponibilidadStockPos.calcularMapaDisponibilidad(
+            carrito = fusion,
+            mapaProductos = frescura.mapaMoldes
+        )
+        return ResultadoFusion(
+            items = fusion,
+            mapaDisponibilidad = mapa,
+            restaurarPersonalizacion = actuales.isEmpty()
+        )
     }
 
     fun abrirSheetSuspendidas() {
@@ -344,11 +447,19 @@ internal class CoordinadorSuspendidasPos(
                         return@onSuccess
                     }
                     actualizar {
+                        val (formulasPausa, ingredientesPausa) =
+                            DetectorDuplicidadTerapeuticaPos.fusionarMetadataClinica(
+                                formulasActuales = it.formulasClinicasPorProducto,
+                                ingredientesActuales = it.ingredientesPorProducto,
+                                productos = frescos.values
+                            )
                         ValidadorCobroPos.autoAjustarLineasPago(
                             it.copy(
                                 reanudandoVentaId = null,
                                 carrito = reval.items,
                                 mapaDisponibilidad = mapaInicial,
+                                formulasClinicasPorProducto = formulasPausa,
+                                ingredientesPorProducto = ingredientesPausa,
                                 cliente = ventaRecuperada.cliente,
                                 descuento = descFinal,
                                 mostrarSheetSuspendidas = false,
@@ -511,11 +622,19 @@ internal class CoordinadorSuspendidasPos(
                     }
 
                     actualizar {
+                        val (formulasFusion, ingredientesFusion) =
+                            DetectorDuplicidadTerapeuticaPos.fusionarMetadataClinica(
+                                formulasActuales = it.formulasClinicasPorProducto,
+                                ingredientesActuales = it.ingredientesPorProducto,
+                                productos = frescos.values
+                            )
                         ValidadorCobroPos.autoAjustarLineasPago(
                             it.copy(
                                 reanudandoVentaId = null,
                                 carrito = reval.items,
                                 mapaDisponibilidad = mapaActualizado,
+                                formulasClinicasPorProducto = formulasFusion,
+                                ingredientesPorProducto = ingredientesFusion,
                                 cliente = clienteFinal,
                                 descuento = descuentoFinal,
                                 mostrarSheetSuspendidas = false,
@@ -776,4 +895,15 @@ internal class CoordinadorSuspendidasPos(
         if (leer().descartandoVentaId != null) return
         actualizar { it.copy(confirmarEliminarSuspendidaId = null) }
     }
+
+    /**
+     * Resultado de fusionar los items de rescate con el carrito vivo:
+     * items fusionados (sin duplicar líneas), mapa de disponibilidad y si
+     * corresponde restaurar también cliente y descuento (nadie los tocó).
+     */
+    private data class ResultadoFusion(
+        val items: List<ItemVenta>,
+        val mapaDisponibilidad: Map<String, DisponibilidadItemCarrito>,
+        val restaurarPersonalizacion: Boolean
+    )
 }

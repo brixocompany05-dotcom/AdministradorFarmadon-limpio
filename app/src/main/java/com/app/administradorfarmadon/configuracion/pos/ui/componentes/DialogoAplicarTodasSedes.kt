@@ -20,8 +20,8 @@ fun DialogoAplicarTodasSedes(
 ) {
     AlertaApple(
         titulo = "¿Aplicar reglas a todas las sedes?",
-        mensaje = "Las políticas de descuentos, retiro de dinero, caja a ciegas y comprobantes configuradas en esta pantalla se guardarán y activarán para todas las sedes de la farmacia.",
-        detalle = "Esta acción no se puede deshacer sede por sede: revisa antes de continuar.",
+        mensaje = "Las preferencias de descuentos, retiros, pago mixto y comprobantes se guardarán y activarán para todas las sedes de la farmacia.",
+        detalle = "Después puedes ajustar cada sede por separado.",
         icono = Icons.Default.CopyAll,
         colorIcono = EstiloApple.acento,
         textoPrimario = "Aplicar a todas las sedes",

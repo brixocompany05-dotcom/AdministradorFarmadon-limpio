@@ -10,8 +10,44 @@ import com.app.administradorfarmadon.ventas.compartido.logica.esDeJornadaAnterio
 import com.app.administradorfarmadon.ventas.compartido.logica.esEgresoContable
 import com.app.administradorfarmadon.ventas.compartido.logica.esIngresoContable
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
+import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
+import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
+
+/**
+ * Opción de filtro por cajero en la auditoría de turnos de caja.
+ */
+data class CajeroTurnoOpcion(
+    val clave: String,
+    val nombre: String,
+    val cantidadTurnos: Int
+)
+
+/**
+ * Desglose operativo completo de un turno derivado en memoria desde ventas,
+ * devoluciones y movimientos manuales ya cargados (SSOT R25).
+ */
+data class DetalleOperativoTurnoAnalitica(
+    val ventas: List<Venta> = emptyList(),
+    val ventasValidas: List<Venta> = emptyList(),
+    val devoluciones: List<DevolucionVenta> = emptyList(),
+    val ingresos: List<MovimientoCaja> = emptyList(),
+    val retiros: List<MovimientoCaja> = emptyList(),
+    val ajustesCierre: List<MovimientoCaja> = emptyList()
+) {
+    val totalMovimientosGaveta: Int
+        get() = ingresos.size + retiros.size + ajustesCierre.size
+
+    val ventasAnuladasSinDevolucion: List<Venta>
+        get() = ventas.filter { v ->
+            v.estado == Venta.ESTADO_ANULADA &&
+                devoluciones.none { d -> d.ventaId.isNotBlank() && d.ventaId == v.id }
+        }
+
+    val totalIncidenciasCount: Int
+        get() = devoluciones.size + ventasAnuladasSinDevolucion.size
+}
 
 /**
  * Calculadora pura y determinista para el módulo de Caja, Dinero y Arqueo (R4, R8, R12).
@@ -186,6 +222,91 @@ object CalculadoraCajaAnalitica {
             devolucionesEfectivo = AnaliticaCalculadora.redondear2(abiertas.sumOf { it.devolucionesEfectivo }),
             cantidadVentas = abiertas.sumOf { it.cantidadVentas },
             cantidadDevoluciones = abiertas.sumOf { it.cantidadDevoluciones }
+        )
+    }
+
+    fun claveCajeroTurno(sesion: CajaSesion): String =
+        sesion.abiertoPorId.trim().ifBlank { sesion.abiertoPorNombre.trim() }
+
+    fun extraerCajerosTurnos(sesiones: List<CajaSesion>): List<CajeroTurnoOpcion> =
+        sesiones
+            .mapNotNull { sesion ->
+                val clave = claveCajeroTurno(sesion)
+                val nombre = sesion.abiertoPorNombre.trim().ifBlank { "Cajero" }
+                if (clave.isBlank()) null else clave to nombre
+            }
+            .groupBy { it.first }
+            .map { (clave, grupo) ->
+                CajeroTurnoOpcion(
+                    clave = clave,
+                    nombre = grupo.first().second,
+                    cantidadTurnos = grupo.size
+                )
+            }
+            .sortedBy { it.nombre.lowercase() }
+
+    fun filtrarTurnosCaja(
+        sesiones: List<CajaSesion>,
+        filtroEstado: String,
+        cajeroClave: String?
+    ): List<CajaSesion> {
+        val claveNormalizada = cajeroClave?.trim()?.takeIf { it.isNotBlank() }
+        val porCajero = if (claveNormalizada == null) {
+            sesiones
+        } else {
+            sesiones.filter { claveCajeroTurno(it) == claveNormalizada }
+        }
+        return when (filtroEstado) {
+            "ABIERTOS" -> porCajero.filter { it.estado == CajaSesion.ESTADO_ABIERTA }
+            "CERRADOS" -> porCajero.filter { it.estado != CajaSesion.ESTADO_ABIERTA }
+            else -> porCajero
+        }
+    }
+
+    fun perteneceATurno(
+        registroSesionId: String,
+        fechaRegistroMs: Long,
+        sesion: CajaSesion
+    ): Boolean {
+        val regId = registroSesionId.trim()
+        val sesionId = sesion.id.trim()
+        if (regId.isNotBlank() && sesionId.isNotBlank()) {
+            return regId == sesionId
+        }
+        if (sesion.aperturaMs <= 0L) return false
+        val finMs = if (sesion.cierreMs > 0L) sesion.cierreMs else Long.MAX_VALUE
+        return fechaRegistroMs in sesion.aperturaMs..finMs
+    }
+
+    fun extraerDetalleOperativoTurno(
+        sesion: CajaSesion,
+        ventas: List<Venta>,
+        devoluciones: List<DevolucionVenta>,
+        movimientos: List<MovimientoCaja>
+    ): DetalleOperativoTurnoAnalitica {
+        val ventasTurno = ventas
+            .filter { perteneceATurno(it.cajaSesionId, it.fechaHoraMs, sesion) }
+            .sortedByDescending { it.fechaHoraMs }
+
+        val ventasValidas = ventasTurno.filter {
+            it.estado != Venta.ESTADO_ANULADA && it.estado != Venta.ESTADO_DEVOLUCION_TOTAL
+        }
+
+        val devolucionesTurno = devoluciones
+            .filter { perteneceATurno(it.cajaSesionId, it.fechaMs, sesion) }
+            .sortedByDescending { it.fechaMs }
+
+        val movsTurno = movimientos
+            .filter { perteneceATurno(it.cajaSesionId, it.fechaMs, sesion) }
+            .sortedByDescending { it.fechaMs }
+
+        return DetalleOperativoTurnoAnalitica(
+            ventas = ventasTurno,
+            ventasValidas = ventasValidas,
+            devoluciones = devolucionesTurno,
+            ingresos = movsTurno.filter { it.tipo == MovimientoCaja.TIPO_INGRESO },
+            retiros = movsTurno.filter { it.tipo == MovimientoCaja.TIPO_RETIRO },
+            ajustesCierre = movsTurno.filter { it.tipo == MovimientoCaja.TIPO_AJUSTE_CIERRE }
         )
     }
 }

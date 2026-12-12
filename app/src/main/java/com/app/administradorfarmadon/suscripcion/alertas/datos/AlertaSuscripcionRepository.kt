@@ -54,6 +54,13 @@ class AlertaSuscripcionRepository(
     private val _fallaVerificacion = MutableStateFlow<String?>(null)
     val fallaVerificacion: StateFlow<String?> = _fallaVerificacion.asStateFlow()
 
+    /** Limpia la memoria de sesión al cerrar cuenta: nada de la persona anterior sobrevive. */
+    fun limpiarMemoriaSesion() {
+        _fallaVerificacion.value = null
+        leidasEnMemoria.clear()
+        acusesPendientes.clear()
+    }
+
     fun marcarLeidaEnMemoria(usuarioUid: String, alertaId: String) {
         if (usuarioUid.isNotBlank() && alertaId.isNotBlank()) {
             leidasEnMemoria.getOrPut(usuarioUid) { ConcurrentHashMap.newKeySet() }.add(alertaId)
@@ -209,12 +216,17 @@ class AlertaSuscripcionRepository(
             }
 
             val pagoAprobadaEntrada = pagoApr?.takeIf { it.exists() }?.let { doc ->
+                val banco = doc.getString("banco") ?: ""
+                val operacion = doc.getString("numeroOperacion") ?: ""
                 SelectorAlertas.PagoAprobadoEntrada(
                     reportadoPorEmail = doc.getString("reportadoPorEmail") ?: "",
                     documentoId = doc.id,
                     marcaTiempoMs = CalculadorSuscripcion.parsearFecha(
                         doc.get("updatedAt") ?: doc.get("createdAt")
-                    )?.time ?: 0L
+                    )?.time ?: 0L,
+                    esAltaInicial = banco == "Alta Inicial BRIXO" ||
+                        banco == "Activación Manual BRIXO" ||
+                        operacion.startsWith("ALTA-")
                 )
             }
 

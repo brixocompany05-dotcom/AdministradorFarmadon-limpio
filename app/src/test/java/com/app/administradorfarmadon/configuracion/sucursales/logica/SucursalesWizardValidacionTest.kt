@@ -291,7 +291,7 @@ class SucursalesWizardValidacionTest {
     }
 
     @Test
-    fun cupo_sedeInactivaLiberaLugar_permiteCrear() = runTest(testDispatcher) {
+    fun cupo_sedeEnMantenimientoSigueOcupandoLugar_noPermiteCrear() = runTest(testDispatcher) {
         val inactiva = sedeExistente.copy(
             id = "sede-2",
             nombre = "Sede Este",
@@ -302,13 +302,56 @@ class SucursalesWizardValidacionTest {
         val (vm, _) = crearVM(sedes = listOf(sedeExistente, inactiva), maxSedes = 2)
         advanceUntilIdle()
 
-        // Dos sedes en lista, pero solo una consume cupo: se puede crear.
-        assertEquals(1, vm.uiState.value.sedesActivas)
-        assertTrue(vm.uiState.value.puedeCrearMas)
+        // Mantenimiento no es eliminación: las dos sedes siguen ocupando cupo.
+        assertEquals(2, vm.uiState.value.sedesOcupadas)
+        assertFalse(vm.uiState.value.puedeCrearMas)
 
         vm.iniciarNuevaSucursal()
 
-        assertTrue(vm.uiState.value.esModoCreacion)
+        assertTrue(vm.uiState.value.mostrarDialogoLimite)
+        assertFalse(vm.uiState.value.esModoCreacion)
+    }
+
+    @Test
+    fun reactivar_conPlanLleno_guardaLaSede() = runTest(testDispatcher) {
+        val activas = (1..2).map { indice ->
+            Sucursal(
+                id = "sede-$indice",
+                nombre = "Sede $indice",
+                direccion = "Av. $indice",
+                telefono = "98765432$indice",
+                responsable = "Ana",
+                codigoInterno = "SEDE-0$indice",
+                activa = true
+            )
+        }
+        val inactiva = Sucursal(
+            id = "sede-3",
+            nombre = "Sede 3",
+            direccion = "Av. 3",
+            telefono = "987654323",
+            latitud = -8.0935,
+            longitud = -79.0506,
+            responsable = "Ana",
+            codigoInterno = "SEDE-03",
+            activa = false
+        )
+        val (vm, repo) = crearVM(sedes = activas + inactiva, maxSedes = 3)
+        coEvery { repo.guardarSucursal(any(), any(), any()) } returns Unit
+        advanceUntilIdle()
+
+        // Plan lleno (3 de 3) con una sede en mantenimiento: reactivarla no
+        // crea ninguna sede nueva, así que el cupo no se supera ni se bloquea.
+        assertEquals(3, vm.uiState.value.sedesOcupadas)
+        assertFalse(vm.uiState.value.puedeCrearMas)
+        vm.seleccionarSucursal(inactiva)
+
+        vm.onActivaChanged(true)
+        vm.guardarSucursal()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.mostrarDialogoLimite)
+        coVerify(exactly = 1) { repo.guardarSucursal(any(), any(), any()) }
     }
 
     @Test

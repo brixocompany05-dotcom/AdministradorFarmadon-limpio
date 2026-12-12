@@ -104,51 +104,26 @@ fun PantallaSuscripcionVencida(
     onVerificarEstado: () -> Unit = {},
     isDarkMode: Boolean = com.app.administradorfarmadon.navegacion.sidebar.ui.SidebarTheme.isDark
 ) {
-    val colorAcento = when (estadoBloqueo) {
-        "PAUSADO" -> EstiloApple.grafito
-        "SUSPENDIDO" -> EstiloApple.rojo
-        ValidadorEstadoBloqueo.ESTADO_NO_VERIFICADO -> EstiloApple.ambar
-        else -> EstiloApple.ambar
-    }
-
-    val (titulo, mensaje, icono) = when (estadoBloqueo) {
+    val (titulo, mensaje) = when (estadoBloqueo) {
         "PAUSADO" -> {
-            val mensajeDetallado = when {
+            val detalle = when {
                 modalidadPausa == "PROGRAMADA" && pausadoHastaTexto.isNotBlank() ->
-                    "Tu farmacia se encuentra en pausa comercial programada${if (pausadoDesdeTexto.isNotBlank()) " desde el $pausadoDesdeTexto" else ""} hasta el $pausadoHastaTexto${if (motivoBloqueo.isNotBlank()) " por motivo: $motivoBloqueo" else ""}. Tus días pagados están protegidos y se reanudarán automáticamente."
+                    "Tu farmacia está en pausa hasta el $pausadoHastaTexto."
                 pausadoDesdeTexto.isNotBlank() ->
-                    "Tu farmacia se encuentra en pausa comercial desde el $pausadoDesdeTexto${if (motivoBloqueo.isNotBlank()) " ($motivoBloqueo)" else ""}. Tus días pagados están protegidos y se reanudarán al reactivar el servicio."
-                else ->
-                    "Tu farmacia se encuentra en pausa comercial por solicitud${if (motivoBloqueo.isNotBlank()) " ($motivoBloqueo)" else ""}. Tus días pagados están protegidos y se reanudarán al reactivar el servicio."
+                    "Tu farmacia está en pausa desde el $pausadoDesdeTexto."
+                else -> "Tu farmacia está en pausa comercial."
             }
-            Triple("Servicio en pausa comercial", mensajeDetallado, Icons.Default.PauseCircle)
+            "Servicio en pausa" to detalle
         }
-        "SUSPENDIDO" -> Triple(
-            "Servicio suspendido",
-            if (motivoBloqueo.isNotBlank()) {
-                "Tu servicio se encuentra suspendido por regularización ($motivoBloqueo). Contacta a soporte para reactivar el acceso."
-            } else {
-                "Tu servicio se encuentra en pausa por regularización de pago o gestión administrativa. Contacta a soporte para reactivar el acceso."
-            },
-            Icons.Default.WarningAmber
-        )
-        ValidadorEstadoBloqueo.ESTADO_NO_VERIFICADO -> Triple(
-            "No pudimos verificar tu suscripción",
-            motivoBloqueo.ifBlank {
-                "No podemos confirmar si tu contrato está vigente, así que Farmadon no deja " +
-                    "operar por ahora. Toca Reintentar; si continúa, contacta a soporte de BRIXO."
-            },
-            Icons.Default.CloudOff
-        )
-        else -> Triple(
-            "Acceso restringido",
-            if (fechaVencimientoTexto.isNotBlank()) {
-                "Tu periodo contratado finalizó el $fechaVencimientoTexto. Renueva tu mensualidad con BRIXO para continuar operando."
-            } else {
-                "Tu periodo contratado ha finalizado. Renueva tu mensualidad con BRIXO para continuar operando."
-            },
-            Icons.Default.Lock
-        )
+        "SUSPENDIDO" -> "Servicio suspendido" to
+            "Contacta a soporte para reactivar tu acceso."
+        ValidadorEstadoBloqueo.ESTADO_NO_VERIFICADO -> "No pudimos verificar tu suscripción" to
+            "Revisa tu conexión y vuelve a intentar."
+        else -> "Renueva tu suscripción" to if (fechaVencimientoTexto.isNotBlank()) {
+            "Tu periodo terminó el $fechaVencimientoTexto."
+        } else {
+            "Tu periodo contratado terminó."
+        }
     }
 
     Box(
@@ -159,119 +134,40 @@ fun PantallaSuscripcionVencida(
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(max = 560.dp)
+                .widthIn(max = 460.dp)
                 .fillMaxWidth(0.92f)
-                .heightIn(max = 640.dp)
                 .padding(vertical = 24.dp),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = EstiloApple.fondoTarjeta,
             border = BorderStroke(0.5.dp, FDColors.Border),
-            shadowElevation = 16.dp
+            shadowElevation = 12.dp
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 28.dp)
+                    .padding(horizontal = 28.dp, vertical = 28.dp)
             ) {
-                // Héroe: círculo de color con el glifo blanco, como en iOS.
-                Box(
-                    modifier = Modifier
-                        .size(68.dp)
-                        .clip(CircleShape)
-                        .background(colorAcento),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icono,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
+                Text(
+                    text = titulo,
+                    color = FDColors.TextPrimary,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 32.sp
+                )
 
-                // Textos
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = titulo,
-                        color = FDColors.TextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center
-                    )
+                Text(
+                    text = mensaje,
+                    color = FDColors.TextSecondary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Normal,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center
+                )
 
-                    Text(
-                        text = mensaje,
-                        color = FDColors.TextSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        lineHeight = 20.sp,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                // Detalles si está pausado
-                if (estadoBloqueo == ValidadorEstadoBloqueo.ESTADO_PAUSADO) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.DateRange,
-                                contentDescription = null,
-                                tint = EstiloApple.grisIcono,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (modalidadPausa == "PROGRAMADA" && pausadoHastaTexto.isNotBlank()) {
-                                    "Periodo: $pausadoDesdeTexto — $pausadoHastaTexto"
-                                } else {
-                                    "Pausado desde: $pausadoDesdeTexto"
-                                },
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = FDColors.TextPrimary
-                            )
-                        }
-
-                        if (modalidadPausa == "PROGRAMADA" && diasRestantesPausa > 0) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Timer,
-                                    contentDescription = null,
-                                    tint = EstiloApple.acento,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Reanudación programada en: $diasRestantesPausa días",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = EstiloApple.acento
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "Tus días contratados están congelados y no se consumen mientras dure la pausa.",
-                            fontSize = 12.sp,
-                            color = FDColors.TextSecondary,
-                            lineHeight = 17.sp
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 // CÓMO PAGAR (R18): antes de pedir la constancia, la persona ve en el mismo
                 // lugar cuánto es. El detalle de cuentas vive dentro del diálogo de reporte
@@ -291,23 +187,32 @@ fun PantallaSuscripcionVencida(
                         } else {
                             "%,.2f".format(montoARepostar)
                         }
-                        Text(
-                            text = "Monto a pagar para renovar: $montoTexto",
-                            style = EstiloApple.cuerpo.copy(
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = FDColors.TextPrimary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Mensualidad",
+                                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                                color = FDColors.TextSecondary
+                            )
+                            Text(
+                                text = montoTexto,
+                                style = EstiloApple.cuerpo.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = FDColors.TextPrimary
+                            )
+                        }
                     }
                 }
 
                 // Acciones
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (tieneCorreccionPendiente) {
                         AvisoCorreccionPendiente(
@@ -464,44 +369,32 @@ private fun AccionPrimariaBloqueo(
         !enRevision && !tieneCorreccionPendiente
     val mostrarSoloVerificar = pausaCongeladaSinTramite || suspendidoFueraVentanaSinTramite
 
-    if (estadoBloqueo == ValidadorEstadoBloqueo.ESTADO_NO_VERIFICADO) {
-        BotonPastilla(
-            texto = if (cargando) "Verificando..." else "Reintentar",
-            onClick = onVerificarEstado,
-            icono = Icons.Default.Refresh,
-            principal = true,
-            habilitado = !cargando,
-            cargando = cargando,
-            modifier = Modifier.fillMaxWidth()
-        )
-    } else if (mostrarSoloVerificar) {
-        Text(
-            text = "En este momento no corresponde reportar un pago. Cuando BRIXO actualice " +
-                "tu estado, esta pantalla se retira sola.",
-            color = FDColors.TextSecondary,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
-        BotonPastilla(
-            texto = if (cargando) "Verificando..." else "Verificar estado",
-            onClick = onVerificarEstado,
-            icono = Icons.Default.Refresh,
-            principal = true,
-            habilitado = !cargando,
-            cargando = cargando,
-            modifier = Modifier.fillMaxWidth()
-        )
-    } else {
-        BotonPastilla(
-            texto = if (enRevision) "Ver mi comprobante" else "Reportar pago / Subir voucher",
-            onClick = { ReportarPagoManager.abrirDialogoManual() },
-            icono = if (enRevision) Icons.Default.Visibility else Icons.Default.Payments,
-            principal = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+    val textoBoton = when {
+        estadoBloqueo == ValidadorEstadoBloqueo.ESTADO_NO_VERIFICADO ->
+            if (cargando) "Verificando..." else "Reintentar"
+        mostrarSoloVerificar ->
+            if (cargando) "Verificando..." else "Verificar estado"
+        tieneCorreccionPendiente -> "Corregir comprobante"
+        enRevision -> "Ver mi comprobante"
+        else -> "Pagar mensualidad"
     }
+    val accion: () -> Unit = if (
+        estadoBloqueo == ValidadorEstadoBloqueo.ESTADO_NO_VERIFICADO ||
+        mostrarSoloVerificar
+    ) {
+        onVerificarEstado
+    } else {
+        { ReportarPagoManager.abrirDialogoManual() }
+    }
+
+    BotonPastilla(
+        texto = textoBoton,
+        onClick = accion,
+        principal = true,
+        habilitado = !cargando,
+        cargando = cargando,
+        modifier = Modifier.fillMaxWidth()
+    )
 }
 
 /**
@@ -518,44 +411,25 @@ private fun AccionPrimariaBloqueo(
 private fun AvisoCorreccionPendiente(
     mensajeCorreccion: String
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(EstiloApple.ambar.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-            .clickable { ReportarPagoManager.abrirDialogoManual() }
             .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(
-            imageVector = Icons.Default.WarningAmber,
-            contentDescription = null,
-            tint = EstiloApple.ambar,
-            modifier = Modifier.size(20.dp)
+        Text(
+            text = "BRIXO pidió corregir tu comprobante",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = FDColors.TextPrimary
         )
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = "BRIXO te pidió corregir tu constancia",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = FDColors.TextPrimary
-            )
-            Text(
-                text = mensajeCorreccion.ifBlank { "Hay una observación pendiente en tu último reporte." },
-                fontSize = 12.5.sp,
-                color = FDColors.TextSecondary,
-                lineHeight = 17.sp
-            )
-            Text(
-                text = "Toca aquí o en Reportar pago para corregir.",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = EstiloApple.ambar
-            )
-        }
+        Text(
+            text = mensajeCorreccion.ifBlank { "Hay una observación pendiente en tu último reporte." },
+            fontSize = 12.5.sp,
+            color = FDColors.TextSecondary,
+            lineHeight = 17.sp
+        )
     }
 }
 
@@ -568,43 +442,24 @@ private fun AvisoCorreccionPendiente(
  */
 @Composable
 private fun AvisoRevisionEnCurso() {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(EstiloApple.acento.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-            .clickable { ReportarPagoManager.abrirDialogoManual() }
             .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(
-            imageVector = Icons.Default.HourglassTop,
-            contentDescription = null,
-            tint = EstiloApple.acento,
-            modifier = Modifier.size(20.dp)
+        Text(
+            text = "Tu comprobante está en revisión",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = FDColors.TextPrimary
         )
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = "Tu comprobante está en revisión por BRIXO",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = FDColors.TextPrimary
-            )
-            Text(
-                text = "Tu comprobante ya está en manos de BRIXO. No hace falta que envíes otro: te avisaremos apenas se confirme.",
-                fontSize = 12.5.sp,
-                color = FDColors.TextSecondary,
-                lineHeight = 17.sp
-            )
-            Text(
-                text = "Toca aquí para ver el detalle.",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = EstiloApple.acento
-            )
-        }
+        Text(
+            text = "BRIXO lo está validando. No hace falta enviar otro.",
+            fontSize = 12.5.sp,
+            color = FDColors.TextSecondary,
+            lineHeight = 17.sp
+        )
     }
 }

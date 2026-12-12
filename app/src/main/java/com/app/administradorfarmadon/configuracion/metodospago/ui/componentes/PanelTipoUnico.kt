@@ -43,10 +43,10 @@ fun PanelTipoUnico(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
+            .heightIn(min = 58.dp)
+            .background(EstiloApple.fondoPista, RoundedCornerShape(14.dp))
             .clickable(enabled = !procesando) { onToggle(!activo) }
-            .padding(14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
@@ -55,7 +55,7 @@ fun PanelTipoUnico(
                 .padding(end = 12.dp)
         ) {
             Text(
-                text = if (activo) "Habilitado en esta sede" else "Desactivado en esta sede",
+                text = if (activo) "Disponible en mostrador" else "Desactivado en esta sede",
                 style = EstiloApple.cuerpo.copy(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
@@ -64,11 +64,11 @@ fun PanelTipoUnico(
             )
             Text(
                 text = if (activo) {
-                    "Disponible para cobrar ventas y registrar pagos en mostrador."
+                    "Aparece como opción de cobro en Punto de Venta."
                 } else {
-                    "No aparecerá como opción de cobro en la caja hasta que lo actives."
+                    "Actívalo para poder cobrar con ${tipo.nombre} en caja."
                 },
-                style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
+                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.5.sp),
                 color = FDColors.TextSecondary
             )
         }

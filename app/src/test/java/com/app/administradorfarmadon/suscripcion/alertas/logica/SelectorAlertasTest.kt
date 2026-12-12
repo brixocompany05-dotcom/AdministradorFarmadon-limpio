@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.suscripcion.alertas.logica
 
 import com.app.administradorfarmadon.suscripcion.alertas.datos.TipoAlertaSuscripcion
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,6 +68,9 @@ class SelectorAlertasTest {
         )
         assertEquals(TipoAlertaSuscripcion.AVISO_PREVENTIVO_7D, r?.tipo)
         assertTrue(r!!.id.startsWith("AVISO_7D_"))
+        // Flotante y con cierre automático: no se queda hasta que alguien lo toque.
+        assertFalse(r.esPersistente)
+        assertEquals(8, r.autoHideSegundos)
     }
 
     @Test

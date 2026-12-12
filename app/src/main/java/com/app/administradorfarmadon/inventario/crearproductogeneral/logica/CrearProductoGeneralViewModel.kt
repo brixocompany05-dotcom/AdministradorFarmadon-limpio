@@ -12,22 +12,30 @@ import com.app.administradorfarmadon.inventario.compartido.datos.LaboratorioGlob
 import com.app.administradorfarmadon.inventario.compartido.datos.PrincipioActivoGlobalRepository
 import com.app.administradorfarmadon.inventario.compartido.datos.ProveedorRepository
 import com.app.administradorfarmadon.inventario.compartido.logica.CodigoBarraHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
+import com.app.administradorfarmadon.inventario.compartido.logica.CampoFichaFarmaceutica
+import com.app.administradorfarmadon.inventario.compartido.logica.ValidadorFichaFarmaceutica
+import com.app.administradorfarmadon.inventario.compartido.logica.CondicionVenta
+import com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion
+import com.app.administradorfarmadon.inventario.compartido.logica.StructuralProductValidator
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadLaboratorio
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadPrincipioActivo
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadCategoria
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadParecidaException
+import com.app.administradorfarmadon.inventario.compartido.logica.ProductosCreadosRecientes
 import com.app.administradorfarmadon.inventario.compartido.modelo.EstadoCatalogo
 import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
 import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoGlobal
 import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoProducto
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ClasificadorProductoIaRepository
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CrearProductoRepository
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.PresentacionSugeridaIa
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ProductoIaSugerencia
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ProductoInventario
+import com.app.administradorfarmadon.inventario.compartido.datos.ProductoInventario
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ResultadoBusquedaOtraSede
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class CrearProductoGeneralViewModel(
     application: Application
@@ -70,6 +79,8 @@ class CrearProductoGeneralViewModel(
     // Código con el que se abrió la ficha desde la pistola de Inventario: se
     // escribe una sola vez para que un giro de pantalla no pise lo corregido.
     private var codigoInicialEscaneadoAplicado: Boolean = false
+    private var nombreInicialSugeridoAplicado: Boolean = false
+    private var copiaDuplicadoAplicada: Boolean = false
 
     init {
         SessionManager.init(application)
@@ -238,7 +249,7 @@ class CrearProductoGeneralViewModel(
 
         // DETECCIÓN INTELIGENTE: solo si el campo recibió un código de golpe
         // (lector o pegado), no cuando una persona teclea un nombre numérico.
-        val esCodigoNumerico = GuardasCrearProducto.esCodigoBarrasEscaneadoEnNombre(
+        val esCodigoNumerico = GuardasFichaProducto.esCodigoBarrasEscaneadoEnNombre(
             nombreNuevo = valorSanitizado,
             nombreAnterior = _uiState.value.nombre
         )
@@ -249,7 +260,7 @@ class CrearProductoGeneralViewModel(
                 try {
                     val sucursalId = SessionManager.sucursalIdEfectiva
                     val existente = repository.buscarProductoPorCodigoBarras(cid, valorSanitizado.trim(), sucursalId)
-                    if (!GuardasCrearProducto.esRespuestaVerificacionVigente(secuencia, secuenciaVerificacionCodigo)) return@launch
+                    if (!GuardasFichaProducto.esRespuestaVerificacionVigente(secuencia, secuenciaVerificacionCodigo)) return@launch
                     if (existente != null) {
                         _uiState.update {
                             it.copy(
@@ -267,7 +278,7 @@ class CrearProductoGeneralViewModel(
                                 nombre = "",
                                 productoExistenteDuplicado = null,
                                 sugerenciaPendienteIa = null,
-                                errores = GuardasCrearProducto.erroresTrasCodigoLibre(it.errores)
+                                errores = GuardasFichaProducto.erroresTrasCodigoLibre(it.errores)
                             )
                         }
                         // El código quedó libre en esta sede: puede ser el mismo
@@ -494,9 +505,12 @@ class CrearProductoGeneralViewModel(
      */
     fun onElegirPresentacionSugerida(sugerida: PresentacionSugeridaIa) {
         if (!_uiState.value.mostrarSugerenciasPresentacion) return
-        onEmpaqueSelected(sugerida.empaque)
-        onCantidadContenidoChanged(sugerida.cantidadContenido)
+        // Primero manda la pareja envase + unidad; la cantidad se normaliza
+        // después, con la unidad definitiva, para no recortar decimales contra
+        // una unidad vieja.
+        onEmpaqueSelected(sugerida.empaque, sugerida.unidadMedida)
         onUnidadMedidaSelected(sugerida.unidadMedida)
+        onCantidadContenidoChanged(sugerida.cantidadContenido)
         _uiState.update { it.copy(presentacionesSugeridasIa = emptyList()) }
     }
 
@@ -523,8 +537,8 @@ class CrearProductoGeneralViewModel(
      * El nombre escrito NUNCA se recorta por un escaneo: la ráfaga de la
      * pistola no se escribe en los campos (la detecta el teclado físico y la
      * vuelca aquí completa); si aun así el código quedó pegado al nombre,
-     * [GuardasCrearProducto.nombreTrasEscaneo] lo retira. Esa regla vive en
-     * [GuardasCrearProducto] para poder probarse sin Firebase.
+     * [GuardasFichaProducto.nombreTrasEscaneo] lo retira. Esa regla vive en
+     * [GuardasFichaProducto] para poder probarse sin Firebase.
      *
      * @param codigo Código leído por el lector.
      */
@@ -532,7 +546,7 @@ class CrearProductoGeneralViewModel(
         onCodigoBarrasChanged(codigo)
         _uiState.update {
             it.copy(
-                nombre = GuardasCrearProducto.nombreTrasEscaneo(it.nombre, codigo)
+                nombre = GuardasFichaProducto.nombreTrasEscaneo(it.nombre, codigo)
             )
         }
     }
@@ -552,6 +566,76 @@ class CrearProductoGeneralViewModel(
         if (codigoInicialEscaneadoAplicado) return
         codigoInicialEscaneadoAplicado = true
         onCodigoBarrasDetectado(codigo)
+    }
+
+    /** Prellena una única vez el nombre cuando la ficha nace desde Demanda perdida (R33). */
+    fun onNombreInicialSugerido(nombre: String) {
+        if (nombreInicialSugeridoAplicado) return
+        val limpio = nombre.trim()
+        if (limpio.isBlank()) return
+        nombreInicialSugeridoAplicado = true
+        if (_uiState.value.nombre.isBlank()) {
+            onNombreChanged(limpio)
+        }
+    }
+
+    /**
+     * Precarga una copia de un producto existente (botón «Duplicar» de la
+     * ficha): identidad y presentación de nacimiento, sin stock, sin lotes
+     * y **sin código de barras** — el duplicado captura el suyo al guardarse.
+     * Una sola vez por apertura: un giro no pisa lo ya editado a mano.
+     *
+     * @param productoId Id del producto de esta sede que se copia.
+     */
+    fun cargarCopiaParaDuplicar(productoId: String) {
+        if (copiaDuplicadoAplicada || productoId.isBlank()) return
+        copiaDuplicadoAplicada = true
+        viewModelScope.launch {
+            try {
+                val ficha = repository.leerFichaParaDuplicar(productoId) ?: return@launch
+                val envase = ficha.envaseCanonico
+                _uiState.update { estado ->
+                    estado.copy(
+                        nombre = ficha.nombre,
+                        principioActivo = ficha.principioActivo,
+                        principiosActivosAdicionales = ficha.principiosActivos.drop(1),
+                        laboratorio = ficha.laboratorio,
+                        concentracionFarmaceutica = ficha.concentracionFarmaceutica,
+                        formaFarmaceutica = ficha.formaFarmaceutica,
+                        registroSanitario = ficha.registroSanitario,
+                        categoriaNombre = ficha.categoriaNombre,
+                        empaque = envase.empaque,
+                        cantidadContenido = if (envase.cantidad > 0.0) {
+                            if (envase.cantidad % 1.0 == 0.0) {
+                                envase.cantidad.toLong().toString()
+                            } else {
+                                envase.cantidad.toString()
+                            }
+                        } else {
+                            estado.cantidadContenido
+                        },
+                        unidadMedida = envase.unidadMedida,
+                        requiereReceta = ficha.requiereReceta,
+                        esRefrigerado = ficha.esRefrigerado,
+                        clasificacionControl = ficha.clasificacionControl,
+                        condicionComercial = ficha.condicionComercial,
+                        precioVentaTexto = if (ficha.precioVenta > 0.0) {
+                            String.format(java.util.Locale.US, "%.2f", ficha.precioVenta)
+                        } else {
+                            estado.precioVentaTexto
+                        },
+                        errores = emptyMap()
+                    )
+                }
+                if (ficha.proveedorId.isNotBlank()) {
+                    onProveedorSelected(ficha.proveedorId, ficha.proveedorNombre)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // La ficha queda en blanco: crear desde cero sigue disponible.
+            }
+        }
     }
 
     fun onCantidadContenidoChanged(valor: String) {
@@ -580,39 +664,47 @@ class CrearProductoGeneralViewModel(
         }
     }
 
+    /**
+     * Elige la unidad del contenido sin tocar el envase.
+     *
+     * El envase es la decisión padre: la unidad solo se acepta si combina con
+     * él y con la forma farmacéutica. Si no combina, no se aplica: el envase
+     * se queda como está. La cantidad escrita tampoco se toca ni se agrega un
+     * aviso nuevo; la validación normal de la ficha sigue siendo la única que
+     * habla cuando hace falta.
+     *
+     * @param unidad Unidad elegida en el selector.
+     */
     fun onUnidadMedidaSelected(unidad: String) {
         val unitValida = CatalogoEmpaques.normalizarUnidad(unidad)
-        val stateActual = _uiState.value
-        val empCompatibles = if (stateActual.esMedicamento) {
-            CatalogoFarmaceutico.obtenerEmpaquesPorForma(
-                stateActual.formaFarmaceutica,
-                CatalogoEmpaques.obtenerEmpaquesPorUnidad(unitValida)
-            )
-        } else {
-            CatalogoEmpaques.obtenerEmpaquesPorUnidad(unitValida)
-        }
-        val empActual = stateActual.empaque
-        val empSigueValido = empActual.isNotBlank() && empCompatibles.any { it.equals(empActual, ignoreCase = true) }
-        val empaqueResultante = if (empSigueValido) empActual else ""
-        val cantidadNormalizada = CatalogoEmpaques.normalizarCantidad(stateActual.cantidadContenido, unitValida)
-        val puedeFraccionar = CatalogoEmpaques.permiteFraccionarPresentacion(
-            empaqueResultante,
-            unitValida,
-            cantidadNormalizada
-        )
+        if (unitValida.isBlank()) return
         _uiState.update { state ->
+            val compatibles = ReglaSeleccionPresentacion.unidadesCompatibles(
+                empaque = state.empaque,
+                esMedicamento = state.esMedicamento,
+                formaFarmaceutica = state.formaFarmaceutica
+            )
+            // La unidad no manda sobre el envase: si no combina, no se aplica.
+            if (compatibles.none { it.equals(unitValida, ignoreCase = true) }) return@update state
+
+            val cambiaUnidad = !unitValida.equals(state.unidadMedida.trim(), ignoreCase = true)
+            val cantidadFinal = state.cantidadContenido
             val errores = state.errores.toMutableMap().apply {
                 remove("unidadMedida")
                 remove("formaFarmaceutica")
-                remove("cantidadContenido")
+                // El error anterior era para la unidad vieja; se limpia sin
+                // inventar un aviso nuevo.
+                if (cambiaUnidad) remove("cantidadContenido")
             }
-            // Si el envase se vació por incompatible, su brillo se va con él.
-            var resto = state.camposRellenadosIa - ReglaAplicacionIa.CAMPO_UNIDAD
-            if (!empSigueValido) resto = resto - ReglaAplicacionIa.CAMPO_EMPAQUE
+            val puedeFraccionar = CatalogoEmpaques.permiteFraccionarPresentacion(
+                state.empaque,
+                unitValida,
+                cantidadFinal
+            )
+            val resto = state.camposRellenadosIa - ReglaAplicacionIa.CAMPO_UNIDAD
             state.copy(
                 unidadMedida = unitValida,
-                empaque = empaqueResultante,
-                cantidadContenido = cantidadNormalizada,
+                cantidadContenido = cantidadFinal,
                 permiteFraccionar = if (!puedeFraccionar) false else state.permiteFraccionar,
                 camposRellenadosIa = resto,
                 sugerenciaIaAplicada = if (resto.isEmpty()) false else state.sugerenciaIaAplicada,
@@ -644,38 +736,59 @@ class CrearProductoGeneralViewModel(
         }
     }
 
-    fun onEmpaqueSelected(empaque: String) {
+    /**
+     * Elige el envase y deja la unidad coherente con él.
+     *
+     * El envase es la decisión padre: nunca se filtra por la unidad ni se
+     * borra cuando la unidad no combina. La unidad actual se conserva si sigue
+     * sirviendo para el envase nuevo; si deja de servir, se limpia para que la
+     * persona elija. No se autoelige otra unidad ni se agrega un aviso nuevo a
+     * la pantalla. La cantidad escrita se conserva tal como está.
+     *
+     * @param empaque Envase elegido por la persona.
+     * @param unidadSugerida Unidad que propone el selector para ese envase.
+     */
+    fun onEmpaqueSelected(empaque: String, unidadSugerida: String = "") {
         val empValido = CatalogoEmpaques.normalizarEmpaque(empaque)
-        val stateActual = _uiState.value
-        val uniCompatibles = if (stateActual.esMedicamento) {
-            CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(
-                stateActual.formaFarmaceutica,
-                CatalogoEmpaques.obtenerUnidadesPorEmpaque(empValido)
-            )
-        } else {
-            CatalogoEmpaques.obtenerUnidadesPorEmpaque(empValido)
-        }
-        val uniActual = stateActual.unidadMedida
-        val uniSigueValida = uniActual.isNotBlank() && uniCompatibles.any { it.equals(uniActual, ignoreCase = true) }
-        val unidadResultante = if (uniSigueValida) uniActual else ""
-        val cantidadNormalizada = CatalogoEmpaques.normalizarCantidad(stateActual.cantidadContenido, unidadResultante)
-        val puedeFraccionar = CatalogoEmpaques.permiteFraccionarPresentacion(
-            empValido,
-            unidadResultante,
-            cantidadNormalizada
-        )
+        if (empValido.isBlank()) return
         _uiState.update { state ->
+            val compatibles = ReglaSeleccionPresentacion.unidadesCompatibles(
+                empaque = empValido,
+                esMedicamento = state.esMedicamento,
+                formaFarmaceutica = state.formaFarmaceutica
+            )
+            val unidadFinal = ReglaSeleccionPresentacion.unidadQueQueda(
+                unidadActual = state.unidadMedida,
+                unidadSugerida = unidadSugerida,
+                unidadesCompatibles = compatibles
+            )
+            val cambiaUnidad = !unidadFinal.equals(state.unidadMedida.trim(), ignoreCase = true)
+            // La cantidad escrita nunca se toca por cambiar de envase: si la
+            // unidad queda vacía, la persona la elige y el número sigue ahí.
+            val cantidadFinal = if (cambiaUnidad) {
+                state.cantidadContenido
+            } else {
+                CatalogoEmpaques.normalizarCantidad(state.cantidadContenido, unidadFinal)
+            }
             val errores = state.errores.toMutableMap().apply {
                 remove("empaque")
                 remove("formaFarmaceutica")
+                // El error anterior era para la unidad vieja; se limpia sin
+                // inventar un aviso nuevo.
+                if (cambiaUnidad) remove("cantidadContenido")
             }
-            // Si la unidad se vació por incompatible, su brillo se va con ella.
+            val puedeFraccionar = CatalogoEmpaques.permiteFraccionarPresentacion(
+                empValido,
+                unidadFinal,
+                cantidadFinal
+            )
+            // Si la unidad se reemplazó por incompatible, su brillo se va con ella.
             var resto = state.camposRellenadosIa - ReglaAplicacionIa.CAMPO_EMPAQUE
-            if (!uniSigueValida) resto = resto - ReglaAplicacionIa.CAMPO_UNIDAD
+            if (cambiaUnidad) resto = resto - ReglaAplicacionIa.CAMPO_UNIDAD
             state.copy(
                 empaque = empValido,
-                unidadMedida = unidadResultante,
-                cantidadContenido = cantidadNormalizada,
+                unidadMedida = unidadFinal,
+                cantidadContenido = cantidadFinal,
                 permiteFraccionar = if (!puedeFraccionar) false else state.permiteFraccionar,
                 camposRellenadosIa = resto,
                 sugerenciaIaAplicada = if (resto.isEmpty()) false else state.sugerenciaIaAplicada,
@@ -711,6 +824,7 @@ class CrearProductoGeneralViewModel(
         _uiState.update {
             val limpio = valor.take(100)
             val sinPrincipios = limpio.isBlank() && it.principiosActivosAdicionales.isEmpty()
+            val nombreCambio = !limpio.equals(it.principioActivo.trim(), ignoreCase = true)
             var resto = it.camposRellenadosIa - ReglaAplicacionIa.CAMPO_PRINCIPIO
             if (sinPrincipios) {
                 resto = resto - ReglaAplicacionIa.CAMPO_CLASIFICACION - ReglaAplicacionIa.CAMPO_REFRI
@@ -722,14 +836,19 @@ class CrearProductoGeneralViewModel(
                 "registroSanitario",
                 "principiosAdicionales",
                 "condicionComercial",
-                "condicionVenta"
+                "condicionVenta",
+                "laboratorio"
             )
             it.copy(
                 principioActivo = limpio,
-                principioActivoId = if (limpio.isBlank()) "" else it.principioActivoId,
+                // Un nombre distinto invalida el id del catálogo anterior: la
+                // identidad del principio no puede quedar mezclada. El selector
+                // del catálogo vuelve a fijar el id correcto después.
+                principioActivoId = if (limpio.isBlank() || nombreCambio) "" else it.principioActivoId,
                 concentracionFarmaceutica = if (sinPrincipios) "" else it.concentracionFarmaceutica,
                 formaFarmaceutica = if (sinPrincipios) "" else it.formaFarmaceutica,
                 registroSanitario = if (sinPrincipios) "" else it.registroSanitario,
+                laboratorio = if (sinPrincipios) "" else it.laboratorio,
                 requiereReceta = if (sinPrincipios) false else it.requiereReceta,
                 esRefrigerado = if (sinPrincipios) false else it.esRefrigerado,
                 clasificacionControl = if (sinPrincipios) "" else it.clasificacionControl,
@@ -792,8 +911,8 @@ class CrearProductoGeneralViewModel(
     /**
      * Registra el laboratorio/fabricante escrito por la persona.
      *
-     * No es obligatorio: las fichas viejas y los productos sin laboratorio
-     * claro pueden quedar vacíos. Sí es el dato que permite crear una segunda
+     * Es obligatorio para medicamentos: la ficha no nace sin fabricante. Un
+     * producto general no lo lleva. Sí es el dato que permite crear una segunda
      * marca con el mismo nombre y presentación sin renombrar el producto.
      */
     fun onLaboratorioChanged(valor: String) {
@@ -816,10 +935,12 @@ class CrearProductoGeneralViewModel(
      * @param nombre Nombre canónico devuelto por el catálogo.
      */
     fun onPrincipioActivoGlobalSelected(principio: PrincipioActivoGlobal) {
+        // Primero se escribe el nombre (eso limpia cualquier id viejo) y luego
+        // se fija el id real del catálogo. Nunca al revés.
+        onPrincipioActivoChanged(principio.nombre)
         _uiState.update {
             it.copy(principioActivoId = principio.id, errorPrincipioActivoGlobal = null)
         }
-        onPrincipioActivoChanged(principio.nombre)
     }
 
     /**
@@ -884,7 +1005,8 @@ class CrearProductoGeneralViewModel(
                     "registroSanitario",
                     "principiosAdicionales",
                     "condicionComercial",
-                    "condicionVenta"
+                    "condicionVenta",
+                    "laboratorio"
                 )
                 estado.copy(
                     principioActivo = "",
@@ -892,6 +1014,7 @@ class CrearProductoGeneralViewModel(
                     concentracionFarmaceutica = "",
                     formaFarmaceutica = "",
                     registroSanitario = "",
+                    laboratorio = "",
                     requiereReceta = false,
                     esRefrigerado = false,
                     clasificacionControl = "",
@@ -919,13 +1042,15 @@ class CrearProductoGeneralViewModel(
                 "registroSanitario",
                 "principiosAdicionales",
                 "condicionComercial",
-                "condicionVenta"
+                "condicionVenta",
+                "laboratorio"
             )
             estado.copy(
                 principiosActivosAdicionales = lista,
                 concentracionFarmaceutica = if (sinPrincipios) "" else estado.concentracionFarmaceutica,
                 formaFarmaceutica = if (sinPrincipios) "" else estado.formaFarmaceutica,
                 registroSanitario = if (sinPrincipios) "" else estado.registroSanitario,
+                laboratorio = if (sinPrincipios) "" else estado.laboratorio,
                 requiereReceta = if (sinPrincipios) false else estado.requiereReceta,
                 esRefrigerado = if (sinPrincipios) false else estado.esRefrigerado,
                 clasificacionControl = if (sinPrincipios) "" else estado.clasificacionControl,
@@ -1023,8 +1148,15 @@ class CrearProductoGeneralViewModel(
             val nuevaForma = valor.take(80)
             val empValido = CatalogoFarmaceutico.errorFormaYEmpaque(nuevaForma, estado.empaque) == null
             val empaqueFinal = if (empValido) estado.empaque else ""
-            val uniValida = CatalogoFarmaceutico.errorFormaYUnidad(nuevaForma, estado.unidadMedida) == null &&
-                CatalogoEmpaques.combinaEnvaseYUnidad(empaqueFinal, estado.unidadMedida)
+            val uniValida = if (empaqueFinal.isNotBlank() && estado.unidadMedida.isNotBlank()) {
+                CatalogoFarmaceutico.errorFormaEmpaqueYUnidad(
+                    nuevaForma,
+                    empaqueFinal,
+                    estado.unidadMedida
+                ) == null
+            } else {
+                CatalogoFarmaceutico.errorFormaYUnidad(nuevaForma, estado.unidadMedida) == null
+            }
             val unidadFinal = if (uniValida) estado.unidadMedida else ""
             val cantidadFinal = CatalogoEmpaques.normalizarCantidad(estado.cantidadContenido, unidadFinal)
             val (dosisVal, dosisUni) = CatalogoFarmaceutico.separarDosis(estado.concentracionFarmaceutica)
@@ -1123,7 +1255,7 @@ class CrearProductoGeneralViewModel(
                     delay(300)
                     val sucursalId = SessionManager.sucursalIdEfectiva
                     val existente = repository.buscarProductoPorCodigoBarras(cid, limpio, sucursalId)
-                    if (!GuardasCrearProducto.esRespuestaVerificacionVigente(secuencia, secuenciaVerificacionCodigo)) return@launch
+                    if (!GuardasFichaProducto.esRespuestaVerificacionVigente(secuencia, secuenciaVerificacionCodigo)) return@launch
                     if (existente != null) {
                         _uiState.update { state ->
                             val errores = state.errores.toMutableMap().apply {
@@ -1175,8 +1307,15 @@ class CrearProductoGeneralViewModel(
         sucursalId: String,
         secuencia: Int
     ) {
+        if (!com.app.administradorfarmadon.compartido.logica.PuertaMultisede
+                .hayOtrasSedesOperativas(farmaciaId = cid)
+        ) {
+            if (!GuardasFichaProducto.esRespuestaVerificacionVigente(secuencia, secuenciaVerificacionCodigo)) return
+            _uiState.update { it.copy(fichaOtraSede = null, mensajeErrorOtraSede = null) }
+            return
+        }
         val resultado = repository.buscarFichaEnOtrasSucursales(cid, codigo, sucursalId)
-        if (!GuardasCrearProducto.esRespuestaVerificacionVigente(secuencia, secuenciaVerificacionCodigo)) return
+        if (!GuardasFichaProducto.esRespuestaVerificacionVigente(secuencia, secuenciaVerificacionCodigo)) return
         _uiState.update { estado ->
             when (resultado) {
                 is ResultadoBusquedaOtraSede.Encontrada -> estado.copy(
@@ -1304,6 +1443,9 @@ class CrearProductoGeneralViewModel(
                 clienteId = cid,
                 usuarioActualUid = actual.usuarioActualUid,
                 productoIdBorrador = java.util.UUID.randomUUID().toString(),
+                // R33: recuerda si la persona estaba creando Productos o Medicamentos
+                // para evitar un toque repetido al registrar lotes seguidos.
+                esMedicamentoManual = actual.esMedicamento,
                 estadoProveedores = actual.estadoProveedores,
                 estadoCategorias = actual.estadoCategorias,
                 estadoCategoriasGlobales = actual.estadoCategoriasGlobales,
@@ -1467,35 +1609,6 @@ class CrearProductoGeneralViewModel(
             errores["nombre"] = "Nombre no válido: verifica el nombre del producto"
         }
 
-        if (s.esMedicamento) {
-            if (s.principioActivo.trim().isBlank()) {
-                errores["principioActivo"] = "Indica el principio activo del medicamento"
-            }
-            if (s.concentracionFarmaceutica.trim().isBlank()) {
-                errores["concentracionFarmaceutica"] = "Indica la concentración del medicamento"
-            } else if (!CatalogoFarmaceutico.esDosisValida(dosisValorFinal, dosisUnidadFinal)) {
-                errores["concentracionFarmaceutica"] = "Escribe la concentración con su unidad (ej. 500 mg, 500/125 mg, 1 mg/5 mL)"
-            }
-            if (s.formaFarmaceutica.trim().isBlank()) {
-                errores["formaFarmaceutica"] = "Indica la forma farmacéutica"
-            }
-            // Sin condición de venta no se puede guardar un medicamento: nacer
-            // en VENTA_LIBRE por silencio es justo el error que se corrige.
-            if (CondicionVenta.desdeClave(s.clasificacionControl) == null) {
-                errores["condicionVenta"] = "Elige la condición de venta del medicamento"
-            }
-            if (s.principiosActivosAdicionales.any { prin ->
-                    val (vAdi, uAdi) = CatalogoFarmaceutico.separarDosis(prin.concentracion)
-                    val uAdiNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(uAdi)
-                    prin.concentracion.trim().isBlank() ||
-                        !CatalogoFarmaceutico.esDosisValida(vAdi, uAdiNorm) ||
-                        CatalogoFarmaceutico.errorFormaYConcentracion(s.formaFarmaceutica, uAdiNorm) != null
-                }
-            ) {
-                errores["principiosAdicionales"] = "Completa la concentración y unidad válida de cada principio adicional"
-            }
-        }
-
         // La categoría es OBLIGATORIA: nunca debe nacer un producto sin categoría.
         // Antes de escribir se resuelve a la categoría REAL de la farmacia: si ya
         // existe una con otro plural, tildes o palabras de más ("Cremas Dentales"
@@ -1543,7 +1656,7 @@ class CrearProductoGeneralViewModel(
             errores["empaque"] = "Elige el envase (Caja, Frasco, Blíster...)"
         }
         if (cantTrim.isBlank()) {
-            errores["cantidadContenido"] = "Indica cuántas unidades trae el envase"
+            errores["cantidadContenido"] = "Falta la cantidad"
         } else {
             val cantNum = cantTrim.replace(',', '.').toDoubleOrNull()
             if (cantNum == null || cantNum <= 0) {
@@ -1551,15 +1664,13 @@ class CrearProductoGeneralViewModel(
             }
         }
         if (uniTrim.isBlank()) {
-            errores["unidadMedida"] = "Elige la unidad (Tab, ml, g...)"
+            errores["unidadMedida"] = "Falta la unidad"
         }
-        if (empTrim.isNotBlank() && uniTrim.isNotBlank()) {
-            val familia = com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques.detectarFamiliaFisica(empTrim, uniTrim)
-            val empOk = familia.empaquesCompatibles.any { it.equals(empTrim, ignoreCase = true) }
-            val uniOk = familia.unidadesCompatibles.any { it.equals(uniTrim, ignoreCase = true) }
-            if (!empOk || !uniOk) {
-                errores["empaque"] = "Envase y unidad no combinan. Para $uniTrim usa: ${familia.empaquesCompatibles.take(3).joinToString(", ")}"
-            }
+        if (empTrim.isNotBlank() && uniTrim.isNotBlank() &&
+            !com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques.combinaEnvaseYUnidad(empTrim, uniTrim)
+        ) {
+            val empaques = com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques.obtenerEmpaquesPorUnidad(uniTrim).take(3).joinToString(", ")
+            errores["empaque"] = "Envase y unidad no combinan. Para $uniTrim usa: $empaques"
         }
 
         // Reglas que la nube exige y que el formulario dejaba pasar: la
@@ -1568,7 +1679,7 @@ class CrearProductoGeneralViewModel(
         // Se resuelven ANTES de tocar la red, con los mensajes de sus dueños
         // ([GuardasCrearProducto]).
         errores.putAll(
-            GuardasCrearProducto.erroresDeCoherencia(
+            GuardasFichaProducto.erroresDeCoherencia(
                 esMedicamento = s.esMedicamento,
                 formaFarmaceutica = s.formaFarmaceutica,
                 unidadMedida = s.unidadMedida,
@@ -1577,27 +1688,47 @@ class CrearProductoGeneralViewModel(
             )
         )
         errores.putAll(
-            GuardasCrearProducto.erroresDeFicha(
-                esMedicamento = s.esMedicamento,
-                condicionComercial = s.condicionComercial,
-                codigoBarras = s.codigoBarras,
+            GuardasFichaProducto.erroresDeFicha(
                 laboratorio = s.laboratorio,
-                registroSanitario = s.registroSanitario,
+                codigoBarras = s.codigoBarras,
                 cantidadContenido = s.cantidadContenido,
                 unidadMedida = s.unidadMedida
             )
         )
+
+        // Ficha farmacéutica con su dueño único: el mismo validador que usa la
+        // puerta del repositorio como última barrera, aquí para que el error se
+        // vea en su campo ANTES de tocar la nube (R28). El medicamento nace con
+        // lo esencial; lo opcional escrito se valida de verdad.
+        ValidadorFichaFarmaceutica.validar(
+            esMedicamento = s.esMedicamento,
+            principioActivo = s.principioActivo,
+            concentracion = dosisValorFinal,
+            concentracionUnidad = dosisUnidadFinal,
+            condicionComercial = s.condicionComercial,
+            registroSanitario = s.registroSanitario,
+            principiosAdicionales = s.principiosActivosAdicionales
+        ).forEach { errorFicha ->
+            val clave = when (errorFicha.campo) {
+                CampoFichaFarmaceutica.PRINCIPIO_ACTIVO -> "principioActivo"
+                CampoFichaFarmaceutica.CONCENTRACION -> "concentracionFarmaceutica"
+                CampoFichaFarmaceutica.PRINCIPIOS_ADICIONALES -> "principiosAdicionales"
+                CampoFichaFarmaceutica.CONDICION_COMERCIAL -> "condicionComercial"
+                CampoFichaFarmaceutica.REGISTRO_SANITARIO -> "registroSanitario"
+            }
+            errores.putIfAbsent(clave, errorFicha.mensaje)
+        }
 
         if (errores.isNotEmpty()) {
             _uiState.update { it.copy(errores = errores, estadoGuardado = EstadoGuardadoProducto.IDLE) }
             return
         }
 
-        val nombreSanitizado = nombreTrim.split("\\s+".toRegex())
-            .filter { it.isNotBlank() }
-            .joinToString(" ") { p ->
-                p.lowercase().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-            }
+        // El nombre se guarda EXACTAMENTE como la persona lo escribió
+        // (solo se colapsan espacios de más): la identidad y el buscador
+        // ignoran mayúsculas y tildes, así que nadie ve reescrita su
+        // marca ("ABC Farma" se queda "ABC Farma").
+        val nombreSanitizado = GuardasFichaProducto.nombreParaGuardar(nombreTrim)
 
         val empaqueFinal = CatalogoEmpaques.normalizarEmpaque(s.empaque)
         // Si la categoría ya existía, se guarda su nombre canónico TAL CUAL
@@ -1629,7 +1760,7 @@ class CrearProductoGeneralViewModel(
         // la condición elegida; la receta se deriva de ella. Un general no
         // arrastra clasificación sanitaria.
         val condicionVentaFinal = CondicionVenta.desdeClave(s.clasificacionControl)
-            ?: CondicionVenta.VENTA_LIBRE
+            ?: if (s.requiereReceta) CondicionVenta.RECETA_MEDICA else CondicionVenta.VENTA_LIBRE
         val producto = ProductoInventario(
             clienteId = cidFinal,
             nombre = nombreSanitizado,
@@ -1699,66 +1830,84 @@ class CrearProductoGeneralViewModel(
         guardadoJob?.cancel()
         guardadoJob = viewModelScope.launch {
             try {
-                val resultado = repository.guardarProductoIdempotente(
-                    producto = producto,
-                    sucursalId = sucursalIdFinal,
-                    permitirParecido = permitirParecido,
-                    idBorrador = s.productoIdBorrador
-                ) { fase ->
-                    _uiState.update { est ->
-                        // Solo avanza: un aviso repetido o fuera de orden jamás
-                        // pinta un paso como logrado ni retrocede el checklist.
-                        val ordinalActual = est.faseVerificacionActual?.ordinal ?: -1
-                        if (fase.ordinal <= ordinalActual || est.fasesCompletadas.contains(fase)) {
-                            est
-                        } else {
-                            est.copy(
-                                fasesCompletadas = est.fasesCompletadas + listOfNotNull(est.faseVerificacionActual),
-                                faseVerificacionActual = fase
-                            )
+                val (resultado, precioGuardadoInicial) = withContext(Dispatchers.IO) {
+                    val res = repository.guardarProductoIdempotente(
+                        producto = producto,
+                        sucursalId = sucursalIdFinal,
+                        permitirParecido = permitirParecido,
+                        idBorrador = s.productoIdBorrador,
+                        onFase = { fase ->
+                            _uiState.update { est ->
+                                // Solo avanza: un aviso repetido o fuera de orden jamás
+                                // pinta un paso como logrado ni retrocede el checklist.
+                                val ordinalActual = est.faseVerificacionActual?.ordinal ?: -1
+                                if (fase.ordinal <= ordinalActual || est.fasesCompletadas.contains(fase)) {
+                                    est
+                                } else {
+                                    est.copy(
+                                        fasesCompletadas = est.fasesCompletadas + listOfNotNull(est.faseVerificacionActual),
+                                        faseVerificacionActual = fase
+                                    )
+                                }
+                            }
                         }
-                    }
+                    )
+                    val precioEscrito = MonedaHelper.parsear(s.precioVentaTexto)
+                        ?.takeIf { it.isFinite() && it > 0.0 }
+                        ?.let { MonedaHelper.redondearMoneda(it) }
+                        ?.takeIf { it > 0.0 }
+                    val precioInicial = if (precioEscrito != null && !res.yaExistia) {
+                        runCatching { repository.guardarPrecioInicial(res.id, precioEscrito) }.getOrNull()
+                    } else null
+                    res to precioInicial
                 }
+
                 _uiState.update {
                     GuardasCrearProducto.aplicarExitoGuardado(
                         base = it,
                         nuevoId = resultado.id,
                         nombreGuardado = resultado.nombreGuardado,
                         yaExistia = resultado.yaExistia
-                    ).copy(presentacionGuardadaDetalle = detallePresentacion)
-                }
-                // El producto ya está guardado. Alimentar los catálogos globales
-                // es un efecto secundario best-effort: si la red falla, la ficha
-                // del cliente no se pierde ni se muestra un error falso.
-                runCatching {
-                    CategoriaGlobalRepository().crearSiNoExiste(
-                        categoriaFinal,
-                        requiereRevision = s.advertenciaCategoriaPara == categoriaFinal
+                    ).copy(
+                        presentacionGuardadaDetalle = if (resultado.yaExistia) "" else detallePresentacion,
+                        cambiosNoGuardados = resultado.cambiosDescartados,
+                        precioFijado = precioGuardadoInicial != null,
+                        precioGuardado = precioGuardadoInicial ?: 0.0
                     )
-                }.onFailure {
-                    Log.w("CrearProductoVM", "Catálogo global de categorías no actualizado: ${it.message}")
                 }
-                if (s.esMedicamento) {
-                    val nombresPrincipios = buildList {
-                        if (s.principioActivo.isNotBlank()) add(s.principioActivo)
-                        s.principiosActivosAdicionales.forEach { if (it.nombre.isNotBlank()) add(it.nombre) }
+                // Compras trabaja con una foto del catálogo: avisar el ID permite
+                // sumar la ficha recién creada a «Vincular producto» y «Sin
+                // proveedor» sin esperar a la próxima lectura completa.
+                ProductosCreadosRecientes.registrar(resultado.id)
+                // El producto ya está guardado. Alimentar los catálogos globales en IO:
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        CategoriaGlobalRepository().crearSiNoExiste(
+                            categoriaFinal,
+                            requiereRevision = s.advertenciaCategoriaPara == categoriaFinal
+                        )
+                    }.onFailure {
+                        Log.w("CrearProductoVM", "Catálogo global de categorías no actualizado: ${it.message}")
                     }
-                    nombresPrincipios.forEach { nombrePrin ->
-                        runCatching {
-                            PrincipioActivoGlobalRepository().crearSiNoExiste(nombrePrin)
-                        }.onFailure {
-                            Log.w("CrearProductoVM", "Catálogo global de principios activos no actualizado: ${it.message}")
+                    if (s.esMedicamento) {
+                        val nombresPrincipios = buildList {
+                            if (s.principioActivo.isNotBlank()) add(s.principioActivo)
+                            s.principiosActivosAdicionales.forEach { if (it.nombre.isNotBlank()) add(it.nombre) }
+                        }
+                        nombresPrincipios.forEach { nombrePrin ->
+                            runCatching {
+                                PrincipioActivoGlobalRepository().crearSiNoExiste(nombrePrin)
+                            }.onFailure {
+                                Log.w("CrearProductoVM", "Catálogo global de principios activos no actualizado: ${it.message}")
+                            }
                         }
                     }
-                }
-                // El laboratorio escrito por la persona también entra al
-                // vocabulario compartido: así la siguiente farmacia que lo
-                // busca lo encuentra en el selector de la fila.
-                if (producto.laboratorio.isNotBlank()) {
-                    runCatching {
-                        LaboratorioGlobalRepository().crearSiNoExiste(producto.laboratorio)
-                    }.onFailure {
-                        Log.w("CrearProductoVM", "Catálogo global de laboratorios no actualizado: ${it.message}")
+                    if (producto.laboratorio.isNotBlank()) {
+                        runCatching {
+                            LaboratorioGlobalRepository().crearSiNoExiste(producto.laboratorio)
+                        }.onFailure {
+                            Log.w("CrearProductoVM", "Catálogo global de laboratorios no actualizado: ${it.message}")
+                        }
                     }
                 }
             } catch (e: IdentidadParecidaException) {
@@ -1777,11 +1926,19 @@ class CrearProductoGeneralViewModel(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.e("CrearProductoVM", "No se pudo guardar el producto: ${e.message}", e)
                 val permiteReintentar = ErrorNube.esReintentable(e)
+                val causaTecnica = e.message?.trim().orEmpty()
+                    .ifBlank { e::class.java.simpleName }
+                val mensaje = if (permiteReintentar) {
+                    ErrorNube.mensaje(e, "guardar el producto")
+                } else {
+                    "No se pudo guardar el producto. Causa: $causaTecnica. Nada se perdió."
+                }
                 _uiState.update {
                     it.copy(
                         estadoGuardado = EstadoGuardadoProducto.ERROR,
-                        mensajeErrorGuardado = ErrorNube.mensaje(e, "guardar el producto"),
+                        mensajeErrorGuardado = mensaje,
                         errorPermiteReintentar = permiteReintentar,
                         // El paso que estaba en curso es el que falló: se muestra en rojo.
                         faseFallida = it.faseVerificacionActual,

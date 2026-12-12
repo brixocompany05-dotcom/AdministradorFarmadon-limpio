@@ -80,6 +80,7 @@ class AnulacionFacturaRepository(
         facturaId: String,
         motivo: String,
         conDevolucion: Boolean,
+        devolverRetenidas: Boolean = false,
         usuarioEmail: String = "",
         usuarioNombre: String = "",
         respuestaPlata: String = "",
@@ -240,9 +241,14 @@ class AnulacionFacturaRepository(
                         val loteData = res?.second as? Map<*, *>
                         val cantidadActual = (loteData?.get("cantidad") as? Number)?.toDouble() ?: 0.0
                         val cantBloq = (loteData?.get("cantidadBloqueada") as? Number)?.toDouble() ?: 0.0
-                        val cantidadADescontar = if (res != null) minOf(cantidadActual, cantidadTotal) else 0.0
+                        // La retención es mercadería física, pero solo se mueve
+                        // si la persona eligió devolverla. Por defecto, queda bloqueada.
+                        val cantidadFisica = cantidadActual + if (devolverRetenidas) cantBloq else 0.0
+                        val cantidadADescontar = if (res != null) minOf(cantidadFisica, cantidadTotal) else 0.0
                         val cantidadEfectiva = if (cantidadADescontar > 0.001) cantidadADescontar else 0.0
-                        val yaVendidas = (cantidadTotal - cantidadEfectiva).coerceAtLeast(0.0)
+                        val yaVendidas = (cantidadTotal - cantidadActual - cantBloq).coerceAtLeast(0.0)
+                        val retenidasDevueltas = if (devolverRetenidas) minOf(cantBloq, cantidadEfectiva) else 0.0
+                        val retenidasNoDevueltas = if (!devolverRetenidas) cantBloq else 0.0
 
                         devueltoRealPorProducto[productoId] = (devueltoRealPorProducto[productoId] ?: 0.0) + cantidadEfectiva
                         totalDevueltoGlobal += cantidadEfectiva
@@ -265,6 +271,14 @@ class AnulacionFacturaRepository(
                         val movRef = tiendaRef.collection("movimientos").document(UUID.randomUUID().toString())
 
                         if (cantidadEfectiva <= 0.001) {
+                            val motivoFisico = buildString {
+                                if (yaVendidas > 0.001) append("${yaVendidas.toInt()} ya vendidas")
+                                if (cantBloq > 0.001) {
+                                    if (isNotEmpty()) append(", ")
+                                    append("${cantBloq.toInt()} en retención")
+                                }
+                                if (isEmpty()) append("sin stock físico")
+                            }
                             val movData = mapOf(
                                 "id" to movRef.id,
                                 "tipo" to "EGRESO_ANULACION_FACTURA",
@@ -279,7 +293,7 @@ class AnulacionFacturaRepository(
                                 "facturaNumero" to numeroFactura,
                                 "referenciaNumero" to numeroFactura,
                                 "motivo" to motivo.trim(),
-                                "notas" to "Anulación de comprobante $numeroFactura: ${motivo.trim()} (${cantidadTotal.toInt()} ya vendidas en mostrador, 0 devueltas)",
+                                "notas" to "Anulación de comprobante $numeroFactura: ${motivo.trim()} ($motivoFisico, 0 devueltas)",
                                 "usuarioEmail" to usuarioEmail,
                                 "usuarioNombre" to usuarioNombre.ifBlank { SessionManager.nombreUsuario },
                                 "fecha" to FieldValue.serverTimestamp(),
@@ -291,28 +305,58 @@ class AnulacionFacturaRepository(
 
                         val entradas = (loteData?.get("entradas") as? List<Map<String, Any>>)?.toMutableList() ?: mutableListOf()
                         val esUnicoDeEstaFactura = entradas.size == 1 && (entradas[0]["factura"] as? String)?.equals(numeroFactura, true) == true
-                        if (esUnicoDeEstaFactura && abs(cantidadActual - cantidadEfectiva) < 0.001 && cantBloq < 0.001) {
+                        // Deducción física: primero lo retenido (no se libera a la
+                        // venta por error), luego lo disponible.
+                        var restoDevolucion = cantidadEfectiva
+                        val descuentoBloqueado = if (devolverRetenidas) minOf(cantBloq, restoDevolucion) else 0.0
+                        val restoBloqueado = (cantBloq - descuentoBloqueado).coerceAtLeast(0.0)
+                        restoDevolucion -= descuentoBloqueado
+                        val restoDisponible = (cantidadActual - restoDevolucion).coerceAtLeast(0.0)
+
+                        if (esUnicoDeEstaFactura && restoDisponible < 0.001 && restoBloqueado < 0.001) {
                             currentLotes.remove(key)
                         } else {
-                            val nuevaCantidad = (cantidadActual - cantidadEfectiva).coerceAtLeast(0.0)
-                            entradas.removeAll { (it["factura"] as? String)?.equals(numeroFactura, true) == true }
+                            // Si quedan retenidas de esta factura, conservamos su
+                            // entrada y su costo para que no queden valorizadas en cero.
+                            var retenidoAsignado = false
+                            val entradasActualizadas = mutableListOf<Map<String, Any>>()
+                            for (e in entradas) {
+                                val esDeEstaFactura = (e["factura"] as? String)?.equals(numeroFactura, true) == true
+                                if (!esDeEstaFactura) {
+                                    entradasActualizadas.add(e)
+                                } else if (!retenidoAsignado && restoBloqueado > 0.001) {
+                                    retenidoAsignado = true
+                                    entradasActualizadas.add(
+                                        e.toMutableMap().apply { put("cantidad", restoBloqueado) }
+                                    )
+                                }
+                            }
                             var costoRestante = 0.0
                             var cantidadRestante = 0.0
-                            for (e in entradas) {
+                            for (e in entradasActualizadas) {
                                 val c = (e["cantidad"] as? Number)?.toDouble() ?: 0.0
                                 val cu = (e["costoUnitario"] as? Number)?.toDouble() ?: 0.0
                                 costoRestante += c * cu
                                 cantidadRestante += c
                             }
-                            val nuevoCostoUnit = if (cantidadRestante > 0) costoRestante / cantidadRestante else 0.0
+                            val costoUnitarioPrevio = (loteData?.get("costoUnitario") as? Number)?.toDouble() ?: 0.0
+                            val nuevoCostoUnit = if (cantidadRestante > 0) costoRestante / cantidadRestante else costoUnitarioPrevio
                             val loteNuevo = (loteData as Map<String, Any>).toMutableMap()
-                            loteNuevo["cantidad"] = nuevaCantidad
-                            loteNuevo["entradas"] = entradas
-                            if (entradas.isEmpty()) loteNuevo.remove("entradas")
+                            loteNuevo["cantidad"] = restoDisponible
+                            if (entradasActualizadas.isEmpty()) {
+                                loteNuevo.remove("entradas")
+                            } else {
+                                loteNuevo["entradas"] = entradasActualizadas
+                            }
+                            if (restoBloqueado > 0.001) {
+                                loteNuevo["cantidadBloqueada"] = restoBloqueado
+                            } else {
+                                loteNuevo.remove("cantidadBloqueada")
+                            }
                             loteNuevo["costoUnitario"] = nuevoCostoUnit
-                            loteNuevo["costoCompra"] = nuevoCostoUnit * (nuevaCantidad + cantBloq)
+                            loteNuevo["costoCompra"] = nuevoCostoUnit * (restoDisponible + restoBloqueado)
                             loteNuevo["ultimaEntrada"] = Timestamp(Date(ahoraMs))
-                            if (kotlin.math.abs(nuevaCantidad) < 0.001 && cantBloq < 0.001) {
+                            if (restoDisponible < 0.001 && restoBloqueado < 0.001) {
                                 currentLotes.remove(key)
                             } else {
                                 currentLotes[key] = loteNuevo
@@ -349,6 +393,8 @@ class AnulacionFacturaRepository(
                         }
                         tx.update(productRef, updates)
                         val detalleVendidas = if (yaVendidas > 0.001) " (${yaVendidas.toInt()} ya vendidas en mostrador, solo ${cantidadEfectiva.toInt()} devueltas)" else ""
+                        val detalleRetenidas = if (retenidasDevueltas > 0.001) " (${retenidasDevueltas.toInt()} en retención devueltas)" else ""
+                        val detalleRetenidasQuedan = if (retenidasNoDevueltas > 0.001) " (${retenidasNoDevueltas.toInt()} quedan en retención)" else ""
                         val movData = mapOf(
                             "id" to movRef.id,
                             "tipo" to "EGRESO_ANULACION_FACTURA",
@@ -363,7 +409,7 @@ class AnulacionFacturaRepository(
                             "facturaNumero" to numeroFactura,
                             "referenciaNumero" to numeroFactura,
                             "motivo" to motivo.trim(),
-                            "notas" to "Egreso de stock por anulación de comprobante $numeroFactura: ${motivo.trim()} (Devueltas ${cantidadEfectiva.toInt()} und. físicas de estante)$detalleVendidas",
+                            "notas" to "Egreso de stock por anulación de comprobante $numeroFactura: ${motivo.trim()} (Devueltas ${cantidadEfectiva.toInt()} und. físicas de estante)$detalleRetenidas$detalleRetenidasQuedan$detalleVendidas",
                             "usuarioEmail" to usuarioEmail,
                             "usuarioNombre" to usuarioNombre.ifBlank { SessionManager.nombreUsuario },
                             "fecha" to FieldValue.serverTimestamp(),

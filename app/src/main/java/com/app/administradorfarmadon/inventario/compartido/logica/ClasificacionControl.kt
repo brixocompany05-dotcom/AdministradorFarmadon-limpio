@@ -8,18 +8,20 @@ private val CLASIFICACIONES_CONTROL_CONOCIDAS = setOf(
 /**
  * Clasificación de control que se guarda en la ficha.
  *
- * Respeta la detectada (lupa IA) cuando trae un valor específico del
- * vocabulario del sistema (RECETA_MEDICA, ANTIBIOTICO, PSICOTROPICO,
- * ESTUPEFACIENTE, CONTROLADO). Si la ficha exige receta y no hay una
- * clasificación específica, se deriva CONTROLADO; la receta jamás queda como
- * VENTA_LIBRE. Sin receta, VENTA_LIBRE es la única válida (no puede haber
- * clasificación especial sin receta). Lo general siempre es VENTA_LIBRE.
+ * Respeta la clasificación detectada (lupa IA) cuando trae un valor específico
+ * del vocabulario del sistema (RECETA_MEDICA, ANTIBIOTICO, PSICOTROPICO,
+ * ESTUPEFACIENTE, CONTROLADO). Una detección específica no se pierde aunque la
+ * pantalla haya llegado sin la marca de receta: la clasificación manda y
+ * [requiereRecetaSegunClasificacion] devuelve la receta que corresponde.
+ *
+ * Si no hay clasificación específica, la receta decide: con receta se guarda
+ * CONTROLADO; sin receta, VENTA_LIBRE. Lo general siempre es VENTA_LIBRE.
  *
  * Es pura: sin Firebase, 100% testeable.
  *
  * @param esGeneral Si el producto es de mostrador (no medicamento).
  * @param guardada Clasificación que trae la ficha (puede venir vacía o sucia).
- * @param requiereReceta Si exige receta médica; tiene prioridad sobre VENTA_LIBRE.
+ * @param requiereReceta Si la pantalla ya marcó que exige receta médica.
  * @return Clasificación canónica en mayúsculas.
  */
 fun resolverClasificacionControl(
@@ -27,10 +29,33 @@ fun resolverClasificacionControl(
     guardada: String,
     requiereReceta: Boolean
 ): String {
-    if (esGeneral || !requiereReceta) return "VENTA_LIBRE"
+    if (esGeneral) return "VENTA_LIBRE"
     val limpia = guardada.trim().uppercase()
     if (limpia in CLASIFICACIONES_CONTROL_CONOCIDAS && limpia != "VENTA_LIBRE") {
         return limpia
     }
-    return "CONTROLADO"
+    return if (requiereReceta) "CONTROLADO" else "VENTA_LIBRE"
+}
+
+/**
+ * Deriva si la ficha debe pedir receta a partir de la clasificación final.
+ *
+ * Una clasificación específica (antibiótico, controlado, psicotrópico,
+ * estupefaciente o receta médica) exige receta aunque la pantalla haya llegado
+ * con la marca apagada. Así no queda una ficha incoherente: nunca se guarda un
+ * antibiótico como venta libre.
+ *
+ * @param esGeneral Si el producto es de mostrador.
+ * @param requiereReceta Marca que traía la pantalla.
+ * @param clasificacion Clasificación final ya resuelta.
+ * @return true si la ficha debe pedir receta.
+ */
+fun requiereRecetaSegunClasificacion(
+    esGeneral: Boolean,
+    requiereReceta: Boolean,
+    clasificacion: String
+): Boolean {
+    if (esGeneral) return false
+    if (requiereReceta) return true
+    return CondicionVenta.desdeClave(clasificacion)?.requiereReceta == true
 }

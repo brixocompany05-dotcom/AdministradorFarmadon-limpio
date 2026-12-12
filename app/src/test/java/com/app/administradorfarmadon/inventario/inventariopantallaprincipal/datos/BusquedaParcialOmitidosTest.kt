@@ -46,9 +46,12 @@ class BusquedaParcialOmitidosTest {
 
     @Test
     fun `todo cabe en una pagina final y no se marca parcial`() = runBlocking {
-        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(tope = 300) {
-            pagina(listOf(molde("P-1"), molde("P-2")), esUltima = true)
-        }
+        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(
+            tope = 300,
+            traerPagina = {
+                pagina(listOf(molde("P-1"), molde("P-2")), esUltima = true)
+            }
+        )
         assertFalse(hallazgo.truncada)
         assertEquals(2, hallazgo.productos.size)
         assertEquals(300, hallazgo.maximoPedido)
@@ -62,9 +65,12 @@ class BusquedaParcialOmitidosTest {
             pagina(listOf(molde("P-3"), molde("P-4")), esUltima = false)
         )
         var llamadas = 0
-        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(tope = 3) {
-            paginas[llamadas++]
-        }
+        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(
+            tope = 3,
+            traerPagina = {
+                paginas[llamadas++]
+            }
+        )
         assertTrue(hallazgo.truncada)
         // No recorta: trae la página entera aunque pase el tope.
         assertEquals(4, hallazgo.productos.size)
@@ -74,9 +80,12 @@ class BusquedaParcialOmitidosTest {
 
     @Test
     fun `tope alcanzado justo al final se declara completo`() = runBlocking {
-        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(tope = 2) {
-            pagina(listOf(molde("P-1"), molde("P-2")), esUltima = true)
-        }
+        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(
+            tope = 2,
+            traerPagina = {
+                pagina(listOf(molde("P-1"), molde("P-2")), esUltima = true)
+            }
+        )
         assertFalse(hallazgo.truncada)
         assertEquals(2, hallazgo.productos.size)
     }
@@ -86,11 +95,12 @@ class BusquedaParcialOmitidosTest {
         var llamadas = 0
         val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(
             tope = 500,
-            maximoPaginas = 2
-        ) {
-            llamadas++
-            pagina(listOf(molde("P-$llamadas")), esUltima = false)
-        }
+            maximoPaginas = 2,
+            traerPagina = {
+                llamadas++
+                pagina(listOf(molde("P-$llamadas")), esUltima = false)
+            }
+        )
         assertTrue(hallazgo.truncada)
         assertEquals(2, hallazgo.productos.size)
         assertEquals(500, hallazgo.maximoPedido)
@@ -101,19 +111,23 @@ class BusquedaParcialOmitidosTest {
     fun `techo alcanzado justo al final se declara completo`() = runBlocking {
         val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(
             tope = 500,
-            maximoPaginas = 1
-        ) {
-            pagina(listOf(molde("P-1")), esUltima = true)
-        }
+            maximoPaginas = 1,
+            traerPagina = {
+                pagina(listOf(molde("P-1")), esUltima = true)
+            }
+        )
         assertFalse(hallazgo.truncada)
         assertEquals(1, hallazgo.productos.size)
     }
 
     @Test
     fun `cursor perdido sin confirmacion final se marca parcial`() = runBlocking {
-        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(tope = 300) {
-            pagina(listOf(molde("P-1")), esUltima = false, conCursor = false)
-        }
+        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(
+            tope = 300,
+            traerPagina = {
+                pagina(listOf(molde("P-1")), esUltima = false, conCursor = false)
+            }
+        )
         assertTrue(hallazgo.truncada)
         assertEquals(1, hallazgo.productos.size)
     }
@@ -125,9 +139,12 @@ class BusquedaParcialOmitidosTest {
             pagina(listOf(molde("P-2")), esUltima = true, omitidos = 1)
         )
         var llamadas = 0
-        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(tope = 300) {
-            paginas[llamadas++]
-        }
+        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(
+            tope = 300,
+            traerPagina = {
+                paginas[llamadas++]
+            }
+        )
         assertFalse(hallazgo.truncada)
         assertEquals(2, hallazgo.productos.size)
         assertEquals(3, hallazgo.moldesOmitidos)
@@ -140,9 +157,12 @@ class BusquedaParcialOmitidosTest {
             pagina(listOf(molde("P-1"), molde("P-2")), esUltima = true)
         )
         var llamadas = 0
-        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(tope = 300) {
-            paginas[llamadas++]
-        }
+        val hallazgo = InventarioFirestoreRepository.acumularPaginasBusqueda(
+            tope = 300,
+            traerPagina = {
+                paginas[llamadas++]
+            }
+        )
         assertFalse(hallazgo.truncada)
         assertEquals(listOf("P-1", "P-2"), hallazgo.productos.map { it.indice })
     }

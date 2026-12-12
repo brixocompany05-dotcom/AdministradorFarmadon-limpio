@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.datos
 
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 
 /**
@@ -107,7 +108,12 @@ data class FichaHeredable(
     val registroSanitario: String = "",
     val condicionComercial: String = "",
     val concentracionFarmaceutica: String = "",
-    val presentacionRespaldo: PresentacionHeredada? = null
+    val presentacionRespaldo: PresentacionHeredada? = null,
+    /** Precio de venta con el que la ficha se vende hoy (0 = sin precio fijado). */
+    val precioVenta: Double = 0.0,
+    /** Proveedor habitual de la ficha de origen, si lo tiene. */
+    val proveedorId: String = "",
+    val proveedorNombre: String = ""
 ) {
     /**
      * Envase canónico con el que nace la ficha en esta sede.
@@ -186,7 +192,10 @@ data class FichaHeredable(
                 registroSanitario = producto.registroSanitario.trim(),
                 condicionComercial = producto.condicionComercial.trim(),
                 concentracionFarmaceutica = producto.concentracionFarmaceutica.trim(),
-                presentacionRespaldo = respaldo?.takeIf { it.detalle.isNotBlank() }
+                presentacionRespaldo = respaldo?.takeIf { it.detalle.isNotBlank() },
+                precioVenta = producto.precioVenta,
+                proveedorId = producto.proveedorBaseId.trim(),
+                proveedorNombre = producto.proveedorBaseNombre.trim()
             )
         }
     }

@@ -10,18 +10,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import java.util.Locale
 
 /**
- * Cinta de métricas y auditoría ejecutiva del turno estilo Apple iPadOS.
- * Presenta 4 tarjetas independientes con bordes hairline de 0.5dp,
- * tipografía InterPremium y micro-etiquetas con alto contraste y jerarquía clara.
+ * Cabecera limpia estilo Apple sin tarjeta envolvente ni chips redundantes:
+ * métricas compactas alineadas a la izquierda sobre el lienzo y botón Guía a la derecha.
  */
 @Composable
 fun ResumenVentasDiaStrip(
@@ -38,126 +37,89 @@ fun ResumenVentasDiaStrip(
     fun dinero(v: Double) = "$simboloMoneda ${String.format(Locale.US, "%.2f", v)}"
 
     Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // TARJETA 1: VENTAS NETAS
-        TarjetaKpiVentasDia(
-            etiqueta = "Ventas Netas",
-            valor = dinero(neto),
-            subtitulo = "Ingreso neto verificado en caja",
-            tagTexto = "+ Turno activo",
-            tagColor = if (FDColors.isDark) Color(0xFF30D158) else Color(0xFF34C759),
-            tagFondo = if (FDColors.isDark) Color(0xFF1A3320) else Color(0xFFE8F5E9),
-            modifier = Modifier.weight(1.25f)
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Ventas netas",
+                    fontFamily = InterPremium,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = EstiloApple.textoSecundario
+                )
+                Text(
+                    text = dinero(neto),
+                    fontFamily = InterPremium,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
+                    color = EstiloApple.textoTitulo,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                )
+            }
 
-        // TARJETA 2: OPERACIONES / COMPROBANTES
-        TarjetaKpiVentasDia(
-            etiqueta = "Comprobantes",
-            valor = "$operaciones ticket${if (operaciones == 1) "" else "s"}",
-            subtitulo = "100% emitidos sin rechazo",
-            tagTexto = "$operaciones op.",
-            tagColor = Color(0xFF0071E3),
-            tagFondo = if (FDColors.isDark) Color(0xFF14243B) else Color(0xFFEBF5FF),
-            modifier = Modifier.weight(1f)
-        )
+            Box(
+                modifier = Modifier
+                    .size(width = 1.dp, height = 26.dp)
+                    .background(EstiloApple.bordeTarjeta.copy(alpha = 0.7f))
+            )
 
-        // TARJETA 3: TICKET PROMEDIO
-        TarjetaKpiVentasDia(
-            etiqueta = "Ticket Promedio",
-            valor = dinero(ticketPromedio),
-            subtitulo = "Gasto medio por cliente",
-            tagTexto = "Prom.",
-            tagColor = if (FDColors.isDark) Color(0xFFA1A1AA) else Color(0xFF6E6E73),
-            tagFondo = if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFF5F5F7),
-            modifier = Modifier.weight(1f)
-        )
+            DatoInlineVentasDia(
+                etiqueta = "Tickets",
+                valor = "$operaciones"
+            )
+            DatoInlineVentasDia(
+                etiqueta = "Ticket prom.",
+                valor = dinero(ticketPromedio)
+            )
+            val hayDev = reembolsos > 0.0 || notasConDevolucion > 0
+            DatoInlineVentasDia(
+                etiqueta = if (hayDev) "Reembolsos" else "Brutas",
+                valor = if (hayDev) "-${dinero(reembolsos)}" else dinero(brutas),
+                valorColor = if (hayDev) EstiloApple.ambar else null
+            )
+        }
 
-        // TARJETA 4: REEMBOLSOS Y DESCUENTOS
-        val hayDev = reembolsos > 0.0 || notasConDevolucion > 0
-        TarjetaKpiVentasDia(
-            etiqueta = if (hayDev) "Reembolsos" else "Ventas Brutas",
-            valor = if (hayDev) "-${dinero(reembolsos)}" else dinero(brutas),
-            subtitulo = if (hayDev) "$notasConDevolucion devolución${if (notasConDevolucion == 1) "" else "es"}" else "Bruto antes de deducciones",
-            tagTexto = if (hayDev) "Devolución" else "Bruto",
-            tagColor = if (hayDev) Color(0xFFFF9F0A) else Color(0xFF0071E3),
-            tagFondo = if (hayDev) (if (FDColors.isDark) Color(0xFF332000) else Color(0xFFFFF3E0)) else (if (FDColors.isDark) Color(0xFF14243B) else Color(0xFFEBF5FF)),
-            modifier = Modifier.weight(1.15f)
-        )
+        BotonGuiaDirecta(tutorialId = "ventas_ver_y_reimprimir")
     }
 }
 
 /**
- * Tarjeta individual de métrica ejecutiva estilo Apple
+ * Dato secundario de la cabecera: etiqueta limpia y valor tabular, sin tarjetas.
  */
 @Composable
-private fun TarjetaKpiVentasDia(
+private fun DatoInlineVentasDia(
     etiqueta: String,
     valor: String,
-    subtitulo: String,
-    tagTexto: String,
-    tagColor: Color,
-    tagFondo: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    valorColor: androidx.compose.ui.graphics.Color? = null
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (FDColors.isDark) Color(0xFF1C1C1E) else Color.White,
-        border = BorderStroke(0.5.dp, if (FDColors.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)),
-        shadowElevation = 0.dp,
-        modifier = modifier
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = etiqueta.uppercase(Locale.getDefault()),
-                    fontFamily = InterPremium,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.4.sp,
-                    color = if (FDColors.isDark) Color(0xFF8E8E93) else Color(0xFF86868B)
-                )
-
-                Surface(
-                    shape = CircleShape,
-                    color = tagFondo
-                ) {
-                    Text(
-                        text = tagTexto,
-                        fontFamily = InterPremium,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = tagColor,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
-                }
-            }
-
-            Text(
-                text = valor,
-                fontFamily = InterPremium,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
-                color = if (FDColors.isDark) Color(0xFFF8FAFC) else Color(0xFF1D1D1F)
-            )
-
-            Text(
-                text = subtitulo,
-                fontFamily = InterPremium,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Normal,
-                color = if (FDColors.isDark) Color(0xFF71717A) else Color(0xFF86868B),
-                maxLines = 1
-            )
-        }
+        Text(
+            text = etiqueta,
+            fontFamily = InterPremium,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = EstiloApple.textoSecundario
+        )
+        Text(
+            text = valor,
+            fontFamily = InterPremium,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = valorColor ?: EstiloApple.textoTitulo,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+        )
     }
 }

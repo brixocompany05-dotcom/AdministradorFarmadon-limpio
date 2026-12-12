@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -62,24 +61,18 @@ fun SeccionPasoUnoRegistro(
     onFocus: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        val mapVisible = state.paso1.latitud != null && state.paso1.longitud != null
-
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .nestedScroll(nestedScrollConnection),
-            // El formulario queda centrado en la tablet, no pegado al borde.
-            horizontalArrangement = Arrangement.spacedBy(s.gapXXLarge, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    // Ancho de lectura cómodo: en una tablet los campos no se
-                    // estiran de lado a lado, se centran como en iOS.
-                    .widthIn(max = 560.dp)
-                    .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(s.gapLarge)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (state.esCorreccion) {
                     // Nota de contexto de la corrección: explica qué hacer arriba
@@ -100,35 +93,11 @@ fun SeccionPasoUnoRegistro(
                     onNextStep = onNextStep,
                     s = s,
                     onMapClick = onMapClick,
+                    onLocationManual = onLocationManual,
+                    scrollState = scrollState,
                     isProgrammaticScroll = isProgrammaticScroll,
                     onFocus = onFocus
                 )
-            }
-
-            // El mapa NO lleva weight: en una Row, un AnimatedVisibility
-            // invisible con weight sigue reservando su parte y dejaba el
-            // formulario aplastado contra el borde (el botón de abajo se
-            // salía encima de los campos). Aquí el mapa toma su ancho natural
-            // y el formulario se lleva el resto.
-            AnimatedVisibility(
-                visible = mapVisible,
-                enter = expandHorizontally() + fadeIn(),
-                exit = shrinkHorizontally() + fadeOut()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 420.dp)
-                        .fillMaxHeight()
-                        .padding(top = s.gapLarge),
-                    verticalArrangement = Arrangement.spacedBy(s.gapLarge)
-                ) {
-                    MiniMapaConfirmacion(
-                        lat = state.paso1.latitud!!,
-                        lng = state.paso1.longitud!!,
-                        direccion = state.paso1.direccion,
-                        onLocationManual = onLocationManual
-                    )
-                }
             }
         }
 

@@ -53,6 +53,7 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.TituloGrupoTarjeta
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
+import com.app.administradorfarmadon.ventas.compartido.ui.nombreProductoVisible
 import java.util.Locale
 import kotlin.math.abs
 
@@ -161,7 +162,7 @@ fun PanelReporteMermas(
             item { DesgloseSubtiposMermas(desgloseSubtipos, simMoneda) }
         }
 
-        if (resumenSucursales.isNotEmpty()) {
+        if (resumenSucursales.size > 1) {
             item { ResumenSucursalMermas(resumenSucursales, simMoneda) }
         }
 
@@ -184,6 +185,7 @@ fun PanelReporteMermas(
         DetalleMermaPremium(
             item = item,
             simMoneda = simMoneda,
+            mostrarSucursal = resumenSucursales.size > 1,
             onCerrar = { itemSeleccionado = null }
         )
     }
@@ -216,6 +218,11 @@ private fun CabeceraReporteMermas(
             Text(
                 text = "Bajas por merma, pérdidas por extravío y correcciones de conteo, cada una por separado.",
                 style = EstiloApple.auxiliar.copy(fontSize = 13.sp),
+                color = FDColors.TextSecondary
+            )
+            Text(
+                text = "Las mermas por devolución ya están incluidas en el costo de mercadería vendida; las de inventario son pérdida adicional.",
+                style = EstiloApple.auxiliar.copy(fontSize = 11.5.sp),
                 color = FDColors.TextSecondary
             )
         }
@@ -542,6 +549,7 @@ private fun ItemDetalleMerma(
 private fun DetalleMermaPremium(
     item: ItemMermaDetalle,
     simMoneda: String,
+    mostrarSucursal: Boolean = false,
     onCerrar: () -> Unit
 ) {
     val estilo = estiloSubtipoMerma(item.subtipo)
@@ -562,8 +570,10 @@ private fun DetalleMermaPremium(
         DatoFilaApple("Lote", item.loteNumero.ifBlank { "Sin lote" })
         LineaFina()
         DatoFilaApple("Vencimiento del lote", item.fechaVencimientoLote.ifBlank { "—" })
-        LineaFina()
-        DatoFilaApple("Sucursal", item.sucursalNombre.ifBlank { "—" })
+        if (mostrarSucursal) {
+            LineaFina()
+            DatoFilaApple("Sucursal", item.sucursalNombre.ifBlank { "—" })
+        }
         LineaFina()
         DatoFilaApple("Autor", item.usuarioNombre.ifBlank { "Sistema" })
         if (item.motivo.isNotBlank()) {
@@ -639,7 +649,10 @@ internal fun construirReporteMermas(
         ItemMermaDetalle(
             id = mov.id,
             numero = if (mov.referenciaNumero.isNotBlank()) mov.referenciaNumero else mov.id.take(8),
-            productoNombre = producto.nombre,
+            productoNombre = nombreProductoVisible(
+                producto.nombre,
+                producto.presentaciones.firstOrNull()?.nombre.orEmpty()
+            ),
             loteNumero = mov.loteNumero,
             fechaVencimientoLote = vencimientoReal,
             cantidad = abs(mov.cantidadTotal),

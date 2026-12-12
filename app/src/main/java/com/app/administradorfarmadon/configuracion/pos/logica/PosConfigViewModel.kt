@@ -25,29 +25,34 @@ data class PosConfigUiState(
     // R1: configurar otra sede solo con puerta multi. Sin puerta, el selector
     // ni ofrece vecinas y el setter las ignora (imposibilidad, no error).
     val puedeElegirSede: Boolean = false,
-    // Campos del formulario: NACEN VACÍOS. Nada pre-rellenado, nada decorativo:
-    // lo que se ve escrito lo escribió el usuario o vino del servidor guardado.
-    val maxPctStr: String = "",
-    val maxMontoStr: String = "",
-    val retiroMaxStr: String = "",
-    val vueltoMaxStr: String = "",
-    val entregaCiegaTurno: Boolean = false,
+    // Campos del formulario: nacen con los valores por defecto de la farmacia.
+    // Los topes en 0 significan "sin límite"; el dueño los ajusta cuando quiera.
+    val maxPctStr: String = "0",
+    val maxMontoStr: String = "0.00",
+    val retiroMaxStr: String = "0.00",
+    val retiroMaxDiarioStr: String = "0.00",
     val redondearEfectivo: Boolean = false,
-    val copiasTicketStr: String = "",
-    val pieTicket: String = "",
+    val permitirPagoMixto: Boolean = true,
+    val copiasTicketStr: String = "1",
+    val pieTicket: String = "Gracias por su compra",
     val abrirCajonConEfectivo: Boolean = true,
-    val exigirConfirmacionReceta: Boolean = false,
-    val montoMinDocStr: String = "",
+    val exigirConfirmacionReceta: Boolean = true,
+    val montoMinDocStr: String = "0.00",
     // Devoluciones
-    val plazoDevolucionDiasStr: String = "",
-    // Topes avanzados de caja
-    val ingresoMaxStr: String = "",
-    val ajusteMaxStr: String = "",
-    val retiroMaxDiarioStr: String = "",
-    val fondoMaxStr: String = "",
+    val plazoDevolucionDiasStr: String = "0",
+    val soloEmpaqueSelladoParaReingreso: Boolean = true,
+    val bloquearReingresoCadenaFrio: Boolean = true,
+    val bloquearDevolucionRecetaOControlados: Boolean = true,
+    val permitirCambioProducto: Boolean = true,
+    val permitirCambioMenorValorConVuelto: Boolean = true,
+    val exigirAutorizacionEncargadoDev: Boolean = false,
+    val montoTopeDevolucionSinAuthStr: String = "0.00",
+    val preferirMismoMedioPagoDev: Boolean = true,
     // Estado de permanencia en servidor
     val existeEnServidor: Boolean = false,
     val esBorrador: Boolean = true,
+    /** Última configuración leída o guardada, para saber si el formulario cambió. */
+    val configOriginal: PosConfig? = null,
     val mostrarDialogoAplicarTodas: Boolean = false,
     val aplicandoATodas: Boolean = false,
     // Auditoría vigente
@@ -80,7 +85,7 @@ class PosConfigViewModel @JvmOverloads constructor(
         escucharConfiguracion(actual)
         cargarSucursales()
         viewModelScope.launch {
-            val puerta = PuertaMultisede.puedeOperarMultisede()
+            val puerta = PuertaMultisede.puedeOperarConVariasSedes()
             _uiState.update { it.copy(puedeElegirSede = puerta) }
             if (!puerta) {
                 val sesion = SessionManager.sucursalIdEfectiva.ifBlank { "principal" }
@@ -148,58 +153,35 @@ class PosConfigViewModel @JvmOverloads constructor(
                 }
                 .collect { config ->
                     _uiState.update { current ->
-                        // Sin documento guardado en el servidor: formulario VACÍO.
-                        if (!config.existeEnServidor) {
-                            current.copy(
-                                cargando = false,
-                                maxPctStr = "",
-                                maxMontoStr = "",
-                                retiroMaxStr = "",
-                                vueltoMaxStr = "",
-                                entregaCiegaTurno = false,
-                                redondearEfectivo = false,
-                                copiasTicketStr = "",
-                                pieTicket = "",
-                                abrirCajonConEfectivo = true,
-                                exigirConfirmacionReceta = false,
-                                montoMinDocStr = "",
-                                plazoDevolucionDiasStr = "",
-                                ingresoMaxStr = "",
-                                ajusteMaxStr = "",
-                                retiroMaxDiarioStr = "",
-                                fondoMaxStr = "",
-                                existeEnServidor = false,
-                                esBorrador = true,
-                                actualizadoPorNombre = "",
-                                actualizadoPorRol = "",
-                                actualizadoEnMs = 0L
-                            )
-                        } else {
-                            current.copy(
-                                cargando = false,
-                                maxPctStr = if (config.descuento.maxPct % 1.0 == 0.0) config.descuento.maxPct.toInt().toString() else config.descuento.maxPct.toString(),
-                                maxMontoStr = String.format(Locale.US, "%.2f", config.descuento.maxMonto),
-                                retiroMaxStr = String.format(Locale.US, "%.2f", config.caja.retiroMax),
-                                vueltoMaxStr = String.format(Locale.US, "%.2f", config.caja.vueltoMax),
-                                entregaCiegaTurno = config.caja.entregaCiegaTurno,
-                                redondearEfectivo = config.caja.redondearEfectivo,
-                                copiasTicketStr = config.ticket.copias.toString(),
-                                pieTicket = config.ticket.pie,
-                                abrirCajonConEfectivo = config.ticket.abrirCajonConEfectivo,
-                                exigirConfirmacionReceta = config.receta.exigirConfirmacion,
-                                montoMinDocStr = String.format(Locale.US, "%.2f", config.documento.montoMinimoDocObligatorio),
-                                plazoDevolucionDiasStr = if (config.devolucion.plazoDias > 0) config.devolucion.plazoDias.toString() else "0",
-                                ingresoMaxStr = if (config.caja.ingresoMax > 0.0) String.format(Locale.US, "%.2f", config.caja.ingresoMax) else "",
-                                ajusteMaxStr = if (config.caja.ajusteMax > 0.0) String.format(Locale.US, "%.2f", config.caja.ajusteMax) else "",
-                                retiroMaxDiarioStr = if (config.caja.retiroMaxDiario > 0.0) String.format(Locale.US, "%.2f", config.caja.retiroMaxDiario) else "",
-                                fondoMaxStr = if (config.caja.fondoMax > 0.0) String.format(Locale.US, "%.2f", config.caja.fondoMax) else "",
-                                existeEnServidor = true,
-                                esBorrador = config.esBorrador,
-                                actualizadoPorNombre = config.actualizadoPorNombre,
-                                actualizadoPorRol = config.actualizadoPorRol,
-                                actualizadoEnMs = config.actualizadoEnMs
-                            )
-                        }
+                        current.copy(
+                            cargando = false,
+                            maxPctStr = if (config.descuento.maxPct % 1.0 == 0.0) config.descuento.maxPct.toInt().toString() else config.descuento.maxPct.toString(),
+                            maxMontoStr = String.format(Locale.US, "%.2f", config.descuento.maxMonto),
+                            retiroMaxStr = String.format(Locale.US, "%.2f", config.caja.retiroMax),
+                            retiroMaxDiarioStr = String.format(Locale.US, "%.2f", config.caja.retiroMaxDiario),
+                            redondearEfectivo = config.caja.redondearEfectivo,
+                            permitirPagoMixto = config.pagos.permitirPagoMixto,
+                            copiasTicketStr = config.ticket.copias.toString(),
+                            pieTicket = config.ticket.pie,
+                            abrirCajonConEfectivo = config.ticket.abrirCajonConEfectivo,
+                            exigirConfirmacionReceta = config.receta.exigirConfirmacion,
+                            montoMinDocStr = String.format(Locale.US, "%.2f", config.documento.montoMinimoDocObligatorio),
+                            plazoDevolucionDiasStr = if (config.devolucion.plazoDias > 0) config.devolucion.plazoDias.toString() else "0",
+                            soloEmpaqueSelladoParaReingreso = config.devolucion.soloEmpaqueSelladoParaReingreso,
+                            bloquearReingresoCadenaFrio = config.devolucion.bloquearReingresoCadenaFrio,
+                            bloquearDevolucionRecetaOControlados = config.devolucion.bloquearDevolucionRecetaOControlados,
+                            permitirCambioProducto = config.devolucion.permitirCambioProducto,
+                            permitirCambioMenorValorConVuelto = config.devolucion.permitirCambioMenorValorConVuelto,
+                            exigirAutorizacionEncargadoDev = config.devolucion.exigirAutorizacionEncargado,
+                            montoTopeDevolucionSinAuthStr = String.format(Locale.US, "%.2f", config.devolucion.montoTopeSinAutorizacion),
+                            preferirMismoMedioPagoDev = config.devolucion.preferirMismoMedioPago,
+                            existeEnServidor = config.existeEnServidor,
+                            esBorrador = config.esBorrador,
+                            configOriginal = config,
+                            actualizadoPorNombre = config.actualizadoPorNombre,
+                            actualizadoPorRol = config.actualizadoPorRol,
+                            actualizadoEnMs = config.actualizadoEnMs
+                        )
                     }
                 }
         }
@@ -209,23 +191,75 @@ class PosConfigViewModel @JvmOverloads constructor(
     fun onMaxPctChange(v: String) = _uiState.update { it.copy(maxPctStr = PosConfigValidador.filtrarDecimal(v)) }
     fun onMaxMontoChange(v: String) = _uiState.update { it.copy(maxMontoStr = PosConfigValidador.filtrarDecimal(v)) }
     fun onRetiroMaxChange(v: String) = _uiState.update { it.copy(retiroMaxStr = PosConfigValidador.filtrarDecimal(v)) }
-    fun onVueltoMaxChange(v: String) = _uiState.update { it.copy(vueltoMaxStr = PosConfigValidador.filtrarDecimal(v)) }
-    fun onEntregaCiegaTurnoChange(v: Boolean) = _uiState.update { it.copy(entregaCiegaTurno = v) }
+    fun onRetiroMaxDiarioChange(v: String) = _uiState.update { it.copy(retiroMaxDiarioStr = PosConfigValidador.filtrarDecimal(v)) }
     fun onRedondearEfectivoChange(v: Boolean) = _uiState.update { it.copy(redondearEfectivo = v) }
+    fun onPermitirPagoMixtoChange(v: Boolean) = _uiState.update { it.copy(permitirPagoMixto = v) }
     fun onCopiasTicketChange(v: String) = _uiState.update { it.copy(copiasTicketStr = PosConfigValidador.filtrarEntero(v, 1)) }
     fun onPieTicketChange(v: String) = _uiState.update { it.copy(pieTicket = v.take(80)) }
     fun onAbrirCajonConEfectivoChange(v: Boolean) = _uiState.update { it.copy(abrirCajonConEfectivo = v) }
     fun onExigirConfirmacionRecetaChange(v: Boolean) = _uiState.update { it.copy(exigirConfirmacionReceta = v) }
-    fun onIngresoMaxChange(v: String) = _uiState.update { it.copy(ingresoMaxStr = PosConfigValidador.filtrarDecimal(v)) }
-    fun onAjusteMaxChange(v: String) = _uiState.update { it.copy(ajusteMaxStr = PosConfigValidador.filtrarDecimal(v)) }
-    fun onRetiroMaxDiarioChange(v: String) = _uiState.update { it.copy(retiroMaxDiarioStr = PosConfigValidador.filtrarDecimal(v)) }
-    fun onFondoMaxChange(v: String) = _uiState.update { it.copy(fondoMaxStr = PosConfigValidador.filtrarDecimal(v)) }
     fun onMontoMinDocChange(v: String) = _uiState.update { it.copy(montoMinDocStr = PosConfigValidador.filtrarDecimal(v)) }
     fun onPlazoDevolucionDiasChange(v: String) = _uiState.update { it.copy(plazoDevolucionDiasStr = PosConfigValidador.filtrarEntero(v, 3)) }
+    fun onSoloEmpaqueSelladoDevChange(v: Boolean) = _uiState.update { it.copy(soloEmpaqueSelladoParaReingreso = v) }
+    fun onBloquearCadenaFrioDevChange(v: Boolean) = _uiState.update { it.copy(bloquearReingresoCadenaFrio = v) }
+    fun onBloquearRecetaControladosDevChange(v: Boolean) = _uiState.update { it.copy(bloquearDevolucionRecetaOControlados = v) }
+    fun onPermitirCambioProductoDevChange(v: Boolean) = _uiState.update { it.copy(permitirCambioProducto = v) }
+    fun onPermitirCambioMenorValorDevChange(v: Boolean) = _uiState.update { it.copy(permitirCambioMenorValorConVuelto = v) }
+    fun onExigirAutorizacionEncargadoDevChange(v: Boolean) = _uiState.update { it.copy(exigirAutorizacionEncargadoDev = v) }
+    fun onMontoTopeDevolucionSinAuthChange(v: String) = _uiState.update { it.copy(montoTopeDevolucionSinAuthStr = PosConfigValidador.filtrarDecimal(v)) }
+    fun onPreferirMismoMedioPagoDevChange(v: Boolean) = _uiState.update { it.copy(preferirMismoMedioPagoDev = v) }
+
+    /**
+     * Ajusta el tope de retiro en caja de una forma única y comprensible,
+     * limpiando el tope diario legado si se elige "Sin límite".
+     */
+    fun seleccionarTopeRetiro(monto: Double) {
+        val formateado = if (monto <= 0.0) "0.00" else String.format(Locale.US, "%.2f", monto)
+        _uiState.update {
+            it.copy(
+                retiroMaxStr = formateado,
+                retiroMaxDiarioStr = if (monto <= 0.0) "0.00" else it.retiroMaxDiarioStr
+            )
+        }
+    }
+
+    /** Ajusta copias de ticket en el rango válido (1..5) sin exigir teclado numérico. */
+    fun ajustarCopiasTicket(delta: Int) {
+        _uiState.update { actual ->
+            val vigente = actual.copiasTicketStr.toIntOrNull() ?: 1
+            val nuevo = (vigente + delta).coerceIn(1, 5)
+            actual.copy(copiasTicketStr = nuevo.toString())
+        }
+    }
+
+    /** Ajusta el porcentaje máximo de descuento por pasos enteros (0% = sin límite). */
+    fun ajustarDescuentoPct(delta: Int) {
+        _uiState.update { actual ->
+            val vigente = actual.maxPctStr.toDoubleOrNull()?.toInt() ?: 0
+            val nuevo = (vigente + delta).coerceIn(0, 100)
+            actual.copy(maxPctStr = nuevo.toString())
+        }
+    }
+
+    /** Define en un solo toque quién puede aprobar devoluciones sin confusión entre topes. */
+    fun seleccionarAprobacionDevolucion(siempreEncargado: Boolean, topeSinEncargado: Double) {
+        _uiState.update {
+            it.copy(
+                exigirAutorizacionEncargadoDev = siempreEncargado,
+                montoTopeDevolucionSinAuthStr = if (siempreEncargado || topeSinEncargado <= 0.0) {
+                    "0.00"
+                } else {
+                    String.format(Locale.US, "%.2f", topeSinEncargado)
+                }
+            )
+        }
+    }
 
     fun guardarConfiguracion() {
         val s = _uiState.value
         if (s.guardando) return
+        // Sin cambios reales no se escribe ni se anuncia una acción que no ocurrió.
+        if (!PosConfigValidador.hayCambios(s)) return
 
         val resultadoValidacion = PosConfigValidador.validar(s, SessionManager.clienteIdGarantizado)
         val configAGuardar = when (resultadoValidacion) {
@@ -255,6 +289,7 @@ class PosConfigViewModel @JvmOverloads constructor(
                 _uiState.update {
                     it.copy(
                         guardando = false,
+                        configOriginal = configAGuardar,
                         mensajeExito = "Reglas de POS guardadas correctamente para ${s.sucursalSeleccionadaNombre}."
                     )
                 }
@@ -299,6 +334,7 @@ class PosConfigViewModel @JvmOverloads constructor(
                 _uiState.update {
                     it.copy(
                         aplicandoATodas = false,
+                        configOriginal = configAGuardar,
                         mensajeExito = "Se aplicaron estas reglas exitosamente a las $total sedes registradas."
                     )
                 }

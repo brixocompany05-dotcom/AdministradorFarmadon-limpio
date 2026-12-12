@@ -15,6 +15,7 @@ import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logi
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.VistoPendiente
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.coincideBusquedaLocal
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.combinarResultadosBusqueda
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.confirmadosParaSalirDeFoto
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.debeMostrarVacioInventario
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.derivarOpcionOrden
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.esCambioSede
@@ -304,6 +305,19 @@ class InventarioListaEstadoTest {
         assertEquals(setOf("a", "b", "c"), universo.map { it.id }.toSet())
         assertEquals("Amoxicilina nueva", universo.first { it.id == "a" }.name)
         assertEquals("Borraja", universo.first { it.id == "b" }.name)
+    }
+
+    @Test
+    fun salientesDePagina_soloSalenDeFotoLosConfirmadosInexistentes() {
+        // «empujado» salió de la primera página porque otros ordenan antes,
+        // pero existe: purgarlo bajaba costo y conteo sin motivo.
+        // «borrado» el servidor lo confirma inexistente: ese sí sale.
+        // «sinDato» no se pudo confirmar: ante la duda, se queda.
+        val salieron = setOf("empujado", "borrado", "sinDato")
+        val existen = mapOf("empujado" to true, "borrado" to false)
+        assertEquals(setOf("borrado"), confirmadosParaSalirDeFoto(salieron, existen))
+        assertTrue(confirmadosParaSalirDeFoto(emptySet(), existen).isEmpty())
+        assertTrue(confirmadosParaSalirDeFoto(salieron, emptyMap()).isEmpty())
     }
 
     @Test

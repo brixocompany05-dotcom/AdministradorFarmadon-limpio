@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="768"
+    android:viewportHeight="768">
+
+    <!-- Brazo izquierdo blanco del isotipo VIORA -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M216,264 L291,264 L382,466 L352,536 Z" />
+
+    <!-- Brazo derecho blanco -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M438,264 L513,264 L392,536 L352,536 Z" />
+
+    <!-- Prisma zafiro eléctrico -->
+    <path
+        android:fillColor="#FF0057FF"
+        android:pathData="M476,264 L513,264 L392,536 L352,536 L382,466 L395,495 Z" />
+
+    <!-- Arco orbital de precisión -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M398,216 C483,216 552,284 552,367"
+        android:strokeColor="#FF1A6BFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="10" />
+
+    <!-- Estrella médica "+" -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M552,386 L552,414 M538,400 L566,400"
+        android:strokeColor="#FF1A6BFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="9" />
+</vector>

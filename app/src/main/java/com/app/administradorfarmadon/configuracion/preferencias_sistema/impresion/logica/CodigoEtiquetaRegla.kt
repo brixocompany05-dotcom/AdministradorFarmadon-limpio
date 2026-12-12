@@ -33,12 +33,24 @@ object CodigoEtiquetaRegla {
         val maxCant = presentaciones.maxByOrNull { it.cantidad }?.cantidad ?: 1.0
         val esFraccion = presentacion.cantidad < maxCant || presentaciones.size > 1
         return when {
-            esFraccion && presentacion.cantidad > 1.0 -> "$base-B${presentacion.cantidad}"
+            esFraccion && presentacion.cantidad > 1.0 -> "$base-B${formatearCantidadCodigo(presentacion.cantidad)}"
             esFraccion && presentacion.cantidad == 1.0 &&
                 presentaciones.any { it.cantidad > 1.0 } -> "$base-U1"
             else -> base
         }
     }
+
+    /**
+     * Escribe la cantidad del código sin decimales vacíos.
+     *
+     * Una caja de 10 unidades debe imprimir `B10`, no `B10.0`; si la
+     * presentación trae una fracción real (1.5 L), se conserva tal cual.
+     *
+     * @param cantidad Contenido de la presentación.
+     * @return Cantidad legible para el código final.
+     */
+    private fun formatearCantidadCodigo(cantidad: Double): String =
+        if (cantidad % 1.0 == 0.0) cantidad.toLong().toString() else cantidad.toString()
 
     /** Un código final con el nombre de la presentación que lo produce. */
     data class CodigoDePresentacion(val codigo: String, val nombre: String)

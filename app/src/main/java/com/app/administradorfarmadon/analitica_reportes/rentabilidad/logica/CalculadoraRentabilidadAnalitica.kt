@@ -5,6 +5,7 @@ import com.app.administradorfarmadon.analitica_reportes.modelo.EstadoResultadoNe
 import com.app.administradorfarmadon.analitica_reportes.modelo.MargenProductoItem
 import com.app.administradorfarmadon.analitica_reportes.modelo.MetricasVentas
 import com.app.administradorfarmadon.analitica_reportes.modelo.RentabilidadAnalytics
+import com.app.administradorfarmadon.ventas.compartido.logica.CondicionDevolucion
 import com.app.administradorfarmadon.ventas.compartido.modelo.DevolucionVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.Venta
 
@@ -51,7 +52,12 @@ object CalculadoraRentabilidadAnalitica {
                 if (prodNombres[key].isNullOrBlank()) prodNombres[key] = nombreConPres.ifBlank { "Producto sin nombre" }
                 if (prodPresentaciones[key].isNullOrBlank()) prodPresentaciones[key] = pres
                 prodVentas[key] = AnaliticaCalculadora.redondear2((prodVentas[key] ?: 0.0) - it.monto)
-                prodCosto[key] = AnaliticaCalculadora.redondear2((prodCosto[key] ?: 0.0) - it.montoCosto)
+                // La venta se devuelve siempre (se resta de ventas), pero el
+                // costo solo vuelve al inventario si el producto es APTO.
+                // En merma el costo sigue siendo COGS y no se resta dos veces.
+                if (CondicionDevolucion.esAptaParaReventa(it.condicion)) {
+                    prodCosto[key] = AnaliticaCalculadora.redondear2((prodCosto[key] ?: 0.0) - it.montoCosto)
+                }
                 prodUnidadesDevueltas[key] = (prodUnidadesDevueltas[key] ?: 0) + it.cantidad
             }
         }

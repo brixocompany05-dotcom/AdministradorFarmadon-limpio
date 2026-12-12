@@ -30,7 +30,7 @@ fun SeccionInterfazTerminal(modifier: Modifier = Modifier) {
                 titulo = "Menú lateral contraído",
                 descripcion = "Mantiene el menú lateral en modo compacto (solo iconos) al iniciar la aplicación",
                 icono = FeatherIcons.Sidebar,
-                colorIcono = EstiloApple.turquesa,
+                colorIcono = EstiloApple.textoSecundario,
                 checked = isCollapsed,
                 onCheckedChange = { SidebarPrefs.isCollapsed = it }
             )

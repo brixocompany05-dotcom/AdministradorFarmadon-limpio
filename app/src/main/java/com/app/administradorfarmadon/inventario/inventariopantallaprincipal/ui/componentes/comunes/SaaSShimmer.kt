@@ -1,63 +1,48 @@
 package com.app.administradorfarmadon.inventario.inventariopantallaprincipal.ui.componentes.comunes
 
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 
+/**
+ * Pulso ligero estilo Apple para esqueletos de carga sin relayout ni allocaciones
+ * de gradientes por frame en la composición.
+ */
 fun Modifier.shimmerEffect(): Modifier = composed {
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val startOffsetX by transition.animateFloat(
-        initialValue = -2 * size.width.toFloat(),
-        targetValue = 2 * size.width.toFloat(),
+    val transition = rememberInfiniteTransition(label = "applePulse")
+    val alpha by transition.animateFloat(
+        initialValue = 0.045f,
+        targetValue = 0.095f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing)
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "translate"
+        label = "alphaPulse"
     )
-
-    val shimmerColors = if (FDColors.isDark) {
-        listOf(
-            Color.White.copy(alpha = 0.02f),
-            Color.White.copy(alpha = 0.08f),
-            Color.White.copy(alpha = 0.02f),
-        )
-    } else {
-        listOf(
-            Color.Black.copy(alpha = 0.03f),
-            Color.Black.copy(alpha = 0.08f),
-            Color.Black.copy(alpha = 0.03f),
-        )
+    val baseColor = if (FDColors.isDark) Color.White else Color.Black
+    drawBehind {
+        drawRect(color = baseColor.copy(alpha = alpha))
     }
-
-    this.onGloballyPositioned {
-        size = it.size
-    }.background(
-        brush = Brush.linearGradient(
-            colors = shimmerColors,
-            start = Offset(startOffsetX, 0f),
-            end = Offset(startOffsetX + size.width.toFloat(), size.height.toFloat())
-        )
-    )
 }
 
 @Composable
 fun ShimmerBlock(
     modifier: Modifier = Modifier,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(4.dp)
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(6.dp)
 ) {
     Box(
         modifier = modifier

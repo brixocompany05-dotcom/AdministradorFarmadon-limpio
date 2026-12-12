@@ -43,22 +43,16 @@ internal object DevolucionProveedorHandler {
                 "Datos insuficientes para registrar la devolución."
             )
         }
-        if ((cmd.cantidadDevuelta % 1.0) != 0.0) {
+        if (!cmd.cantidadDevuelta.isFinite() || cmd.cantidadDevuelta <= 0.0) {
             return ResultadoOperacionFinanciera.ErrorPermanente(
-                IllegalArgumentException("La cantidad devuelta debe ser un número entero (no se admiten fracciones: ${cmd.cantidadDevuelta})."),
-                "La cantidad devuelta debe ser un número entero (no se admiten fracciones: ${cmd.cantidadDevuelta})."
+                IllegalArgumentException("La cantidad devuelta debe ser mayor a 0."),
+                "La cantidad devuelta debe ser mayor a 0."
             )
         }
         if (cmd.motivo.trim().isBlank()) {
             return ResultadoOperacionFinanciera.ErrorPermanente(
                 IllegalArgumentException("El motivo de devolución es obligatorio."),
                 "El motivo de devolución es obligatorio."
-            )
-        }
-        if (cmd.guiaRetiro.trim().isBlank()) {
-            return ResultadoOperacionFinanciera.ErrorPermanente(
-                IllegalArgumentException("La guía de retiro o comprobante físico es obligatorio."),
-                "La guía de retiro o comprobante físico es obligatorio."
             )
         }
 
@@ -90,6 +84,27 @@ internal object DevolucionProveedorHandler {
             )
         )
 
+        val loteNorm = cmd.loteNumero.trim().uppercase()
+        val modNorm = cmd.modalidadCompensacion.trim().uppercase()
+        val reclamoAbiertoId = try {
+            tiendaRef.collection("reclamos_proveedores")
+                .whereEqualTo("productoId", cmd.productId)
+                .get()
+                .await()
+                .documents
+                .firstOrNull { doc ->
+                    val docEstado = (doc.getString("estado") ?: "").trim().uppercase()
+                    val docLote = (doc.getString("loteNumero") ?: "").trim().uppercase()
+                    val docMod = (doc.getString("modalidadCompensacion") ?: "").trim().uppercase()
+                    docEstado == "PENDIENTE_NOTA_CREDITO" &&
+                        docLote == loteNorm &&
+                        docMod == modNorm
+                }
+                ?.id
+        } catch (_: Exception) {
+            null
+        }
+
         return try {
             db.runTransaction { tx ->
                 // 1. Verificación del registro durable de operaciones (R14)
@@ -119,24 +134,24 @@ internal object DevolucionProveedorHandler {
                 val cantDisponible = (loteData["cantidad"] as? Number)?.toDouble() ?: 0.0
                 val cantBloqueada = (loteData["cantidadBloqueada"] as? Number)?.toDouble() ?: 0.0
 
-                if (cmd.cantidadDevuelta > cantDisponible) {
-                    throw IllegalArgumentException("Solo hay $cantDisponible unidades disponibles en el lote ${cmd.loteNumero} ($cantBloqueada en cuarentena).")
+                if (cmd.cantidadDevuelta > cantDisponible + cantBloqueada + 0.001) {
+                    throw IllegalArgumentException(
+                        "Solo hay ${cantDisponible + cantBloqueada} unidades en el lote ${cmd.loteNumero} " +
+                            "($cantDisponible disponibles + $cantBloqueada en cuarentena)."
+                    )
                 }
 
                 val proveedorIdLote = (loteData["proveedorId"] as? String)?.trim().orEmpty()
                 val proveedorNombreLote = ((loteData["proveedor"] as? String) ?: (loteData["proveedorNombre"] as? String) ?: "").trim()
                 val facturaNumeroLote = ProductoParser.leerFacturaLote(loteData)
 
-                val esSC = !ProductoParser.esFacturaFormal(facturaNumeroLote) && (facturaNumeroLote.equals("S/C", ignoreCase = true) || facturaNumeroLote.startsWith("S/C", ignoreCase = true))
+                val esFacturaFormal = ProductoParser.esFacturaFormal(facturaNumeroLote)
 
-                // Si el lote es formal y no tiene factura válida, detenerse antes de descontar stock
-                if (!esSC && facturaNumeroLote.isBlank()) {
-                    throw IllegalStateException("El lote formal '${cmd.loteNumero}' no cuenta con número de factura válido. No se puede procesar la devolución física.")
-                }
-
-                // Lectura de la factura y del pedido ANTES de cualquier escritura (Firestore: reads before writes)
+                // Lectura opcional de la factura en Cuentas por Pagar (solo si es factura formal)
+                // para enlazar pedidoId. Si el lote ingresó sin factura (SIN-FACT-..., S/C) o
+                // la compensación es reembolso/reposición, no se bloquea la devolución.
                 var snapFactura: com.google.firebase.firestore.DocumentSnapshot? = null
-                if (!esSC && facturaNumeroLote.isNotBlank()) {
+                if (esFacturaFormal) {
                     val cleanFactura = facturaNumeroLote.replace("/", "-").replace(" ", "_")
                     val provKey = if (proveedorIdLote.isNotBlank()) proveedorIdLote else proveedorNombreLote.replace("/", "-").replace(" ", "_")
                     val candidatas = listOf(
@@ -150,9 +165,6 @@ internal object DevolucionProveedorHandler {
                             break
                         }
                     }
-                    if (snapFactura == null) {
-                        throw IllegalStateException("La factura $facturaNumeroLote no existe en Cuentas por Pagar. No se puede procesar la devolución física.")
-                    }
                 }
 
                 val pedidoIdLote = (loteData["pedidoId"] as? String)?.trim()?.takeIf { it.isNotBlank() }
@@ -164,15 +176,37 @@ internal object DevolucionProveedorHandler {
                 val costoUnitarioLote = CostoRealLote.costoUnitario(loteData)
                 val montoTotalReclamo = CostoRealLote.monto(cmd.cantidadDevuelta, costoUnitarioLote)
 
+                val reclamoExistenteRef = if (!reclamoAbiertoId.isNullOrBlank()) {
+                    tiendaRef.collection("reclamos_proveedores").document(reclamoAbiertoId)
+                } else null
+                val snapReclamoExistente = if (reclamoExistenteRef != null) tx.get(reclamoExistenteRef) else null
+                val puedeConsolidarReclamo = snapReclamoExistente != null &&
+                    snapReclamoExistente.exists() &&
+                    (snapReclamoExistente.getString("estado") ?: "").trim().uppercase() == "PENDIENTE_NOTA_CREDITO" &&
+                    (snapReclamoExistente.getString("loteNumero") ?: "").trim().uppercase() == loteNorm &&
+                    (snapReclamoExistente.getString("modalidadCompensacion") ?: "").trim().uppercase() == modNorm
+
                 // 3. FASE DE ESCRITURAS (multidocumento atómica)
-                // 3.1. Deducción de stock y marca de actividad (R13)
-                val restoDisponible = (cantDisponible - cmd.cantidadDevuelta).coerceAtLeast(0.0)
-                val loteAgotado = restoDisponible < 0.001 && cantBloqueada < 0.001
+                // 3.1. Deducción de stock: primero lo retenido (si la devolución
+                // nace de una cuarentena), luego lo disponible. Así una unidad
+                // apartada para el proveedor no se libera a la venta por error.
+                var restoDevolucion = cmd.cantidadDevuelta
+                val descuentoBloqueado = minOf(cantBloqueada, restoDevolucion)
+                val restoBloqueado = (cantBloqueada - descuentoBloqueado).coerceAtLeast(0.0)
+                restoDevolucion -= descuentoBloqueado
+                val restoDisponible = (cantDisponible - restoDevolucion).coerceAtLeast(0.0)
+                val loteAgotado = restoDisponible < 0.001 && restoBloqueado < 0.001
 
                 if (loteAgotado) {
                     lotesMap.remove(cleanKey)
                 } else {
                     loteData["cantidad"] = restoDisponible
+                    if (restoBloqueado > 0.001) {
+                        loteData["cantidadBloqueada"] = restoBloqueado
+                    } else {
+                        loteData.remove("cantidadBloqueada")
+                        loteData["estadoSanitario"] = "ACTIVO_DISPONIBLE"
+                    }
                     loteData["ultimaDevolucion"] = Timestamp(Date(ahoraMs))
                     lotesMap[cleanKey] = loteData
                 }
@@ -208,28 +242,62 @@ internal object DevolucionProveedorHandler {
                 )
                 tx.set(movRef, movData)
 
-                // 3.3. Reclamo provisional (PENDIENTE_NOTA_CREDITO - sin tocar finanzas de la factura)
-                val reclamoData = mapOf(
-                    "id" to reclamoRef.id,
-                    "clienteId" to cmd.farmaciaId,
-                    "sucursalId" to cmd.sucursalId,
-                    "productoId" to cmd.productId,
-                    "productoNombre" to (snapProduct.getString("nombre") ?: ""),
-                    "loteNumero" to cmd.loteNumero.trim().uppercase(),
-                    "cantidadDevuelta" to cmd.cantidadDevuelta,
-                    "costoUnitario" to costoUnitarioLote,
-                    "montoTotal" to montoTotalReclamo,
-                    "proveedorId" to proveedorIdLote,
-                    "proveedorNombre" to proveedorNombreLote,
-                    "facturaOrigen" to facturaNumeroLote,
-                    "guiaRetiro" to cmd.guiaRetiro.trim().uppercase(),
-                    "motivo" to cmd.motivo.trim(),
-                    "modalidadCompensacion" to cmd.modalidadCompensacion.trim(),
-                    "estado" to "PENDIENTE_NOTA_CREDITO",
-                    "usuarioRegistroEmail" to cmd.usuarioEmail,
-                    "creadoEl" to FieldValue.serverTimestamp()
-                )
-                tx.set(reclamoRef, reclamoData)
+                // 3.3. Reclamo al proveedor: si ya hay uno pendiente del mismo lote y
+                // misma modalidad (ej. 2da botella del mismo lote a Reembolso/Nota),
+                // se suma al expediente abierto para no duplicar tarjetas.
+                if (puedeConsolidarReclamo && reclamoExistenteRef != null && snapReclamoExistente != null) {
+                    val cantPrevia = (snapReclamoExistente.get("cantidadDevuelta") as? Number)?.toDouble() ?: 0.0
+                    val montoPrevio = (snapReclamoExistente.get("montoTotal") as? Number)?.toDouble() ?: 0.0
+                    val nuevaCantidad = cantPrevia + cmd.cantidadDevuelta
+                    val nuevoMonto = kotlin.math.round((montoPrevio + montoTotalReclamo) * 100.0) / 100.0
+                    val guiaPrevia = (snapReclamoExistente.getString("guiaRetiro") ?: "").trim().uppercase()
+                    val guiaNueva = cmd.guiaRetiro.trim().uppercase()
+                    val guiaCombinada = listOf(guiaPrevia, guiaNueva)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" · ")
+                    val motivoPrevio = (snapReclamoExistente.getString("motivo") ?: "").trim()
+                    val motivoCombinado = listOf(motivoPrevio, cmd.motivo.trim())
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" · ")
+                    tx.update(
+                        reclamoExistenteRef,
+                        mapOf(
+                            "cantidadDevuelta" to nuevaCantidad,
+                            "montoTotal" to nuevoMonto,
+                            "guiaRetiro" to guiaCombinada,
+                            "motivo" to motivoCombinado,
+                            "actualizadoEl" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    val reclamoData = mapOf(
+                        "id" to reclamoRef.id,
+                        "clienteId" to cmd.farmaciaId,
+                        "sucursalId" to cmd.sucursalId,
+                        "productoId" to cmd.productId,
+                        "productoNombre" to (snapProduct.getString("nombre") ?: ""),
+                        "loteNumero" to loteNorm,
+                        "cantidadDevuelta" to cmd.cantidadDevuelta,
+                        "costoUnitario" to costoUnitarioLote,
+                        "montoTotal" to montoTotalReclamo,
+                        "proveedorId" to proveedorIdLote,
+                        "proveedorNombre" to proveedorNombreLote,
+                        "facturaOrigen" to facturaNumeroLote,
+                        "condicionPago" to cmd.condicionPagoFactura.trim()
+                            .ifBlank { (loteData["condicionPago"] as? String).orEmpty() },
+                        "vencimientoPago" to cmd.vencimientoPagoFactura.trim()
+                            .ifBlank { (loteData["fechaVencimientoPago"] as? String).orEmpty() },
+                        "guiaRetiro" to cmd.guiaRetiro.trim().uppercase(),
+                        "motivo" to cmd.motivo.trim(),
+                        "modalidadCompensacion" to cmd.modalidadCompensacion.trim(),
+                        "estado" to "PENDIENTE_NOTA_CREDITO",
+                        "usuarioRegistroEmail" to cmd.usuarioEmail,
+                        "creadoEl" to FieldValue.serverTimestamp()
+                    )
+                    tx.set(reclamoRef, reclamoData)
+                }
 
                 // 3.4. Actualización del historial físico del pedido (si proviene de una orden).
                 // Lista concreta (no arrayUnion): el doc puede moverse a historial en la misma tx.
@@ -270,7 +338,7 @@ internal object DevolucionProveedorHandler {
                 // 3.5. Registro durable en operaciones_compras
                 tx.set(opRef, journalData)
 
-                ResultadoOperacionFinanciera.Aplicada("Devolución registrada; stock actualizado. Nota de crédito pendiente.")
+                ResultadoOperacionFinanciera.Aplicada("Devolución registrada; stock actualizado.")
             }.await()
         } catch (e: Exception) {
             ClasificadorErrorFirestore.clasificar(

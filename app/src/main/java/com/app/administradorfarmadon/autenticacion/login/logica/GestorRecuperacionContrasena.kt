@@ -1,85 +1,198 @@
 package com.app.administradorfarmadon.autenticacion.login.logica
 
+import android.content.Context
 import android.util.Log
-import com.app.administradorfarmadon.autenticacion.listanegra.datos.esFallaConexion
 import com.app.administradorfarmadon.autenticacion.login.datos.LoginRepository
-import com.app.administradorfarmadon.compartido.codigoSoporte
+import com.app.administradorfarmadon.autenticacion.login.datos.RecuperacionSoporteRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 /**
- * Gestor del flujo de recuperación de contraseña por correo electrónico (R25).
+ * Gestor del flujo de recuperación de contraseña por chat directo con Soporte BRIXO (R25 / R8).
  *
- * Cumplimiento de Principios Arquitectónicos:
- * - **R25 (Modelo Padre-Hijos / SSOT):** Reporta los mensajes modales y el estado de carga exclusivamente
- *   a través de [LoginUiState.mensajeDialogo] y [LoginUiState.cargando], sin estados locales desconectados.
- * - **Sin fallos mudos (R19):** Todo error de red o de servicio se mapea a un mensaje transparente en español
- *   con código de soporte, sin exponer tecnicismos crudos al usuario.
+ * Reemplaza el envío automático de correos de Firebase Auth: abre un buzón directo
+ * con BrixoPanel para que el trabajador pida su clave y el agente se la entregue.
  */
 class GestorRecuperacionContrasena(
-    private val repository: LoginRepository,
+    @Suppress("UNUSED_PARAMETER") private val repository: LoginRepository,
     private val scope: CoroutineScope,
-    private val actualizarEstado: ((LoginUiState) -> LoginUiState) -> Unit
+    private val actualizarEstado: ((LoginUiState) -> LoginUiState) -> Unit,
+    private val soporteRepo: RecuperacionSoporteRepository = RecuperacionSoporteRepository()
 ) {
+    private val TAG = "GestorRecuperacionClave"
+    private var ticketJob: Job? = null
+    private var mensajesJob: Job? = null
+    private var envioJob: Job? = null
 
-    private val TAG = "GestorRecuperacionContrasena"
-    private var trabajo: Job? = null
-
-    /**
-     * Envía el enlace de recuperación al correo. Un solo envío en curso: dos
-     * toques no mandan dos correos. Si la persona cancela, el envío se corta y
-     * no queda ningún aviso fantasma.
-     */
-    fun recuperar(emailInput: String) {
-        if (trabajo?.isActive == true) return
-        val (esValido, resultadoVal) = ValidadorLogin.validarEmailRecuperacion(emailInput)
-        if (!esValido) {
-            actualizarEstado {
-                it.copy(
-                    mensajeDialogo = "Recuperar Contraseña" to resultadoVal
+    /** Abre el chat en vivo precargando el correo que la persona escribió en Login (R33). */
+    fun abrirChat(context: Context, emailEnLogin: String) {
+        val ticketId = soporteRepo.obtenerOCrearTicketId(context)
+        val (ultimoEmail, ultimoNombre) = soporteRepo.leerUltimoContextoLocal(context)
+        val emailInicial = emailEnLogin.trim().ifBlank { ultimoEmail }
+        actualizarEstado { st ->
+            st.copy(
+                chatRecuperacion = EstadoChatRecuperacion(
+                    ticketId = ticketId,
+                    email = emailInicial,
+                    nombre = ultimoNombre,
+                    borrador = "Hola, olvidé mi contraseña para entrar a Viora."
                 )
-            }
-            return
+            )
         }
-        val email = resultadoVal
-        actualizarEstado {
-            it.copy(cargando = true, detalleCarga = "Enviando el correo de recuperación...")
+        iniciarEscuchas(ticketId)
+    }
+
+    fun cerrarChat() {
+        cancelar()
+        actualizarEstado { it.copy(chatRecuperacion = null) }
+    }
+
+    fun actualizarEmail(valor: String) {
+        actualizarEstado { st ->
+            st.copy(chatRecuperacion = st.chatRecuperacion?.copy(email = valor, error = null))
         }
-        trabajo = scope.launch {
-            try {
-                repository.enviarCorreoRecuperacion(email)
-                actualizarEstado {
-                    it.copy(
-                        cargando = false,
-                        detalleCarga = "",
-                        mensajeDialogo = "Correo Enviado" to "Hemos enviado un enlace a $email para que puedas restablecer tu contraseña."
+    }
+
+    fun actualizarNombre(valor: String) {
+        actualizarEstado { st ->
+            st.copy(chatRecuperacion = st.chatRecuperacion?.copy(nombre = valor, error = null))
+        }
+    }
+
+    fun actualizarBorrador(valor: String) {
+        actualizarEstado { st ->
+            st.copy(chatRecuperacion = st.chatRecuperacion?.copy(borrador = valor, error = null))
+        }
+    }
+
+    fun enviarMensaje(context: Context) {
+        if (envioJob?.isActive == true) return
+        val actual = obtenerSnapshot ?: return
+        val email = actual.email.trim()
+        val nombre = actual.nombre.trim()
+        val texto = actual.borrador.trim()
+        val ticketId = actual.ticketId
+
+        soporteRepo.guardarContextoLocal(context, email, nombre)
+        actualizarEstado { st ->
+            st.copy(chatRecuperacion = st.chatRecuperacion?.copy(enviando = true, error = null))
+        }
+
+        envioJob = scope.launch {
+            val res = soporteRepo.enviarMensaje(
+                ticketId = ticketId,
+                email = email,
+                nombreOpcional = nombre,
+                texto = texto
+            )
+            res.onSuccess {
+                actualizarEstado { st ->
+                    st.copy(
+                        chatRecuperacion = st.chatRecuperacion?.copy(
+                            enviando = false,
+                            borrador = "",
+                            error = null
+                        )
                     )
                 }
-            } catch (e: CancellationException) {
-                // La persona canceló: no se avisa nada, no se inventa nada.
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "[LOGIN] No se pudo enviar el correo de recuperación: ${e.message}", e)
-                val sinConexion = esFallaConexion(e)
-                actualizarEstado {
-                    it.copy(
-                        cargando = false,
-                        detalleCarga = "",
-                        mensajeDialogo = "No pudimos enviar el correo" to (
-                            if (sinConexion) "Revisa tu internet e intenta de nuevo."
-                            else "No pudimos enviar el correo de recuperación. Verifica el correo e intenta de nuevo."
-                        ) + "\n\nCódigo para soporte: ${e.codigoSoporte()}"
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Error enviando mensaje recuperación: ${err.message}", err)
+                actualizarEstado { st ->
+                    st.copy(
+                        chatRecuperacion = st.chatRecuperacion?.copy(
+                            enviando = false,
+                            error = err.message ?: "No se pudo enviar tu mensaje. Reintenta."
+                        )
                     )
                 }
             }
         }
     }
 
-    /** Corta el envío en curso: la persona decidió no continuar. */
+    fun iniciarNuevaConsulta(context: Context) {
+        val actual = obtenerSnapshot
+        val nuevoId = soporteRepo.reiniciarTicketId(context)
+        actualizarEstado { st ->
+            st.copy(
+                chatRecuperacion = EstadoChatRecuperacion(
+                    ticketId = nuevoId,
+                    email = actual?.email.orEmpty(),
+                    nombre = actual?.nombre.orEmpty(),
+                    borrador = "Hola, olvidé mi contraseña para entrar a Viora."
+                )
+            )
+        }
+        iniciarEscuchas(nuevoId)
+    }
+
+    /** Mantiene compatibilidad de llamada directa si alguien la invoca con contexto aparte. */
+    fun recuperar(context: Context, emailInput: String) = abrirChat(context, emailInput)
+
+    /** Apaga las escuchas activas al cerrar el chat o la pantalla (R8). */
     fun cancelar() {
-        trabajo?.cancel()
-        trabajo = null
+        ticketJob?.cancel()
+        mensajesJob?.cancel()
+        envioJob?.cancel()
+        ticketJob = null
+        mensajesJob = null
+        envioJob = null
+    }
+
+    private var obtenerSnapshot: EstadoChatRecuperacion? = null
+
+    private fun iniciarEscuchas(ticketId: String) {
+        ticketJob?.cancel()
+        mensajesJob?.cancel()
+        ticketJob = scope.launch {
+            soporteRepo.observarTicket(ticketId)
+                .catch { e -> Log.w(TAG, "Error en escucha ticket: ${e.message}") }
+                .collect { est ->
+                    actualizarEstado { st ->
+                        val next = st.chatRecuperacion?.copy(
+                            estadoTicket = est,
+                            email = st.chatRecuperacion.email.ifBlank { est.usuarioEmail },
+                            nombre = st.chatRecuperacion.nombre.ifBlank { est.usuarioNombre }
+                        )
+                        obtenerSnapshot = next
+                        st.copy(chatRecuperacion = next)
+                    }
+                }
+        }
+        mensajesJob = scope.launch {
+            soporteRepo.observarMensajes(ticketId)
+                .catch { e ->
+                    actualizarEstado { st ->
+                        val next = st.chatRecuperacion?.copy(
+                            error = "Sin conexión para actualizar el chat (${e.message ?: "reintenta"})."
+                        )
+                        obtenerSnapshot = next
+                        st.copy(chatRecuperacion = next)
+                    }
+                }
+                .collect { msgs ->
+                    actualizarEstado { st ->
+                        val actualChat = st.chatRecuperacion
+                        val borradorAjustado = if (
+                            actualChat != null &&
+                            msgs.isNotEmpty() &&
+                            actualChat.borrador == "Hola, olvidé mi contraseña para entrar a Viora."
+                        ) "" else actualChat?.borrador.orEmpty()
+                        val next = actualChat?.copy(
+                            mensajes = msgs,
+                            borrador = borradorAjustado
+                        )
+                        obtenerSnapshot = next
+                        st.copy(chatRecuperacion = next)
+                    }
+                }
+        }
+    }
+
+    fun sincronizarSnapshot(estado: EstadoChatRecuperacion?) {
+        obtenerSnapshot = estado
     }
 }

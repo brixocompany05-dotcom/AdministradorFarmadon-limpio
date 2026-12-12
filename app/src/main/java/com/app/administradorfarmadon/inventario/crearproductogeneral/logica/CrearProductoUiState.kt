@@ -6,7 +6,9 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.EstadoCatalogo
 import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoGlobal
 import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion
+import com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.FichaHeredable
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.PresentacionSugeridaIa
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ProductoIaSugerencia
@@ -66,13 +68,16 @@ data class CrearProductoUiState(
     val permiteFraccionar: Boolean = false,
     /**
      * Condición de venta elegida por la persona o propuesta por la ayuda.
-     * Vacía = todavía no se eligió: para un medicamento es un pendiente real,
-     * no una venta libre silenciosa. Se guarda con la clave de [CondicionVenta].
+     * Vacía = todavía no se eligió: la puerta del guardado resuelve la
+     * salida segura (venta libre, o receta si el switch la marcó) para que
+     * la ficha de mostrador no se vuelva un trámite. Se guarda con la clave
+     * de [CondicionVenta].
      */
     val clasificacionControl: String = "",
     /**
      * Condición comercial elegida (COMERCIAL o GENERICO).
-     * Obligatoria para medicamentos.
+     * Opcional para medicamentos: lo elegido se valida de verdad, lo vacío
+     * no bloquea el alta.
      */
     val condicionComercial: String = "",
     val esMedicamentoManual: Boolean = false,
@@ -120,6 +125,12 @@ data class CrearProductoUiState(
     val presentacionGuardadaDetalle: String = "",
     /** true si el éxito corresponde a un borrador que ya se había guardado antes. */
     val productoYaExistia: Boolean = false,
+    /**
+     * true si la ficha ya estaba guardada con otros datos y los cambios nuevos
+     * de la pantalla no se escribieron. La ficha guardada sigue siendo la
+     * verdad; la persona la revisa desde "Ver ficha".
+     */
+    val cambiosNoGuardados: Boolean = false,
     // Precio de venta que la persona puede fijar justo después del alta.
     // Vive en el estado (no en la pantalla) para sobrevivir al giro y para que
     // la UI solo dibuje: el dueño del dato es este estado.
@@ -318,8 +329,14 @@ data class CrearProductoUiState(
 
     /**
      * Campos obligatorios que faltan, en el MISMO orden en que se ven en la
-     * ficha: Nombre, Categoría, los datos del medicamento (solo si aplica) y
-     * la Presentación.
+     * ficha: Nombre, Categoría, el principio activo (solo si es medicamento)
+     * y la Presentación.
+     *
+     * La ficha de mostrador no es un trámite de 7 campos: el medicamento nace
+     * con lo esencial; concentración, forma, laboratorio, registro sanitario y
+     * condiciones se completan cuando la persona los tenga a mano y no
+     * bloquean el guardado. Las dosis de los principios ADICIONALES sí las
+     * exige la puerta del guardado y se listan para corregirlas aquí.
      *
      * Ese orden es el que usa la línea "Falta: …" y el salto al primer campo,
      * para que la guía coincida con lo que el ojo encuentra al subir.
@@ -328,48 +345,23 @@ data class CrearProductoUiState(
         get() = buildList {
             if (nombre.trim().length < 3) add("Nombre")
             if (categoriaNombre.trim().isBlank()) add("Categoría")
-            if (esMedicamento) {
-                if (principioActivo.trim().isBlank()) add("Principio activo")
-                val (valPrin, uniPrin) = CatalogoFarmaceutico.separarDosis(concentracionFarmaceutica)
-                val uniPrinNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(uniPrin)
-                if (concentracionFarmaceutica.trim().isBlank() ||
-                    !CatalogoFarmaceutico.esDosisValida(valPrin, uniPrinNorm) ||
-                    CatalogoFarmaceutico.errorFormaYConcentracion(formaFarmaceutica, uniPrinNorm) != null
+            if (esMedicamento && principioActivo.trim().isBlank()) add("Principio activo")
+            principiosActivosAdicionales.forEach { principio ->
+                val (valAdi, uniAdi) = CatalogoFarmaceutico.separarDosis(principio.concentracion)
+                val uniAdiNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(uniAdi)
+                if (principio.concentracion.trim().isBlank() ||
+                    !CatalogoFarmaceutico.esDosisValida(valAdi, uniAdiNorm)
                 ) {
-                    add("Concentración")
+                    add("Concentración de ${principio.nombre}")
                 }
-                principiosActivosAdicionales.forEach { principio ->
-                    val (valAdi, uniAdi) = CatalogoFarmaceutico.separarDosis(principio.concentracion)
-                    val uniAdiNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(uniAdi)
-                    if (principio.concentracion.trim().isBlank() ||
-                        !CatalogoFarmaceutico.esDosisValida(valAdi, uniAdiNorm) ||
-                        CatalogoFarmaceutico.errorFormaYConcentracion(formaFarmaceutica, uniAdiNorm) != null
-                    ) {
-                        add("Concentración de ${principio.nombre}")
-                    }
-                }
-                if (formaFarmaceutica.trim().isBlank()) add("Forma farmacéutica")
             }
-            // El laboratorio se elige justo antes de la presentación en la ficha.
-            if (esMedicamento && laboratorio.trim().isBlank()) add("Laboratorio")
-            if (esMedicamento && registroSanitario.trim().isBlank()) add("Registro sanitario")
             if (empaque.trim().isBlank()) add("Envase")
             if (cantidadContenido.trim().isBlank() ||
                 cantidadContenido.trim().replace(',', '.').toDoubleOrNull()?.let { it <= 0 } == true ||
-                GuardasCrearProducto.contenidoSuperaTope(cantidadContenido) ||
+                GuardasFichaProducto.contenidoSuperaTope(cantidadContenido) ||
                 CatalogoEmpaques.errorCantidadYUnidad(cantidadContenido, unidadMedida) != null
             ) add("Contenido")
             if (unidadMedida.trim().isBlank()) add("Unidad")
-            // La condición de venta vive en "Venta y cuidados", después de la
-            // presentación: por eso se revisa al final. Es obligatoria para
-            // medicamentos; sin una clave reconocida el producto no debe nacer
-            // como venta libre.
-            if (esMedicamento && CondicionVenta.desdeClave(clasificacionControl) == null) {
-                add("Condición de venta")
-            }
-            if (esMedicamento && condicionComercial.isBlank()) {
-                add("Condición comercial")
-            }
         }
 
     /**
@@ -385,7 +377,7 @@ data class CrearProductoUiState(
             if (!CatalogoEmpaques.combinaEnvaseYUnidad(empaque, unidadMedida)) return@run false
             if (CatalogoEmpaques.errorCantidadYUnidad(cantidadContenido, unidadMedida) != null) return@run false
             if (esMedicamento) {
-                val errCoherencia = GuardasCrearProducto.erroresDeCoherencia(
+                val errCoherencia = GuardasFichaProducto.erroresDeCoherencia(
                     esMedicamento = true,
                     formaFarmaceutica = formaFarmaceutica,
                     unidadMedida = unidadMedida,
@@ -414,30 +406,32 @@ data class CrearProductoUiState(
         )
 
     /**
-     * Envases que combinan con la unidad del contenido y con la forma farmacéutica.
+     * Envases válidos para la ficha.
+     *
+     * Dependen solo de la forma farmacéutica, nunca de la unidad: el envase es
+     * la decisión padre y su lista no puede encogerse por la unidad que él
+     * mismo propuso (R18).
      */
     val empaquesCompatiblesFicha: List<String>
         get() {
-            val porUnidad = CatalogoEmpaques.obtenerEmpaquesPorUnidad(unidadMedida)
+            val todos = CatalogoEmpaques.EMPAQUES_VALIDOS
             return if (esMedicamento) {
-                CatalogoFarmaceutico.obtenerEmpaquesPorForma(formaFarmaceutica, porUnidad)
+                CatalogoFarmaceutico.obtenerEmpaquesPorForma(formaFarmaceutica, todos)
             } else {
-                porUnidad
+                todos
             }
         }
 
     /**
      * Unidades de contenido que combinan con el envase y con la forma farmacéutica.
+     * Es la dirección correcta: el envase filtra a la unidad, nunca al revés.
      */
     val unidadesContenidoCompatiblesFicha: List<String>
-        get() {
-            val porEmpaque = CatalogoEmpaques.obtenerUnidadesPorEmpaque(empaque)
-            return if (esMedicamento) {
-                CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(formaFarmaceutica, porEmpaque)
-            } else {
-                porEmpaque
-            }
-        }
+        get() = ReglaSeleccionPresentacion.unidadesCompatibles(
+            empaque = empaque,
+            esMedicamento = esMedicamento,
+            formaFarmaceutica = formaFarmaceutica
+        )
 
     /**
      * Dice si la presentación actual puede venderse fraccionada (envase divisible y más de 1 unidad contable).
@@ -459,7 +453,7 @@ data class CrearProductoUiState(
      * pueden olvidar de encender.
      */
     val tieneDatosSinGuardar: Boolean
-        get() = nombre.isNotBlank() || codigoBarras.isNotBlank() ||
+        get() = nombre.trim().length >= 2 || codigoBarras.isNotBlank() ||
             principioActivo.isNotBlank() || concentracionFarmaceutica.isNotBlank() ||
             principiosActivosAdicionales.isNotEmpty() ||
             formaFarmaceutica.isNotBlank() || registroSanitario.isNotBlank() ||
@@ -467,9 +461,8 @@ data class CrearProductoUiState(
             categoriaNombre.isNotBlank() ||
             proveedorNombre.isNotBlank() || empaque.isNotBlank() ||
             cantidadContenido.isNotBlank() || unidadMedida.isNotBlank() ||
-            requiereReceta || esRefrigerado || permiteFraccionar ||
-            clasificacionControl.isNotBlank() || condicionComercial.isNotBlank() ||
-            esMedicamentoManual
+            (precioVentaTexto.toDoubleOrNull() ?: 0.0) > 0.0 ||
+            clasificacionControl.isNotBlank() || condicionComercial.isNotBlank()
 
 
     /**

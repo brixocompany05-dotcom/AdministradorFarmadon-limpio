@@ -5,7 +5,7 @@ package com.app.administradorfarmadon.compras.logica
  */
 enum class EstadoPedidoCompra(val id: String, val etiqueta: String) {
     BORRADOR("BORRADOR", "Borrador"),
-    ENVIADO("ENVIADO", "En camino"),
+    ENVIADO("ENVIADO", "Por recibir"),
     ENTREGA_PARCIAL("ENTREGA_PARCIAL", "Entrega Parcial"),
     RECIBIDO("RECIBIDO", "Recibido Conforme"),
     COMPLETADA_AJUSTE("COMPLETADA_AJUSTE", "Cerrado con Ajuste"),
@@ -131,12 +131,47 @@ object MaquinaEstadosPedido {
 
     /**
      * Determina si la orden puede ser cancelada.
-     * Solo órdenes enviadas que no han recibido ningún paquete físico pueden cancelarse.
-     * Estado desconocido no puede cancelarse.
+     *
+     * Solo una orden enviada, sin entregas físicas, sin factura viva y sin
+     * dinero registrado puede cancelarse. Las actas de anulación no bloquean
+     * (la mercadería ya fue devuelta); una factura, un pago o una recepción
+     * física sí, porque cancelar rompería stock o dinero.
      */
-    fun puedeCancelar(estado: String, recepcionesCount: Int = 0): Boolean {
+    fun puedeCancelar(
+        estado: String,
+        entregasFisicas: Int = 0,
+        montoFacturado: Double = 0.0,
+        tieneFacturaViva: Boolean = false
+    ): Boolean {
         val st = EstadoPedidoCompra.desdeString(estado)
-        return st == EstadoPedidoCompra.ENVIADO && recepcionesCount == 0
+        return st == EstadoPedidoCompra.ENVIADO &&
+            entregasFisicas == 0 &&
+            montoFacturado <= 0.001 &&
+            !tieneFacturaViva
+    }
+
+    /**
+     * Determina si una orden abierta admite sumar nuevos productos desde el catálogo.
+     *
+     * Regla de integridad contable y física (F1, F2, R13):
+     * - Únicamente una orden en estado [EstadoPedidoCompra.ENVIADO] intacta —sin recepciones
+     *   registradas, sin unidades ingresadas y sin factura/monto establecido— admite sumar productos.
+     * - Cuando la orden ya está en [EstadoPedidoCompra.ENTREGA_PARCIAL], tiene entregas previas
+     *   o tiene una factura pactada (`montoFacturado > 0`), queda cerrada a agregados para no
+     *   descuadrar el comprobante ni el saldo físico pendiente; cualquier pedido adicional al
+     *   proveedor nace como una orden nueva independiente.
+     */
+    fun admiteSumarProductos(
+        estado: String,
+        recepcionesCount: Int = 0,
+        unidadesRecibidas: Int = 0,
+        montoFacturado: Double = 0.0
+    ): Boolean {
+        val st = EstadoPedidoCompra.desdeString(estado)
+        return st == EstadoPedidoCompra.ENVIADO &&
+            recepcionesCount == 0 &&
+            unidadesRecibidas == 0 &&
+            montoFacturado <= 0.001
     }
 
     /**

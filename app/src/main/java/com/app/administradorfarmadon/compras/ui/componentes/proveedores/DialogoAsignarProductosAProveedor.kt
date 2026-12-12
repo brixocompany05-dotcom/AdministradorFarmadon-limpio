@@ -30,14 +30,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.app.administradorfarmadon.compras.logica.esPlaceholderProveedor
 import com.app.administradorfarmadon.compras.logica.perteneceAProveedor
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ALTURA_DOCK_VIORA_DP
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
-import com.app.administradorfarmadon.inventario.compartido.ui.apple.BuscadorApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.ReglaDocumentoApple
@@ -125,16 +129,34 @@ fun DialogoAsignarProductosAProveedor(
         )
     }
 
+    val tecladoAsignar = LocalVioraKeyboardController.current
+    val tecladoVioraHabilitado by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
+    val focusManagerAsignar = LocalFocusManager.current
+    val tecladoVisible = tecladoAsignar?.visible == true && tecladoVioraHabilitado
+
     Dialog(
         onDismissRequest = { if (!vinculando) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ContenedorVentanaConTecladoViora {
+        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    top = 14.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = if (tecladoVisible) (tecladoAsignar?.reservaAlturaDp ?: ALTURA_DOCK_VIORA_DP) + 10.dp else 14.dp
+                ),
+            contentAlignment = if (tecladoVisible) Alignment.TopCenter else Alignment.Center
+        ) {
         Surface(
             modifier = Modifier
                 .widthIn(min = 520.dp, max = 580.dp)
                 .fillMaxWidth(0.92f)
-                .fillMaxHeight(0.85f)
-                .heightIn(min = 500.dp, max = 680.dp),
+                .fillMaxHeight(if (tecladoVisible) 0.96f else 0.85f)
+                .heightIn(min = 420.dp, max = 680.dp),
             shape = RoundedCornerShape(22.dp),
             color = EstiloApple.fondoTarjeta,
             border = BorderStroke(0.5.dp, EstiloApple.bordeSubbloque),
@@ -158,12 +180,15 @@ fun DialogoAsignarProductosAProveedor(
                         .padding(horizontal = 24.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    BuscadorApple(
-                        texto = busquedaProducto,
-                        onTextoCambiado = { busquedaProducto = it },
-                        marcador = "Buscar por nombre, código o categoría…",
-                        altoMin = 36.dp,
-                        colorPista = EstiloApple.fondoPista
+                    BuscadorLimpioProveedoresApple(
+                        valor = busquedaProducto,
+                        placeholder = "Buscar por nombre, código o categoría…",
+                        idCampo = "asignar_buscar_producto",
+                        etiquetaCampo = "Buscar medicamento",
+                        onValorChange = { busquedaProducto = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
                     )
 
                     SegmentoAppleControl(
@@ -290,6 +315,9 @@ fun DialogoAsignarProductosAProveedor(
                     }
                 )
             }
+        }
+        }
+        }
         }
     }
 }

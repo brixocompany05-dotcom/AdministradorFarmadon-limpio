@@ -1,99 +1,179 @@
 ---
 name: 08-firebase-android
-description: Protege contexto de farmacia y sucursal, frescura de datos, lecturas, escrituras atómicas, idempotencia y errores honestos de Firebase. Úsala en cualquier flujo que lea o escriba Firestore.
+description: Contrato técnico 2026 para Cloud Firestore en Android (Kotlin + Coroutines + KTX): aislamiento multi-sede, control de caché offline (Source.SERVER y SnapshotMetadata), consultas eficientes con Aggregate Queries, escritura segura y taxonomía estricta de errores R28.
 ---
 
-# Firebase Android — Datos correctos y vigentes
+# 08 — Firebase Android: Datos Correctos y Vigentes (2026)
 
-## Propósito
+## Regla madre
+Firebase nunca se usa "a ciegas": ninguna falla queda oculta, ningún dato se mezcla entre farmacias o sedes, el caché offline jamás se confunde con confirmación real del servidor y la pantalla solo muestra verdad verificada.
 
-Usar Firebase sin mezclar datos, mostrar información vieja, inventar valores, duplicar operaciones ni guardar cambios a medias.
+---
 
-Esta skill no promete que Firebase nunca falle. Exige que ninguna falla quede oculta, que los datos se mantengan íntegros y que la pantalla solo muestre lo que se ha verificado.
+## 1. Estímulos y Frenos Automáticos
+Si al escribir o revisar código en `datos/` detectas cualquiera de estas señales, DETENTE y corrige de inmediato:
 
-## 1. Contexto de farmacia y sucursal
+| Señal / Estímulo detectado | Acción obligatoria |
+| :--- | :--- |
+| `negocioId` o `sedeId` viene como parámetro libre de la UI en vez de la sesión oficial | **STOP (R1/R7).** Obtén el contexto exclusivamente desde el proveedor oficial de sesión y valida pertenencia antes de leer/escribir. |
+| Usas `doc.get().await()` (caché por defecto) para validar dinero, stock, caja o permisos | **USA `Source.SERVER` o `runTransaction`.** El caché offline puede devolver estado vencido sin avisar. |
+| Un `addSnapshotListener` manual se registra sin limpieza o sin cancelar al cambiar de sede | **MIGRA A KTX.** Usa `query.snapshots(MetadataChanges.INCLUDE)` encadenado con `flatMapLatest` sobre el flujo de sesión/sede. |
+| Descargas una colección completa para contar elementos, sumar montos o filtrar en memoria | **OPTIMIZA.** Filtra con `.whereEqualTo(...)` en Firestore, pagina con `.limit(N) + startAfter`, o usa Aggregate Queries (`count()`, `sum()`). |
+| Intentas usar `.select(...)` en el SDK de Android | **PROHIBIDO.** No existe en el SDK cliente de Android; usa documentos de resumen o subcolecciones diseñadas para lectura. |
+| Colocas `FieldValue.serverTimestamp()` dentro de una lista o `FieldValue.arrayUnion(...)` | **PROHIBIDO.** Firestore lo rechaza; úsalo solo en campos de primer nivel o submapas directos. En listas usa `Timestamp.now()` válido. |
+| Un `catch (e: Exception)` captura todo y devuelve `emptyList()`, `0` o `Result.failure("Error, intenta de nuevo")` | **CORRIGE (R28).** Relanza siempre `CancellationException`, loguea la excepción íntegra y mapea el código exacto de Firestore. |
+| Guardas precios, totales o costos como `Double` o `Float` | **INACEPTABLE.** Usa `Long` (céntimos) o `String` exacto desde `BigDecimal` para evitar errores de punto flotante. |
 
-- La farmacia actual siempre sale de la sesión oficial, nunca de la pantalla.
-- Cuando el dato pertenezca a una sucursal, también debe verificarse su sucursal.
-- Antes de mostrar o guardar un documento, hay que comprobar a qué farmacia y sucursal pertenece.
-- Si el contexto no existe o no coincide, la operación no debe continuar y se explica la causa.
-- Al cambiar de farmacia, sucursal, cuenta o pantalla, se cancelan las lecturas que pueden cancelarse y se descartan las respuestas tardías del contexto anterior.
-- La aplicación y las reglas del servidor deben impedir el acceso a datos de otra farmacia o de una sucursal no autorizada.
-- Cualquier cambio de permisos o reglas se propone al dueño antes de aplicarse.
+---
 
-## 2. Elección de la lectura
+## 2. Contexto Multi-Tenant y Ciclo de Vida Reactivo (R1 · R7)
+- **Fuente única de contexto:** `negocioId` y `sedeId` salen siempre de la sesión oficial autorizada, nunca de argumentos editables de pantalla.
+- **Verificación obligatoria:** Toda lectura y escritura valida que el documento pertenezca al `negocioId` (y `sedeId`, si aplica) activo. Si el contexto es nulo o no coincide, se aborta de inmediato con causa clara.
+- **Cancelación automática al cambiar contexto:** Toda observación en vivo se cuelga del flujo de sesión mediante `flatMapLatest`. Al cambiar de farmacia, sucursal o cuenta, los listeners anteriores se cancelan automáticamente y sus respuestas tardías se descartan.
+- **Reglas del servidor:** Tanto el código cliente como las Security Rules deben bloquear acceso cruzado. Prohibido modificar reglas o permisos sin aprobación expresa del dueño (R16).
 
-- **Escucha en vivo:** cuando la información puede cambiar mientras la persona decide.
-- **Recarga:** cuando una actualización breve no cambia la decisión y el flujo permite recargar.
-- **Lectura puntual:** para una acción inmediata, un dato inmutable o una consulta que no deja una vista mutable congelada. Antes de guardar, se vuelve a comprobar el estado actual.
+---
 
-Una lectura aislada no puede dejar una pantalla congelada indefinidamente.
+## 3. Estrategia de Lectura, Caché Offline y Eficiencia
 
-Cada lectura tiene un ámbito y un ciclo de vida definidos por la pantalla o flujo que la creó. Al salir o cambiar el contexto, se cancela si es posible y sus respuestas tardías se descartan.
+### A. Elección del tipo de lectura
+- **Escucha en vivo (`snapshots()`):** Cuando otro usuario o terminal puede cambiar el dato mientras la persona decide (ej. caja activa, stock en POS, órdenes en curso).
+- **Lectura puntual (`get(Source.SERVER)`):** Para datos críticos antes de decidir o acciones puntuales que exigen frescura garantizada.
+- **Lectura estándar (`get()`):** Solo para catálogos poco volátiles o vistas que toleran recarga manual explícita.
 
-Para evitar lecturas innecesarias:
+### B. Control de Caché Offline (Regla crítica Android)
+Firestore Android habilita caché local por defecto; por eso toda lectura crítica debe inspeccionar `snapshot.metadata`:
 
-- pedir solo los datos y campos necesarios;
-- filtrar antes de traer los registros;
-- pedirla por partes y limitar cuántas filas se traen cuando la lista sea grande;
-- mostrar el total o una indicación clara cuando la pantalla solo muestra una parte de los resultados;
-- no traer una colección completa para descartar registros dentro de la pantalla;
-- no recargar todo cuando solo cambió una lista, un detalle, un resumen o un contador.
+- `metadata.isFromCache`: Si es `true` en una operación de dinero, stock o cierre, no tratar como verdad confirmada del servidor; mostrar indicador claro de datos sin sincronizar o exigir `Source.SERVER`.
+- `metadata.hasPendingWrites`: Indica que el cambio solo existe en el dispositivo y aún no lo confirmó el servidor. Nunca anunciar "Guardado exitoso" hasta que la tarea/transacción confirme en el servidor.
 
-## 3. Revisión y guardado
+### C. Costo y Escalabilidad
+- **Filtrar en servidor:** Nunca bajar toda una colección para descartar filas en la app.
+- **Paginación real:** Listas grandes (historial, kardex, ventas) usan obligatoriamente `.orderBy(...) + .limit(N) + .startAfter(ultimoDoc)`, indicando en pantalla si existen más resultados.
+- **Aggregate Queries (2026):** Para contadores, totales o promedios de colecciones usar `query.count().get(AggregateSource.SERVER)` o `query.aggregate(AggregateField.sum("campo"))` en lugar de descargar documentos.
 
-- **Validación y escritura atómica (no releer por separado):** Una lectura seguida de una escritura independiente deja una ventana de carrera. La validación del estado y la escritura deben ejecutarse dentro de la misma transacción atómica (`runTransaction`), con precondición de versión o candado del servidor. No se confía en una lectura previa fuera de la transacción.
-- Si una acción cambia varios documentos que deben permanecer juntos, se guardan juntos o ninguno en una sola operación atómica. Si supera los límites atómicos de Firebase (ej. límite de 500 operaciones o servicios externos), se detiene la ejecución insegura inmediatamente, se explica la limitación técnica y se implementa una estrategia verificable de consistencia (ej. bitácora idempotente por fases con reconciliación) antes de continuar.
-- `FieldValue.serverTimestamp()` solo se usa en campos de primer nivel o submapos directos. Nunca se coloca dentro de arreglos ni de `arrayUnion()`; en listas se usa una fecha real válida.
-- Cuando una operación agrega, reduce, mueve o ajusta stock o lotes, se marca la actividad del producto mediante `ActividadProductoHelper` dentro del flujo común de escritura y de forma atómica. Ningún flujo de inventario puede omitir esa marca.
-- Solo se modifican los campos que cambian. El resto se conserva.
-- Las pantallas y el estado no acceden a Firebase directamente; usan la parte del proyecto encargada de leer y guardar datos.
-- No se adivinan identificadores, rutas, campos ni valores. Primero se comprueba la información real.
+---
 
-## 4. Repeticiones y cambios simultáneos (Autoridad: `11-blindaje-concurrencia`)
+## 4. Reglas Duras de Escritura en Firestore
+- **Validar y escribir dentro de la misma transacción:** Nunca hacer `get()` seguido de `update()` por separado para stock, saldos o estados críticos. Usar `runTransaction` (todas las lecturas antes que cualquier escritura).
+- **Actualización parcial:** Modificar únicamente los campos que cambiaron (`update(mapOf(...))` o `SetOptions.mergeFields(...)`). El resto del documento se conserva intacto.
+- **Marca atómica de actividad (R13):** Toda operación que agregue, reduzca, mueva o ajuste stock o lotes debe marcar la actividad del producto mediante `ActividadProductoHelper` dentro de la misma transacción atómica. Ningún flujo de inventario puede omitirla.
+- **Timestamps y tipos:**
+  - `FieldValue.serverTimestamp()` solo en campos raíz o submapas directos; nunca dentro de arrays ni `arrayUnion()`.
+  - Fechas consultables u ordenables en `com.google.firebase.Timestamp`, nunca strings formateados.
+  - Dinero en `Long` (céntimos) o `String` decimal exacto; prohibido `Double`/`Float`.
+- **Cero datos falsos:** Prohibido inyectar datos de prueba, relleno o estados decorativos en el Firestore real de la aplicación.
 
-- La protección contra doble toque, carreras, conflictos entre terminales, idempotencia y reintentos se rige por su skill especializada: **`11-blindaje-concurrencia`**.
-- **Persistencia en Firebase:** Cada escritura susceptible de duplicar dinero o stock debe registrar su huella/identificador único. En caso de conflicto de datos en el servidor, no se sobrescribe con datos viejos; se relee en la transacción y se notifica el estado real.
+---
 
-## 5. Verdad de los datos y de los errores
+## 5. Verdad de Datos y Taxonomía de Errores (R28)
 
-- El éxito se anuncia solo después de que Firebase confirme el guardado.
-- Si el guardado falla, la persona permanece en el mismo paso, conserva lo escrito cuando sea seguro y recibe la causa real y el siguiente paso.
-- Un error nunca se convierte en lista vacía, cero, estado simulado ni éxito.
-- **Errores honestos y comprensibles (no volcado técnico crudo):** La excepción original se registra íntegra en los logs para diagnóstico del desarrollador. A la persona se le muestra un mensaje claro en lenguaje de negocio, 100% fiel a la causa real (ej. "La sesión de caja fue cerrada en otra terminal", "Sin conexión con el servidor") con un siguiente paso visible. Nunca se exponen trazas crudas de código ni se inventan pretextos.
-- **Solo tres causas son errores aceptables (R28):** internet caído o sin conexión, sesión cerrada, vencida o revocada, y permiso denegado. Cada una se muestra con su causa real y una salida concreta: revisar la conexión y reintentar cuando vuelva; volver a iniciar sesión conservando lo escrito; pedir el acceso al administrador.
-- **Todo lo demás es un defecto, no un mensaje:** datos inválidos que no se validaron antes de enviar, contenido distinto, documento inexistente, estado inesperado, null, conflicto, regla de Firestore o fallo técnico se previenen o se corrigen en la causa raíz con validación antes de enviar, transacción, idempotencia, reconciliación o corrección de reglas/código. Prohibido presentarlos como "ocurrió un error, intenta de nuevo" o usar REINTENTAR como única solución.
-- **El reintento solo aplica a las tres causas aceptables:** debe conservar el trabajo, no duplicar la operación y decir qué se está reintentando. Si el reintento no puede resolver la causa, no es un error aceptable: es un defecto que debe corregirse.
-- **La causa debe ser real y verificada:** no se disfraza un defecto de "sin conexión" o "permiso denegado". Si la sesión o el permiso deberían ser válidos, es un defecto de configuración y se corrige.
-- No se declara falta de conexión antes de que Firebase confirme ese problema.
-- La pantalla distingue entre carga, vacío real, error real y datos anteriores que se están actualizando.
-- Si un flujo ejecuta varias consultas internas, todas comparten un solo camino de aviso y una sola recuperación: ninguna puede fallar en silencio mientras las demás siguen.
-- Las fechas y horas salen de una fuente real. Nunca se estiman, completan con datos falsos ni se escriben como si hubieran ocurrido.
-- No se crean datos de prueba, relleno, nombres de ejemplo ni estados decorativos en la aplicación real. Las pruebas automatizadas pueden usar datos aislados que nunca se inyecten en Firestore real.
-- Si no existen datos, la pantalla muestra el vacío real.
+### Reglas de honestidad
+- **Un error nunca se disfraza:** Prohibido devolver lista vacía, `0`, estado simulado o éxito cuando Firestore falla.
+- **4 estados visibles obligatorios:** La pantalla distingue explícitamente entre: Cargando, Vacío real, Error real y Actualizando con datos previos.
+- **Consultas múltiples coordinadas:** Si un flujo ejecuta varias consultas en paralelo, comparten un único manejo de error; ninguna falla en silencio.
+- **Logs completos, mensaje humano:** Registrar la excepción completa en logs técnicos; mostrar a la persona un mensaje de negocio fiel a la causa real con siguiente paso concreto, sin trazas crudas.
+- **Coroutines seguras:** En todo `try/catch`, si `e is CancellationException`, relanzarla siempre (`throw e`).
 
-## 6. Después de guardar
+### Clasificación estricta R28 (FirebaseFirestoreException.Code)
+Solo 3 causas son errores operativos aceptables (con botón de acción / reintento):
 
-- La acción se bloquea mientras está en proceso.
-- Si falla por internet, sesión o permiso denegado (las únicas causas reintentables, R28) y el contexto sigue siendo válido, no se cierra el formulario ni se borra el trabajo de la persona.
-- Si tiene éxito, se cierra el contexto consumido, se borra el estado temporal y se muestran los datos nuevos verificados.
-- Las listas, contadores, resúmenes y pantallas relacionadas que guardaban la versión anterior se actualizan.
-- Al presionar Atrás, la persona no vuelve a un formulario que ya se completó.
-- Si otra terminal cambia un dato que vuelve inválido el formulario, el formulario se cierra o se actualiza y la persona recibe una explicación clara.
+| Causa operativa (R28) | Códigos Firestore / Auth | Salida obligatoria en pantalla |
+| :--- | :--- | :--- |
+| 1. Sin conexión | `UNAVAILABLE`, `DEADLINE_EXCEEDED` | "Sin conexión con el servidor. Revisa tu internet y reintenta." (Conserva lo escrito). |
+| 2. Sesión inválida | `UNAUTHENTICATED` / token revocado | "Tu sesión venció. Inicia sesión nuevamente." (Conserva borrador seguro). |
+| 3. Permiso denegado | `PERMISSION_DENIED` (cuando el rol realmente no tiene acceso) | "No tienes permiso para esta acción. Solicita acceso al administrador." |
 
-## 7. Lista para dar por terminado
+Todo lo demás es un **DEFECTO** de código o configuración (prohibido taparlo con "Ocurrió un error, intenta de nuevo"):
 
-- [ ] Cada lectura y escritura comprueba la farmacia y, cuando corresponde, la sucursal.
-- [ ] No se muestra información de un contexto anterior.
-- [ ] Cada lectura tiene un ámbito y un ciclo de vida definidos.
-- [ ] Las consultas piden solo lo necesario.
-- [ ] La pantalla no queda congelada con datos viejos.
-- [ ] Las operaciones con varios datos se guardan completas o no se guardan.
-- [ ] Un doble toque, reintento o reconexión no duplica la operación.
-- [ ] Dos personas no pueden sobrescribirse sin detectar el conflicto.
-- [ ] Los errores muestran la causa real y no parecen éxito o vacío.
-- [ ] Solo internet, sesión o permiso denegado llegan como error operativo; cualquier otro fallo está corregido en la raíz o registrado como defecto abierto (R28).
-- [ ] Ningún flujo usa "intenta de nuevo" como única solución a un fallo que no sea de esas tres causas.
-- [ ] No se inventan datos, fechas, estados ni resultados.
-- [ ] Después de guardar, toda la pantalla refleja el estado nuevo.
-- [ ] Las pruebas o registros son proporcionales al impacto y demuestran estos puntos.
+- `FAILED_PRECONDITION` ➔ Índice compuesto faltante o precondición rota: crear índice o corregir consulta.
+- `INVALID_ARGUMENT` / deserialización null ➔ Corregir validación previa o modelo.
+- `NOT_FOUND` / `ALREADY_EXISTS` / `ABORTED` ➔ Resolver con transacción, idempotencia o reconciliación (y si otra terminal invalidó el dato, informar el estado real).
+- `PERMISSION_DENIED` cuando el usuario sí debería tener permiso ➔ Defecto en Security Rules o contexto mal enviado; se corrige de raíz.
+
+---
+
+## 6. Molde Canónico Kotlin / Firestore (2026)
+
+```kotlin
+class VentasFirestoreDataSource(
+    private val firestore: FirebaseFirestore,
+    private val sesionFlow: StateFlow<ContextoSesion?>
+) {
+    // 1. Escucha reactiva ligada al ciclo de vida del contexto (cancela y descarta al cambiar sede)
+    fun observarVentasActivas(limite: Long = 50L): Flow<EstadoLectura<List<VentaDto>>> =
+        sesionFlow.flatMapLatest { sesion ->
+            if (sesion == null) {
+                return@flatMapLatest flowOf(EstadoLectura.ErrorOperativo.SesionInvalida)
+            }
+            firestore.collection("negocios").document(sesion.negocioId)
+                .collection("sedes").document(sesion.sedeId)
+                .collection("ventas")
+                .orderBy("creadoEn", Query.Direction.DESCENDING)
+                .limit(limite)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    val items = snapshot.toObjects(VentaDto::class.java)
+                    EstadoLectura.Exito(
+                        datos = items,
+                        desdeCache = snapshot.metadata.isFromCache,
+                        pendienteSincronizar = snapshot.metadata.hasPendingWrites
+                    )
+                }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(mapearErrorFirestoreR28(e))
+                }
+        }
+
+    // 2. Aggregate Query 2026: contar en servidor sin descargar documentos
+    suspend fun contarVentasDelDia(negocioId: String, sedeId: String, inicioDia: Timestamp): Long {
+        val snapshot = firestore.collection("negocios").document(negocioId)
+            .collection("sedes").document(sedeId)
+            .collection("ventas")
+            .whereGreaterThanOrEqualTo("creadoEn", inicioDia)
+            .count()
+            .get(AggregateSource.SERVER)
+            .await()
+        return snapshot.count
+    }
+
+    // 3. Mapeo estricto R28: separa las 3 causas operativas de los defectos de raíz
+    private fun mapearErrorFirestoreR28(error: Throwable): EstadoLectura.Error {
+        Log.e("VentasFirestore", "Fallo Firestore", error)
+        val code = (error as? FirebaseFirestoreException)?.code
+        return when (code) {
+            FirebaseFirestoreException.Code.UNAVAILABLE,
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                EstadoLectura.ErrorOperativo.SinConexion
+            FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                EstadoLectura.ErrorOperativo.SesionInvalida
+            FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                EstadoLectura.ErrorOperativo.PermisoDenegado
+            else ->
+                // Defecto técnico (ej. FAILED_PRECONDITION, INVALID_ARGUMENT): nunca disfrazar de "reintentar"
+                EstadoLectura.DefectoTecnico(codigo = code?.name ?: "DESCONOCIDO", causa = error)
+        }
+    }
+}
+```
+
+---
+
+## 7. Delegación Estricta (Cero Duplicación)
+- Escrituras multirrama (`ParametrosPadre ➔ PaqueteContrato`), límite de 500 ops y estrategia no-atómica ➔ `06-ssot-padre-hijos` (R25).
+- Doble toque, carreras entre terminales, idempotencia y reintentos ➔ `09-blindaje-concurrencia`.
+- Cierre de formulario, botón bloqueado, navegación Atrás y refresco post-guardado ➔ `10-estado-post-mutacion`.
+- Separación `ui/` vs `datos/` (cero imports de Firebase en Compose) ➔ `03-arquitectura-limpia` (R5).
+
+---
+
+## 8. Gate de Auditoría Pre-Entrega
+Antes de dar por terminada cualquier integración con Firebase, verificar con evidencia real:
+
+- [ ] **Aislamiento (R1/R7):** Toda lectura/escritura usa `negocioId` y `sedeId` de la sesión oficial y cancela listeners al cambiar contexto (`flatMapLatest`).
+- [ ] **Vigencia real:** Operaciones de dinero/stock usan `runTransaction` o `Source.SERVER`; nunca se confunde `isFromCache`/`hasPendingWrites` con confirmación del servidor.
+- [ ] **Eficiencia:** Consultas filtradas en servidor, paginadas con `limit + startAfter`, y conteos/sumas con Aggregate Queries (sin descargar colecciones enteras).
+- [ ] **Escritura limpia:** Actualizaciones parciales, `serverTimestamp()` fuera de arrays, dinero sin `Double` y marca atómica con `ActividadProductoHelper` en todo flujo de inventario.
+- [ ] **R28 estricto:** `CancellationException` nunca silenciada; solo conexión, sesión o permiso llegan como error operativo reintentable; cualquier otro código se corrige en la raíz.
+- [ ] **Honestidad visual:** Ningún error se convierte en lista vacía, cero ni éxito simulado.

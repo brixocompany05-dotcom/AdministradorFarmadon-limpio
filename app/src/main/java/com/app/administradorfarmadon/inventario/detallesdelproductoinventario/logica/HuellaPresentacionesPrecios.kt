@@ -34,7 +34,11 @@ object HuellaPresentacionesPrecios {
      * @param presentaciones Presentaciones tal como las envió la persona.
      * @return Huella SHA-256 estable del contenido de la intención.
      */
-    fun calcular(productId: String, presentaciones: List<PresentacionProducto>): String {
+    fun calcular(
+        productId: String,
+        presentaciones: List<PresentacionProducto>,
+        presentacionConteoId: String = ""
+    ): String {
         val cuerpo = presentaciones
             .map { p ->
                 listOf(
@@ -44,11 +48,13 @@ object HuellaPresentacionesPrecios {
                     p.cantidad.toString(),
                     p.unidadMedida.trim(),
                     p.codigoBarras.trim(),
-                    p.precioventa.toString()
+                    p.precioventa.toString(),
+                    p.presentacionPadreId.trim(),
+                    p.esSoloConteo.toString()
                 ).joinToString("~")
             }
             .sorted()
             .joinToString("\n")
-        return HuellaOperacionCompras.calcular("PRECIOS|$productId|$cuerpo")
+        return HuellaOperacionCompras.calcular("PRECIOS|$productId|${presentacionConteoId.trim()}|$cuerpo")
     }
 }

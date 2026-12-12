@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="40dp"
+    android:height="40dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+
+    <!-- Bottom Shadow -->
+    <path
+        android:pathData="M7,34 C7,32 33,32 33,34 C33,36 7,36 7,34 Z"
+        android:fillColor="#40000000" />
+
+    <!-- Serrated Receipt Ticket Emerging -->
+    <path
+        android:pathData="M12,4 h16 v13 l-2,-2 l-2,2 l-2,-2 l-2,2 l-2,-2 l-2,2 l-2,-2 l-2,2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="20"
+                android:startY="4"
+                android:endX="20"
+                android:endY="18"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFF4F4F5" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Ticket Micro Text Lines -->
+    <path android:pathData="M15,7 h10 v1.5 H15 Z" android:fillColor="#FF71717A" />
+    <path android:pathData="M14,10 h12 v1.5 H14 Z" android:fillColor="#FF71717A" />
+    <path android:pathData="M16,13 h8 v1.5 H16 Z" android:fillColor="#FF2563EB" />
+
+    <!-- Printer Main Body -->
+    <path
+        android:pathData="M7,17 h26 a5,5 0 0,1 5,5 v9 a5,5 0 0,1 -5,5 H7 a5,5 0 0,1 -5,-5 v-9 a5,5 0 0,1 5,-5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="20"
+                android:startY="17"
+                android:endX="20"
+                android:endY="36"
+                android:type="linear">
+                <item android:color="#FF3F3F46" android:offset="0.0" />
+                <item android:color="#FF18181B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Top Bevel Highlight -->
+    <path
+        android:pathData="M7,17 h26 a5,5 0 0,1 5,5 v1 H2 v-1 a5,5 0 0,1 5,-5 Z"
+        android:fillColor="#60FFFFFF" />
+
+    <!-- Feed Slot Rim -->
+    <path
+        android:pathData="M9,16 h22 a2,2 0 0,1 2,2 v1 H7 v-1 a2,2 0 0,1 2,-2 Z"
+        android:fillColor="#FF18181B" />
+
+    <!-- Power LED -->
+    <path
+        android:pathData="M11,28 A1.5,1.5 0 1,1 11,31 A1.5,1.5 0 1,1 11,28 Z"
+        android:fillColor="#FF34D399" />
+</vector>

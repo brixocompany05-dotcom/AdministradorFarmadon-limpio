@@ -27,10 +27,20 @@ object PuertaDueno {
     }
 
     /**
-     * ¿Puede operar dinero (anular, ver costos)?
-     * Dueño siempre; encargados porque el dueño los nombró con la etiqueta.
+     * ¿Puede operar dinero (anular, devolver, ver costos, ajustar stock)?
+     *
+     * Primero manda el permiso granular de la sesión (`operar_dinero`), que el
+     * dueño puede encender o apagar por persona. Si la sesión aún no publicó
+     * sus permisos, se conserva el respaldo histórico por rol.
+     *
+     * @param rolNombre Rol de la persona consultada.
      */
     fun puedeOperarDinero(rolNombre: String = ""): Boolean {
+        if (PermisosSesion.estaInicializado() &&
+            (rolNombre.isBlank() || PermisosSesion.rolCoincide(rolNombre))
+        ) {
+            return PermisosSesion.operarDinero
+        }
         if (esDueno(rolNombre = rolNombre)) return true
         val r = rolNombre.trim().lowercase()
         return r == "administrador" || r == "supervisor"

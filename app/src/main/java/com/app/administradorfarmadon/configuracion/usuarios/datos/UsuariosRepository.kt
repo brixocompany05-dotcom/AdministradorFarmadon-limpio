@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.configuracion.usuarios.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import android.util.Log
 import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
@@ -59,7 +60,7 @@ class UsuariosRepository(
                 // Verdad, no silencio: el error sube para que la pantalla lo informe
                 // (no se muestra "Sin colaboradores" cuando hubo un fallo real de lectura).
                 Log.e(TAG, "Error escuchando usuarios subcoleccion: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -90,6 +91,8 @@ class UsuariosRepository(
             }
             @Suppress("UNCHECKED_CAST")
             val permisosModulos = (doc.get("permisosModulos") as? Map<String, Boolean>) ?: emptyMap()
+            @Suppress("UNCHECKED_CAST")
+            val permisosEspeciales = (doc.get("permisosEspeciales") as? Map<String, Boolean>) ?: emptyMap()
             UsuarioFarmacia(
                 id = doc.id,
                 clienteId = doc.getString("clienteId") ?: clienteId,
@@ -99,15 +102,16 @@ class UsuariosRepository(
                 email = doc.getString("email") ?: "",
                 rolId = doc.getString("rolId") ?: "",
                 rolNombre = rolNombre,
-                sucursalId = doc.getString("sucursalId") ?: "todas",
-                sucursalNombre = doc.getString("sucursalNombre") ?: "Todas las Sedes",
+                sucursalId = doc.getString("sucursalId").orEmpty(),
+                sucursalNombre = doc.getString("sucursalNombre") ?: "Sin sede",
                 acceso = doc.getBoolean("acceso") ?: true,
                 estado = doc.getString("estado") ?: if (doc.getBoolean("acceso") == false) "SUSPENDIDO" else "ACTIVO",
                 dadoDeBaja = dadoDeBaja,
                 esDueno = esDueno,
                 fechaCreacion = doc.get("fechaCreacion"),
                 actualizadoEn = doc.get("actualizadoEn"),
-                permisosModulos = permisosModulos
+                permisosModulos = permisosModulos,
+                permisosEspeciales = permisosEspeciales
             )
         } catch (e: Exception) {
             null
@@ -165,7 +169,7 @@ class UsuariosRepository(
                 if (error != null) {
                     // Verdad, no silencio: el error sube para que la pantalla lo informe.
                     Log.e(TAG, "Error escuchando sucursales para usuarios: ${error.message}", error)
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
 
@@ -206,7 +210,7 @@ class UsuariosRepository(
         val listener = ref.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando plan multi-sede: ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             // REGLA ÚNICA (F1): el tope de la suscripción vigente decide, no el
@@ -232,7 +236,8 @@ class UsuariosRepository(
         sucursalId: String,
         sucursalNombre: String,
         acceso: Boolean,
-        permisosModulos: Map<String, Boolean> = emptyMap()
+        permisosModulos: Map<String, Boolean> = emptyMap(),
+        permisosEspeciales: Map<String, Boolean> = emptyMap()
     ) {
         registroHandler.ejecutarGuardado(
             clienteId = clienteId,
@@ -247,7 +252,8 @@ class UsuariosRepository(
             sucursalId = sucursalId,
             sucursalNombre = sucursalNombre,
             acceso = acceso,
-            permisosModulos = permisosModulos
+            permisosModulos = permisosModulos,
+            permisosEspeciales = permisosEspeciales
         )
     }
 
@@ -269,10 +275,31 @@ class UsuariosRepository(
         estadoHandler.darDeBajaUsuario(clienteId, usuarioId, nombreUsuario, motivo)
     }
 
-    suspend fun enviarRestablecimientoPassword(email: String) {
+    /**
+     * Crea una solicitud en el chat de Soporte BRIXO para consultar la contraseña de un
+     * colaborador desde BrixoPanel (reemplaza el envío de correo de Firebase Auth).
+     */
+    suspend fun solicitarClaveASoporte(
+        nombre: String,
+        email: String,
+        rolNombre: String
+    ) {
         val emailLimpio = email.trim().lowercase()
-        if (emailLimpio.isBlank()) throw IllegalArgumentException("El colaborador no tiene un correo electrónico configurado.")
-        auth.sendPasswordResetEmail(emailLimpio).await()
+        if (emailLimpio.isBlank()) {
+            throw IllegalArgumentException("El colaborador no tiene un correo electrónico configurado.")
+        }
+        val nombreLimpio = nombre.trim().ifBlank { emailLimpio }
+        val desc = "Solicitud de contraseña para $nombreLimpio (${rolNombre.ifBlank { "Colaborador" }}, $emailLimpio). " +
+            "Por favor ayúdanos a revisar su clave de acceso en BrixoPanel."
+        val res = com.app.administradorfarmadon.soporte.datos.SoporteRepository().crearCasoEstructurado(
+            asunto = "Recuperar contraseña · $nombreLimpio",
+            categoria = com.app.administradorfarmadon.soporte.modelo.SoporteCategorias.USUARIOS,
+            prioridad = "ALTA",
+            descripcion = desc,
+            contextoProblema = "El colaborador olvidó su contraseña de acceso.",
+            contextoAccion = "Personal y permisos > Seguridad"
+        )
+        res.getOrThrow()
     }
 
     /**

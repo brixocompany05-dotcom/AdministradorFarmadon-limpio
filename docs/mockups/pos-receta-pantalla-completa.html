@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Farmadon · Receta médica en el POS (pantalla completa)</title>
+<style>
+  :root {
+    --fondo: #F5F5F7;
+    --tarjeta: #FFFFFF;
+    --superficie-2: #EBEBF0;
+    --borde: rgba(0, 0, 0, 0.06);
+    --texto: #1C1C1E;
+    --texto-2: #6E6E73;
+    --texto-3: #AEAEB2;
+    --acento: #0A84FF;
+    --acento-suave: rgba(10, 132, 255, 0.10);
+    --ambar: #E08600;
+    --ambar-suave: rgba(255, 159, 10, 0.14);
+    --verde: #2FA84F;
+    --verde-suave: rgba(52, 199, 89, 0.13);
+    --rojo: #FF3B30;
+    --elastica: cubic-bezier(0.34, 1.4, 0.64, 1);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+    background: #E3E3E8;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 16px 40px;
+    color: var(--texto);
+  }
+
+  /* ---------- Encabezado del demo ---------- */
+  .cabecera-demo { width: 1320px; max-width: 100%; margin-bottom: 18px; }
+  .cabecera-demo h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.3px; }
+  .cabecera-demo p { font-size: 13.5px; color: var(--texto-2); margin-top: 4px; }
+  .ruta-flujo { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .paso-flujo {
+    font-size: 12px; font-weight: 600; color: var(--texto-2);
+    background: #FFFFFF; border: 1px solid var(--borde);
+    border-radius: 999px; padding: 7px 14px;
+  }
+  .paso-flujo.activo { background: var(--acento); color: #FFF; border-color: transparent; }
+
+  /* ---------- Marco tablet ---------- */
+  .tablet {
+    width: 1320px; max-width: 100%;
+    background: #0B0B0C;
+    border-radius: 26px;
+    padding: 12px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.22);
+  }
+  .pantalla {
+    position: relative;
+    width: 1280px; height: 800px; max-width: 100%;
+    margin: 0 auto;
+    background: var(--fondo);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .barra-estado {
+    height: 32px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 22px; font-size: 12px; font-weight: 600; color: var(--texto);
+  }
+  .barra-estado .derecha { display: flex; gap: 10px; align-items: center; }
+  .barra-gestos {
+    position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
+    width: 150px; height: 5px; border-radius: 999px; background: rgba(0,0,0,0.28); z-index: 60;
+  }
+
+  /* ---------- POS (escena 1) ---------- */
+  .pos { display: flex; height: calc(100% - 32px); }
+  .riel {
+    width: 64px; background: transparent;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    padding-top: 14px;
+  }
+  .riel .icono-rail {
+    width: 44px; height: 44px; border-radius: 13px;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--texto-2);
+  }
+  .riel .icono-rail.activo { background: var(--acento-suave); color: var(--acento); }
+  .panel-izquierdo { flex: 1; display: flex; flex-direction: column; padding: 6px 0 26px; min-width: 0; }
+  .buscador {
+    margin: 0 14px 12px; height: 48px;
+    background: #E9E9EE; border-radius: 14px;
+    display: flex; align-items: center; gap: 10px; padding: 0 16px;
+    color: var(--texto-3); font-size: 15px;
+  }
+  .zona-carrito { flex: 1; overflow: hidden; padding: 0 14px; }
+  .item-carrito {
+    background: var(--tarjeta);
+    border: 1px solid var(--borde);
+    border-radius: 18px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+    transition: border-color 220ms var(--elastica);
+  }
+  .fila-identidad { display: flex; align-items: flex-start; gap: 12px; }
+  .item-carrito .nombre { font-size: 16.5px; font-weight: 650; letter-spacing: -0.2px; }
+  .item-carrito .detalle { font-size: 13px; color: var(--texto-2); margin-top: 3px; }
+  .item-carrito .precio { font-size: 16.5px; font-weight: 700; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .insignia {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; font-weight: 700;
+    border-radius: 999px; padding: 4px 10px; margin-top: 9px;
+  }
+  .insignia.receta-pendiente { background: var(--ambar-suave); color: var(--ambar); }
+  .insignia.receta-verificada { background: var(--verde-suave); color: var(--verde); }
+  .pie-carrito { display: flex; gap: 10px; padding: 10px 14px 0; }
+  .boton-secundario {
+    height: 44px; border-radius: 999px; border: none; cursor: pointer;
+    background: #E9E9EE; color: var(--texto); font-size: 13.5px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 7px; padding: 0 18px;
+    transition: transform 220ms var(--elastica);
+  }
+  .boton-secundario:active { transform: scale(0.96); }
+  .boton-vaciar { background: rgba(255, 59, 48, 0.10); color: var(--rojo); margin-left: auto; }
+
+  .panel-derecho {
+    width: 400px; background: var(--tarjeta);
+    margin: 6px 14px 26px 10px; border-radius: 22px;
+    border: 1px solid var(--borde);
+    padding: 22px; display: flex; flex-direction: column;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.05);
+  }
+  .etiqueta-seccion { font-size: 11px; font-weight: 700; letter-spacing: 1.1px; color: var(--texto-2); }
+  .total-fila { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 6px; }
+  .total-monto { font-size: 40px; font-weight: 800; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+  .total-sub { font-size: 12.5px; color: var(--texto-2); }
+  .divisor { height: 1px; background: var(--borde); margin: 16px 0; }
+  .campo-comprobante {
+    height: 48px; border-radius: 13px; border: 1px solid var(--borde);
+    background: #F6F6F8; display: flex; align-items: center; gap: 9px;
+    padding: 0 14px; color: var(--texto-3); font-size: 14px; margin-top: 10px;
+  }
+  .metodos { display: flex; gap: 10px; margin-top: 12px; }
+  .metodo {
+    height: 44px; border-radius: 13px; border: 1px solid var(--borde);
+    background: #F6F6F8; color: var(--texto); font-size: 14px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; cursor: pointer;
+    transition: all 220ms var(--elastica);
+  }
+  .metodo.activo { background: var(--acento-suave); border-color: rgba(10,132,255,0.35); color: var(--acento); }
+  .boton-cobrar {
+    margin-top: auto; height: 56px; border-radius: 999px; border: none; cursor: pointer;
+    background: var(--acento); color: #FFF; font-size: 16.5px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; gap: 9px;
+    transition: transform 220ms var(--elastica), background 220ms ease;
+  }
+  .boton-cobrar:active { transform: scale(0.97); }
+  .nota-cambio {
+    margin-top: 12px; font-size: 12px; color: var(--texto-2);
+    background: var(--superficie-2); border-radius: 12px; padding: 10px 12px; line-height: 1.45;
+  }
+  .nota-cambio b { color: var(--texto); }
+
+  /* ---------- Pantalla completa de receta (escena 2) ---------- */
+  .receta-fullscreen {
+    position: absolute; inset: 32px 0 0 0;
+    background: var(--fondo);
+    z-index: 40;
+    transform: translateY(103%);
+    transition: transform 300ms var(--elastica);
+    display: flex; flex-direction: column;
+    padding: 18px 0 30px;
+  }
+  .receta-fullscreen.visible { transform: translateY(0); }
+  .cabecera-receta {
+    width: 980px; max-width: calc(100% - 48px); margin: 0 auto 16px;
+    display: flex; align-items: center; gap: 14px;
+  }
+  .boton-volver {
+    width: 44px; height: 44px; border-radius: 999px; border: none; cursor: pointer;
+    background: var(--tarjeta); border: 1px solid var(--borde);
+    display: flex; align-items: center; justify-content: center; color: var(--texto);
+    transition: transform 220ms var(--elastica);
+  }
+  .boton-volver:active { transform: scale(0.93); }
+  .cabecera-receta .titulos { flex: 1; }
+  .cabecera-receta h2 { font-size: 22px; font-weight: 750; letter-spacing: -0.4px; }
+  .cabecera-receta p { font-size: 13px; color: var(--texto-2); margin-top: 2px; }
+  .cuerpo-receta {
+    width: 980px; max-width: calc(100% - 48px); margin: 0 auto;
+    flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto;
+    padding-bottom: 4px;
+  }
+  .tarjeta-receta {
+    background: var(--tarjeta); border: 1px solid var(--borde);
+    border-radius: 20px; padding: 18px 20px;
+  }
+  .titulo-tarjeta { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .titulo-tarjeta .chip-opcional {
+    font-size: 10.5px; font-weight: 700; color: var(--texto-2);
+    background: var(--superficie-2); border-radius: 999px; padding: 3px 9px; margin-left: 2px;
+  }
+  .lista-productos-receta { margin-top: 12px; display: flex; flex-direction: column; }
+  .producto-receta {
+    display: flex; align-items: center; gap: 12px;
+    padding: 11px 2px; font-size: 15px; font-weight: 600;
+  }
+  .producto-receta + .producto-receta { border-top: 1px solid var(--borde); }
+  .producto-receta .presentacion { font-size: 13px; font-weight: 500; color: var(--texto-2); }
+  .producto-receta .cantidad { margin-left: auto; font-size: 13px; color: var(--texto-2); font-variant-numeric: tabular-nums; }
+  .grilla-formulario { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .campo label { font-size: 11.5px; font-weight: 650; color: var(--texto-2); display: block; margin-bottom: 5px; }
+  .campo input {
+    width: 100%; height: 46px; border-radius: 12px; border: 1px solid var(--borde);
+    background: #F6F6F8; padding: 0 13px; font-size: 14px; font-family: inherit; color: var(--texto);
+    outline: none; transition: border-color 200ms ease, background 200ms ease;
+  }
+  .campo input:focus { border-color: rgba(10,132,255,0.5); background: #FFF; }
+  .campo.ancho-completo { grid-column: 1 / -1; }
+  .interruptor-fila {
+    grid-column: 1 / -1; display: flex; align-items: center; gap: 12px;
+    background: #F6F6F8; border: 1px solid var(--borde); border-radius: 12px; padding: 11px 14px;
+  }
+  .interruptor-fila .texto { flex: 1; }
+  .interruptor-fila .texto b { font-size: 13.5px; font-weight: 650; display: block; }
+  .interruptor-fila .texto span { font-size: 12px; color: var(--texto-2); }
+  .interruptor { width: 50px; height: 30px; border-radius: 999px; background: #D8D8DE; position: relative; cursor: pointer; transition: background 220ms ease; flex-shrink: 0; }
+  .interruptor::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px;
+    border-radius: 999px; background: #FFF; box-shadow: 0 2px 6px rgba(0,0,0,0.18);
+    transition: transform 220ms var(--elastica);
+  }
+  .interruptor.encendido { background: var(--verde); }
+  .interruptor.encendido::after { transform: translateX(20px); }
+
+  .pie-receta {
+    width: 980px; max-width: calc(100% - 48px); margin: 12px auto 0;
+    display: flex; align-items: center; gap: 16px;
+  }
+  .nota-libro { flex: 1; font-size: 12px; color: var(--texto-2); line-height: 1.5; }
+  .boton-confirmar-receta {
+    height: 52px; border-radius: 999px; border: none; cursor: pointer;
+    background: var(--acento); color: #FFF; font-size: 15.5px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 9px; padding: 0 30px;
+    transition: transform 220ms var(--elastica), background 220ms ease;
+    flex-shrink: 0;
+  }
+  .boton-confirmar-receta:active { transform: scale(0.97); }
+  .boton-confirmar-receta.modo-advertencia { background: var(--ambar); }
+
+  .aviso-parcial {
+    width: 980px; max-width: calc(100% - 48px); margin: 0 auto;
+    display: none; align-items: flex-start; gap: 10px;
+    background: var(--ambar-suave); border: 1px solid rgba(224, 134, 0, 0.25);
+    border-radius: 14px; padding: 12px 14px; font-size: 12.5px; color: #8A5B00; line-height: 1.45;
+    margin-bottom: 10px;
+  }
+  .aviso-parcial.visible { display: flex; animation: aparecer 220ms var(--elastica); }
+  @keyframes aparecer { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  /* ---------- Resultado (escena 3) ---------- */
+  .resultado {
+    position: absolute; inset: 0; z-index: 50;
+    background: rgba(245,245,247,0.92); backdrop-filter: blur(20px);
+    display: none; align-items: center; justify-content: center;
+  }
+  .resultado.visible { display: flex; animation: aparecer 240ms var(--elastica); }
+  .tarjeta-resultado {
+    background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 24px;
+    padding: 34px 40px; text-align: center; max-width: 460px;
+    box-shadow: 0 18px 50px rgba(0,0,0,0.10);
+  }
+  .sello-resultado {
+    width: 58px; height: 58px; border-radius: 999px; margin: 0 auto 16px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .sello-resultado.verde { background: var(--verde-suave); color: var(--verde); }
+  .tarjeta-resultado h3 { font-size: 19px; font-weight: 750; letter-spacing: -0.3px; }
+  .tarjeta-resultado p { font-size: 13.5px; color: var(--texto-2); margin-top: 7px; line-height: 1.5; }
+  .tarjeta-resultado .boton-secundario { margin-top: 20px; }
+</style>
+</head>
+<body>
+
+  <div class="cabecera-demo">
+    <h1>Receta médica en el POS · propuesta de pantalla completa</h1>
+    <p>La verificación se pide al confirmar el cobro, no al presionar el ítem. Sin pestañas: lista de productos en texto + formulario opcional del Libro.</p>
+    <div class="ruta-flujo">
+      <span class="paso-flujo paso1 activo">1 · Venta con recetas en el carrito</span>
+      <span class="paso-flujo paso2">2 · Cobrar → pantalla completa</span>
+      <span class="paso-flujo paso3">3 · Confirmar y asentar</span>
+    </div>
+  </div>
+
+  <div class="tablet">
+    <div class="pantalla" id="pantalla">
+
+      <div class="barra-estado">
+        <span>6:25 p.m.</span>
+        <div class="derecha">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="6" width="18" height="12" rx="2"/><line x1="23" y1="10" x2="23" y2="14"/></svg>
+        </div>
+      </div>
+
+      <!-- ESCENA 1 · POS al cobro -->
+      <div class="pos">
+        <div class="riel">
+          <div class="icono-rail"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2.5 3h2l2.6 12.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L22 7H6"/></svg></div>
+          <div class="icono-rail"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12l8.73-5.04"/><line x1="12" y1="22" x2="12" y2="12"/></svg></div>
+          <div class="icono-rail"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13" rx="1"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></div>
+          <div class="icono-rail"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
+          <div class="icono-rail"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+          <div class="icono-rail activo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></div>
+        </div>
+
+        <div class="panel-izquierdo">
+          <div class="buscador">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            Buscar producto por nombre o código de barras...
+          </div>
+          <div class="zona-carrito">
+            <div class="item-carrito">
+              <div class="fila-identidad">
+                <div>
+                  <div class="nombre">Amoxicilina 500 mg</div>
+                  <div class="detalle">Caja x 20 Tab · Lote L2611-849 (vence 07/2027)</div>
+                </div>
+                <div class="precio">S/ 12.00</div>
+              </div>
+              <span class="insignia receta-pendiente" id="badge-amoxi">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                Receta pendiente
+              </span>
+            </div>
+            <div class="item-carrito">
+              <div class="fila-identidad">
+                <div>
+                  <div class="nombre">Losartán 50 mg</div>
+                  <div class="detalle">Caja x 30 Tab · Lote L2609-112 (vence 03/2027)</div>
+                </div>
+                <div class="precio">S/ 8.50</div>
+              </div>
+              <span class="insignia receta-pendiente" id="badge-losartan">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                Receta pendiente
+              </span>
+            </div>
+            <div class="item-carrito">
+              <div class="fila-identidad">
+                <div>
+                  <div class="nombre">Paracetamol 500 mg</div>
+                  <div class="detalle">Blíster x 10 Tab · Lote L2610-077 (vence 11/2027)</div>
+                </div>
+                <div class="precio">S/ 3.50</div>
+              </div>
+            </div>
+          </div>
+          <div class="pie-carrito">
+            <button class="boton-secundario">Suspender</button>
+            <button class="boton-secundario">Suspendidas (0)</button>
+            <button class="boton-secundario">Guía</button>
+            <button class="boton-secundario boton-vaciar">Vaciar</button>
+          </div>
+        </div>
+
+        <div class="panel-derecho">
+          <div class="etiqueta-seccion">TOTAL A COBRAR</div>
+          <div class="total-fila">
+            <span class="total-sub">3 productos</span>
+            <span class="total-monto">S/ 24.00</span>
+          </div>
+          <div class="divisor"></div>
+          <div class="etiqueta-seccion">COMPROBANTE</div>
+          <div class="campo-comprobante">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            DNI (8) o RUC (11) opcional...
+          </div>
+          <div class="etiqueta-seccion" style="margin-top:16px;">MÉTODO DE COBRO</div>
+          <div class="metodos">
+            <button class="metodo activo">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/></svg>
+              Efectivo
+            </button>
+            <button class="metodo">Yape</button>
+          </div>
+          <button class="boton-cobrar" id="boton-cobrar" onclick="abrirReceta()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            Cobrar S/ 24.00
+          </button>
+          <div class="nota-cambio">
+            <b>Qué cambió:</b> el botón ya no se convierte en "Verificar receta médica". Cobras normal y la receta se pide una sola vez, al confirmar, para toda la venta.
+          </div>
+        </div>
+      </div>
+
+      <!-- ESCENA 2 · Pantalla completa de receta -->
+      <div class="receta-fullscreen" id="receta-fullscreen">
+        <div class="cabecera-receta">
+          <button class="boton-volver" onclick="cerrarReceta()" aria-label="Volver">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <div class="titulos">
+            <h2>Receta médica</h2>
+            <p>2 productos de esta venta requieren verificación del químico antes de asentar el cobro.</p>
+          </div>
+        </div>
+
+        <div class="cuerpo-receta">
+          <div class="tarjeta-receta">
+            <div class="titulo-tarjeta">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              Productos con receta en esta venta
+            </div>
+            <div class="lista-productos-receta">
+              <div class="producto-receta">
+                <span>Amoxicilina 500 mg</span>
+                <span class="presentacion">Caja x 20 Tab</span>
+                <span class="cantidad">1 unidad</span>
+              </div>
+              <div class="producto-receta">
+                <span>Losartán 50 mg</span>
+                <span class="presentacion">Caja x 30 Tab</span>
+                <span class="cantidad">1 unidad</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="tarjeta-receta">
+            <div class="titulo-tarjeta">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              Libro Oficial (DIGEMID)
+              <span class="chip-opcional">Opcional</span>
+            </div>
+            <div class="grilla-formulario">
+              <div class="campo">
+                <label>Número de receta</label>
+                <input id="f-numero" type="text" placeholder="Ej. R-001854" oninput="cambioFormulario()">
+              </div>
+              <div class="campo">
+                <label>Fecha de la receta</label>
+                <input id="f-fecha" type="text" placeholder="Ej. 30/11/2026" oninput="cambioFormulario()">
+              </div>
+              <div class="campo">
+                <label>Nombre del médico</label>
+                <input id="f-medico" type="text" placeholder="Ej. Dra. Quiroz Ramos" oninput="cambioFormulario()">
+              </div>
+              <div class="campo">
+                <label>Colegiatura</label>
+                <input id="f-colegiatura" type="text" placeholder="Ej. CMP 45821" oninput="cambioFormulario()">
+              </div>
+              <div class="campo">
+                <label>Nombre del paciente</label>
+                <input id="f-paciente" type="text" placeholder="Ej. Juan Pérez Soto" oninput="cambioFormulario()">
+              </div>
+              <div class="campo">
+                <label>Documento del paciente</label>
+                <input id="f-documento" type="text" placeholder="Ej. DNI 40218376" oninput="cambioFormulario()">
+              </div>
+              <div class="interruptor-fila">
+                <div class="texto">
+                  <b>Retener el documento físico</b>
+                  <span>La receta original queda archivada en la farmacia para el Libro.</span>
+                </div>
+                <div class="interruptor" id="interruptor-retenida" onclick="alternarRetenida()"></div>
+              </div>
+              <div class="campo ancho-completo">
+                <label>Observaciones</label>
+                <input id="f-observaciones" type="text" placeholder="Opcional..." oninput="cambioFormulario()">
+              </div>
+            </div>
+          </div>
+
+          <div class="aviso-parcial" id="aviso-parcial">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; margin-top:1px;"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>Hay datos del Libro a medias. Si confirmas de nuevo, se registrará como <b>verificación a la vista</b> (sin asiento en el Libro) y se descartará lo escrito. Completa los campos o borra el formulario.</span>
+          </div>
+        </div>
+
+        <div class="pie-receta">
+          <div class="nota-libro">
+            Si confirmas sin llenar el formulario, la dispensación se registra como <b>verificación a la vista</b>: el químico confirma que vio la receta física o digital, sin asiento en el Libro Oficial.
+          </div>
+          <button class="boton-confirmar-receta" id="boton-confirmar" onclick="confirmarReceta()">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            <span id="texto-confirmar">Confirmar receta</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- ESCENA 3 · Resultado -->
+      <div class="resultado" id="resultado">
+        <div class="tarjeta-resultado">
+          <div class="sello-resultado verde" id="sello-resultado">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <h3 id="titulo-resultado">Venta asentada</h3>
+          <p id="detalle-resultado">Verificación a la vista confirmada para 2 productos. El cobro continúa con el método Efectivo.</p>
+          <button class="boton-secundario" onclick="reiniciarDemo()">Reiniciar demo</button>
+        </div>
+      </div>
+
+      <div class="barra-gestos"></div>
+    </div>
+  </div>
+
+<script>
+  var advertenciaArmada = false;
+
+  function marcarPaso(activo) {
+    document.querySelectorAll('.paso-flujo').forEach(function (paso, i) {
+      paso.classList.toggle('activo', i === activo - 1);
+    });
+  }
+
+  function abrirReceta() {
+    document.getElementById('receta-fullscreen').classList.add('visible');
+    marcarPaso(2);
+  }
+
+  function cerrarReceta() {
+    document.getElementById('receta-fullscreen').classList.remove('visible');
+    document.getElementById('aviso-parcial').classList.remove('visible');
+    document.getElementById('boton-confirmar').classList.remove('modo-advertencia');
+    document.getElementById('texto-confirmar').textContent = 'Confirmar receta';
+    advertenciaArmada = false;
+    marcarPaso(1);
+  }
+
+  /* El formulario cuenta como "a medias" si escribiste algo en los campos clave
+     (número, fecha, médico o paciente) pero no los tienes los cuatro completos. */
+  function formularioAMedias() {
+    var numero = document.getElementById('f-numero').value.trim();
+    var fecha = document.getElementById('f-fecha').value.trim();
+    var medico = document.getElementById('f-medico').value.trim();
+    var paciente = document.getElementById('f-paciente').value.trim();
+    var formularioVacio = !numero && !fecha && !medico && !paciente &&
+      !document.getElementById('f-colegiatura').value.trim() &&
+      !document.getElementById('f-documento').value.trim() &&
+      !document.getElementById('f-observaciones').value.trim() &&
+      !document.getElementById('interruptor-retenida').classList.contains('encendido');
+    var claves = [numero, fecha, medico, paciente];
+    var clavesCompletas = claves.every(function (v) { return v !== ''; });
+    return !formularioVacio && !clavesCompletas;
+  }
+
+  function cambioFormulario() {
+    if (advertenciaArmada) {
+      advertenciaArmada = false;
+      document.getElementById('aviso-parcial').classList.remove('visible');
+      document.getElementById('boton-confirmar').classList.remove('modo-advertencia');
+      document.getElementById('texto-confirmar').textContent = 'Confirmar receta';
+    }
+  }
+
+  function confirmarReceta() {
+    var aMedias = formularioAMedias();
+    if (aMedias && !advertenciaArmada) {
+      advertenciaArmada = true;
+      document.getElementById('aviso-parcial').classList.add('visible');
+      document.getElementById('boton-confirmar').classList.add('modo-advertencia');
+      document.getElementById('texto-confirmar').textContent = 'Confirmar de todos modos';
+      return;
+    }
+
+    var conAsiento = !aMedias && !formularioVacioTotal();
+    document.getElementById('titulo-resultado').textContent = 'Venta asentada · S/ 24.00';
+    document.getElementById('detalle-resultado').textContent = conAsiento
+      ? 'Asiento registrado en el Libro Oficial (DIGEMID) para 2 productos. El cobro continúa con el método Efectivo.'
+      : 'Verificación a la vista confirmada para 2 productos, sin asiento en el Libro. El cobro continúa con el método Efectivo.';
+    document.getElementById('resultado').classList.add('visible');
+    marcarPaso(3);
+  }
+
+  function formularioVacioTotal() {
+    return !['f-numero', 'f-fecha', 'f-medico', 'f-colegiatura', 'f-paciente', 'f-documento', 'f-observaciones']
+      .some(function (id) { return document.getElementById(id).value.trim() !== ''; }) &&
+      !document.getElementById('interruptor-retenida').classList.contains('encendido');
+  }
+
+  function alternarRetenida() {
+    document.getElementById('interruptor-retenida').classList.toggle('encendido');
+    cambioFormulario();
+  }
+
+  function reiniciarDemo() {
+    document.getElementById('resultado').classList.remove('visible');
+    cerrarReceta();
+    ['f-numero', 'f-fecha', 'f-medico', 'f-colegiatura', 'f-paciente', 'f-documento', 'f-observaciones']
+      .forEach(function (id) { document.getElementById(id).value = ''; });
+    document.getElementById('interruptor-retenida').classList.remove('encendido');
+    document.getElementById('badge-amoxi').className = 'insignia receta-verificada';
+    document.getElementById('badge-amoxi').innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Receta verificada';
+    document.getElementById('badge-losartan').className = 'insignia receta-verificada';
+    document.getElementById('badge-losartan').innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Receta verificada';
+  }
+</script>
+</body>
+</html>

@@ -7,9 +7,9 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActiv
 import com.app.administradorfarmadon.inventario.compartido.modelo.PrincipioActivoProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.compartido.modelo.stockDisponibleFisico
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CondicionVenta
-import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.GuardasCrearProducto
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.logica.CondicionVenta
+import com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
 
 /**
  * Decide si una carga que termina tarde todavía vale.
@@ -94,18 +94,31 @@ data class EditarProductoUiState(
     val isLoading: Boolean = true,
     val estadoGuardado: EstadoGuardadoEdicion = EstadoGuardadoEdicion.IDLE,
     val mensajeErrorGuardado: String? = null,
+    /**
+     * Verdadero solo cuando el último fallo se puede resolver reintentando:
+     * internet, sesión vencida o permiso denegado (R28). Un error de negocio
+     * (dato inválido, stock, código repetido) se corrige en la ficha y no
+     * muestra el botón de reintentar.
+     */
+    val errorReintentable: Boolean = false,
     // Checklist real del guardado (mismo idioma visual que Crear): la pantalla
     // solo enciende el paso que el guardado avisa cuando de verdad ocurre.
-    val faseVerificacionActual: com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FaseVerificacion? = null,
-    val fasesCompletadas: List<com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FaseVerificacion> = emptyList(),
+    val faseVerificacionActual: com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion? = null,
+    val fasesCompletadas: List<com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion> = emptyList(),
     // Paso exacto donde se detuvo un intento fallido (se muestra en rojo con su causa real).
-    val faseFallida: com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FaseVerificacion? = null,
+    val faseFallida: com.app.administradorfarmadon.inventario.compartido.logica.FaseVerificacion? = null,
     // Aviso por nombre muy parecido (typo de 2 letras) con la misma presentación:
     // no bloquea solo; la persona confirma si es un producto distinto.
     val parecidoPorConfirmar: com.app.administradorfarmadon.inventario.compartido.modelo.ProductoSimilar? = null,
     // Confirmación humana del aviso de parecido: salta el aviso una sola vez.
     // Vive en el estado (no en una variable suelta) para un solo flujo.
     val permitirParecidoPendiente: Boolean = false,
+    /**
+     * Verdadero cuando la persona pidió convertir un medicamento en producto
+     * general y hay ficha clínica que borrar. La pantalla pide confirmación
+     * antes de ejecutar el borrado; cancelar deja todo como estaba.
+     */
+    val confirmarCambioAGeneral: Boolean = false,
     val fieldErrors: Map<String, String> = emptyMap(),
     
     // Producto Original para comparación exacta de cambios
@@ -175,15 +188,47 @@ data class EditarProductoUiState(
         get() = CatalogoFarmaceutico.obtenerUnidadesConcentracionPorForma(formaFarmaceutica)
 
     /**
+     * Formas farmacéuticas que no contradicen el envase, la unidad de contenido
+     * ni la dosis escrita. Con el envase sin elegir devuelve el catálogo
+     * completo: la lista solo filtra cuando la persona ya eligió presentación.
+     */
+    val formasFarmaceuticasDisponibles: List<String>
+        get() = CatalogoFarmaceutico.obtenerFormasCompatibles(
+            empaque = empaque,
+            unidadContenido = unidadMedida,
+            concentracionFarmaceutica = concentracionFarmaceutica
+        )
+
+    /**
+     * Dice si la pareja envase + unidad es la misma que ya estaba guardada.
+     *
+     * Una ficha vieja no queda atrapada por una regla nueva: puede conservar
+     * su presentación al editarse. Si la persona cambia envase o unidad, la
+     * validación estricta vuelve a aplicar.
+     */
+    val parejaFisicaHeredada: Boolean
+        get() = originalProduct?.let { original ->
+            original.empaque.equals(empaque.trim(), ignoreCase = true) &&
+                original.contenidoUnidad.equals(unidadMedida.trim(), ignoreCase = true)
+        } == true
+
+    /**
      * Empaques compatibles con la unidad y la forma farmacéutica de la ficha.
      */
     val empaquesCompatiblesFicha: List<String>
         get() {
             val porUnidad = CatalogoEmpaques.obtenerEmpaquesPorUnidad(unidadMedida)
-            return if (esMedicamento) {
+            val base = if (esMedicamento) {
                 CatalogoFarmaceutico.obtenerEmpaquesPorForma(formaFarmaceutica, porUnidad)
             } else {
                 porUnidad
+            }
+            return if (parejaFisicaHeredada && empaque.isNotBlank() &&
+                base.none { it.equals(empaque.trim(), ignoreCase = true) }
+            ) {
+                base + empaque.trim()
+            } else {
+                base
             }
         }
 
@@ -193,10 +238,17 @@ data class EditarProductoUiState(
     val unidadesContenidoCompatiblesFicha: List<String>
         get() {
             val porEmpaque = CatalogoEmpaques.obtenerUnidadesPorEmpaque(empaque)
-            return if (esMedicamento) {
-                CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(formaFarmaceutica, porEmpaque)
+            val base = if (esMedicamento) {
+                CatalogoFarmaceutico.obtenerUnidadesContenidoPorForma(formaFarmaceutica, empaque, porEmpaque)
             } else {
                 porEmpaque
+            }
+            return if (parejaFisicaHeredada && unidadMedida.isNotBlank() &&
+                base.none { it.equals(unidadMedida.trim(), ignoreCase = true) }
+            ) {
+                base + unidadMedida.trim()
+            } else {
+                base
             }
         }
 
@@ -225,11 +277,13 @@ data class EditarProductoUiState(
         isLoading = true,
         estadoGuardado = EstadoGuardadoEdicion.IDLE,
         mensajeErrorGuardado = null,
+        errorReintentable = false,
         faseVerificacionActual = null,
         fasesCompletadas = emptyList(),
         faseFallida = null,
         parecidoPorConfirmar = null,
         permitirParecidoPendiente = false,
+        confirmarCambioAGeneral = false,
         fieldErrors = emptyMap(),
         originalProduct = null,
         baselineSnapshot = null,
@@ -397,6 +451,17 @@ data class EditarProductoUiState(
                 (clasificacionControl.isNotBlank() && clasificacionControl != "VENTA_LIBRE")
 
     /**
+     * Modo elegido por la persona: General o Ficha Médica.
+     *
+     * Es distinto de [esMedicamento]: una ficha médica recién abierta puede
+     * todavía no tener datos clínicos, pero la pantalla debe mostrar sus campos
+     * y la isla debe marcar "Médico". El modo manda la interfaz; [esMedicamento]
+     * sigue describiendo si ya hay datos clínicos reales.
+     */
+    val modoMedicamento: Boolean
+        get() = tipoProducto.equals("MEDICAMENTO", ignoreCase = true) || esMedicamento
+
+    /**
      * Candado de la PRESENTACIÓN FÍSICA: verdadero cuando la ficha ya tiene
      * historia o stock.
      *
@@ -416,6 +481,58 @@ data class EditarProductoUiState(
     val stockActualFisico: Double
         get() = maxOf(stockDocFisico, originalProduct?.stockDisponibleFisico ?: 0.0)
 
+    /**
+     * Motivo exacto del candado de la presentación física.
+     *
+     * Distingue stock real de historial: un producto con 0 en stock pero con
+     * movimientos no puede decir "bloqueado por existencias (0)".
+     */
+    val motivoBloqueoPresentacion: String?
+        get() {
+            if (!hasStockOrHistory) return null
+            if (stockActualFisico > 0.001) {
+                val stock = if (stockActualFisico % 1.0 == 0.0) {
+                    stockActualFisico.toInt().toString()
+                } else {
+                    String.format(java.util.Locale.US, "%.2f", stockActualFisico)
+                }
+                return "Envase, contenido y unidad bloqueados por existencias ($stock)"
+            }
+            return "Envase, contenido y unidad bloqueados por historial de movimientos"
+        }
+
+    /** Motivo del candado de la ficha clínica cuando el producto ya tiene responsabilidades. */
+    val motivoBloqueoClinico: String?
+        get() {
+            if (!hasStockOrHistory) return null
+            return if (stockActualFisico > 0.001) {
+                "Ficha clínica bloqueada por existencias; el stock ya está registrado con estos datos."
+            } else {
+                "Ficha clínica bloqueada por historial de movimientos; el historial ya está registrado con estos datos."
+            }
+        }
+
+    /**
+     * Ficha clínica antigua a la que le faltan datos obligatorios.
+     *
+     * Se calcula contra la base cargada, no contra lo que la persona escribe:
+     * así la pantalla no cambia de modo a mitad de la reparación. Con stock o
+     * historial, una ficha incompleta se puede completar (es una reparación),
+     * pero el tipo no cambia y no se pueden quitar principios.
+     */
+    val fichaClinicaPorCompletar: Boolean
+        get() {
+            if (!modoMedicamento) return false
+            val base = baselineSnapshot ?: return false
+            return base.principioActivo.isBlank() ||
+                base.concentracionFarmaceutica.isBlank() ||
+                base.formaFarmaceutica.isBlank() ||
+                base.laboratorio.isBlank() ||
+                base.registroSanitario.isBlank() ||
+                CondicionVenta.desdeClave(base.clasificacionControl) == null ||
+                base.condicionComercial.isBlank()
+        }
+
     val maxPresentacionSecundaria: Double
         get() {
             val orig = originalProduct ?: return 0.0
@@ -434,15 +551,18 @@ data class EditarProductoUiState(
 
     val envaseYUnidadCombinan: Boolean
         get() = run {
-            if (!CatalogoEmpaques.combinaEnvaseYUnidad(empaque, unidadMedida)) return@run false
+            if (!parejaFisicaHeredada && !CatalogoEmpaques.combinaEnvaseYUnidad(empaque, unidadMedida)) {
+                return@run false
+            }
             if (CatalogoEmpaques.errorCantidadYUnidad(cantidadContenido, unidadMedida) != null) return@run false
-            if (esMedicamento) {
-                val errCoherencia = GuardasCrearProducto.erroresDeCoherencia(
+            if (modoMedicamento) {
+                val errCoherencia = GuardasFichaProducto.erroresDeCoherencia(
                     esMedicamento = true,
                     formaFarmaceutica = formaFarmaceutica,
                     unidadMedida = unidadMedida,
                     concentracionFarmaceutica = concentracionFarmaceutica,
-                    empaque = empaque
+                    empaque = empaque,
+                    permitirParejaHeredada = parejaFisicaHeredada
                 )
                 if (errCoherencia.isNotEmpty()) return@run false
             }
@@ -451,56 +571,76 @@ data class EditarProductoUiState(
 
     val camposPendientes: List<String>
         get() = buildList {
+            // La ficha de mostrador no es un trámite de 7 campos: el
+            // medicamento nace con lo esencial (nombre, categoría, principio
+            // activo y presentación); concentración, forma, laboratorio,
+            // registro sanitario y condiciones se completan cuando la persona
+            // los tenga a mano y no bloquean el guardado.
             if (nombre.trim().length < 3) add("Nombre")
             if (categoriaNombre.trim().isBlank()) add("Categoría")
-            if (esMedicamento) {
-                if (principioActivo.trim().isBlank()) add("Principio activo")
-                val (valPrin, uniPrin) = CatalogoFarmaceutico.separarDosis(concentracionFarmaceutica)
-                val uniPrinNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(uniPrin)
-                if (concentracionFarmaceutica.trim().isBlank() ||
-                    !CatalogoFarmaceutico.esDosisValida(valPrin, uniPrinNorm) ||
-                    CatalogoFarmaceutico.errorFormaYConcentracion(formaFarmaceutica, uniPrinNorm) != null
+            if (modoMedicamento && principioActivo.trim().isBlank()) add("Principio activo")
+            // Las dosis de los principios ADICIONALES sí las exige la puerta
+            // del guardado: una ficha que las trae incompletas se corrige aquí.
+            principiosActivosAdicionales.forEach { principio ->
+                val (valAdi, uniAdi) = CatalogoFarmaceutico.separarDosis(principio.concentracion)
+                val uniAdiNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(uniAdi)
+                if (principio.concentracion.trim().isBlank() ||
+                    !CatalogoFarmaceutico.esDosisValida(valAdi, uniAdiNorm)
                 ) {
-                    add("Concentración")
+                    add("Concentración de ${principio.nombre}")
                 }
-                principiosActivosAdicionales.forEach { principio ->
-                    val (valAdi, uniAdi) = CatalogoFarmaceutico.separarDosis(principio.concentracion)
-                    val uniAdiNorm = CatalogoFarmaceutico.normalizarUnidadConcentracion(uniAdi)
-                    if (principio.concentracion.trim().isBlank() ||
-                        !CatalogoFarmaceutico.esDosisValida(valAdi, uniAdiNorm) ||
-                        CatalogoFarmaceutico.errorFormaYConcentracion(formaFarmaceutica, uniAdiNorm) != null
-                    ) {
-                        add("Concentración de ${principio.nombre}")
-                    }
-                }
-                if (formaFarmaceutica.trim().isBlank()) add("Forma farmacéutica")
-                if (laboratorio.trim().isBlank()) add("Laboratorio")
-                if (registroSanitario.trim().isBlank()) add("Registro sanitario")
             }
             if (empaque.trim().isBlank()) add("Envase")
             if (cantidadContenido.trim().isBlank() ||
                 cantidadContenido.trim().replace(',', '.').toDoubleOrNull()?.let { it <= 0 } == true ||
-                GuardasCrearProducto.contenidoSuperaTope(cantidadContenido) ||
+                GuardasFichaProducto.contenidoSuperaTope(cantidadContenido) ||
                 CatalogoEmpaques.errorCantidadYUnidad(cantidadContenido, unidadMedida) != null
             ) {
                 add("Contenido")
             }
             if (unidadMedida.trim().isBlank()) add("Unidad")
-            if (esMedicamento && CondicionVenta.desdeClave(clasificacionControl) == null) {
-                add("Condición de venta")
-            }
-            if (esMedicamento && condicionComercial.isBlank()) {
-                add("Condición comercial")
-            }
         }
 
     val listoParaGuardar: Boolean
-        get() = isAnyFieldChanged &&
+        get() = baselineSnapshot != null &&
+                isAnyFieldChanged &&
                 camposPendientes.isEmpty() &&
                 productoExistenteDuplicado == null &&
                 fieldErrors.isEmpty() &&
                 envaseYUnidadCombinan &&
                 !contenidoMenorQuePresentacion
+
+    /**
+     * Texto único del botón de guardar, para que la cabecera y el panel
+     * derecho digan exactamente lo mismo. Evita el botón que se ve activo
+     * pero no hace nada.
+     */
+    val textoBotonGuardar: String
+        get() = when {
+            !isAnyFieldChanged -> "Sin cambios pendientes"
+            productoExistenteDuplicado != null -> "Código de barras duplicado"
+            avisoCategoriaParecida != null -> "Guardar otra vez: crear categoría nueva"
+            contenidoMenorQuePresentacion -> "Contenido menor a presentación ($maxPresentacionSecundaria)"
+            !envaseYUnidadCombinan -> "Envase y unidad no combinan"
+            listoParaGuardar -> "Guardar cambios"
+            else -> "Completa los campos requeridos (*)"
+        }
+
+    /**
+     * Versión corta para la cabecera, donde el espacio compite con Cancelar y
+     * el tipo de ficha. Dice la misma verdad que [textoBotonGuardar], sin
+     * desbordar la barra en tabletas angostas.
+     */
+    val textoBotonGuardarCorto: String
+        get() = when {
+            listoParaGuardar -> "Guardar cambios"
+            !isAnyFieldChanged -> "Sin cambios"
+            productoExistenteDuplicado != null -> "Código duplicado"
+            avisoCategoriaParecida != null -> "Confirmar categoría"
+            contenidoMenorQuePresentacion -> "Revisa el contenido"
+            !envaseYUnidadCombinan -> "Revisa envase"
+            else -> "Faltan datos"
+        }
 
     /**
      * Si el último intento falló, tocar cualquier campo limpia el error y el
@@ -509,10 +649,25 @@ data class EditarProductoUiState(
      * queda guardado y lo recién tocado vuelve a contar como cambio pendiente.
      */
     fun limpiarEstadoGuardado(): EditarProductoUiState {
+        // Si la ficha nunca cargó, el aviso de carga no se borra al escribir:
+        // la persona necesita seguir viendo "Reintentar carga" y su texto se
+        // conserva para reaplicarlo cuando la ficha llegue.
+        val errorDeCarga = baselineSnapshot == null && estadoGuardado == EstadoGuardadoEdicion.ERROR
+        if (errorDeCarga) {
+            return copy(
+                estadoGuardado = EstadoGuardadoEdicion.ERROR,
+                mensajeErrorGuardado = mensajeErrorGuardado,
+                errorReintentable = errorReintentable,
+                faseVerificacionActual = null,
+                fasesCompletadas = emptyList(),
+                faseFallida = null
+            )
+        }
         val nuevoEstado = if (estadoGuardado == EstadoGuardadoEdicion.ERROR || estadoGuardado == EstadoGuardadoEdicion.EXITO) EstadoGuardadoEdicion.IDLE else estadoGuardado
         return copy(
             estadoGuardado = nuevoEstado,
             mensajeErrorGuardado = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else mensajeErrorGuardado,
+            errorReintentable = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) false else errorReintentable,
             faseVerificacionActual = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else faseVerificacionActual,
             fasesCompletadas = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) emptyList() else fasesCompletadas,
             faseFallida = if (nuevoEstado == EstadoGuardadoEdicion.IDLE) null else faseFallida
@@ -565,4 +720,27 @@ data class EditarProductoUiState(
                     requiereReceta || esRefrigerado || permiteFraccionar ||
                     condicionComercial.trim().isNotBlank() || clasificacionControl.trim().isNotBlank()
         }
+
+    /**
+     * Cantidad de principios adicionales que ya estaban guardados y quedan
+     * protegidos cuando el producto tiene stock o historial.
+     */
+    val cantidadPrincipiosAdicionalesProtegidos: Int
+        get() {
+            if (!hasStockOrHistory) return 0
+            val base = baselineSnapshot ?: return 0
+            val adicionalesBase = base.principiosActivos.count { !it.principal }
+            return if (adicionalesBase > 0) adicionalesBase else (base.principiosActivos.size - 1).coerceAtLeast(0)
+        }
+
+    /**
+     * Indica si la concentración de un principio adicional puede editarse
+     * (ficha editable, componente recién agregado o dosis original vacía).
+     */
+    fun puedeEditarDosisAdicional(indice: Int): Boolean {
+        if (!hasStockOrHistory || fichaClinicaPorCompletar) return true
+        if (indice >= cantidadPrincipiosAdicionalesProtegidos) return true
+        val baseAdicionales = baselineSnapshot?.principiosActivos?.filterNot { it.principal }.orEmpty()
+        return baseAdicionales.getOrNull(indice)?.concentracion.isNullOrBlank()
+    }
 }

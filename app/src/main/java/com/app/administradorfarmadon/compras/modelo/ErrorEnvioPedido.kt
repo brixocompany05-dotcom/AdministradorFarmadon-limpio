@@ -1,5 +1,7 @@
 package com.app.administradorfarmadon.compras.modelo
 
+import java.util.Locale
+
 /**
  * Jerarquía cerrada de errores de validación y negocio durante el envío o consolidación
  * de pedidos a proveedores (R3, R10, R19).
@@ -85,7 +87,7 @@ sealed class ErrorEnvioPedido(
      * La orden a la cual se pretendía asociar el pedido ya no existe en el servidor.
      */
     data object OrdenNoExiste : ErrorEnvioPedido(
-        mensajeUsuario = "La orden en camino ya no existe en el servidor.",
+        mensajeUsuario = "La orden por recibir ya no existe en el servidor.",
         accionSugerida = "Revisa la lista de Pedidos."
     )
 
@@ -103,5 +105,37 @@ sealed class ErrorEnvioPedido(
     data object ProveedorNoAsignado : ErrorEnvioPedido(
         mensajeUsuario = "La orden debe tener un proveedor asignado.",
         accionSugerida = "Asigna un proveedor antes de emitir el pedido."
+    )
+
+    /**
+     * El proveedor ya tiene una orden abierta con expediente (recepción registrada
+     * o factura con monto). No se permite sumarle productos ni crear otro pedido
+     * para no mezclar esa factura; primero se recibe el saldo o se cierra con ajuste.
+     *
+     * @param numeroOrden Orden que ya tiene el expediente.
+     * @param comprobante Número de factura formal, o vacío si la recepción fue sin comprobante.
+     * @param montoFactura Monto fijado de la factura (0 si no hay monto formal).
+     * @param unidadesPendientes Unidades que aún faltan recibir.
+     */
+    data class ProveedorConExpedientePendiente(
+        val numeroOrden: String,
+        val comprobante: String,
+        val montoFactura: Double,
+        val unidadesPendientes: Int
+    ) : ErrorEnvioPedido(
+        mensajeUsuario = buildString {
+            append("El proveedor ya tiene la orden $numeroOrden")
+            if (comprobante.isNotBlank()) append(" con la factura $comprobante")
+            if (montoFactura > 0.001) {
+                append(" por S/ ").append(String.format(Locale.US, "%.2f", montoFactura))
+            }
+            append(" pendiente")
+            if (unidadesPendientes > 0) {
+                append(" (").append(unidadesPendientes)
+                    .append(if (unidadesPendientes == 1) " unidad por recibir)" else " unidades por recibir)")
+            }
+            append(". No se puede pedir de nuevo a este proveedor.")
+        },
+        accionSugerida = "Recibe lo que falta o cierra la orden con ajuste desde Pedidos; después podrás pedir de nuevo."
     )
 }

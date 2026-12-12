@@ -5,6 +5,7 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.facturacion.configuracion.datos.EmisorFiscal
 import com.app.administradorfarmadon.facturacion.datos.FacturacionContrato
+import com.app.administradorfarmadon.facturacion.datos.ReglaBajaSunatPeru
 import com.app.administradorfarmadon.ventas.compartido.modelo.FacturacionDocumento
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -33,10 +34,14 @@ internal class FacturacionBajaFiscalHandler(
             .get()
             .await()
 
-        val docOriginalSnap = snapOriginal.documents.firstOrNull { doc ->
+        val candidatosOriginal = snapOriginal.documents.filter { doc ->
             val tipo = (doc.getString("tipo") ?: "").uppercase()
-            tipo == "BOLETA" || tipo == "FACTURA"
+            (tipo == "BOLETA" || tipo == "FACTURA") &&
+                doc.getString("reemplazadoPorDocId").orEmpty().isBlank()
         }
+        val docOriginalSnap = candidatosOriginal.firstOrNull {
+            it.getString("estadoEnvio") == FacturacionDocumento.ESTADO_ACEPTADO
+        } ?: candidatosOriginal.firstOrNull()
 
         if (docOriginalSnap == null) {
             return ResultadoEnvioFiscal.Invalido(
@@ -88,7 +93,33 @@ internal class FacturacionBajaFiscalHandler(
             return ResultadoEnvioFiscal.Aceptado(docModelo.id, "", "")
         }
 
-        // 3. CASO B: El comprobante original SÍ nació en APISUNAT/SUNAT. Se envía voidBill oficial.
+        // 3. CASO B: El comprobante original SÍ nació en APISUNAT/SUNAT.
+        // Validar plazo legal de 7 días calendario antes de enviar voidBill oficial.
+        val fechaOriginalMs = (docOriginalSnap.get("fechaMs") as? Number)?.toLong() ?: docModelo.fechaMs
+        val evalBaja = ReglaBajaSunatPeru.evaluarAnulacionBaja(
+            estadoEnvio = estadoEnvioOriginal,
+            documentIdProveedor = docIdProveedorOriginal,
+            fechaEmisionMs = fechaOriginalMs,
+            ahoraMs = HoraServidor.ahoraMs()
+        )
+        if (!evalBaja.bajaPermitida) {
+            val mensajeBloqueo = evalBaja.mensajeBloqueo
+                ?: "Plazo SUNAT vencido (más de 7 días). Emite Nota de Crédito Electrónica."
+            val bajaRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(docModelo.id)
+            bajaRef.set(
+                FacturacionContrato.actualizacionBaja(
+                    nuevoEstado = FacturacionContrato.ESTADO_RECHAZADO,
+                    numeroQuemado = false,
+                    motivo = mensajeBloqueo,
+                    ultimoError = mensajeBloqueo,
+                    responseTimeMs = (HoraServidor.ahoraMs() - inicioMs).coerceAtLeast(0L)
+                ),
+                SetOptions.merge()
+            ).await()
+            return ResultadoEnvioFiscal.Invalido(docModelo.id, mensajeBloqueo)
+        }
+
+        // Enviar voidBill oficial.
         val payloadVoid = mapOf(
             "personaId" to emisor.personaId.trim(),
             "personaToken" to emisor.personaToken.trim(),

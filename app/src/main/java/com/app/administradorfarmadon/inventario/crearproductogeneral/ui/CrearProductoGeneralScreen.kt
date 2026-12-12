@@ -3,7 +3,12 @@ package com.app.administradorfarmadon.inventario.crearproductogeneral.ui
 import android.content.res.Configuration
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,7 +21,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.relocation.BringIntoViewRequester
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.BannerCampoFaltanteApple
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.BotonGuardarFichaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.CabeceraProductoApple
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.FocosCrearProducto
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.CampoActivoCrearProducto
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.CAMPOS_EXCLUSIVOS_MEDICAMENTO
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.generarCodigoEan13Interno
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.mensajeCampoFaltanteApple
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.mensajeValidacionApple
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ProveedorTecladoVioraSiFalta
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.recibeTecladoFisico
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.tecladoFisicoCrearProducto
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,8 +50,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +65,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.DialogoTutorialContextual
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadCategoria
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadLaboratorio
 import com.app.administradorfarmadon.inventario.compartido.logica.IdentidadPrincipioActivo
@@ -54,11 +76,17 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.*
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.DialogoAccionApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.LineaFina
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LocalAccionLimpiar
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.LocalAccionPegar
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CrearProductoGeneralViewModel
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.EstadoGuardadoProducto
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.GuardasCrearProducto
+import com.app.administradorfarmadon.inventario.compartido.logica.GuardasFichaProducto
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.FichaHeredable
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ProductoIaSugerencia
+import com.app.administradorfarmadon.inventario.compartido.logica.CondicionVenta
+import com.app.administradorfarmadon.inventario.compartido.ui.producto.FormularioProductoAppleLimpio
+import com.app.administradorfarmadon.inventario.compartido.ui.producto.FormularioProductoFichaApple
 import com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -70,18 +98,6 @@ import kotlinx.coroutines.launch
  * de más de 600dp activa este layout para que el teclado nunca tape el formulario.
  */
 private val ANCHO_DOS_COLUMNAS = 600.dp
-
-/**
- * Campos que solo existen en la ficha de medicamento: al tocar General no
- * pueden quedarse con el foco ni con una fila de concentración abierta.
- */
-private val CAMPOS_EXCLUSIVOS_MEDICAMENTO = setOf(
-    CampoActivoCrearProducto.PRINCIPIO_ACTIVO,
-    CampoActivoCrearProducto.CONCENTRACION,
-    CampoActivoCrearProducto.FORMA_FARMACEUTICA,
-    CampoActivoCrearProducto.LABORATORIO,
-    CampoActivoCrearProducto.REGISTRO_SANITARIO
-)
 
 /**
  * Alto del teclado táctil en la versión compacta (pantallas angostas).
@@ -114,63 +130,77 @@ fun CrearProductoGeneralScreen(
     viewModel: CrearProductoGeneralViewModel,
     onProductoCreado: (id: String, nombre: String) -> Unit,
     onCargarStockInicial: (String) -> Unit = {},
+    onVerFicha: (String) -> Unit = {},
     esOrigenRecepcion: Boolean = false,
     onAtras: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val categoriasParaSelector = remember(state.categoriasParaResolver) {
+        state.categoriasParaResolver.map { it.nombre }.sorted()
+    }
+    val laboratoriosParaSelector = remember(state.estadoLaboratoriosEnTexto) {
+        (state.estadoLaboratoriosEnTexto as? EstadoCatalogo.Disponible)?.items.orEmpty()
+    }
+    val tecladoEnPantalla by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
     val configuracion = LocalConfiguration.current
     val mostrarPanelLateral = (configuracion.orientation == Configuration.ORIENTATION_LANDSCAPE &&
         configuracion.screenWidthDp >= ANCHO_DOS_COLUMNAS.value) ||
         configuracion.screenWidthDp >= 720
     var mostrarDialogoDescartar by remember { mutableStateOf(false) }
+    var saliendo by remember { mutableStateOf(false) }
+    fun salirUnaVez() {
+        if (saliendo) return
+        saliendo = true
+        onAtras()
+    }
     var bannerCodigoEscaneado by remember { mutableStateOf<String?>(null) }
+    var avisoCampoFaltante by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var avisoCampoFaltanteVersion by remember { mutableIntStateOf(0) }
     var campoActivo by remember { mutableStateOf(CampoActivoCrearProducto.NOMBRE) }
+    var selectorAbiertoId by remember { mutableStateOf<String?>(null) }
     var busquedaCategoria by rememberSaveable { mutableStateOf("") }
     var busquedaPrincipio by rememberSaveable { mutableStateOf("") }
     var busquedaForma by rememberSaveable { mutableStateOf("") }
     var busquedaLaboratorio by rememberSaveable { mutableStateOf("") }
+    var busquedaEmpaque by rememberSaveable { mutableStateOf("") }
+    var busquedaUnidad by rememberSaveable { mutableStateOf("") }
+    var busquedaUnidadConcentracion by rememberSaveable { mutableStateOf("") }
     var tecladoMinimizado by rememberSaveable { mutableStateOf(false) }
     // null = concentración principal; índice = concentración de un principio adicional.
     var indiceConcentracionAdicionalActivo by remember { mutableStateOf<Int?>(null) }
+    val densidad = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+
+    /**
+     * Cierra el selector abierto y deja limpios los buscadores de catálogo.
+     *
+     * La pantalla es dueña de esta decisión para que Atrás, Escape, un toque
+     * en una zona vacía o cualquier acción exterior puedan cerrarlo sin
+     * depender del formulario.
+     */
+    fun cerrarSelector() {
+        if (selectorAbiertoId == null) return
+        selectorAbiertoId = null
+        busquedaCategoria = ""
+        busquedaPrincipio = ""
+        busquedaForma = ""
+        busquedaLaboratorio = ""
+        busquedaEmpaque = ""
+        busquedaUnidad = ""
+    }
+
     // Un solo conteo para los dos botones: la cabecera (horizontal) y la barra
     // inferior (vertical) reciben este mismo estado ya resuelto.
     val esperaParedAntiPrisa = recordarParedAntiPrisa(state)
+    var mostrarGuiaProducto by remember { mutableStateOf(false) }
 
-    /**
-     * Valor que el panel derecho está editando en Concentración.
-     *
-     * Devuelve solo el número tanto en la concentración principal como en la
-     * de un principio adicional (la unidad vive en su propio selector).
-     * Lee el estado vigente del ViewModel para que una ráfaga rápida no parta
-     * de una foto vieja.
-     */
-    fun valorConcentracionActivo(): String {
-        val indice = indiceConcentracionAdicionalActivo
-        val actual = viewModel.uiState.value.let {
-            if (indice != null) it.principiosActivosAdicionales.getOrNull(indice)?.concentracion.orEmpty()
-            else it.concentracionFarmaceutica
-        }
-        return GuardasCrearProducto.valorConcentracion(actual)
-    }
-
-    /** Escribe el valor de la concentración activa conservando su unidad. */
-    fun escribirValorConcentracion(nuevo: String) {
-        val indice = indiceConcentracionAdicionalActivo
-        val estadoActual = viewModel.uiState.value
-        if (indice != null && indice in estadoActual.principiosActivosAdicionales.indices) {
-            val actual = estadoActual.principiosActivosAdicionales[indice].concentracion
-            viewModel.onConcentracionPrincipioAdicionalChanged(
-                indice,
-                GuardasCrearProducto.concentracionConValor(actual, nuevo)
-            )
-        } else {
-            viewModel.onConcentracionFarmaceuticaChanged(
-                GuardasCrearProducto.concentracionConValor(
-                    estadoActual.concentracionFarmaceutica,
-                    nuevo
-                )
-            )
+    // Los errores de guardado no se muestran rojos dentro del formulario: viajan
+    // al mismo aviso flotante de arriba que explica y deja la pantalla usable.
+    LaunchedEffect(state.mensajeErrorGuardado) {
+        val errorGuardado = state.mensajeErrorGuardado
+        if (!errorGuardado.isNullOrBlank()) {
+            avisoCampoFaltante = "No se pudo guardar" to errorGuardado
         }
     }
 
@@ -201,12 +231,77 @@ fun CrearProductoGeneralScreen(
                 CampoActivoCrearProducto.CATEGORIA -> focos.categoria.bringIntoView()
                 CampoActivoCrearProducto.PRINCIPIO_ACTIVO,
                 CampoActivoCrearProducto.CONCENTRACION,
+                CampoActivoCrearProducto.UNIDAD_CONCENTRACION,
                 CampoActivoCrearProducto.FORMA_FARMACEUTICA,
                 CampoActivoCrearProducto.LABORATORIO,
                 CampoActivoCrearProducto.REGISTRO_SANITARIO -> focos.farmaceutico.bringIntoView()
-                CampoActivoCrearProducto.PRESENTACION -> focos.presentacion.bringIntoView()
+                CampoActivoCrearProducto.EMPAQUE,
+                CampoActivoCrearProducto.PRESENTACION,
+                CampoActivoCrearProducto.UNIDAD_MEDIDA,
+                CampoActivoCrearProducto.PRECIO_VENTA -> focos.presentacion.bringIntoView()
                 CampoActivoCrearProducto.CODIGO_BARRAS -> focos.codigoBarras.bringIntoView()
             }
+        }
+    }
+
+    /**
+     * Lleva la vista al campo dueño del error priorizado.
+     *
+     * Mantiene el contexto del teclado físico y prepara el selector cuando el
+     * formulario lo controla desde la pantalla. Así la píldora no queda como un
+     * aviso sin destino.
+     */
+    fun guiarAErrorValidacion(campoClave: String?) {
+        when (campoClave) {
+            "nombre" -> activarCampo(CampoActivoCrearProducto.NOMBRE)
+            "categoria" -> {
+                activarCampo(CampoActivoCrearProducto.CATEGORIA)
+                selectorAbiertoId = "categoria"
+            }
+
+            "codigoBarras" -> activarCampo(CampoActivoCrearProducto.CODIGO_BARRAS)
+            "principioActivo" -> {
+                activarCampo(CampoActivoCrearProducto.PRINCIPIO_ACTIVO)
+                selectorAbiertoId = "principio_activo"
+            }
+
+            "concentracionFarmaceutica" -> {
+                indiceConcentracionAdicionalActivo = null
+                activarCampo(CampoActivoCrearProducto.CONCENTRACION)
+            }
+
+            "formaFarmaceutica" -> {
+                activarCampo(CampoActivoCrearProducto.FORMA_FARMACEUTICA)
+                selectorAbiertoId = "forma_farmaceutica"
+            }
+
+            "laboratorio" -> {
+                activarCampo(CampoActivoCrearProducto.LABORATORIO)
+                selectorAbiertoId = "laboratorio"
+            }
+
+            "registroSanitario" -> activarCampo(CampoActivoCrearProducto.REGISTRO_SANITARIO)
+            "condicionComercial" -> alcance.llevarAlCampo { focos.condicionComercial.bringIntoView() }
+            "empaque" -> {
+                activarCampo(CampoActivoCrearProducto.EMPAQUE)
+                selectorAbiertoId = "empaque"
+            }
+
+            "cantidadContenido" -> activarCampo(CampoActivoCrearProducto.PRESENTACION)
+            "unidadMedida" -> {
+                activarCampo(CampoActivoCrearProducto.UNIDAD_MEDIDA)
+                selectorAbiertoId = "unidad_medida"
+            }
+
+            "principiosAdicionales" -> {
+                val pendiente = state.camposPendientes.firstOrNull { it.startsWith("Concentración de ") }
+                val nombrePrincipio = pendiente?.removePrefix("Concentración de ")?.trim()
+                val indice = state.principiosActivosAdicionales.indexOfFirst { it.nombre.trim() == nombrePrincipio }
+                activarCampo(CampoActivoCrearProducto.CONCENTRACION)
+                indiceConcentracionAdicionalActivo = indice.takeIf { it >= 0 }
+            }
+
+            else -> Unit
         }
     }
 
@@ -230,13 +325,37 @@ fun CrearProductoGeneralScreen(
             busquedaLaboratorio += char
             return
         }
+        if (campoActivo == CampoActivoCrearProducto.EMPAQUE) {
+            busquedaEmpaque += char
+            return
+        }
+        if (campoActivo == CampoActivoCrearProducto.UNIDAD_MEDIDA) {
+            busquedaUnidad += char
+            return
+        }
+        if (campoActivo == CampoActivoCrearProducto.UNIDAD_CONCENTRACION) {
+            busquedaUnidadConcentracion += char
+            return
+        }
         if (!campoActivo.aceptaTextoLibre) return
         when (campoActivo) {
             CampoActivoCrearProducto.NOMBRE -> viewModel.onNombreChanged(estadoActual.nombre + char)
-            CampoActivoCrearProducto.CONCENTRACION -> escribirValorConcentracion(valorConcentracionActivo() + char)
+            // La dosis es UN texto en la ficha ("500 mg"): el teclado físico
+            // escribe tal cual lo que la persona ve, sin partir valor y
+            // unidad (partirlo descartaba la "m" y guardaba "500 g").
+            CampoActivoCrearProducto.CONCENTRACION -> {
+                val indice = indiceConcentracionAdicionalActivo
+                val actual = if (indice != null && indice in estadoActual.principiosActivosAdicionales.indices) {
+                    estadoActual.principiosActivosAdicionales[indice].concentracion
+                } else {
+                    estadoActual.concentracionFarmaceutica
+                }
+                escribirConcentracionCompleta(actual + char)
+            }
             CampoActivoCrearProducto.CODIGO_BARRAS -> viewModel.onCodigoBarrasChanged(estadoActual.codigoBarras + char)
             CampoActivoCrearProducto.REGISTRO_SANITARIO -> viewModel.onRegistroSanitarioChanged(estadoActual.registroSanitario + char)
             CampoActivoCrearProducto.PRESENTACION -> viewModel.onCantidadContenidoChanged(estadoActual.cantidadContenido + char)
+            CampoActivoCrearProducto.PRECIO_VENTA -> viewModel.onPrecioVentaChanged(estadoActual.precioVentaTexto + char)
             else -> Unit
         }
     }
@@ -259,16 +378,36 @@ fun CrearProductoGeneralScreen(
             if (busquedaLaboratorio.isNotEmpty()) busquedaLaboratorio = busquedaLaboratorio.dropLast(1)
             return
         }
+        if (campoActivo == CampoActivoCrearProducto.EMPAQUE) {
+            if (busquedaEmpaque.isNotEmpty()) busquedaEmpaque = busquedaEmpaque.dropLast(1)
+            return
+        }
+        if (campoActivo == CampoActivoCrearProducto.UNIDAD_MEDIDA) {
+            if (busquedaUnidad.isNotEmpty()) busquedaUnidad = busquedaUnidad.dropLast(1)
+            return
+        }
+        if (campoActivo == CampoActivoCrearProducto.UNIDAD_CONCENTRACION) {
+            if (busquedaUnidadConcentracion.isNotEmpty()) busquedaUnidadConcentracion = busquedaUnidadConcentracion.dropLast(1)
+            return
+        }
         if (!campoActivo.aceptaTextoLibre) return
         when (campoActivo) {
             CampoActivoCrearProducto.NOMBRE -> if (estadoActual.nombre.isNotEmpty()) viewModel.onNombreChanged(estadoActual.nombre.dropLast(1))
             CampoActivoCrearProducto.CONCENTRACION -> {
-                val actual = valorConcentracionActivo()
-                if (actual.isNotEmpty()) escribirValorConcentracion(actual.dropLast(1))
+                val indice = indiceConcentracionAdicionalActivo
+                val actual = if (indice != null && indice in estadoActual.principiosActivosAdicionales.indices) {
+                    estadoActual.principiosActivosAdicionales[indice].concentracion
+                } else {
+                    estadoActual.concentracionFarmaceutica
+                }
+                if (actual.isNotEmpty()) escribirConcentracionCompleta(actual.dropLast(1))
             }
             CampoActivoCrearProducto.CODIGO_BARRAS -> if (estadoActual.codigoBarras.isNotEmpty()) viewModel.onCodigoBarrasChanged(estadoActual.codigoBarras.dropLast(1))
             CampoActivoCrearProducto.REGISTRO_SANITARIO -> if (estadoActual.registroSanitario.isNotEmpty()) viewModel.onRegistroSanitarioChanged(estadoActual.registroSanitario.dropLast(1))
             CampoActivoCrearProducto.PRESENTACION -> if (estadoActual.cantidadContenido.isNotEmpty()) viewModel.onCantidadContenidoChanged(estadoActual.cantidadContenido.dropLast(1))
+            CampoActivoCrearProducto.PRECIO_VENTA -> if (estadoActual.precioVentaTexto.isNotEmpty()) {
+                viewModel.onPrecioVentaChanged(estadoActual.precioVentaTexto.dropLast(1))
+            }
             else -> Unit
         }
     }
@@ -296,6 +435,28 @@ fun CrearProductoGeneralScreen(
             }
             CampoActivoCrearProducto.REGISTRO_SANITARIO -> viewModel.onRegistroSanitarioChanged("")
             CampoActivoCrearProducto.PRESENTACION -> viewModel.onCantidadContenidoChanged("")
+            CampoActivoCrearProducto.PRECIO_VENTA -> viewModel.onPrecioVentaChanged("")
+            CampoActivoCrearProducto.EMPAQUE -> {
+                busquedaEmpaque = ""
+                viewModel.onEmpaqueSelected("", state.unidadMedida)
+            }
+            CampoActivoCrearProducto.UNIDAD_MEDIDA -> {
+                busquedaUnidad = ""
+                viewModel.onUnidadMedidaSelected("")
+            }
+            CampoActivoCrearProducto.UNIDAD_CONCENTRACION -> {
+                busquedaUnidadConcentracion = ""
+                val (dosisVal, _) = CatalogoFarmaceutico.separarDosis(state.concentracionFarmaceutica)
+                viewModel.onConcentracionFarmaceuticaChanged(CatalogoFarmaceutico.unirDosis(dosisVal, ""))
+            }
+        }
+    }
+
+    val clipboardManager = LocalClipboardManager.current
+    fun onPegarPulsado() {
+        val textoPegado = clipboardManager.getText()?.text?.trim() ?: return
+        if (textoPegado.isNotEmpty()) {
+            onTeclaPulsada(textoPegado)
         }
     }
 
@@ -325,9 +486,13 @@ fun CrearProductoGeneralScreen(
             CampoActivoCrearProducto.FORMA_FARMACEUTICA,
             CampoActivoCrearProducto.CATEGORIA,
             CampoActivoCrearProducto.LABORATORIO,
+            CampoActivoCrearProducto.EMPAQUE,
+            CampoActivoCrearProducto.UNIDAD_MEDIDA,
+            CampoActivoCrearProducto.UNIDAD_CONCENTRACION,
             CampoActivoCrearProducto.REGISTRO_SANITARIO -> Unit
             CampoActivoCrearProducto.CODIGO_BARRAS -> viewModel.onCodigoBarrasChanged(estadoActual.codigoBarras + prefijo)
             CampoActivoCrearProducto.PRESENTACION -> viewModel.onCantidadContenidoChanged(chip)
+            CampoActivoCrearProducto.PRECIO_VENTA -> viewModel.onPrecioVentaChanged(chip)
         }
     }
 
@@ -337,13 +502,17 @@ fun CrearProductoGeneralScreen(
                 if (state.esMedicamento) CampoActivoCrearProducto.PRINCIPIO_ACTIVO
                 else CampoActivoCrearProducto.CATEGORIA
             CampoActivoCrearProducto.PRINCIPIO_ACTIVO -> CampoActivoCrearProducto.CONCENTRACION
-            CampoActivoCrearProducto.CONCENTRACION -> CampoActivoCrearProducto.FORMA_FARMACEUTICA
+            CampoActivoCrearProducto.CONCENTRACION -> CampoActivoCrearProducto.UNIDAD_CONCENTRACION
+            CampoActivoCrearProducto.UNIDAD_CONCENTRACION -> CampoActivoCrearProducto.FORMA_FARMACEUTICA
             CampoActivoCrearProducto.FORMA_FARMACEUTICA -> CampoActivoCrearProducto.LABORATORIO
             CampoActivoCrearProducto.LABORATORIO -> CampoActivoCrearProducto.REGISTRO_SANITARIO
             CampoActivoCrearProducto.REGISTRO_SANITARIO -> CampoActivoCrearProducto.CATEGORIA
-            CampoActivoCrearProducto.CATEGORIA -> CampoActivoCrearProducto.PRESENTACION
-            CampoActivoCrearProducto.PRESENTACION -> CampoActivoCrearProducto.CODIGO_BARRAS
-            CampoActivoCrearProducto.CODIGO_BARRAS -> CampoActivoCrearProducto.NOMBRE
+            CampoActivoCrearProducto.CATEGORIA -> CampoActivoCrearProducto.EMPAQUE
+            CampoActivoCrearProducto.EMPAQUE -> CampoActivoCrearProducto.PRESENTACION
+            CampoActivoCrearProducto.PRESENTACION -> CampoActivoCrearProducto.UNIDAD_MEDIDA
+            CampoActivoCrearProducto.UNIDAD_MEDIDA -> CampoActivoCrearProducto.CODIGO_BARRAS
+            CampoActivoCrearProducto.CODIGO_BARRAS -> CampoActivoCrearProducto.PRECIO_VENTA
+            CampoActivoCrearProducto.PRECIO_VENTA -> CampoActivoCrearProducto.NOMBRE
         }
         // Al entrar o salir de Concentración, la fila adicional vuelve a la
         // principal para que el teclado nunca escriba en una fila invisible.
@@ -362,6 +531,7 @@ fun CrearProductoGeneralScreen(
      * única [viewModel.onCodigoBarrasDetectado].
      */
     fun onCodigoEscaneado(codigo: String) {
+        cerrarSelector()
         bannerCodigoEscaneado = codigo
         viewModel.onCodigoBarrasDetectado(codigo)
     }
@@ -375,6 +545,7 @@ fun CrearProductoGeneralScreen(
      * teclado nunca escriba en un campo invisible.
      */
     fun cambiarModoMedicamento(esMedicamento: Boolean) {
+        cerrarSelector()
         if (!esMedicamento &&
             (campoActivo in CAMPOS_EXCLUSIVOS_MEDICAMENTO || indiceConcentracionAdicionalActivo != null)
         ) {
@@ -400,68 +571,71 @@ fun CrearProductoGeneralScreen(
      * campos de texto ni de catálogo.
      */
     fun guardarYEnfocar() {
+        cerrarSelector()
         viewModel.guardarProducto()
         val estado = viewModel.uiState.value
         // Si el guardado ya arrancó, el panel de guardado toma la pantalla:
         // no hay formulario al que saltar.
         if (estado.estadoGuardado != EstadoGuardadoProducto.IDLE) return
-        val pendientes = estado.camposPendientes
-        if (pendientes.isEmpty()) {
-            // Un código corto no está "vacío": vive en errores, no en la lista
-            // de campos pendientes. Si es el único problema, la persona debe
-            // verlo en su fila, no quedarse con un aviso sin destino.
-            if (estado.errores.containsKey("codigoBarras")) {
-                activarCampo(CampoActivoCrearProducto.CODIGO_BARRAS)
-                alcance.llevarAlCampo { focos.codigoBarras.bringIntoView() }
-            }
+
+        // La causa exacta vive en el estado único. Se proyecta a la píldora
+        // superior y al campo dueño; no se repite como texto rojo en el input.
+        val validacion = mensajeValidacionApple(estado.errores)
+        if (validacion != null) {
+            avisoCampoFaltante = validacion.titulo to validacion.subtitulo
+            avisoCampoFaltanteVersion += 1
+            guiarAErrorValidacion(validacion.campoClave)
             return
         }
+
+        val pendientes = estado.camposPendientes
+        if (pendientes.isEmpty()) return
         val primerPendiente = pendientes.first()
+        avisoCampoFaltante = mensajeCampoFaltanteApple(primerPendiente)
+        avisoCampoFaltanteVersion += 1
         when (primerPendiente) {
-            "Nombre" -> {
-                activarCampo(CampoActivoCrearProducto.NOMBRE)
-                alcance.llevarAlCampo { focos.nombreVista.bringIntoView() }
-            }
+            "Nombre" -> activarCampo(CampoActivoCrearProducto.NOMBRE)
 
             "Categoría" -> {
                 activarCampo(CampoActivoCrearProducto.CATEGORIA)
-                alcance.llevarAlCampo { focos.categoria.bringIntoView() }
+                selectorAbiertoId = "categoria"
             }
 
             "Principio activo" -> {
                 activarCampo(CampoActivoCrearProducto.PRINCIPIO_ACTIVO)
-                alcance.llevarAlCampo { focos.farmaceutico.bringIntoView() }
+                selectorAbiertoId = "principio_activo"
             }
 
             "Concentración" -> {
                 activarCampo(CampoActivoCrearProducto.CONCENTRACION)
                 indiceConcentracionAdicionalActivo = null
-                alcance.llevarAlCampo { focos.farmaceutico.bringIntoView() }
             }
 
             "Forma farmacéutica" -> {
                 activarCampo(CampoActivoCrearProducto.FORMA_FARMACEUTICA)
-                alcance.llevarAlCampo { focos.farmaceutico.bringIntoView() }
+                selectorAbiertoId = "forma_farmaceutica"
             }
 
             "Laboratorio" -> {
                 activarCampo(CampoActivoCrearProducto.LABORATORIO)
-                alcance.llevarAlCampo { focos.farmaceutico.bringIntoView() }
+                selectorAbiertoId = "laboratorio"
             }
 
-            "Registro sanitario" -> {
-                activarCampo(CampoActivoCrearProducto.REGISTRO_SANITARIO)
-                alcance.llevarAlCampo { focos.farmaceutico.bringIntoView() }
-            }
-
+            "Registro sanitario" -> activarCampo(CampoActivoCrearProducto.REGISTRO_SANITARIO)
             "Condición de venta" -> alcance.llevarAlCampo { focos.condicionVenta.bringIntoView() }
-
             "Condición comercial" -> alcance.llevarAlCampo { focos.condicionComercial.bringIntoView() }
 
-            "Envase", "Contenido", "Unidad" -> {
-                activarCampo(CampoActivoCrearProducto.PRESENTACION)
-                alcance.llevarAlCampo { focos.presentacion.bringIntoView() }
+            "Envase" -> {
+                activarCampo(CampoActivoCrearProducto.EMPAQUE)
+                selectorAbiertoId = "empaque"
             }
+
+            "Unidad" -> {
+                activarCampo(CampoActivoCrearProducto.UNIDAD_MEDIDA)
+                selectorAbiertoId = "unidad_medida"
+            }
+
+            "Contenido" -> activarCampo(CampoActivoCrearProducto.PRESENTACION)
 
             else -> {
                 // "Concentración de <principio adicional>" y cualquier pendiente
@@ -473,7 +647,6 @@ fun CrearProductoGeneralScreen(
                     }
                     activarCampo(CampoActivoCrearProducto.CONCENTRACION)
                     indiceConcentracionAdicionalActivo = indice.takeIf { it >= 0 }
-                    alcance.llevarAlCampo { focos.farmaceutico.bringIntoView() }
                 } else {
                     alcance.llevarAlCampo { focos.presentacion.bringIntoView() }
                 }
@@ -488,10 +661,18 @@ fun CrearProductoGeneralScreen(
         }
     }
 
+    LaunchedEffect(avisoCampoFaltante, avisoCampoFaltanteVersion) {
+        if (avisoCampoFaltante != null) {
+            kotlinx.coroutines.delay(3200)
+            avisoCampoFaltante = null
+        }
+    }
+
     /**
      * Intenta salir de la ficha según en qué punto está el guardado.
      */
     fun intentarSalir() {
+        cerrarSelector()
         if (GuardasCrearProducto.debeAvisarGuardandoEnCurso(state.estadoGuardado)) {
             viewModel.onSalidaPedidaDuranteGuardado()
             return
@@ -501,12 +682,48 @@ fun CrearProductoGeneralScreen(
         } else if (state.tieneDatosSinGuardar) {
             mostrarDialogoDescartar = true
         } else {
-            onAtras()
+            salirUnaVez()
         }
     }
 
+    val tecladoVioraPadre = LocalVioraKeyboardController.current
+    LaunchedEffect(tecladoVioraPadre) {
+        tecladoVioraPadre?.cerrar()
+    }
+    ProveedorTecladoVioraSiFalta {
+    val tecladoVioraCrear = LocalVioraKeyboardController.current
+    var selectorAnterior by remember { mutableStateOf<String?>(null) }
+    // Selectores sin buscador cierran el teclado al abrirse; los selectores con
+    // buscador integrado (principio, categoría, laboratorio, forma, envase, unidad)
+    // conservan su foco para escribir en el popover con teclado físico o iPadOS.
+    LaunchedEffect(selectorAbiertoId) {
+        if (selectorAnterior != null && selectorAbiertoId == null) {
+            tecladoVioraCrear?.cerrar()
+        }
+        selectorAnterior = selectorAbiertoId
+        if (selectorAbiertoId == "condicion_comercial") {
+            tecladoVioraCrear?.cerrar()
+            focusManager.clearFocus(force = true)
+        }
+    }
+    LaunchedEffect(state.estadoGuardado) {
+        if (state.estadoGuardado != EstadoGuardadoProducto.IDLE) {
+            tecladoVioraCrear?.cerrar()
+            focusManager.clearFocus(force = true)
+        }
+    }
     BackHandler {
-        intentarSalir()
+        when {
+            tecladoVioraCrear?.sesionActiva != null -> {
+                tecladoVioraCrear.cerrar()
+                focusManager.clearFocus(force = true)
+            }
+            selectorAbiertoId != null -> cerrarSelector()
+            else -> {
+                focusManager.clearFocus(force = true)
+                intentarSalir()
+            }
+        }
     }
 
     // Salida que quedó pendiente durante el guardado: si terminó bien, sale
@@ -584,27 +801,22 @@ fun CrearProductoGeneralScreen(
     }
 
     if (mostrarDialogoDescartar) {
-        DialogoAccionApple(
-            icono = Icons.Outlined.WarningAmber,
-            colorIcono = EstiloApple.ambar,
-            titulo = "¿Descartar cambios en la ficha?",
-            mensaje = "Tienes información ingresada para este producto. Si sales ahora, los datos no guardados se perderán.",
+        DialogoDescartarLimpioApple(
+            titulo = "¿Salir sin guardar?",
+            mensaje = "Perderás los datos que ingresaste en esta ficha.",
             onCerrar = { mostrarDialogoDescartar = false },
-            textoPrincipal = "Seguir editando",
-            onPrincipal = { mostrarDialogoDescartar = false },
-            textoSecundario = "Descartar y salir",
-            onSecundario = {
+            onDescartar = {
                 mostrarDialogoDescartar = false
-                onAtras()
-            },
-            colorSecundario = EstiloApple.rojo
+                salirUnaVez()
+            }
         )
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .imePadding()
+            .background(EstiloApple.fondoAgrupado)
+            .despejarTecladoViora()
             // Teclado físico: escribe en el campo activo por los mismos
             // caminos que el panel derecho. Se apaga con un diálogo encima
             // o mientras se guarda. La pistola física dispara su código
@@ -626,11 +838,18 @@ fun CrearProductoGeneralScreen(
                     state.estadoGuardado == EstadoGuardadoProducto.IDLE,
                 onTexto = ::onTeclaPulsada,
                 onBorrar = ::onBorrarPulsado,
+                onBorrarTodo = ::onBorrarTodoPulsado,
+                onPegar = ::onPegarPulsado,
                 onSiguiente = ::onSiguienteCampoPulsado,
                 onCodigoEscaneado = ::onCodigoEscaneado,
-                onRetirarEcoDirecto = ::onBorrarPulsado
+                onTecleoHumano = {
+                    if (UxPrefs.minimizarTecladoProductoAlTeclear) {
+                        tecladoMinimizado = true
+                    }
+                },
+                onEscape = ::cerrarSelector
             )
-            .background(EstiloApple.fondoAgrupado)
+            .cierraSelectorAlTocarFondo(::cerrarSelector)
     ) {
         // Pill verde: la pistola dejó el código asignado.
         BannerCodigoEscaneadoApple(
@@ -641,315 +860,131 @@ fun CrearProductoGeneralScreen(
                 .zIndex(10f)
         )
 
+        // Píldora Dynamic Island: la validación de Guardar baja desde arriba,
+        // respeta la barra de estado y se recrea en cada intento para volver a animarse.
+        key(avisoCampoFaltanteVersion) {
+            BannerCampoFaltanteApple(
+                titulo = avisoCampoFaltante?.first,
+                subtitulo = avisoCampoFaltante?.second,
+                onDismiss = { avisoCampoFaltante = null },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
+                    .padding(top = 10.dp)
+                    .zIndex(12f)
+            )
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
             if (state.estadoGuardado == EstadoGuardadoProducto.IDLE) {
-                CabeceraCrearProductoApple(
-                    onCerrar = ::intentarSalir,
-                    estado = state,
-                    pared = esperaParedAntiPrisa,
-                    mostrarGuardar = true,
+                FormularioProductoAppleLimpio(
+                    titulo = "Nuevo producto",
+                    esMedicamento = state.esMedicamento,
+                    bloquearCambioTipo = false,
+                    onCambiarTipo = ::cambiarModoMedicamento,
+                    nombre = state.nombre,
+                    onNombreChange = viewModel::onNombreChanged,
+                    // Guardar proyecta sus errores a la píldora superior. No se
+                    // repite el texto rojo debajo de cada campo en esta pantalla.
+                    errorNombre = null,
+                    categoria = state.categoriaNombre,
+                    // La misma lista de Editar: orden alfabético para que la
+                    // categoría que la persona busca esté siempre donde la vio.
+                    categoriasDisponibles = categoriasParaSelector,
+                    onCategoriaChange = viewModel::onCategoriaSelected,
+                    errorCategoria = null,
+                    codigoBarras = state.codigoBarras,
+                    onCodigoBarrasChange = viewModel::onCodigoBarrasChanged,
+                    onGenerarCodigo = {
+                        viewModel.onCodigoBarrasChanged(generarCodigoEan13Interno())
+                    },
+                    errorCodigoBarras = null,
+                    principioActivo = state.principioActivo,
+                    estadoPrincipiosActivos = state.estadoPrincipiosActivosGlobales,
+                    onPrincipioActivoGlobalSelected = viewModel::onPrincipioActivoGlobalSelected,
+                    onPrincipioActivoGlobalCrear = { nombre, agregar, requiereRevision ->
+                        viewModel.crearPrincipioActivoGlobal(nombre, agregar, requiereRevision)
+                    },
+                    creandoPrincipioActivo = state.creandoPrincipioActivoGlobal,
+                    errorPrincipioActivoGlobal = state.errorPrincipioActivoGlobal,
+                    selectorPrincipioAbierto = selectorAbiertoId == "principio_activo",
+                    onSelectorPrincipioAbrirChange = { abrir ->
+                        if (abrir) {
+                            viewModel.onDescartarErrorPrincipioActivoGlobal()
+                            activarCampo(CampoActivoCrearProducto.PRINCIPIO_ACTIVO)
+                            selectorAbiertoId = "principio_activo"
+                        } else {
+                            selectorAbiertoId = null
+                        }
+                    },
+                    selectorAbiertoId = selectorAbiertoId,
+                    onSelectorAbiertoChange = { id -> selectorAbiertoId = id },
+                    busquedaPrincipio = busquedaPrincipio,
+                    onBusquedaPrincipioChange = { busquedaPrincipio = it },
+                    errorPrincipioActivo = null,
+                    principiosAdicionales = state.principiosActivosAdicionales,
+                    onAgregarPrincipioActivo = viewModel::onAgregarPrincipioActivo,
+                    onQuitarPrincipioAdicional = viewModel::onQuitarPrincipioActivoAdicional,
+                    onQuitarPrincipioPrincipal = viewModel::onQuitarPrincipioActivoPrincipal,
+                    onConcentracionAdicionalChange = viewModel::onConcentracionPrincipioAdicionalChanged,
+                    onConcentracionPrincipalTocada = {
+                        indiceConcentracionAdicionalActivo = null
+                        activarCampo(CampoActivoCrearProducto.CONCENTRACION)
+                    },
+                    onConcentracionAdicionalTocada = { indice ->
+                        indiceConcentracionAdicionalActivo = indice
+                        activarCampo(CampoActivoCrearProducto.CONCENTRACION)
+                    },
+                    errorPrincipiosAdicionales = null,
+                    concentracionFarmaceutica = state.concentracionFarmaceutica,
+                    onConcentracionFarmaceuticaChange = viewModel::onConcentracionFarmaceuticaChanged,
+                    errorConcentracion = null,
+                    formaFarmaceutica = state.formaFarmaceutica,
+                    formasDisponibles = state.formasFarmaceuticasDisponibles,
+                    onFormaFarmaceuticaChange = viewModel::onFormaFarmaceuticaChanged,
+                    errorFormaFarmaceutica = null,
+                    laboratorio = state.laboratorio,
+                    laboratoriosDisponibles = laboratoriosParaSelector,
+                    onLaboratorioSelected = viewModel::onLaboratorioChanged,
+                    errorLaboratorio = null,
+                    registroSanitario = state.registroSanitario,
+                    onRegistroSanitarioChange = viewModel::onRegistroSanitarioChanged,
+                    errorRegistroSanitario = null,
+                    requiereReceta = state.requiereReceta,
+                    onRequiereRecetaChange = { requiere ->
+                        viewModel.onCondicionVentaChanged(
+                            if (requiere) CondicionVenta.RECETA_MEDICA.clave else CondicionVenta.VENTA_LIBRE.clave
+                        )
+                    },
+                    condicionComercial = state.condicionComercial,
+                    onCondicionComercialChange = viewModel::onCondicionComercialChanged,
+                    errorCondicionComercial = null,
+                    empaque = state.empaque,
+                    empaquesDisponibles = state.empaquesCompatiblesFicha,
+                    onEmpaqueChange = { emp -> viewModel.onEmpaqueSelected(emp) },
+                    errorEmpaque = null,
+                    cantidadContenido = state.cantidadContenido,
+                    onCantidadContenidoChange = viewModel::onCantidadContenidoChanged,
+                    errorCantidad = null,
+                    unidadMedida = state.unidadMedida,
+                    unidadesDisponibles = state.unidadesContenidoCompatiblesFicha,
+                    onUnidadMedidaChange = viewModel::onUnidadMedidaSelected,
+                    errorUnidad = null,
+                    permiteFraccionar = state.permiteFraccionar,
+                    onPermiteFraccionarChange = viewModel::onPermiteFraccionarChanged,
+                    onCampoTocado = ::activarCampo,
+                    mostrarPrecio = true,
+                    precioEditable = true,
+                    precioVentaTexto = state.precioVentaTexto,
+                    onPrecioVentaChange = viewModel::onPrecioVentaChanged,
+                    bloquearIdentidadFisica = false,
+                    estaGuardando = state.estadoGuardado == EstadoGuardadoProducto.GUARDANDO,
+                    puedeGuardar = !esperaParedAntiPrisa.activa && state.estadoGuardado != EstadoGuardadoProducto.GUARDANDO,
+                    mensajeErrorGeneral = state.mensajeErrorGuardado,
+                    onCancelar = ::intentarSalir,
                     onGuardar = ::guardarYEnfocar,
-                    onCambiarModoMedicamento = ::cambiarModoMedicamento
+                    onAbrirGuia = { mostrarGuiaProducto = true }
                 )
-                LineaFina()
-            }
-
-            if (mostrarPanelLateral && state.estadoGuardado == EstadoGuardadoProducto.IDLE) {
-                LineaEstadoFichaApple(
-                    state = state,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 5.dp)
-                )
-                LineaFina()
-            }
-
-            if (state.estadoGuardado == EstadoGuardadoProducto.IDLE) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) {
-                    // ── CONTENIDO PRINCIPAL SCROLLABLE ──
-                    if (mostrarPanelLateral) {
-                        // Tablet Horizontal: Workstation Studio Pro con Teclado Flotante Independiente
-                        Box(
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            // Área de contenido scrollable arriba
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(scrollState)
-                                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                SugerenciaAyudaEnFlujo(
-                                    sugerencia = state.sugerenciaPendienteIa,
-                                    visible = state.sugerenciaPendienteIa != null && state.fichaOtraSede == null,
-                                    nombreActual = state.nombre,
-                                    onUsar = viewModel::aplicarSugerenciaIa,
-                                    onDescartar = viewModel::descartarSugerenciaIa,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                FichaOtraSedeEnFlujo(
-                                    ficha = state.fichaOtraSede,
-                                    onUsar = viewModel::aplicarFichaOtraSede,
-                                    onDescartar = viewModel::descartarFichaOtraSede,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                FormularioCrearProductoAppleLindo(
-                                    state = state,
-                                    focos = focos,
-                                    campoActivo = campoActivo,
-                                    indiceConcentracionAdicionalActivo = indiceConcentracionAdicionalActivo,
-                                    esModoHorizontal = true,
-                                    onCambiarCampoActivo = ::activarCampo,
-                                    onActivarConcentracion = { indice ->
-                                        activarCampo(CampoActivoCrearProducto.CONCENTRACION)
-                                        indiceConcentracionAdicionalActivo = indice
-                                    },
-                                    onQuitarPrincipioAdicional = viewModel::onQuitarPrincipioActivoAdicional,
-                                    onQuitarPrincipioPrincipal = viewModel::onQuitarPrincipioActivoPrincipal,
-                                    onConcentracionChange = viewModel::onConcentracionFarmaceuticaChanged,
-                                    onConcentracionAdicionalChange = viewModel::onConcentracionPrincipioAdicionalChanged,
-                                    onEmpaqueYUnidadChange = { emp, uni ->
-                                        viewModel.onEmpaqueSelected(emp)
-                                        viewModel.onUnidadMedidaSelected(uni)
-                                    },
-                                    onCantidadContenidoChange = viewModel::onCantidadContenidoChanged,
-                                    onUnidadMedidaChange = { uni ->
-                                        viewModel.onUnidadMedidaSelected(uni)
-                                    },
-                                    onCondicionVentaChange = { cv ->
-                                        viewModel.onCondicionVentaChanged(cv)
-                                    },
-                                    onCondicionComercialChange = { cc ->
-                                        viewModel.onCondicionComercialChanged(cc)
-                                    },
-                                    onPermiteFraccionarChange = { fr ->
-                                        viewModel.onPermiteFraccionarChanged(fr)
-                                    },
-                                    onEjecutarAnalisisIa = viewModel::ejecutarAnalisisIa,
-                                    onCategoriaChange = { cat ->
-                                        viewModel.onCategoriaSelected(cat)
-                                        busquedaCategoria = ""
-                                    },
-                                    busquedaCategoria = busquedaCategoria,
-                                    onBusquedaCategoriaChange = { busquedaCategoria = it },
-                                    onLaboratorioChange = { lab ->
-                                        viewModel.onLaboratorioChanged(lab)
-                                    },
-                                    onFormaFarmaceuticaChange = { ff ->
-                                        viewModel.onFormaFarmaceuticaChanged(ff)
-                                    },
-                                    onPrincipioActivoGlobalSelected = { pa ->
-                                        viewModel.onPrincipioActivoGlobalSelected(pa)
-                                        busquedaPrincipio = ""
-                                    },
-                                    onAgregarPrincipioActivo = { pa ->
-                                        viewModel.onAgregarPrincipioActivo(pa)
-                                        busquedaPrincipio = ""
-                                    },
-                                    busquedaPrincipio = busquedaPrincipio,
-                                    onBusquedaPrincipioChange = { busquedaPrincipio = it },
-                                    busquedaForma = busquedaForma,
-                                    onBusquedaFormaChange = { busquedaForma = it },
-                                    busquedaLaboratorio = busquedaLaboratorio,
-                                    onBusquedaLaboratorioChange = { busquedaLaboratorio = it },
-                                    onEsRefrigeradoChange = viewModel::onEsRefrigeradoChanged,
-                                    onCrearPrincipioActivoGlobal = viewModel::crearPrincipioActivoGlobal,
-                                    onCambiarModoMedicamento = ::cambiarModoMedicamento,
-                                    onTocarFondo = {}
-                                )
-                                // Espaciador ergonómico para permitir scroll completo sobre el teclado flotante
-                                Spacer(modifier = Modifier.height(if (tecladoMinimizado) 32.dp else if (campoActivo.esNumerico) 190.dp else 230.dp))
-                            }
-
-                            // Panel Flotante Apple del Teclado (Con arrastre para ocultar y levantar)
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
-                                    .zIndex(5f)
-                            ) {
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = !tecladoMinimizado,
-                                    enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
-                                    exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
-                                ) {
-                                    PanelStudioAsistenteYTeclado(
-                                        campoActivo = campoActivo,
-                                        onTecla = ::onTeclaPulsada,
-                                        onBorrar = ::onBorrarPulsado,
-                                        onSiguienteCampo = ::onSiguienteCampoPulsado,
-                                        onMinimizar = { tecladoMinimizado = true },
-                                        modifier = Modifier.widthIn(max = if (campoActivo.esNumerico) 310.dp else 620.dp)
-                                    )
-                                }
-
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = tecladoMinimizado,
-                                    enter = fadeIn(tween(180)) + scaleIn(tween(180)),
-                                    exit = fadeOut(tween(160)) + scaleOut(tween(160))
-                                ) {
-                                    BurbujaTecladoApple(
-                                        campoActivo = campoActivo,
-                                        onClick = { tecladoMinimizado = false }
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        // Pantallas angostas o vertical: Centrado compacto
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.TopCenter
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 760.dp)
-                                    .fillMaxHeight()
-                                    .verticalScroll(scrollState)
-                                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                SugerenciaAyudaEnFlujo(
-                                    sugerencia = state.sugerenciaPendienteIa,
-                                    visible = state.sugerenciaPendienteIa != null && state.fichaOtraSede == null,
-                                    nombreActual = state.nombre,
-                                    onUsar = viewModel::aplicarSugerenciaIa,
-                                    onDescartar = viewModel::descartarSugerenciaIa,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                FichaOtraSedeEnFlujo(
-                                    ficha = state.fichaOtraSede,
-                                    onUsar = viewModel::aplicarFichaOtraSede,
-                                    onDescartar = viewModel::descartarFichaOtraSede,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                FormularioCrearProductoAppleLindo(
-                                    state = state,
-                                    focos = focos,
-                                    campoActivo = campoActivo,
-                                    indiceConcentracionAdicionalActivo = indiceConcentracionAdicionalActivo,
-                                    onCambiarCampoActivo = ::activarCampo,
-                                    onActivarConcentracion = { indice ->
-                                        activarCampo(CampoActivoCrearProducto.CONCENTRACION)
-                                        indiceConcentracionAdicionalActivo = indice
-                                    },
-                                    onQuitarPrincipioAdicional = viewModel::onQuitarPrincipioActivoAdicional,
-                                    onQuitarPrincipioPrincipal = viewModel::onQuitarPrincipioActivoPrincipal,
-                                    onConcentracionChange = viewModel::onConcentracionFarmaceuticaChanged,
-                                    onConcentracionAdicionalChange = viewModel::onConcentracionPrincipioAdicionalChanged,
-                                    onEmpaqueYUnidadChange = { emp, uni ->
-                                        viewModel.onEmpaqueSelected(emp)
-                                        viewModel.onUnidadMedidaSelected(uni)
-                                    },
-                                    onCantidadContenidoChange = viewModel::onCantidadContenidoChanged,
-                                    onUnidadMedidaChange = { uni ->
-                                        viewModel.onUnidadMedidaSelected(uni)
-                                    },
-                                    onCondicionVentaChange = { cv ->
-                                        viewModel.onCondicionVentaChanged(cv)
-                                    },
-                                    onCondicionComercialChange = { cc ->
-                                        viewModel.onCondicionComercialChanged(cc)
-                                    },
-                                    onPermiteFraccionarChange = { fr ->
-                                        viewModel.onPermiteFraccionarChanged(fr)
-                                    },
-                                    onEjecutarAnalisisIa = viewModel::ejecutarAnalisisIa,
-                                    onCategoriaChange = { cat ->
-                                        viewModel.onCategoriaSelected(cat)
-                                        busquedaCategoria = ""
-                                    },
-                                    busquedaCategoria = busquedaCategoria,
-                                    onBusquedaCategoriaChange = { busquedaCategoria = it },
-                                    onLaboratorioChange = { lab ->
-                                        viewModel.onLaboratorioChanged(lab)
-                                    },
-                                    onFormaFarmaceuticaChange = { ff ->
-                                        viewModel.onFormaFarmaceuticaChanged(ff)
-                                    },
-                                    onPrincipioActivoGlobalSelected = { pa ->
-                                        viewModel.onPrincipioActivoGlobalSelected(pa)
-                                        busquedaPrincipio = ""
-                                    },
-                                    onAgregarPrincipioActivo = { pa ->
-                                        viewModel.onAgregarPrincipioActivo(pa)
-                                        busquedaPrincipio = ""
-                                    },
-                                    busquedaPrincipio = busquedaPrincipio,
-                                    onBusquedaPrincipioChange = { busquedaPrincipio = it },
-                                    busquedaForma = busquedaForma,
-                                    onBusquedaFormaChange = { busquedaForma = it },
-                                    busquedaLaboratorio = busquedaLaboratorio,
-                                    onBusquedaLaboratorioChange = { busquedaLaboratorio = it },
-                                    onEsRefrigeradoChange = viewModel::onEsRefrigeradoChanged,
-                                    onCrearPrincipioActivoGlobal = viewModel::crearPrincipioActivoGlobal,
-                                    onCambiarModoMedicamento = ::cambiarModoMedicamento,
-                                    onTocarFondo = {}
-                                )
-                                LineaEstadoFichaApple(
-                                    state = state,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                                BotonGuardarProductoApple(
-                                    state = state,
-                                    pared = esperaParedAntiPrisa,
-                                    onSave = ::guardarYEnfocar,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                                Spacer(modifier = Modifier.height(if (tecladoMinimizado) 32.dp else if (campoActivo.esNumerico) 190.dp else 230.dp))
-                            }
-                        }
-                    }
-
-                    // ── ELEMENTO FLOTANTE: SOLO EN MODO COMPACTO / VERTICAL ──
-                    if (!mostrarPanelLateral) {
-                        // Estado A: Burbuja Flotante (Minimizado)
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = tecladoMinimizado,
-                            enter = fadeIn(tween(180)) + scaleIn(tween(180)),
-                            exit = fadeOut(tween(160)) + scaleOut(tween(160)),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 14.dp)
-                        ) {
-                            BurbujaTecladoApple(
-                                campoActivo = campoActivo,
-                                onClick = { tecladoMinimizado = false }
-                            )
-                        }
-
-                        // Estado B: Teclado Flotante Compacto (Expandido)
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = !tecladoMinimizado,
-                            enter = fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 2 },
-                            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 2 },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                        ) {
-                            TecladoAppleCrearProducto(
-                                campoActivo = campoActivo,
-                                onTecla = ::onTeclaPulsada,
-                                onBorrar = ::onBorrarPulsado,
-                                onBorrarTodo = ::onBorrarTodoPulsado,
-                                onChipSugerido = ::onChipPulsado,
-                                onSiguienteCampo = ::onSiguienteCampoPulsado,
-                                compacto = true,
-                                modifier = Modifier.widthIn(max = if (campoActivo.esNumerico) 310.dp else 640.dp)
-                            )
-                        }
-                    }
-                }
             } else {
                 Box(
                     modifier = Modifier
@@ -959,7 +994,11 @@ fun CrearProductoGeneralScreen(
                 ) {
                     CrearResumenPanel(
                         state = state,
-                        onRegistrarOtro = viewModel::onRegistrarOtroProducto,
+                        onRegistrarOtro = {
+                            viewModel.onRegistrarOtroProducto()
+                            campoActivo = CampoActivoCrearProducto.NOMBRE
+                            indiceConcentracionAdicionalActivo = null
+                        },
                         onSalir = { onProductoCreado(state.productoGuardadoId ?: "", state.productoGuardadoNombre) },
                         onReintentar = viewModel::onReintentarGuardado,
                         onEditar = viewModel::onVolverAEditarTrasError,
@@ -967,15 +1006,22 @@ fun CrearProductoGeneralScreen(
                         onPrecioChange = viewModel::onPrecioVentaChanged,
                         onGuardarPrecio = viewModel::guardarPrecioInicial,
                         onCargarStockInicial = onCargarStockInicial,
+                        onVerFicha = onVerFicha,
                         esOrigenRecepcion = esOrigenRecepcion,
                         modifier = Modifier
-                            .widthIn(max = if (state.estadoGuardado == EstadoGuardadoProducto.GUARDANDO) 380.dp else 480.dp)
+                            .widthIn(max = if (state.estadoGuardado == EstadoGuardadoProducto.GUARDANDO) 380.dp else 430.dp)
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 20.dp)
                     )
                 }
             }
         }
+    DialogoTutorialContextual(
+        visible = mostrarGuiaProducto,
+        tutorialId = if (state.esMedicamento) "crear_medicamento" else "crear_producto_normal",
+        onCerrar = { mostrarGuiaProducto = false }
+    )
+    }
     }
 }
 
@@ -1067,13 +1113,13 @@ private fun AvisoEntraEnFlujo(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(180)) +
-            slideInVertically(animationSpec = tween(220)) { alto -> -alto / 3 } +
-            scaleIn(initialScale = 0.96f, animationSpec = tween(200)),
-        exit = fadeOut(animationSpec = tween(120)) +
-            slideOutVertically(animationSpec = tween(140)) { alto -> -alto / 4 } +
-            scaleOut(targetScale = 0.97f, animationSpec = tween(120)),
-        modifier = modifier
+        enter = fadeIn(animationSpec = tween(120)) +
+            slideInVertically(animationSpec = tween(140)) { alto -> -alto / 4 } +
+            scaleIn(initialScale = 0.98f, animationSpec = tween(120)),
+        exit = fadeOut(animationSpec = tween(100)) +
+            slideOutVertically(animationSpec = tween(100)) { alto -> -alto / 4 } +
+            scaleOut(targetScale = 0.98f, animationSpec = tween(100)),
+        modifier = modifier.graphicsLayer { alpha = if (visible) 1f else 0f }
     ) {
         contenido()
     }
@@ -1150,30 +1196,3 @@ private fun CoroutineScope.llevarAlCampo(accion: suspend () -> Unit) {
         }
     }
 }
-
-/**
- * Anclas de la ficha: a dónde lleva a la persona cuando falta un dato.
- *
- * Los BringIntoViewRequester viven en los contenedores reales (tarjeta,
- * fila o sección) y el FocusRequester va DIRECTO al editor de texto: así el
- * salto al campo no rompe el teclado ni lo hace parpadear.
- *
- * @param nombre Editor de texto del nombre.
- * @param nombreVista Contenedor del nombre (para el desplazamiento).
- * @param categoria Fila de la categoría.
- * @param farmaceutico Tarjeta con los datos del medicamento.
- * @param presentacion Sección de presentación (envase, contenido y unidad).
- * @param condicionVenta Selector de la condición de venta.
- * @param condicionComercial Selector de la condición comercial.
- * @param codigoBarras Fila del código de barras.
- */
-data class FocosCrearProducto(
-    val nombre: FocusRequester = FocusRequester(),
-    val nombreVista: BringIntoViewRequester = BringIntoViewRequester(),
-    val categoria: BringIntoViewRequester = BringIntoViewRequester(),
-    val farmaceutico: BringIntoViewRequester = BringIntoViewRequester(),
-    val presentacion: BringIntoViewRequester = BringIntoViewRequester(),
-    val condicionVenta: BringIntoViewRequester = BringIntoViewRequester(),
-    val condicionComercial: BringIntoViewRequester = BringIntoViewRequester(),
-    val codigoBarras: BringIntoViewRequester = BringIntoViewRequester()
-)

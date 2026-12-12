@@ -13,6 +13,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
@@ -24,6 +26,17 @@ class FacturacionEnvioRepository(
 ) {
     companion object {
         private const val TAG = "FacturacionEnvioRepo"
+
+        /**
+         * Serializa los envíos fiscales dentro del proceso.
+         *
+         * El botón "Enviar pendientes" y el worker de contingencia pueden
+         * dispararse a la vez sobre el mismo comprobante. Sin este candado
+         * ambos llaman a `sendBill` con la misma numeración y APISUNAT
+         * responde "Numeración repetida" (code 1033). Un solo envío a la vez
+         * evita duplicados y conserva el documento ya creado.
+         */
+        private val mutexEnvio = Mutex()
     }
 
     private val bajaHandler = FacturacionBajaFiscalHandler(db, apisunatClient)
@@ -34,67 +47,61 @@ class FacturacionEnvioRepository(
      * ejecutando la máquina de estados estricta sin pérdida ni invención.
      */
     suspend fun enviarDocumento(farmaciaId: String, documentoId: String): ResultadoEnvioFiscal = withContext(Dispatchers.IO) {
+        mutexEnvio.withLock {
+            enviarDocumentoInterno(farmaciaId, documentoId, permitirAutoReemplazo = true)
+        }
+    }
+
+    private suspend fun enviarDocumentoInterno(
+        farmaciaId: String,
+        documentoId: String,
+        permitirAutoReemplazo: Boolean
+    ): ResultadoEnvioFiscal {
         val inicioMs = HoraServidor.ahoraMs()
 
-        // 1. Obtener emisor fiscal de la farmacia
-        val emisor = configRepo.obtenerEmisor(farmaciaId)
+        // 1. Leer documento de Firestore primero para identificar su sucursal origen (R1)
+        val docRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(documentoId)
+        val docSnap = docRef.get().await()
+        if (!docSnap.exists()) {
+            return ResultadoEnvioFiscal.Invalido(documentoId, "El documento $documentoId no existe en la bandeja.")
+        }
+
+        val data = docSnap.data ?: emptyMap()
+        val docSucursalId = (data["sucursalId"] as? String).orEmpty().ifBlank { "principal" }
+
+        // 2. Obtener emisor fiscal específico de la sede (o credenciales de farmacia si la sede usa el mismo RUC)
+        val emisor = configRepo.obtenerEmisorParaEnvio(farmaciaId, docSucursalId)
         if (emisor == null || !emisor.estaCompleta) {
             escribirEstadoFiscal(
                 farmaciaId = farmaciaId,
                 estadoTexto = "SIN_CONFIGURAR",
                 conectado = false,
-                ultimoError = "El emisor fiscal no está configurado o verificado.",
+                ultimoError = "El emisor fiscal de esta sede no está configurado o verificado.",
                 ultimoDocumento = null
             )
-            return@withContext ResultadoEnvioFiscal.Invalido(
+            return ResultadoEnvioFiscal.Invalido(
                 documentoId,
-                "El emisor fiscal no está configurado o verificado. Configúralo en Sede Principal."
+                "El emisor fiscal de esta sede no está configurado o verificado. Configúralo en Emisor fiscal."
             )
         }
-
-        // 2. Leer documento de Firestore
-        val docRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(documentoId)
-        val docSnap = docRef.get().await()
-        if (!docSnap.exists()) {
-            return@withContext ResultadoEnvioFiscal.Invalido(documentoId, "El documento $documentoId no existe en la bandeja.")
-        }
-
-        val data = docSnap.data ?: emptyMap()
         val estadoActual = data["estadoEnvio"] as? String ?: FacturacionDocumento.ESTADO_PENDIENTE
         val numeroQuemado = data["numeroQuemado"] as? Boolean ?: false
+        val reemplazadoPorDocId = (data["reemplazadoPorDocId"] as? String).orEmpty()
+        val reemplazadoPorNumero = (data["reemplazadoPorNumero"] as? String).orEmpty()
+        val reemplazaADocId = (data["reemplazaADocId"] as? String).orEmpty()
+        val reemplazaANumero = (data["reemplazaANumero"] as? String).orEmpty()
 
-        // Regla madre SUNAT: correlativo quemado jamás se reintenta
-        if (numeroQuemado) {
-            val motivoRechazo = data["motivo"] as? String ?: "Correlativo quemado por rechazo SUNAT"
-            return@withContext ResultadoEnvioFiscal.Rechazado(
+        if (reemplazadoPorDocId.isNotBlank()) {
+            return ResultadoEnvioFiscal.Rechazado(
                 documentoId,
-                "SUNAT quemó esta serie y número. No se puede reintentar: $motivoRechazo",
+                "Este comprobante ya fue reemplazado automáticamente por $reemplazadoPorNumero.",
                 numeroQuemado = true
             )
         }
 
-        if (estadoActual == FacturacionDocumento.ESTADO_ACEPTADO) {
-            return@withContext ResultadoEnvioFiscal.Aceptado(
-                documentoId,
-                data["cdrUrl"] as? String ?: "",
-                data["pdfUrl"] as? String ?: ""
-            )
-        }
-
-        // Pre-guards de serie, correlativo y total antes de quemar o consultar
         val serie = data["serie"] as? String ?: ""
         val correlativo = (data["correlativo"] as? Number)?.toLong() ?: 0L
         val total = (data["total"] as? Number)?.toDouble() ?: 0.0
-
-        if (serie.isBlank()) {
-            return@withContext ResultadoEnvioFiscal.Invalido(documentoId, "Serie del comprobante no configurada o vacía")
-        }
-        if (correlativo <= 0L) {
-            return@withContext ResultadoEnvioFiscal.Invalido(documentoId, "Correlativo del comprobante ($correlativo) inválido (debe ser > 0)")
-        }
-        if (total <= 0.0) {
-            return@withContext ResultadoEnvioFiscal.Invalido(documentoId, "Total del comprobante (S/ $total) inválido (debe ser > 0)")
-        }
 
         val docModelo = FacturacionDocumento(
             id = documentoId,
@@ -112,18 +119,60 @@ class FacturacionEnvioRepository(
             estadoEnvio = estadoActual,
             fechaMs = (data["fechaMs"] as? Number)?.toLong() ?: 0L,
             motivo = data["motivo"] as? String ?: "",
-            moduloOrigen = data["moduloOrigen"] as? String ?: "POS"
+            moduloOrigen = data["moduloOrigen"] as? String ?: "POS",
+            monedaSimbolo = data["monedaSimbolo"] as? String ?: "S/",
+            monedaCodigo = data["monedaCodigo"] as? String ?: "PEN",
+            reemplazaADocId = reemplazaADocId,
+            reemplazaANumero = reemplazaANumero,
+            reemplazadoPorDocId = reemplazadoPorDocId,
+            reemplazadoPorNumero = reemplazadoPorNumero
         )
 
-        // Si ya está ENVIADO con docIdProveedor, no se envía de nuevo: se consulta hasta obtener estado final
-        val docIdProvGuardado = (data["documentIdProveedor"] as? String).orEmpty().trim()
-        if (estadoActual == FacturacionDocumento.ESTADO_ENVIADO) {
-            if (docIdProvGuardado.isBlank()) {
-                return@withContext ResultadoEnvioFiscal.Invalido(
+        // Regla madre SUNAT: correlativo quemado jamás se reintenta (pero sí puede auto-reemplazarse 1 vez)
+        if (numeroQuemado) {
+            val motivoRechazo = data["motivo"] as? String ?: "Correlativo quemado por rechazo SUNAT"
+            return intentarAutoReemplazoSiRechazado(
+                farmaciaId = farmaciaId,
+                docModelo = docModelo,
+                resultado = ResultadoEnvioFiscal.Rechazado(
                     documentoId,
-                    "Comprobante en estado ENVIADO sin identificador de proveedor para consultar."
-                )
-            }
+                    "SUNAT quemó esta serie y número. No se puede reintentar: $motivoRechazo",
+                    numeroQuemado = true
+                ),
+                permitirAutoReemplazo = permitirAutoReemplazo
+            )
+        }
+
+        if (estadoActual == FacturacionDocumento.ESTADO_ACEPTADO) {
+            return ResultadoEnvioFiscal.Aceptado(
+                documentoId,
+                data["cdrUrl"] as? String ?: "",
+                data["pdfUrl"] as? String ?: ""
+            )
+        }
+
+        // Pre-guards de serie, correlativo y total antes de quemar o consultar
+        if (serie.isBlank()) {
+            return ResultadoEnvioFiscal.Invalido(documentoId, "Serie del comprobante no configurada o vacía")
+        }
+        if (correlativo <= 0L) {
+            return ResultadoEnvioFiscal.Invalido(documentoId, "Correlativo del comprobante ($correlativo) inválido (debe ser > 0)")
+        }
+        if (total <= 0.0) {
+            return ResultadoEnvioFiscal.Invalido(documentoId, "Total del comprobante (S/ $total) inválido (debe ser > 0)")
+        }
+
+        // Si ya existe un documentIdProveedor, el comprobante ya nació en APISUNAT:
+        // se consulta su estado y NUNCA se vuelve a enviar. Reenviarlo produce
+        // "Numeración repetida" (code 1033) y ensucia el estado fiscal.
+        val docIdProvGuardado = (data["documentIdProveedor"] as? String).orEmpty().trim()
+        if (docIdProvGuardado.isBlank() && estadoActual == FacturacionDocumento.ESTADO_ENVIADO) {
+            return ResultadoEnvioFiscal.Invalido(
+                documentoId,
+                "Comprobante en estado ENVIADO sin identificador de proveedor para consultar."
+            )
+        }
+        if (docIdProvGuardado.isNotBlank()) {
             val consulta = apisunatClient.consultarDocumento(docIdProvGuardado, emisor.personaId, emisor.personaToken)
             when (consulta) {
                 is ApisunatResultado.Exito -> escribirEstadoFiscal(
@@ -149,12 +198,30 @@ class FacturacionEnvioRepository(
                 )
             }
             val duracionMs = (HoraServidor.ahoraMs() - inicioMs).coerceAtLeast(0L)
-            return@withContext try {
+            val resConsulta = try {
                 procesarResultadoEnvio(farmaciaId, docModelo, consulta, emisor, duracionMs, documentoId)
             } catch (e: Exception) {
                 Log.e(TAG, "Falla crítica al persistir consulta fiscal del documento $documentoId: ${e.message}", e)
-                ResultadoEnvioFiscal.FallaRed(documentoId, "Error al persistir estado fiscal atómico: ${e.message}")
+                return ResultadoEnvioFiscal.FallaRed(documentoId, "Error al persistir estado fiscal atómico: ${e.message}")
             }
+            // Si APISUNAT ya cerró ese ticket con EXCEPCION, reconsultar getById nunca lo destraba:
+            // intentar 1 reemplazo automático con el siguiente correlativo libre y payload corregido.
+            if (resConsulta is ResultadoEnvioFiscal.Excepcion &&
+                consulta is ApisunatResultado.Exito &&
+                consulta.estadoSunat == "EXCEPCION"
+            ) {
+                return intentarAutoReemplazoSiRechazado(
+                    farmaciaId = farmaciaId,
+                    docModelo = docModelo,
+                    resultado = ResultadoEnvioFiscal.Rechazado(
+                        docId = documentoId,
+                        motivo = resConsulta.motivo,
+                        numeroQuemado = true
+                    ),
+                    permitirAutoReemplazo = permitirAutoReemplazo
+                )
+            }
+            return intentarAutoReemplazoSiRechazado(farmaciaId, docModelo, resConsulta, permitirAutoReemplazo)
         }
 
         // 3. Ramificación según tipo de documento fiscal:
@@ -162,13 +229,41 @@ class FacturacionEnvioRepository(
                 docModelo.tipo.equals("BAJA", ignoreCase = true)
 
         if (esBaja) {
-            return@withContext procesarComunicacionBaja(farmaciaId, emisor, docModelo, inicioMs)
+            return procesarComunicacionBaja(farmaciaId, emisor, docModelo, inicioMs)
         }
 
         // Obtener venta vinculada si existe
-        val ventaVinculada = if (docModelo.ventaId.isNotBlank()) {
+        var ventaVinculada = if (docModelo.ventaId.isNotBlank()) {
             docsRepo.obtenerVentaVinculada(farmaciaId, docModelo.sucursalId, docModelo.ventaId)
         } else null
+
+        // Orden obligatorio SUNAT: una Nota de Crédito solo se envía cuando su comprobante origen ya fue aceptado.
+        if (docModelo.tipo.equals("NOTA_CREDITO", ignoreCase = true) &&
+            ventaVinculada != null &&
+            ventaVinculada.estadoFiscal != FacturacionDocumento.ESTADO_ACEPTADO &&
+            docModelo.ventaId.isNotBlank()
+        ) {
+            val origDocId = buscarDocumentoOrigenVigente(farmaciaId, docModelo.ventaId)
+            if (origDocId != null && origDocId != documentoId) {
+                enviarDocumentoInterno(farmaciaId, origDocId, permitirAutoReemplazo = true)
+                ventaVinculada = docsRepo.obtenerVentaVinculada(farmaciaId, docModelo.sucursalId, docModelo.ventaId)
+            }
+            if (ventaVinculada != null && ventaVinculada.estadoFiscal != FacturacionDocumento.ESTADO_ACEPTADO) {
+                val msgEspera = "El comprobante original aún no está aceptado en SUNAT; espera antes de enviar la Nota de Crédito."
+                actualizarDocumentoYVenta(
+                    farmaciaId = farmaciaId,
+                    sucursalId = docModelo.sucursalId,
+                    docId = documentoId,
+                    ventaId = docModelo.ventaId,
+                    tipoDocumento = docModelo.tipo,
+                    nuevoEstado = FacturacionDocumento.ESTADO_PENDIENTE,
+                    numeroQuemado = false,
+                    ultimoError = msgEspera,
+                    responseTimeMs = (HoraServidor.ahoraMs() - inicioMs).coerceAtLeast(0L)
+                )
+                return ResultadoEnvioFiscal.Excepcion(documentoId, msgEspera)
+            }
+        }
 
         // Para Nota de Crédito, obtener la devolución vinculada para desglosar sus ítems reales
         var devolucionVinculada = if (docModelo.devolucionId.isNotBlank()) {
@@ -191,7 +286,7 @@ class FacturacionEnvioRepository(
             )
         } catch (e: IllegalArgumentException) {
             Log.e(TAG, "Payload inválido para documento $documentoId: ${e.message}")
-            return@withContext ResultadoEnvioFiscal.Invalido(documentoId, e.message ?: "Datos inválidos para comprobante")
+            return ResultadoEnvioFiscal.Invalido(documentoId, e.message ?: "Datos inválidos para comprobante")
         }
 
         // 5. Emitir llamada HTTP a APISUNAT
@@ -204,13 +299,20 @@ class FacturacionEnvioRepository(
                 ultimoError = null,
                 ultimoDocumento = resultadoHttp.documentId
             )
-            is ApisunatResultado.ErrorProveedor -> escribirEstadoFiscal(
-                farmaciaId = farmaciaId,
-                estadoTexto = "ERROR",
-                conectado = false,
-                ultimoError = resultadoHttp.mensaje,
-                ultimoDocumento = null
-            )
+            is ApisunatResultado.ErrorProveedor -> {
+                // "Numeración repetida" no es una caída de conexión: el
+                // comprobante ya existe en APISUNAT. Se conserva la conexión
+                // estable y el documento queda para consulta, sin pintar un
+                // error global falso en el panel.
+                val duplicado = esNumeracionRepetida(resultadoHttp.mensaje)
+                escribirEstadoFiscal(
+                    farmaciaId = farmaciaId,
+                    estadoTexto = if (duplicado) "ESTABLE" else "ERROR",
+                    conectado = duplicado,
+                    ultimoError = if (duplicado) null else resultadoHttp.mensaje,
+                    ultimoDocumento = null
+                )
+            }
             is ApisunatResultado.FallaRed -> escribirEstadoFiscal(
                 farmaciaId = farmaciaId,
                 estadoTexto = "ERROR_RED",
@@ -221,12 +323,13 @@ class FacturacionEnvioRepository(
         }
         val duracionMs = (HoraServidor.ahoraMs() - inicioMs).coerceAtLeast(0L)
 
-        return@withContext try {
+        val resEnvio = try {
             procesarResultadoEnvio(farmaciaId, docModelo, resultadoHttp, emisor, duracionMs, documentoId)
         } catch (e: Exception) {
             Log.e(TAG, "Falla crítica al persistir resultado fiscal del documento $documentoId: ${e.message}", e)
-            ResultadoEnvioFiscal.FallaRed(documentoId, "Error al persistir estado fiscal atómico: ${e.message}")
+            return ResultadoEnvioFiscal.FallaRed(documentoId, "Error al persistir estado fiscal atómico: ${e.message}")
         }
+        return intentarAutoReemplazoSiRechazado(farmaciaId, docModelo, resEnvio, permitirAutoReemplazo)
     }
 
     private suspend fun procesarResultadoEnvio(
@@ -479,9 +582,13 @@ class FacturacionEnvioRepository(
         val batch = db.batch()
         batch.set(docRef, updatesDoc, SetOptions.merge())
 
-        // Sincronizar estadoFiscal en la venta vinculada ÚNICAMENTE para BOLETA o FACTURA
+        // Sincronizar estadoFiscal en la venta vinculada para BOLETA/FACTURA y también en anulación total por Nota de Crédito
+        val idBaseAnul = docId.removePrefix("reemp_")
         val esComprobanteDirectoDeVenta = tipoDocumento.equals("BOLETA", ignoreCase = true) ||
                 tipoDocumento.equals("FACTURA", ignoreCase = true)
+        val esNotaCreditoAnulacionAceptada = idBaseAnul.startsWith("anul_") &&
+                tipoDocumento.equals("NOTA_CREDITO", ignoreCase = true) &&
+                nuevoEstado == FacturacionDocumento.ESTADO_ACEPTADO
 
         if (esComprobanteDirectoDeVenta && ventaId.isNotBlank() && sucursalId.isNotBlank()) {
             val ventaRef = FarmadonPaths.ventas(db, farmaciaId, sucursalId).document(ventaId)
@@ -490,6 +597,26 @@ class FacturacionEnvioRepository(
                 FacturacionContrato.actualizacionVentaEstadoFiscal(nuevoEstado),
                 SetOptions.merge()
             )
+        } else if (esNotaCreditoAnulacionAceptada) {
+            val docOriginalId = idBaseAnul.removePrefix("anul_").ifBlank { ventaId }
+            if (docOriginalId.isNotBlank()) {
+                val origRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(docOriginalId)
+                batch.set(
+                    origRef,
+                    FacturacionContrato.actualizacionDocumentoOriginalAnulado(
+                        motivo = "Anulado con Nota de Crédito Electrónica"
+                    ),
+                    SetOptions.merge()
+                )
+            }
+            if (ventaId.isNotBlank() && sucursalId.isNotBlank()) {
+                val ventaRef = FarmadonPaths.ventas(db, farmaciaId, sucursalId).document(ventaId)
+                batch.set(
+                    ventaRef,
+                    FacturacionContrato.actualizacionVentaEstadoFiscal(FacturacionContrato.ESTADO_ANULADO),
+                    SetOptions.merge()
+                )
+            }
         }
 
         try {
@@ -501,12 +628,18 @@ class FacturacionEnvioRepository(
     }
 
     /**
-     * Envía todos los comprobantes pendientes o en trámite de forma secuencial.
-     * R12/Auditoría: exitosos contiene SOLO comprobantes ACEPTADOS con constancia.
-     * Comprobantes ENVIADO van a enTramite; rechazados van a requierenAtencion.
+     * Envía los comprobantes pendientes o en trámite filtrados por [sucursalId] (R1).
      */
-    suspend fun enviarLotePendientes(farmaciaId: String): ReporteEnvioLote =
-        loteHandler.enviarLotePendientes(farmaciaId) { fid, did -> enviarDocumento(fid, did) }
+    suspend fun enviarLotePendientes(
+        farmaciaId: String,
+        sucursalId: String = "",
+        onProgreso: (actual: Int, total: Int, numeroCompleto: String) -> Unit = { _, _, _ -> }
+    ): ReporteEnvioLote =
+        loteHandler.enviarLotePendientes(
+            farmaciaId = farmaciaId,
+            sucursalId = sucursalId,
+            onProgreso = onProgreso
+        ) { fid, did -> enviarDocumento(fid, did) }
 
     private fun construirDevolucionSintetica(
         docModelo: FacturacionDocumento,
@@ -543,6 +676,193 @@ class FacturacionEnvioRepository(
             cajaSesionId = v.cajaSesionId,
             fechaMs = docModelo.fechaMs
         )
+    }
+
+    /**
+     * Detecta el rechazo de APISUNAT por numeración ya existente (code 1033).
+     * No es un fallo de red ni de conexión: el comprobante ya fue creado y
+     * debe consultarse, nunca reenviarse.
+     */
+    private fun esNumeracionRepetida(mensaje: String): Boolean =
+        mensaje.contains("Numeración repetida", ignoreCase = true) ||
+            mensaje.contains("code=1033", ignoreCase = true) ||
+            mensaje.contains("\"code\":1033", ignoreCase = true)
+
+    private fun esErrorDatosClienteIrrecuperable(motivo: String): Boolean {
+        val m = motivo.lowercase()
+        return m.contains("2010") ||
+            m.contains("ruc") && (m.contains("baja") || m.contains("no existe") || m.contains("inhabilit")) ||
+            m.contains("dni") && m.contains("inválid")
+    }
+
+    private suspend fun buscarDocumentoOrigenVigente(farmaciaId: String, ventaId: String): String? {
+        return try {
+            val snap = FarmadonPaths.facturacionDocumentos(db, farmaciaId)
+                .whereEqualTo("ventaId", ventaId)
+                .get()
+                .await()
+            val candidatos = snap.documents.filter { d ->
+                val tipo = (d.getString("tipo") ?: "").uppercase()
+                (tipo == "BOLETA" || tipo == "FACTURA") &&
+                    d.getString("reemplazadoPorDocId").orEmpty().isBlank()
+            }
+            candidatos.firstOrNull { it.getString("estadoEnvio") == FacturacionDocumento.ESTADO_ACEPTADO }?.id
+                ?: candidatos.firstOrNull()?.id
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun intentarAutoReemplazoSiRechazado(
+        farmaciaId: String,
+        docModelo: FacturacionDocumento,
+        resultado: ResultadoEnvioFiscal,
+        permitirAutoReemplazo: Boolean
+    ): ResultadoEnvioFiscal {
+        if (!permitirAutoReemplazo || resultado !is ResultadoEnvioFiscal.Rechazado || !resultado.numeroQuemado) {
+            return resultado
+        }
+        if (docModelo.reemplazaADocId.isNotBlank() || docModelo.id.startsWith("reemp_")) {
+            return resultado
+        }
+        if (esErrorDatosClienteIrrecuperable(resultado.motivo)) {
+            return resultado
+        }
+        val nuevoDocId = try {
+            reemplazarDocumentoQuemadoAtomico(farmaciaId, docModelo)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reemplazando comprobante quemado ${docModelo.id}: ${e.message}", e)
+            null
+        } ?: return resultado
+
+        return enviarDocumentoInterno(farmaciaId, nuevoDocId, permitirAutoReemplazo = false)
+    }
+
+    /**
+     * Reemplaza atómicamente un comprobante rechazado/quemado asignando el siguiente
+     * correlativo libre sin duplicar la venta, stock ni caja. Idempotente ante concurrencia.
+     */
+    private suspend fun reemplazarDocumentoQuemadoAtomico(
+        farmaciaId: String,
+        docModelo: FacturacionDocumento
+    ): String? {
+        val sucursalId = docModelo.sucursalId.ifBlank { "principal" }
+        val oldDocRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(docModelo.id)
+        val newDocId = "reemp_${docModelo.id}"
+        val newDocRef = FarmadonPaths.facturacionDocumentos(db, farmaciaId).document(newDocId)
+        val contadorRef = FarmadonPaths.contadores(db, farmaciaId, sucursalId).document("ventas")
+        val sucursalRef = FarmadonPaths.sucursal(db, farmaciaId, sucursalId)
+        val ventaRef = if (docModelo.ventaId.isNotBlank()) {
+            FarmadonPaths.ventas(db, farmaciaId, sucursalId).document(docModelo.ventaId)
+        } else null
+        val devRef = if (docModelo.devolucionId.isNotBlank()) {
+            FarmadonPaths.devoluciones(db, farmaciaId, sucursalId).document(docModelo.devolucionId)
+        } else null
+
+        val ahoraMs = HoraServidor.ahoraMs()
+
+        return db.runTransaction { tx ->
+            // 1. TODAS LAS LECTURAS PRIMERO (09-blindaje-concurrencia)
+            val oldSnap = tx.get(oldDocRef)
+            val newSnap = tx.get(newDocRef)
+            val contadorSnap = tx.get(contadorRef)
+            val sucursalSnap = tx.get(sucursalRef)
+            val ventaSnap = ventaRef?.let { tx.get(it) }
+            val devSnap = devRef?.let { tx.get(it) }
+
+            if (!oldSnap.exists()) return@runTransaction null
+            val existente = oldSnap.getString("reemplazadoPorDocId").orEmpty()
+            if (existente.isNotBlank()) return@runTransaction existente
+            if (newSnap.exists()) return@runTransaction newDocId
+
+            val tipoUpper = docModelo.tipo.uppercase()
+            val (serie, campoContador) = when (tipoUpper) {
+                "FACTURA" -> {
+                    val s = sucursalSnap.getString("serieFactura")?.trim().orEmpty().ifBlank { docModelo.serie }
+                    s to "ultimaFactura"
+                }
+                "NOTA_CREDITO" -> {
+                    val esFac = docModelo.serie.startsWith("F", ignoreCase = true)
+                    val s = sucursalSnap.getString(
+                        if (esFac) "serieNotaCreditoFactura" else "serieNotaCreditoBoleta"
+                    )?.trim().orEmpty().ifBlank { docModelo.serie }
+                    s to if (esFac) "ultimaNcFactura" else "ultimaNcBoleta"
+                }
+                else -> {
+                    val s = sucursalSnap.getString("serieBoleta")?.trim().orEmpty().ifBlank { docModelo.serie }
+                    s to "ultimaBoleta"
+                }
+            }
+
+            val ultimo = (contadorSnap.get(campoContador) as? Number)?.toLong() ?: 0L
+            val nuevoCorrelativo = ultimo + 1L
+            val nuevoNumCompleto = "$serie-${nuevoCorrelativo.toString().padStart(8, '0')}"
+
+            // 2. TODAS LAS ESCRITURAS ATÓMICAS
+            tx.set(contadorRef, mapOf(campoContador to nuevoCorrelativo), SetOptions.merge())
+            tx.set(
+                oldDocRef,
+                FacturacionContrato.actualizacionDocumentoReemplazado(
+                    reemplazadoPorDocId = newDocId,
+                    reemplazadoPorNumero = nuevoNumCompleto
+                ),
+                SetOptions.merge()
+            )
+            tx.set(
+                newDocRef,
+                FacturacionContrato.documentoFiscal(
+                    id = newDocId,
+                    tipoDocumento = tipoUpper,
+                    serie = serie,
+                    correlativo = nuevoCorrelativo,
+                    ventaId = docModelo.ventaId,
+                    clienteNombre = docModelo.clienteNombre,
+                    clienteDocumento = docModelo.clienteNumeroDoc,
+                    total = docModelo.total,
+                    monedaSimbolo = docModelo.monedaSimbolo.ifBlank { "S/" },
+                    monedaCodigo = docModelo.monedaCodigo.ifBlank { "PEN" },
+                    estadoEnvio = FacturacionContrato.ESTADO_PENDIENTE,
+                    fechaMs = ahoraMs,
+                    sucursalId = sucursalId,
+                    devolucionId = docModelo.devolucionId,
+                    motivo = docModelo.motivo,
+                    moduloOrigen = docModelo.moduloOrigen,
+                    numeroCompleto = nuevoNumCompleto,
+                    clienteTipoDoc = docModelo.clienteTipoDoc,
+                    reemplazaADocId = docModelo.id,
+                    reemplazaANumero = docModelo.numeroCompleto
+                )
+            )
+
+            if (ventaRef != null && ventaSnap != null && ventaSnap.exists()) {
+                if (tipoUpper == "BOLETA" || tipoUpper == "FACTURA") {
+                    tx.update(
+                        ventaRef,
+                        mapOf(
+                            "serie" to serie,
+                            "correlativo" to nuevoCorrelativo,
+                            "numeroCompleto" to nuevoNumCompleto,
+                            "estadoFiscal" to FacturacionContrato.ESTADO_PENDIENTE
+                        )
+                    )
+                } else if (tipoUpper == "NOTA_CREDITO" && docModelo.id.startsWith("anul_")) {
+                    tx.update(ventaRef, mapOf("numeroNotaCredito" to nuevoNumCompleto))
+                }
+            }
+            if (devRef != null && devSnap != null && devSnap.exists() && tipoUpper == "NOTA_CREDITO") {
+                tx.update(
+                    devRef,
+                    mapOf(
+                        "serie" to serie,
+                        "correlativo" to nuevoCorrelativo,
+                        "numeroCompleto" to nuevoNumCompleto,
+                        "estadoFiscal" to FacturacionContrato.ESTADO_PENDIENTE
+                    )
+                )
+            }
+
+            newDocId
+        }.await()
     }
 
     /**

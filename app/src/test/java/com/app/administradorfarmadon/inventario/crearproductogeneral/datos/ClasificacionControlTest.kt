@@ -1,7 +1,10 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.datos
 
+import com.app.administradorfarmadon.inventario.compartido.logica.requiereRecetaSegunClasificacion
 import com.app.administradorfarmadon.inventario.compartido.logica.resolverClasificacionControl
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -107,6 +110,39 @@ class ClasificacionControlTest {
         assertEquals(
             "VENTA_LIBRE",
             resolverClasificacionControl(esGeneral = false, guardada = "INVENTO_IA", requiereReceta = false)
+        )
+    }
+
+    @Test
+    fun antibioticoDetectado_obligaAPedirRecetaAunqueLaPantallaNoLaHayaMarcado() {
+        assertTrue(
+            requiereRecetaSegunClasificacion(
+                esGeneral = false,
+                requiereReceta = false,
+                clasificacion = "ANTIBIOTICO"
+            )
+        )
+    }
+
+    @Test
+    fun ventaLibre_noObligaAPedirReceta() {
+        assertFalse(
+            requiereRecetaSegunClasificacion(
+                esGeneral = false,
+                requiereReceta = false,
+                clasificacion = "VENTA_LIBRE"
+            )
+        )
+    }
+
+    @Test
+    fun productoGeneral_nuncaPideReceta() {
+        assertFalse(
+            requiereRecetaSegunClasificacion(
+                esGeneral = true,
+                requiereReceta = true,
+                clasificacion = "ANTIBIOTICO"
+            )
         )
     }
 }

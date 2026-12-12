@@ -24,6 +24,10 @@ object CalculadoraClientesAnalitica {
         var cantAnonimos = 0
 
         for (v in noAnuladas) {
+            val montoDev = devsByVentaId[v.id]?.sumOf { it.montoReembolso } ?: 0.0
+            val netoVenta = (v.total - montoDev).coerceAtLeast(0.0)
+            if (netoVenta <= 0.0) continue
+
             val doc = v.cliente.numeroDocumento.trim()
             val nom = v.cliente.nombre.trim()
             val esAnonimo = doc.isBlank() && (nom.isBlank() || nom.equals("Consumidor Final", ignoreCase = true))
@@ -45,9 +49,6 @@ object CalculadoraClientesAnalitica {
                 doc.isNotBlank() -> "Cliente $doc"
                 else -> "Consumidor Final"
             }
-
-            val montoDev = devsByVentaId[v.id]?.sumOf { it.montoReembolso } ?: 0.0
-            val netoVenta = (v.total - montoDev).coerceAtLeast(0.0)
 
             val previo = clientesMap[cid]
             if (previo == null) {

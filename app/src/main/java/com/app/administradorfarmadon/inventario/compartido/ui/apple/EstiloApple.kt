@@ -122,7 +122,7 @@ object EstiloApple {
     val radioTarjeta = 16.dp
 
     /** Radio del panel continuo: la ficha completa que ocupa el lado derecho. */
-    val radioPanel = 20.dp
+    val radioPanel = 24.dp
 
     /** Radio de los recortes (zonas pintadas dentro del panel continuo). */
     val radioRecorte = 14.dp
@@ -146,7 +146,7 @@ object EstiloApple {
     val sombraPanel: Color get() = if (FDColors.isDark) Color(0x00000000) else Color(0x1A101828)
 
     /** Elevación del panel continuo: en oscuro no hace falta, el contraste basta. */
-    val elevacionPanel: Dp get() = if (FDColors.isDark) 0.dp else 16.dp
+    val elevacionPanel: Dp get() = if (FDColors.isDark) 0.dp else 6.dp
 
     /** Parada alta del velo de acento de la cabecera del panel continuo. */
     val veloCabeceraAlto: Color get() = acento.copy(alpha = 0.14f)
@@ -168,12 +168,63 @@ object EstiloApple {
     val bordeVidrio: Color
         get() = if (FDColors.isDark) Color(0x33FFFFFF) else Color(0x66FFFFFF)
 
+    /** Fondo de la isla dinámica del POS: vidrio en claro, negro en oscuro (iPadOS). */
+    val fondoIslaDinamica: Color get() = if (FDColors.isDark) Color(0xFF000000) else Color(0xFAFFFFFF)
+
+    /** Borde fino de la isla dinámica sobre el contenido. */
+    val bordeIslaDinamica: Color get() = if (FDColors.isDark) Color(0x33FFFFFF) else Color(0x14000000)
+
+    /** Vidrio translúcido de la pestaña inactiva dentro de la isla expandida. */
+    val vidrioIslaInactivo: Color get() = if (FDColors.isDark) Color(0x14FFFFFF) else Color(0x14000000)
+
+    /** Texto principal de la isla dinámica: sigue al tema. */
+    val textoIslaDinamica: Color get() = textoTitulo
+
+    /** Texto sobre la píldora activa: siempre claro, en ambos modos. */
+    val textoSobreAcentoIsla: Color get() = Color(0xFFFFFFFF)
+
     /** Sombra difusa de 2026: suave, amplia y con el color de la tinta. */
     val sombraSuave: Color
         get() = if (FDColors.isDark) Color(0x66000000) else Color(0x14101828)
 
     /** Radio de los campos de texto. */
     val radioCampo = 10.dp
+
+    /** Superficie de vidrio principal del acceso (claro y oscuro). */
+    val fondoTarjetaVidrioLogin: Color
+        get() = if (FDColors.isDark) Color(0xE010131C) else Color(0xF5FFFFFF)
+
+    /** Borde sutil de la tarjeta de vidrio del acceso. */
+    val bordeTarjetaVidrioLogin: Color
+        get() = if (FDColors.isDark) Color(0x1CFFFFFF) else Color(0xFFE2E8F0)
+
+    /** Panel inset del teclado integrado en el acceso. */
+    val fondoPanelTecladoLogin: Color
+        get() = if (FDColors.isDark) Color(0xFF0A0D14) else Color(0xFFF3F4F8)
+
+    /** Borde sutil del panel inset del teclado. */
+    val bordePanelTecladoLogin: Color
+        get() = if (FDColors.isDark) Color(0x14FFFFFF) else Color(0xFFE2E8F0)
+
+    /** Relleno del campo de texto en reposo dentro del acceso. */
+    val fondoCampoLogin: Color
+        get() = if (FDColors.isDark) Color(0xFF1A1F2B) else Color(0xFFEAECEF)
+
+    /** Relleno sutil del campo de texto activo dentro del acceso. */
+    val fondoCampoLoginActivo: Color
+        get() = if (FDColors.isDark) Color(0xFF0E2038) else Color(0xFFEBF4FF)
+
+    /** Borde hairline del campo de texto en reposo dentro del acceso. */
+    val bordeCampoLogin: Color
+        get() = if (FDColors.isDark) Color(0x18FFFFFF) else Color(0xFFD5DCE6)
+
+    /** Fondo de píldora rápida (ej. dominios de correo) en reposo. */
+    val fondoPillLogin: Color
+        get() = if (FDColors.isDark) Color(0xFF181D28) else Color(0xFFEDEFF4)
+
+    /** Borde hairline de píldora rápida en reposo. */
+    val bordePillLogin: Color
+        get() = if (FDColors.isDark) Color(0x16FFFFFF) else Color(0xFFD5DCE6)
 
     /** Título grande de iOS (arriba a la izquierda). */
     val tituloGrande: TextStyle get() = FDType.Heading1.copy(

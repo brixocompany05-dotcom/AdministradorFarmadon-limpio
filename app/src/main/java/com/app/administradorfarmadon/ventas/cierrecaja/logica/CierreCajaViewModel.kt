@@ -17,6 +17,7 @@ import com.app.administradorfarmadon.ventas.compartido.datos.VentasRepository
 import com.app.administradorfarmadon.ventas.compartido.logica.DiagnosticoOperacionPos
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
 import com.app.administradorfarmadon.ventas.compartido.modelo.EstadoCaja
+import com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato
 import com.app.administradorfarmadon.ventas.compartido.modelo.MovimientoCaja
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +57,7 @@ class CierreCajaViewModel @JvmOverloads constructor(
     private var jobMovimientos: Job? = null
     private var jobEstadoCaja: Job? = null
     private var jobHistorial: Job? = null
+    private var jobDetalleHistorial: Job? = null
     private var jobPosConfig: Job? = null
     private var jobPausas: Job? = null
     private var sucursalObserverJob: Job? = null
@@ -145,25 +147,61 @@ class CierreCajaViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(pestanaHistorialActiva = mostrar ?: !it.pestanaHistorialActiva) }
     }
 
+    fun cargarDetalleTurnoHistorial(sesionId: String, forzar: Boolean = false) {
+        if (sesionId.isBlank()) return
+        if (!forzar && _uiState.value.detalleTurnoHistorial.sesionId == sesionId && !_uiState.value.detalleTurnoHistorial.cargando) {
+            return
+        }
+        jobDetalleHistorial?.cancel()
+        jobDetalleHistorial = viewModelScope.launch {
+            _uiState.update {
+                it.copy(detalleTurnoHistorial = DetalleTurnoCerrado(sesionId = sesionId, cargando = true))
+            }
+            val res = cajaRepository.obtenerDetalleTurnoCerrado(sesionId)
+            res.onSuccess { detalle ->
+                _uiState.update { it.copy(detalleTurnoHistorial = detalle) }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(detalleTurnoHistorial = DetalleTurnoCerrado(sesionId = sesionId, cargando = false))
+                }
+            }
+        }
+    }
+
     fun setObservacionesTexto(texto: String) {
         _uiState.update { it.copy(observacionesTexto = texto) }
     }
 
     /** R8: al re-entrar a la pestaña se reanima la escucha si murió; botón REINTENTAR la invoca. */
     fun reconectar() {
-        if (jobEstadoCaja?.isActive == true) return
-        jobMovimientos?.cancel()
-        jobMovimientos = null
-        jobHistorial?.cancel()
-        jobHistorial = null
-        jobPosConfig?.cancel()
-        jobPosConfig = null
-        jobPausas?.cancel()
-        jobPausas = null
-        iniciarObservacionEstadoCaja()
-        iniciarObservacionHistorial()
-        iniciarObservacionPosConfig(SessionManager.sucursalIdEfectiva)
-        iniciarObservacionPausas()
+        // Reinicia SOLO las escuchas muertas: una sana no se toca (sin
+        // parpadeo ni re-suscripciones) y una caída por error transitorio
+        // vuelve a escuchar sola al volver a la pestaña.
+        if (jobEstadoCaja?.isActive != true) {
+            iniciarObservacionEstadoCaja()
+        }
+        if (jobHistorial?.isActive != true) {
+            iniciarObservacionHistorial()
+        }
+        if (jobPosConfig?.isActive != true) {
+            iniciarObservacionPosConfig(SessionManager.sucursalIdEfectiva)
+        }
+        if (jobPausas?.isActive != true) {
+            iniciarObservacionPausas()
+        }
+        val estadoActual = _uiState.value.estadoCaja
+        if (jobMovimientos?.isActive != true &&
+            estadoActual.estado == CajaSesion.ESTADO_ABIERTA &&
+            estadoActual.sesionId.isNotBlank()
+        ) {
+            conectarMovimientosSesion(estadoActual.sesionId)
+        }
+        // El detalle del turno abierto en Historial se relee fresco al volver
+        // a la pestaña: nunca queda la foto del momento en que se abrió.
+        val sesionDetalle = _uiState.value.detalleTurnoHistorial.sesionId
+        if (sesionDetalle.isNotBlank()) {
+            cargarDetalleTurnoHistorial(sesionDetalle, forzar = true)
+        }
     }
 
     private fun iniciarObservacionPausas() {
@@ -315,6 +353,7 @@ class CierreCajaViewModel @JvmOverloads constructor(
                     _uiState.update {
                         it.copy(
                             procesandoAccion = false,
+                            mostrarDialogoConfirmarCierre = false,
                             error = diag.mensajeCompleto()
                         )
                     }
@@ -325,7 +364,7 @@ class CierreCajaViewModel @JvmOverloads constructor(
 
     // ───────────────────────────── MOVIMIENTOS Y AJUSTES ─────────────────────────────
 
-    fun abrirDialogoMovimiento(tipo: String) {
+    fun abrirDialogoMovimiento(tipo: String, montoSugerido: Double? = null) {
         if (_uiState.value.procesandoAccion) return
         val validacion = gestorMovimientos.validarMovimientoManual(_uiState.value.estadoCaja, tipo, 1.0, "Prueba", "")
         if (validacion.isFailure && validacion.exceptionOrNull() !is IllegalArgumentException) {
@@ -336,6 +375,28 @@ class CierreCajaViewModel @JvmOverloads constructor(
             it.copy(
                 mostrarDialogoMovimiento = true,
                 tipoMovimientoManual = tipo,
+                montoSugeridoMovimiento = montoSugerido?.takeIf { m -> m > 0.0 },
+                movimientoEditando = null,
+                error = null,
+                mensajeExito = null
+            )
+        }
+    }
+
+    fun abrirEditarMovimiento(movimiento: MovimientoCaja) {
+        if (_uiState.value.procesandoAccion) return
+        if (movimiento.metodoNombre == CuentaCorrienteContrato.NOMBRE_VISIBLE) {
+            _uiState.update {
+                it.copy(error = "Un abono de fiado no se edita desde caja: corrígelo desde Cuentas por cobrar.")
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                mostrarDialogoMovimiento = true,
+                tipoMovimientoManual = movimiento.tipo,
+                montoSugeridoMovimiento = kotlin.math.abs(movimiento.monto),
+                movimientoEditando = movimiento,
                 error = null,
                 mensajeExito = null
             )
@@ -343,10 +404,51 @@ class CierreCajaViewModel @JvmOverloads constructor(
     }
 
     fun cerrarDialogoMovimiento() {
-        _uiState.update { it.copy(mostrarDialogoMovimiento = false) }
+        _uiState.update {
+            it.copy(
+                mostrarDialogoMovimiento = false,
+                montoSugeridoMovimiento = null,
+                movimientoEditando = null,
+                error = null
+            )
+        }
     }
 
     fun registrarMovimientoManual(monto: Double, motivo: String, observacion: String = "", tipoEspecifico: String? = null) {
+        val movEdit = _uiState.value.movimientoEditando
+        if (movEdit != null) {
+            if (_uiState.value.procesandoAccion) return
+            viewModelScope.launch {
+                _uiState.update { it.copy(procesandoAccion = true, error = null, mensajeExito = null) }
+                val res = cajaRepository.editarMovimientoManual(
+                    movimientoId = movEdit.id,
+                    nuevoMonto = monto,
+                    nuevoMotivo = motivo,
+                    nuevaObservacion = observacion
+                )
+                res.onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            procesandoAccion = false,
+                            mostrarDialogoMovimiento = false,
+                            montoSugeridoMovimiento = null,
+                            movimientoEditando = null,
+                            mensajeExito = "Movimiento actualizado."
+                        )
+                    }
+                }.onFailure { err ->
+                    val diag = DiagnosticoOperacionPos.analizar(err)
+                    _uiState.update {
+                        it.copy(
+                            procesandoAccion = false,
+                            error = diag.mensajeCompleto()
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         val tipo = tipoEspecifico ?: _uiState.value.tipoMovimientoManual
         val validacion = gestorMovimientos.validarMovimientoManual(_uiState.value.estadoCaja, tipo, monto, motivo, observacion)
         if (validacion.isFailure) {
@@ -367,6 +469,7 @@ class CierreCajaViewModel @JvmOverloads constructor(
                     it.copy(
                         procesandoAccion = false,
                         mostrarDialogoMovimiento = false,
+                        montoSugeridoMovimiento = null,
                         mensajeExito = "$tipoLegible de $simMov ${String.format(java.util.Locale.US, "%.2f", monto)} registrado correctamente."
                     )
                 }
@@ -375,6 +478,45 @@ class CierreCajaViewModel @JvmOverloads constructor(
                 _uiState.update {
                     it.copy(
                         procesandoAccion = false,
+                        error = diag.mensajeCompleto()
+                    )
+                }
+            }
+        }
+    }
+
+    fun eliminarMovimientoManual(movimiento: MovimientoCaja) {
+        if (_uiState.value.procesandoAccion || movimiento.id.isBlank()) return
+        if (movimiento.metodoNombre == CuentaCorrienteContrato.NOMBRE_VISIBLE) {
+            _uiState.update {
+                it.copy(error = "Un abono de fiado no se borra desde caja: corrígelo desde Cuentas por cobrar.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    procesandoAccion = true,
+                    movimientoEliminandoId = movimiento.id,
+                    error = null,
+                    mensajeExito = null
+                )
+            }
+            val res = cajaRepository.eliminarMovimientoManual(movimiento.id)
+            res.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        procesandoAccion = false,
+                        movimientoEliminandoId = null,
+                        mensajeExito = "Movimiento eliminado."
+                    )
+                }
+            }.onFailure { err ->
+                val diag = DiagnosticoOperacionPos.analizar(err)
+                _uiState.update {
+                    it.copy(
+                        procesandoAccion = false,
+                        movimientoEliminandoId = null,
                         error = diag.mensajeCompleto()
                     )
                 }
@@ -493,6 +635,11 @@ class CierreCajaViewModel @JvmOverloads constructor(
 
     fun abrirDialogoConfirmarCierre() {
         if (_uiState.value.procesandoAccion) return
+        val validacion = gestorCierre.validarPrecondiciones(_uiState.value)
+        if (validacion.isFailure) {
+            _uiState.update { it.copy(error = validacion.exceptionOrNull()?.message) }
+            return
+        }
         _uiState.update { it.copy(mostrarDialogoConfirmarCierre = true, error = null) }
     }
 
@@ -536,6 +683,7 @@ class CierreCajaViewModel @JvmOverloads constructor(
                     _uiState.update {
                         it.copy(
                             procesandoAccion = false,
+                            mostrarDialogoConfirmarCierre = true,
                             error = diag.mensajeCompleto()
                         )
                     }

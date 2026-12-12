@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import com.app.administradorfarmadon.autenticacion.compartido.ui.AnimacionesM3E
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -72,10 +73,17 @@ fun LoginOverlays(
     onDescartarSolicitud: () -> Unit,
     onCorregirSolicitud: (String) -> Unit,
     onDescartarDialogo: () -> Unit,
+    onChatRecuperacionEmail: (String) -> Unit = {},
+    onChatRecuperacionNombre: (String) -> Unit = {},
+    onChatRecuperacionBorrador: (String) -> Unit = {},
+    onChatRecuperacionEnviar: () -> Unit = {},
+    onChatRecuperacionNuevaConsulta: () -> Unit = {},
+    onChatRecuperacionUsarClave: (String, String) -> Unit = { _, _ -> },
+    onChatRecuperacionCerrar: () -> Unit = {},
     onAccionIncidente: (LoginIncidenteUi, LoginIncidenteAccion) -> Unit
 ) {
     // 1. Overlay de carga: dice la operación real que está en curso
-    if (uiState.cargando && uiState.incidente == null && uiState.estadoSolicitud == null) {
+    if (uiState.cargando && uiState.incidente == null && uiState.estadoSolicitud == null && uiState.chatRecuperacion == null) {
         LoadingOverlay(
             s = s,
             detalleCarga = uiState.detalleCarga,
@@ -93,7 +101,7 @@ fun LoginOverlays(
         )
     }
 
-    // 3. Diálogo de información / recuperación
+    // 3. Diálogo de información / chat de recuperación
     uiState.mensajeDialogo?.let { (titulo, mensaje) ->
         LoginDialogoMensaje(
             titulo = titulo,
@@ -102,11 +110,24 @@ fun LoginOverlays(
         )
     }
 
+    uiState.chatRecuperacion?.let { chat ->
+        DialogoChatRecuperacionLogin(
+            chat = chat,
+            onCambiarEmail = onChatRecuperacionEmail,
+            onCambiarNombre = onChatRecuperacionNombre,
+            onCambiarBorrador = onChatRecuperacionBorrador,
+            onEnviar = onChatRecuperacionEnviar,
+            onNuevaConsulta = onChatRecuperacionNuevaConsulta,
+            onUsarClaveEnLogin = onChatRecuperacionUsarClave,
+            onCerrar = onChatRecuperacionCerrar
+        )
+    }
+
     // 4. Burbuja de incidente
     AnimatedVisibility(
         visible = uiState.incidente != null,
-        enter = fadeIn(tween(350)),
-        exit = fadeOut(tween(250))
+        enter = fadeIn(AnimacionesM3E.defaultEffects()),
+        exit = fadeOut(AnimacionesM3E.fastEffects())
     ) {
         Box(
             modifier = Modifier

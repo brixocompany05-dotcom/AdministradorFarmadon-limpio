@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.autenticacion.login.logica
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,11 +12,13 @@ import com.app.administradorfarmadon.autenticacion.login.modelo.LoginIncidenteAc
 import com.app.administradorfarmadon.autenticacion.login.modelo.LoginIncidenteUi
 import com.app.administradorfarmadon.autenticacion.login.modelo.VerificacionInicial
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * ViewModel orquestador central (Padre SSOT - R25) del flujo de autenticación y acceso de Farmadon.
@@ -142,6 +145,17 @@ class LoginViewModel @JvmOverloads constructor(
 
     init {
         FirebaseAuth.getInstance().addAuthStateListener(authStateListener)
+        viewModelScope.launch {
+            val ultimoCorreo = withContext(Dispatchers.IO) {
+                getApplication<Application>()
+                    .getSharedPreferences(PREFS_LOGIN, Context.MODE_PRIVATE)
+                    .getString(KEY_ULTIMO_CORREO, "")
+                    .orEmpty()
+            }
+            if (ultimoCorreo.isNotBlank() && _uiState.value.usuario.isBlank()) {
+                actualizarEstado { it.copy(usuario = ultimoCorreo) }
+            }
+        }
         viewModelScope.launch {
             NetworkHealthMonitor.status.collect { status ->
                 actualizarEstado { it.copy(estadoRed = status) }
@@ -294,17 +308,71 @@ class LoginViewModel @JvmOverloads constructor(
     ) = inicioGestor.iniciar(usuarioInput, contrasenaInput) { _uiState.value.cargando }
 
     /**
-     * Inicia el flujo de recuperación de contraseña enviando un correo al usuario.
-     *
-     * @param emailInput Correo al que se enviará el enlace de restablecimiento.
+     * Abre el chat directo con Soporte BRIXO para recuperar la contraseña olvidada.
      */
-    fun recuperarContrasena(emailInput: String = _uiState.value.usuario) =
-        recuperacionGestor.recuperar(emailInput)
+    fun abrirChatRecuperacion(emailInput: String = _uiState.value.usuario) {
+        recuperacionGestor.abrirChat(getApplication(), emailInput)
+        recuperacionGestor.sincronizarSnapshot(_uiState.value.chatRecuperacion)
+    }
+
+    fun cerrarChatRecuperacion() = recuperacionGestor.cerrarChat()
+
+    fun onChatRecuperacionEmailChange(valor: String) {
+        recuperacionGestor.actualizarEmail(valor)
+        recuperacionGestor.sincronizarSnapshot(_uiState.value.chatRecuperacion)
+    }
+
+    fun onChatRecuperacionNombreChange(valor: String) {
+        recuperacionGestor.actualizarNombre(valor)
+        recuperacionGestor.sincronizarSnapshot(_uiState.value.chatRecuperacion)
+    }
+
+    fun onChatRecuperacionBorradorChange(valor: String) {
+        recuperacionGestor.actualizarBorrador(valor)
+        recuperacionGestor.sincronizarSnapshot(_uiState.value.chatRecuperacion)
+    }
+
+    fun enviarMensajeRecuperacion() {
+        recuperacionGestor.sincronizarSnapshot(_uiState.value.chatRecuperacion)
+        recuperacionGestor.enviarMensaje(getApplication())
+    }
+
+    fun nuevaConsultaRecuperacion() {
+        recuperacionGestor.sincronizarSnapshot(_uiState.value.chatRecuperacion)
+        recuperacionGestor.iniciarNuevaConsulta(getApplication())
+    }
+
+    /**
+     * Aplica la clave recuperada directamente en el formulario de Login y cierra el chat (R33).
+     */
+    fun usarClaveRecuperadaEnLogin(email: String, clave: String) {
+        val correoLimpio = email.trim()
+        val claveLimpia = clave.trim()
+        _uiState.update { st ->
+            st.copy(
+                usuario = if (correoLimpio.isNotBlank()) correoLimpio else st.usuario,
+                contrasena = if (claveLimpia.isNotBlank()) claveLimpia else st.contrasena,
+                incidente = null,
+                mensajeDialogo = null
+            )
+        }
+        recuperacionGestor.cerrarChat()
+    }
 
     /**
      * Actualiza el estado Padre (SSOT) al completarse exitosamente la autenticación y verificación.
      */
     private fun loginExitoso(uid: String, email: String) {
+        val correoLimpio = email.trim()
+        if (correoLimpio.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                getApplication<Application>()
+                    .getSharedPreferences(PREFS_LOGIN, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_ULTIMO_CORREO, correoLimpio)
+                    .apply()
+            }
+        }
         actualizarEstado {
             it.copy(
                 cargando = false,
@@ -314,6 +382,11 @@ class LoginViewModel @JvmOverloads constructor(
                 usuarioAutenticadoEmail = email
             )
         }
+    }
+
+    private companion object {
+        const val PREFS_LOGIN = "farmadon_login_prefs"
+        const val KEY_ULTIMO_CORREO = "ultimo_correo_login"
     }
 
     /**
@@ -365,6 +438,7 @@ class LoginViewModel @JvmOverloads constructor(
         super.onCleared()
         limpiado = true
         solicitudGestor.cancelar()
+        recuperacionGestor.cancelar()
         repository.detenerVigilanciaAcceso()
         FirebaseAuth.getInstance().removeAuthStateListener(authStateListener)
     }

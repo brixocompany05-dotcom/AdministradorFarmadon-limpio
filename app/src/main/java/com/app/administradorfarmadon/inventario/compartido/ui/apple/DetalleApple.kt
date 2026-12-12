@@ -54,6 +54,9 @@ import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
  * @param subtitulo Línea secundaria (fecha, lote, autor).
  * @param onCerrar Aviso al cerrar el detalle.
  * @param modifier Modificador del contenedor.
+ * @param accionSecundaria Acción opcional que se dibuja en el pie, encima de
+ *   "Listo" y a todo el ancho. Sirve para resolver algo desde el mismo detalle
+ *   sin apretar botones dentro de la lista de datos.
  * @param contenido Datos del registro (filas con [DatoFilaApple]).
  */
 @Composable
@@ -64,6 +67,7 @@ fun DialogoDetalleApple(
     subtitulo: String,
     onCerrar: () -> Unit,
     modifier: Modifier = Modifier,
+    accionSecundaria: (@Composable () -> Unit)? = null,
     contenido: @Composable ColumnScope.() -> Unit
 ) {
     Dialog(
@@ -159,12 +163,14 @@ fun DialogoDetalleApple(
                 LineaFina()
 
                 // ── PIE ──
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    accionSecundaria?.invoke()
                     BotonPastilla(
                         texto = "Listo",
                         onClick = onCerrar,

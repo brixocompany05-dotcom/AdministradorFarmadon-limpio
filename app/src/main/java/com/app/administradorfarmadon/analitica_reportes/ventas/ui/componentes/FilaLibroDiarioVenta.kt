@@ -63,21 +63,29 @@ fun FilaLibroDiarioVenta(
             // 1. Fecha y hora
             Text(
                 text = fechaStr,
-                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                color = FDColors.TextSecondary,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = EstiloApple.textoSecundario,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1.2f)
+                modifier = Modifier.weight(1.0f)
             )
 
-            // 2. Comprobante y serie
-            Column(modifier = Modifier.weight(1.5f)) {
+            // 2. Comprobante y tipo
+            Column(
+                modifier = Modifier
+                    .weight(1.35f)
+                    .padding(end = 6.dp)
+            ) {
                 Text(
                     text = venta.numeroCompleto.ifBlank { "S/N" },
                     style = EstiloApple.cuerpo.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = FDColors.TextPrimary
+                        fontFeatureSettings = "tnum",
+                        color = EstiloApple.textoTitulo
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -85,103 +93,67 @@ fun FilaLibroDiarioVenta(
                 Text(
                     text = venta.tipoComprobante,
                     style = EstiloApple.cuerpoPequeno.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (venta.tipoComprobante == "FACTURA") EstiloApple.verde else EstiloApple.acento
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = EstiloApple.textoMuted
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // 3. Cliente
-            Column(modifier = Modifier.weight(2.0f)) {
+            // 3. Cliente y medio de pago
+            Column(
+                modifier = Modifier
+                    .weight(1.45f)
+                    .padding(end = 6.dp)
+            ) {
                 Text(
                     text = venta.cliente.nombre.ifBlank { "Consumidor Final" },
-                    style = EstiloApple.cuerpo.copy(fontSize = 13.sp, color = FDColors.TextPrimary),
+                    style = EstiloApple.cuerpo.copy(fontSize = 12.5.sp, color = EstiloApple.textoTitulo),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (venta.cliente.numeroDocumento.isNotBlank()) {
-                    Text(
-                        text = "${venta.cliente.tipoDocumento}: ${venta.cliente.numeroDocumento}",
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
-                        color = FDColors.TextTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = metodoResumen,
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
+                    color = EstiloApple.textoMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            // 4. Medio de pago
-            Text(
-                text = metodoResumen,
-                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                color = FDColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1.3f)
-            )
-
-            // 5. Cajero
-            Text(
-                text = venta.cajeroNombre.ifBlank { "Cajero" },
-                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                color = FDColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1.3f)
-            )
-
-            // 6. Estado y auditoría
+            // 4. Estado
             Column(
-                modifier = Modifier.weight(1.1f),
+                modifier = Modifier.weight(1.0f),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 BadgeEstadoVenta(venta.estado)
-                if (venta.estado == Venta.ESTADO_ANULADA && venta.anulacionMotivo.isNotBlank()) {
-                    Text(
-                        text = venta.anulacionMotivo,
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 10.sp),
-                        color = EstiloApple.rojo,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else if (venta.totalDevueltoProrrateado > 0.0 || venta.devolucionMotivo.isNotBlank()) {
-                    val devTexto = if (venta.devolucionMotivo.isNotBlank()) {
-                        "Dev: ${venta.devolucionMotivo}"
-                    } else {
-                        "-${venta.simbolo} %.2f dev.".format(Locale.US, venta.totalDevueltoProrrateado)
-                    }
-                    Text(
-                        text = devTexto,
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 10.sp),
-                        color = EstiloApple.ambar,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
 
-            // 7. Total y neto
-            Column(modifier = Modifier.weight(1.1f), horizontalAlignment = Alignment.End) {
+            // 5. Total y neto
+            Column(modifier = Modifier.weight(0.95f), horizontalAlignment = Alignment.End) {
                 if (venta.estado == Venta.ESTADO_ANULADA) {
                     Text(
                         text = "${venta.simbolo} 0.00",
                         style = EstiloApple.cuerpo.copy(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
                             textAlign = TextAlign.End
                         ),
-                        color = EstiloApple.rojo,
+                        color = EstiloApple.textoMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Orig: ${venta.simbolo} %.2f".format(Locale.US, venta.total),
-                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
-                        color = FDColors.TextTertiary
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = EstiloApple.textoMuted
                     )
                 } else {
                     val netoFila = (venta.total - venta.totalDevueltoProrrateado).coerceAtLeast(0.0)
@@ -190,17 +162,21 @@ fun FilaLibroDiarioVenta(
                         style = EstiloApple.cuerpo.copy(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
                             textAlign = TextAlign.End
                         ),
-                        color = EstiloApple.acento,
+                        color = EstiloApple.textoTitulo,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (venta.totalDevueltoProrrateado > 0.0) {
                         Text(
                             text = "Emitido: ${venta.simbolo} %.2f".format(Locale.US, venta.total),
-                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp),
-                            color = FDColors.TextTertiary
+                            style = EstiloApple.cuerpoPequeno.copy(
+                                fontSize = 11.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = EstiloApple.textoMuted
                         )
                     }
                 }

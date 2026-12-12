@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.autenticacion.registro.paso2_plan.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 
 import com.app.administradorfarmadon.base_datos.PlanSuscripcion
@@ -17,7 +18,7 @@ class PlanesRepository(private val db: FirebaseFirestore = FarmadonFirestore.db)
             .orderBy("precioMensual", Query.Direction.ASCENDING)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
-                    close(error)
+                    cerrarPorErrorEscucha(error)
                     return@addSnapshotListener
                 }
                 val planes = snapshot?.documents?.mapNotNull { doc ->

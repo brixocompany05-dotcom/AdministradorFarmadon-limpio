@@ -9,11 +9,13 @@ import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 enum class EstadoFacturaVisual(val rotulo: String) {
     PAGADA("Pagada"),
     ABONO_PARCIAL("Abono parcial"),
+    AJUSTE_PARCIAL("Ajuste parcial"),
     CUBIERTA_POR_NC("Cubierta por NC"),
     CUBIERTA_POR_CREDITO("Cubierta por crédito"),
     PENDIENTE("Pendiente"),
     VENCIDA("Vencida"),
     CONTADO_VENCIDO("Contado vencido"),
+    SIN_TOTAL_FIJO("Sin total fijo"),
     ANULADA("Anulada"),
     SIN_MONTO("Sin monto")
 }
@@ -31,13 +33,17 @@ enum class EstadoFacturaVisual(val rotulo: String) {
 fun clasificarEstadoVisualFactura(factura: FacturaCompra): EstadoFacturaVisual {
     return when {
         factura.esAnulada -> EstadoFacturaVisual.ANULADA
+        factura.esSinTotalFijo -> EstadoFacturaVisual.SIN_TOTAL_FIJO
         factura.totalPapel <= 0.01 && factura.totalAbonadoReal <= 0.01 -> EstadoFacturaVisual.SIN_MONTO
         factura.esCubiertaPorNotaCredito -> EstadoFacturaVisual.CUBIERTA_POR_NC
         factura.esCubiertaPorCredito -> EstadoFacturaVisual.CUBIERTA_POR_CREDITO
         factura.esTotalmentePagada -> EstadoFacturaVisual.PAGADA
+        // Un pago parcial es un pago parcial, aunque la condición sea contado:
+        // el saldo restante no se marca "vencido" mientras la entrega siga en curso.
+        factura.totalAjustes > 0.01 && factura.totalAbonadoReal <= 0.01 -> EstadoFacturaVisual.AJUSTE_PARCIAL
+        factura.totalAbonadoReal > 0.01 || factura.totalAjustes > 0.01 -> EstadoFacturaVisual.ABONO_PARCIAL
         factura.esContado -> EstadoFacturaVisual.CONTADO_VENCIDO
         calcularVencimientoHumano(factura).esVencido -> EstadoFacturaVisual.VENCIDA
-        factura.totalAbonadoReal > 0.01 || factura.totalAjustes > 0.01 -> EstadoFacturaVisual.ABONO_PARCIAL
         else -> EstadoFacturaVisual.PENDIENTE
     }
 }

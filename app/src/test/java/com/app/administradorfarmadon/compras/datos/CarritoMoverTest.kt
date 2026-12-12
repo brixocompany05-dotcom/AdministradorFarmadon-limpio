@@ -41,7 +41,7 @@ class CarritoMoverTest {
         )
 
         requireNotNull(fusionado)
-        assertEquals(5.0, fusionado["cantidad"])
+        assertEquals(5, (fusionado["cantidad"] as Number).toInt())
         assertEquals(mapOf("Ana" to 2, "Luis" to 3), aportes(fusionado))
     }
 
@@ -56,7 +56,7 @@ class CarritoMoverTest {
         )
 
         requireNotNull(fusionado)
-        assertEquals(4.0, fusionado["cantidad"])
+        assertEquals(4, (fusionado["cantidad"] as Number).toInt())
         assertEquals(mapOf("Ana" to 4), aportes(fusionado))
     }
 
@@ -84,7 +84,7 @@ class CarritoMoverTest {
         )
 
         requireNotNull(fusionado)
-        assertEquals(2.0, fusionado["cantidad"])
+        assertEquals(2, (fusionado["cantidad"] as Number).toInt())
         assertEquals(mapOf("Ana" to 1), aportes(fusionado))
         assertTrue((fusionado["contribuidores"] as Map<*, *>).isNotEmpty())
     }

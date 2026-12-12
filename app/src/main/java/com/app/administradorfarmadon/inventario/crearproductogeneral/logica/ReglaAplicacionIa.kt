@@ -1,7 +1,8 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.logica
 
 import com.app.administradorfarmadon.inventario.compartido.modelo.CatalogoFarmaceutico
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.logica.CondicionVenta
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.ProductoIaSugerencia
 
 /**
@@ -95,10 +96,18 @@ object ReglaAplicacionIa {
         // la forma farmacéutica, se descarta lo que ella aportó y se respeta
         // lo de la persona. Así la app jamás deja el formulario en una
         // combinación que el propio formulario rechaza.
-        val formaIncompatible = estado.formaFarmaceutica.isNotBlank() && (
+        val formaIncompatible = estado.formaFarmaceutica.isNotBlank() && if (
+            empaqueFinal.isNotBlank() && unidadFinal.isNotBlank()
+        ) {
+            CatalogoFarmaceutico.errorFormaEmpaqueYUnidad(
+                estado.formaFarmaceutica,
+                empaqueFinal,
+                unidadFinal
+            ) != null
+        } else {
             CatalogoFarmaceutico.errorFormaYEmpaque(estado.formaFarmaceutica, empaqueFinal) != null ||
                 CatalogoFarmaceutico.errorFormaYUnidad(estado.formaFarmaceutica, unidadFinal) != null
-            )
+        }
         if (!CatalogoEmpaques.combinaEnvaseYUnidad(empaqueFinal, unidadFinal) || formaIncompatible) {
             if (empaqueFinal != estado.empaque) empaqueFinal = estado.empaque
             if (unidadFinal != estado.unidadMedida) unidadFinal = estado.unidadMedida
@@ -201,6 +210,17 @@ object ReglaAplicacionIa {
             nombreSugeridoCorregido = correccion,
             categoriaNombre = categoriaFinal,
             principioActivo = if (esMedicamentoFinal) principioFinal else "",
+            // La IA propone un nombre, no un id del catálogo: si el nombre
+            // cambia, el id viejo se limpia para no guardar una identidad
+            // mezclada. Si el nombre se conserva, el id válido se mantiene.
+            principioActivoId = if (
+                esMedicamentoFinal &&
+                principioFinal.equals(estado.principioActivo.trim(), ignoreCase = true)
+            ) {
+                estado.principioActivoId
+            } else {
+                ""
+            },
             concentracionFarmaceutica = if (esMedicamentoFinal) concentracionFinal else "",
             laboratorio = if (esMedicamentoFinal) estado.laboratorio else "",
             empaque = empaqueFinal,

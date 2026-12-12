@@ -30,6 +30,7 @@ object ContratosUsuarioPadre {
      * @param sucursalNombre Nombre de la sede asignada.
      * @param acceso Bandera de habilitación de acceso.
      * @param permisosModulos Mapa de permisos específicos por módulo.
+     * @param permisosEspeciales Mapa de permisos de Configuración y dinero.
      * @param esCreacion Indica si es un alta nueva (agrega fecha de creación y actor).
      * @param actorUid UID del usuario administrador que ejecuta la operación.
      */
@@ -45,6 +46,7 @@ object ContratosUsuarioPadre {
         sucursalNombre: String,
         acceso: Boolean,
         permisosModulos: Map<String, Boolean>,
+        permisosEspeciales: Map<String, Boolean> = emptyMap(),
         esCreacion: Boolean,
         actorUid: String? = null
     ): Map<String, Any?> {
@@ -63,7 +65,8 @@ object ContratosUsuarioPadre {
             "estado" to if (acceso) "ACTIVO" else "SUSPENDIDO",
             "dadoDeBaja" to false,
             "actualizadoEn" to FieldValue.serverTimestamp(),
-            "permisosModulos" to permisosModulos
+            "permisosModulos" to permisosModulos,
+            "permisosEspeciales" to permisosEspeciales
         )
 
         if (esCreacion) {
@@ -90,6 +93,7 @@ object ContratosUsuarioPadre {
      * @param sucursalNombre Nombre de la sede asignada.
      * @param acceso Bandera de acceso habilitado.
      * @param permisosModulos Mapa de permisos por módulo.
+     * @param permisosEspeciales Mapa de permisos de Configuración y dinero.
      * @param esCreacion Indica si es un registro inicial.
      * @param actorUid UID del administrador actor.
      */
@@ -105,6 +109,7 @@ object ContratosUsuarioPadre {
         sucursalNombre: String,
         acceso: Boolean,
         permisosModulos: Map<String, Boolean>,
+        permisosEspeciales: Map<String, Boolean> = emptyMap(),
         esCreacion: Boolean,
         actorUid: String? = null
     ): Map<String, Any?> {
@@ -122,7 +127,8 @@ object ContratosUsuarioPadre {
             "estado" to if (acceso) "ACTIVO" else "SUSPENDIDO",
             "dadoDeBaja" to false,
             "updatedAt" to FieldValue.serverTimestamp(),
-            "permisosModulos" to permisosModulos
+            "permisosModulos" to permisosModulos,
+            "permisosEspeciales" to permisosEspeciales
         )
 
         if (esCreacion) {
@@ -250,4 +256,29 @@ object ContratosUsuarioPadre {
         if (!candadosLiberados.isNullOrEmpty()) payload["candadosLiberados"] = candadosLiberados
         return payload
     }
+
+    /**
+     * Respaldo aislado de la clave inicial registrada al crear un colaborador (R25).
+     *
+     * Vive fuera de la ficha común (`accesos_brixo/{uid}`), donde solo el agente de
+     * BrixoPanel puede leerla para ayudar al trabajador si olvida su contraseña.
+     */
+    fun mapaRespaldoAccesoBrixo(
+        uid: String,
+        farmaciaId: String,
+        email: String,
+        nombre: String,
+        rolNombre: String,
+        claveAcceso: String,
+        actorUid: String
+    ): Map<String, Any?> = mapOf(
+        "uid" to uid,
+        "farmaciaId" to farmaciaId,
+        "email" to email.trim().lowercase(),
+        "nombre" to nombre.trim().take(160),
+        "rolNombre" to rolNombre.trim().take(80),
+        "claveAcceso" to claveAcceso,
+        "creadoPor" to actorUid.take(128),
+        "creadoEl" to FieldValue.serverTimestamp()
+    )
 }

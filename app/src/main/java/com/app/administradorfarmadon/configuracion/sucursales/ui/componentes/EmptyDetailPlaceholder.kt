@@ -1,6 +1,6 @@
 package com.app.administradorfarmadon.configuracion.sucursales.ui.componentes
 
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Storefront
@@ -11,11 +11,6 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstadoVacioA
 
 /**
  * Estado vacío del panel derecho, con el aspecto de iOS.
- *
- * No es un error ni un bloqueo: es una espera tranquila. Dice qué hay que
- * hacer ("elige una sede") sin inventar datos ni fingir que hay algo roto.
- *
- * @param modifier Modificador del contenedor.
  */
 @Composable
 fun EmptyDetailPlaceholder(
@@ -23,10 +18,10 @@ fun EmptyDetailPlaceholder(
 ) {
     EstadoVacioApple(
         icono = Icons.Default.Storefront,
-        titulo = "Configuración de la Sede",
-        detalle = "Selecciona una sede de la lista para ver su dirección, series fiscales y datos de atención.",
+        titulo = "Selecciona una sede",
+        detalle = "Toca una sede de la lista para revisar su dirección y canales de cobro.",
         modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp)
     )
 }

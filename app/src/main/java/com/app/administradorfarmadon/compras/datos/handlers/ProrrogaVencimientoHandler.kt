@@ -104,7 +104,10 @@ internal object ProrrogaVencimientoHandler {
                         throw IllegalStateException("No se puede prorrogar: esta factura es al contado.")
                     com.app.administradorfarmadon.compras.logica.EstadoFacturaVisual.SIN_MONTO ->
                         throw IllegalStateException("No se puede prorrogar: esta factura no tiene monto de papel registrado.")
+                    com.app.administradorfarmadon.compras.logica.EstadoFacturaVisual.SIN_TOTAL_FIJO ->
+                        throw IllegalStateException("No se puede prorrogar: el comprobante no tiene total fijo.")
                     com.app.administradorfarmadon.compras.logica.EstadoFacturaVisual.ABONO_PARCIAL,
+                    com.app.administradorfarmadon.compras.logica.EstadoFacturaVisual.AJUSTE_PARCIAL,
                     com.app.administradorfarmadon.compras.logica.EstadoFacturaVisual.PENDIENTE,
                     com.app.administradorfarmadon.compras.logica.EstadoFacturaVisual.VENCIDA -> {
                         if (fact.esContado) {

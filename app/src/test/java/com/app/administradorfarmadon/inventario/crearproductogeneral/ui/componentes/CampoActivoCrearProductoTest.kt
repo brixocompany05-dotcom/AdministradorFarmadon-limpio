@@ -1,13 +1,14 @@
 package com.app.administradorfarmadon.inventario.crearproductogeneral.ui.componentes
 
+import com.app.administradorfarmadon.inventario.compartido.ui.componentes.CampoActivoCrearProducto
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Contrato del teclado táctil del panel derecho.
+ * Contrato de los campos de Crear Producto frente al teclado Viora único.
  *
- * El panel es el único modo de escribir en Crear Producto (el teclado de
+ * Viora es el único modo de escribir en Crear Producto (el teclado de
  * Android no se abre). Este test fija qué campos aceptan texto libre y cuáles
  * se eligen del catálogo: en los de catálogo, escribir a mano crearía
  * variantes que después nadie encuentra.

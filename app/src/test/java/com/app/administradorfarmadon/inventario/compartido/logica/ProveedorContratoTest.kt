@@ -9,22 +9,35 @@ import org.junit.Test
 class ProveedorContratoTest {
 
     @Test
-    fun `ficha de creacion nace activa`() {
-        val ficha = ProveedorContrato.fichaCreacion(
-            "p1", "Droguería X", "DROGUERÍA X", "123", "Ana", "999", "a@f.pe", "Av 1", 0.0
-        )
-        assertEquals(ProveedorContrato.LLAVES_FICHA_CREACION, ficha.keys.toList())
+    fun `la ficha local nace solo con operacion y saldo cero`() {
+        val ficha = ProveedorContrato.fichaLocalCreacion("p1", 80.0)
+
+        assertEquals(ProveedorContrato.LLAVES_FICHA_LOCAL_CREACION, ficha.keys.toList())
+        assertEquals("p1", ficha["maestroId"])
+        assertEquals(80.0, ficha["montoMinimoPedido"])
+        assertEquals(0.0, ficha["saldoAFavor"])
         assertEquals(true, ficha["activo"])
-        assertEquals("Droguería X", ficha["nombre"])
+        assertFalse(ficha.containsKey("nombre"))
+        assertFalse(ficha.containsKey("nombreKey"))
+        assertFalse(ficha.containsKey("idFiscal"))
+        assertFalse(ficha.containsKey("contacto"))
+        assertFalse(ficha.containsKey("telefono"))
+        assertFalse(ficha.containsKey("email"))
+        assertFalse(ficha.containsKey("direccion"))
     }
 
     @Test
-    fun `ficha de edicion no toca estado`() {
-        val ficha = ProveedorContrato.fichaEdicion(
-            "p1", "Droguería X", "DROGUERÍA X", "123", "Ana", "999", "a@f.pe", "Av 1", 0.0
-        )
-        assertEquals(ProveedorContrato.LLAVES_FICHA_EDICION, ficha.keys.toList())
-        assertFalse(ficha.containsKey("activo"))
+    fun `la edicion local solo envia el minimo si cambio`() {
+        val foto = mapOf<String, Any?>("montoMinimoPedido" to 80.0)
+
+        val sinCambio = ProveedorContrato.fichaLocalEdicionParcial("p1", 80.0, foto)
+        assertEquals(setOf("maestroId", "actualizadoEl"), sinCambio.keys)
+
+        val cambiado = ProveedorContrato.fichaLocalEdicionParcial("p1", 120.0, foto)
+        assertEquals(setOf("maestroId", "actualizadoEl", "montoMinimoPedido"), cambiado.keys)
+        assertEquals(120.0, cambiado["montoMinimoPedido"])
+        assertFalse(cambiado.containsKey("nombre"))
+        assertFalse(cambiado.containsKey("saldoAFavor"))
     }
 
     @Test

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -64,6 +65,7 @@ fun FDTarjetaDireccionProfesional(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .background(
                     if (!habilitado) {
                         EstiloApple.fondoCampo.copy(alpha = 0.4f)
@@ -80,82 +82,50 @@ fun FDTarjetaDireccionProfesional(
                             shape = RoundedCornerShape(EstiloApple.radioCampo)
                         )
                     } else {
-                        Modifier
+                        Modifier.border(
+                            width = 1.dp,
+                            color = EstiloApple.bordeTarjeta,
+                            shape = RoundedCornerShape(EstiloApple.radioCampo)
+                        )
                     }
                 )
                 .clickable(enabled = habilitado) { onClick() }
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(
-                        if (estaVacia) EstiloApple.fondoPista else EstiloApple.verde.copy(alpha = 0.16f),
-                        CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
+            Icon(
+                imageVector = if (estaVacia) Icons.Default.Map else Icons.Default.LocationOn,
+                contentDescription = null,
+                tint = if (estaVacia) EstiloApple.grisIcono else EstiloApple.verde,
+                modifier = Modifier.size(18.dp)
+            )
+
+            if (estaVacia) {
+                Text(
+                    text = "Tocar para ubicar en el mapa",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                    color = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Text(
+                    text = direccion,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                    color = FDColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 Icon(
-                    imageVector = if (estaVacia) Icons.Default.Map else Icons.Default.LocationOn,
+                    imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = if (estaVacia) EstiloApple.grisIcono else EstiloApple.verde,
-                    modifier = Modifier.size(20.dp)
+                    tint = EstiloApple.verde,
+                    modifier = Modifier.size(16.dp)
                 )
             }
-
-            Spacer(modifier = Modifier.size(12.dp))
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (estaVacia) {
-                    Text(
-                        text = "Tocar para ubicar en el mapa",
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = if (habilitado) FDColors.TextPrimary else FDColors.TextTertiary
-                    )
-                    Text(
-                        text = "Selecciona la posición exacta de tu negocio",
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = FDColors.TextTertiary
-                    )
-                } else {
-                    Text(
-                        text = direccion,
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = EstiloApple.verde,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Ubicación verificada",
-                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = EstiloApple.verde
-                            )
-                        }
-                    }
-                }
 
             if (habilitado) {
                 Icon(

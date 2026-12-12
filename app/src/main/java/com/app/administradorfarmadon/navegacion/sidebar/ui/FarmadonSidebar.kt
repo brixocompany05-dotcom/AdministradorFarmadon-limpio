@@ -9,10 +9,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LimiteSidebarTeclado
 import com.app.administradorfarmadon.navegacion.sidebar.datos.SidebarPrefs
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -21,7 +23,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import com.app.administradorfarmadon.disenotemaapp.ui.tokens.InterPremium
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.*
 import androidx.compose.ui.unit.dp
@@ -31,6 +41,9 @@ import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.configuracion.sucursales.datos.Sucursal
 import com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa
 import com.app.administradorfarmadon.navegacion.sidebar.modelo.ItemConfiguracionFijo
+import com.app.administradorfarmadon.navegacion.sidebar.modelo.ItemLibroRecetasFijo
+import com.app.administradorfarmadon.navegacion.sidebar.modelo.MODULOS_LIBRO_RECETAS
+import com.app.administradorfarmadon.ventas.recetas.logica.PuertaLibroRecetas
 import com.app.administradorfarmadon.navegacion.sidebar.modelo.SidebarItemData
 import com.app.administradorfarmadon.navegacion.sidebar.modelo.esMismoModulo
 import com.app.administradorfarmadon.navegacion.sidebar.modelo.quitarGemeloConfiguracion
@@ -89,12 +102,17 @@ private fun AvisoMenuVacio(
 }
 
 /**
- * Entrada fija de Configuración, pinned sobre el pie.
+ * Pie fijo del menú: Libro de Recetas (solo si la puerta lo autoriza) y
+ * Configuración, pinned sobre el pie.
  *
- * Es la única opción que no viene del plan ni de la asignación: siempre
- * visible (hasta con plan vacío o sin asignación, donde sirve de salida
- * hacia Cerrar sesión), con el mismo estilo y medida que las dinámicas. Se
- * marca seleccionada en cualquiera de las rutas que pintan esa pantalla.
+ * Configuración es la única opción que no viene del plan ni de la
+ * asignación: siempre visible (hasta con plan vacío o sin asignación, donde
+ * sirve de salida hacia Cerrar sesión).
+ *
+ * El Libro de Recetas vive fijo aquí —y no dentro del POS— porque una
+ * inspección lo pide sin turno abierto ni hunting por pestañas: un toque
+ * desde cualquier pantalla. Solo se pinta cuando [PuertaLibroRecetas]
+ * autoriza a la persona; la pantalla vuelve a validar al abrir.
  *
  * @param currentRoute Ruta actual para marcar el seleccionado.
  * @param isCollapsed Si el menú está contraído (solo iconos).
@@ -105,6 +123,7 @@ private fun AvisoMenuVacio(
 private fun SeccionConfiguracionFija(
     currentRoute: String?,
     isCollapsed: Boolean,
+    collapseProgressState: androidx.compose.runtime.State<Float>,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -115,11 +134,27 @@ private fun SeccionConfiguracionFija(
             thickness = s.separatorH
         )
         Column(modifier = Modifier.padding(horizontal = s.xs)) {
+            if (PuertaLibroRecetas.puedeVerSesion()) {
+                val rutaBase = currentRoute?.substringBefore('?')?.substringBefore('/').orEmpty()
+                SidebarItem(
+                    label = ItemLibroRecetasFijo.nombre,
+                    icon = resolverIconoFeather(ItemLibroRecetasFijo.icono, ItemLibroRecetasFijo.modulo),
+                    // Selección exacta: por familia «ventas» se encendería en
+                    // todo el POS, y aquí solo va encendido dentro del Libro.
+                    selected = rutaBase in MODULOS_LIBRO_RECETAS,
+                    isCollapsed = isCollapsed,
+                    collapseProgressState = collapseProgressState,
+                    accentColor = resolverColorModulo(ItemLibroRecetasFijo.modulo),
+                    onClick = { onNavigate(ItemLibroRecetasFijo.modulo) }
+                )
+            }
             SidebarItem(
                 label = ItemConfiguracionFijo.nombre,
                 icon = resolverIconoFeather(ItemConfiguracionFijo.icono, ItemConfiguracionFijo.modulo),
                 selected = esMismoModulo(currentRoute, ItemConfiguracionFijo.modulo),
                 isCollapsed = isCollapsed,
+                collapseProgressState = collapseProgressState,
+                accentColor = resolverColorModulo(ItemConfiguracionFijo.modulo),
                 onClick = { onNavigate(ItemConfiguracionFijo.modulo) }
             )
         }
@@ -167,36 +202,68 @@ fun FarmadonSidebar(
     onCambiarSucursal: (String, String) -> Unit = { _, _ -> },
     onToggleTheme: () -> Unit,
     onNavigate: (String) -> Unit,
+    soporteNoLeidos: Int = 0,
+    collapseProgressState: androidx.compose.runtime.State<Float>? = null,
     modifier: Modifier = Modifier
 ) {
     val s = recordarMedidaAdaptativa()
     val isCollapsed by SidebarPrefs.isCollapsedFlow.collectAsState()
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
 
-    val expandedWidth = SidebarMetrics.anchoExpandido(s.scaleFactor)
+    val expandedWidth = remember(items, density) {
+        SidebarMetrics.calcularAnchoExpandido(items, textMeasurer, density)
+    }
     val compactWidth = SidebarMetrics.anchoCompacto(s.scaleFactor)
-    val targetWidth = if (isCollapsed) compactWidth else expandedWidth
 
-    // El panel se pliega con un solo movimiento continuo y sin rebote: el
-    // contenido sale mientras el ancho baja, como en iOS.
-    val sidebarWidth by animateDpAsState(
-        targetValue = targetWidth,
-        animationSpec = spring(
-            dampingRatio = 0.88f,
-            stiffness = Spring.StiffnessMediumLow,
-            visibilityThreshold = 1.dp
-        ),
-        label = "sidebar_width"
-    )
+    // Progreso continuo (0f = expandido, 1f = compacto) sin recomponer por frame.
+    val progresoInternoState = if (collapseProgressState == null) {
+        animateFloatAsState(
+            targetValue = if (isCollapsed) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 460f,
+                visibilityThreshold = 0.001f
+            ),
+            label = "sidebar_colapso_progreso"
+        )
+    } else {
+        collapseProgressState
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            LimiteSidebarTeclado.anchoSidebarPx = 0f
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .width(sidebarWidth)
+            .layout { measurable, constraints ->
+                val expandedPx = expandedWidth.roundToPx()
+                val compactPx = compactWidth.roundToPx()
+                val p = progresoInternoState.value.coerceIn(0f, 1f)
+                val anchoActualPx = androidx.compose.ui.util.lerp(
+                    expandedPx.toFloat(),
+                    compactPx.toFloat(),
+                    p
+                ).toInt().coerceIn(constraints.minWidth, constraints.maxWidth)
+                val placeable = measurable.measure(
+                    constraints.copy(minWidth = anchoActualPx, maxWidth = anchoActualPx)
+                )
+                layout(anchoActualPx, placeable.height) {
+                    placeable.placeRelative(0, 0)
+                }
+            }
+            .onGloballyPositioned { coords ->
+                LimiteSidebarTeclado.anchoSidebarPx =
+                    coords.positionInWindow().x + coords.size.width.toFloat()
+            }
             .clipToBounds()
             .background(SidebarTheme.Background)
             .windowInsetsPadding(WindowInsets.systemBars)
             .consumeWindowInsets(WindowInsets.systemBars)
-            .imePadding()
             .focusProperties { canFocus = false }
     ) {
         // Separador de pelo entre el panel y el contenido: una línea, no un
@@ -220,7 +287,7 @@ fun FarmadonSidebar(
                 planPermiteMultiSede = planPermiteMultiSede,
                 sucursales = sucursales,
                 isCollapsed = isCollapsed,
-                onToggleCollapse = { SidebarPrefs.toggle() },
+                collapseProgressState = progresoInternoState,
                 onCambiarSucursal = onCambiarSucursal
             )
 
@@ -280,8 +347,13 @@ fun FarmadonSidebar(
                 ) {
                     val itemsSinGemelo = quitarGemeloConfiguracion(items)
                     val grouped = itemsSinGemelo.groupBy { it.categoria }
+                    // Dentro del Libro manda su ítem fijo: ningún dinámico de
+                    // la familia Ventas se enciende a la vez.
+                    val rutaBaseActual = currentRoute?.substringBefore('?')?.substringBefore('/').orEmpty()
+                    val enLibroRecetas = rutaBaseActual in MODULOS_LIBRO_RECETAS
                     grouped.forEach { (categoria, listItems) ->
-                        val isGroupActive = listItems.any { esMismoModulo(currentRoute, it.modulo) }
+                        val isGroupActive = !enLibroRecetas &&
+                            listItems.any { esMismoModulo(currentRoute, it.modulo) }
                         SidebarGrupo(
                             label = categoria,
                             isActive = isGroupActive,
@@ -291,12 +363,16 @@ fun FarmadonSidebar(
                                 // El ítem sigue encendido dentro de sus
                                 // subpantallas (crear o editar un producto no
                                 // deja la marca de Inventario huérfana).
-                                val isSelected = esMismoModulo(currentRoute, item.modulo)
+                                val isSelected = !enLibroRecetas &&
+                                    esMismoModulo(currentRoute, item.modulo)
                                 SidebarItem(
                                     label = item.nombre,
                                     icon = resolverIconoFeather(item.icono, item.modulo),
                                     selected = isSelected,
                                     isCollapsed = isCollapsed,
+                                    collapseProgressState = progresoInternoState,
+                                    accentColor = resolverColorModulo(item.modulo),
+                                    badgeCount = if (item.modulo.lowercase().contains("soporte")) soporteNoLeidos else 0,
                                     onClick = { onNavigate(item.modulo) }
                                 )
                             }
@@ -309,6 +385,7 @@ fun FarmadonSidebar(
                 SeccionConfiguracionFija(
                     currentRoute = currentRoute,
                     isCollapsed = isCollapsed,
+                    collapseProgressState = progresoInternoState,
                     onNavigate = onNavigate
                 )
             }
@@ -387,14 +464,15 @@ internal fun resolverIconoFeather(nombreIcono: String, modulo: String = ""): Ima
  */
 private fun buscarIconoEnMapa(nombre: String): ImageVector? {
     return when (nombre.lowercase()) {
-        "box", "package", "inventario" -> FeatherIcons.Box
-        "shopping-cart", "cart", "ventas" -> FeatherIcons.ShoppingCart
-        "truck", "compras", "proveedores" -> FeatherIcons.Truck
-        "users", "clientes" -> FeatherIcons.Users
-        "bar-chart", "bar-chart-2", "analitica", "reportes" -> FeatherIcons.BarChart2
-        "file-text", "facturacion" -> FeatherIcons.FileText
-        "settings", "configuracion" -> FeatherIcons.Settings
-        "help-circle", "soporte" -> FeatherIcons.HelpCircle
+        "box", "package", "inventario" -> IconosSidebarModernos.Inventario
+        "shopping-cart", "cart", "ventas" -> IconosSidebarModernos.Ventas
+        "truck", "compras", "proveedores" -> IconosSidebarModernos.Compras
+        "users", "clientes" -> IconosSidebarModernos.Clientes
+        "bar-chart", "bar-chart-2", "analitica", "reportes" -> IconosSidebarModernos.Reportes
+        "file-text", "facturacion" -> IconosSidebarModernos.Facturacion
+        "settings", "configuracion" -> IconosSidebarModernos.Ajustes
+        "book-open", "libro_recetas" -> FeatherIcons.BookOpen
+        "help-circle", "soporte" -> IconosSidebarModernos.Soporte
         "percent", "cupones" -> FeatherIcons.Percent
         "briefcase", "rrhh" -> FeatherIcons.Briefcase
         "tag", "precios" -> FeatherIcons.Tag
@@ -420,14 +498,14 @@ private fun buscarIconoEnMapa(nombre: String): ImageVector? {
         "camera", "ocr" -> FeatherIcons.Camera
         // Nombres Material que escribe BrixoPanel (MODULO_ICONOS + catálogo futuro).
         // "star" y "api" ya están arriba con el mismo destino.
-        "pointofsale" -> FeatherIcons.ShoppingCart
-        "inventory2" -> FeatherIcons.Box
-        "localshipping" -> FeatherIcons.Truck
-        "receiptlong" -> FeatherIcons.FileText
-        "groups" -> FeatherIcons.Users
-        "assessment" -> FeatherIcons.BarChart2
-        "supportagent" -> FeatherIcons.HelpCircle
-        "manageaccounts" -> FeatherIcons.Users
+        "pointofsale" -> IconosSidebarModernos.Ventas
+        "inventory2" -> IconosSidebarModernos.Inventario
+        "localshipping" -> IconosSidebarModernos.Compras
+        "receiptlong" -> IconosSidebarModernos.Facturacion
+        "groups" -> IconosSidebarModernos.Clientes
+        "assessment" -> IconosSidebarModernos.Reportes
+        "supportagent" -> IconosSidebarModernos.Soporte
+        "manageaccounts" -> IconosSidebarModernos.Clientes
         "notificationsactive" -> FeatherIcons.Bell
         "autoawesomemotion" -> FeatherIcons.Cpu
         "insights" -> FeatherIcons.Activity
@@ -463,5 +541,22 @@ private fun buscarIconoEnMapa(nombre: String): ImageVector? {
         "documentscanner" -> FeatherIcons.Camera
         "calculate" -> FeatherIcons.Hash
         else -> null
+    }
+}
+
+/** Color de acento estilo Apple iPadOS por módulo para romper la monotonía del panel. */
+private fun resolverColorModulo(modulo: String): Color {
+    val m = modulo.lowercase()
+    return when {
+        m.contains("venta") || m.contains("pos") || m.contains("caja") -> Color(0xFF34C759)
+        m.contains("inventario") || m.contains("producto") || m.contains("stock") -> Color(0xFF007AFF)
+        m.contains("compra") || m.contains("proveedor") -> Color(0xFF5856D6)
+        m.contains("factur") || m.contains("comprobante") -> Color(0xFFAF52DE)
+        m.contains("crm") || m.contains("cliente") || m.contains("fidel") -> Color(0xFFFF2D55)
+        m.contains("analit") || m.contains("reporte") -> Color(0xFF30B0C7)
+        m.contains("soporte") || m.contains("ayuda") -> Color(0xFFFF9500)
+        m.contains("receta") -> Color(0xFFBF5AF2)
+        m.contains("config") -> Color(0xFF64748B)
+        else -> Color(0xFF007AFF)
     }
 }

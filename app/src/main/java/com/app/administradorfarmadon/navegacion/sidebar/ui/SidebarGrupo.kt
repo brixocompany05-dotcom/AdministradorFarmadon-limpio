@@ -51,39 +51,46 @@ fun SidebarGrupo(
             .padding(top = if (mostrarLabel) (if (isCollapsed) s.sm * 1.25f else s.md * 1.4f) else s.xs)
     ) {
         if (mostrarLabel) {
-            if (isCollapsed) {
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = s.lg, vertical = s.xs * 1.5f)
-                        .fillMaxWidth()
-                        .height(s.separatorH)
-                        .background(SidebarTheme.Border.copy(alpha = 0.35f))
-                )
-            } else {
-                Text(
-                    text = label.uppercase(),
-                    style = FDType.Label.copy(
-                        color = if (isActive) {
-                            SidebarTheme.acento
-                        } else {
-                            SidebarTheme.TextSecondary.copy(alpha = 0.55f)
-                        },
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.9.sp
-                    ),
-                    modifier = Modifier.padding(
-                        start = SidebarMetrics.insetPastilla + s.sm,
-                        end = s.md,
-                        top = s.xs,
-                        bottom = s.xs * 1.5f
+            androidx.compose.animation.Crossfade(
+                targetState = isCollapsed,
+                animationSpec = androidx.compose.animation.core.tween(200),
+                label = "grupo_colapso"
+            ) { colapsado ->
+                if (colapsado) {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = s.lg, vertical = s.xs * 1.5f)
+                            .fillMaxWidth()
+                            .height(s.separatorH)
+                            .background(SidebarTheme.Border.copy(alpha = 0.35f))
                     )
-                )
+                } else {
+                    Text(
+                        text = label.uppercase(),
+                        style = FDType.Label.copy(
+                            color = if (isActive) {
+                                SidebarTheme.acento
+                            } else {
+                                SidebarTheme.TextSecondary.copy(alpha = 0.55f)
+                            },
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.9.sp
+                        ),
+                        modifier = Modifier.padding(
+                            start = SidebarMetrics.insetPastilla + s.sm,
+                            end = s.md,
+                            top = s.xs,
+                            bottom = s.xs * 1.5f
+                        )
+                    )
+                }
             }
         }
 
         Column(
             modifier = Modifier.padding(top = if (mostrarLabel && !isCollapsed) s.xs else 0.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
             content = content
         )
     }

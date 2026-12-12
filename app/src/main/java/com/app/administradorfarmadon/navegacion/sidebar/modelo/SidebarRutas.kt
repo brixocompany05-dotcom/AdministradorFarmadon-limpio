@@ -29,8 +29,8 @@ private val FAMILIAS_RUTAS: Map<String, Set<String>> = mapOf(
         "ventas_devoluciones",
         "ventas_caja",
         "dispensacion_recetas",
-        "dispensacion_controlados",
-        "dispensacion_adulto"
+        "recetas",
+        "libro_recetas"
     ),
     "punto_venta" to setOf(
         "pos",
@@ -54,7 +54,6 @@ private val FAMILIAS_RUTAS: Map<String, Set<String>> = mapOf(
         "clientes",
         "clientes_directorio",
         "clientes_crm",
-        "clientes_puntos",
         "clientes_historial"
     ),
     "soporte" to setOf(
@@ -97,8 +96,40 @@ private val FAMILIAS_RUTAS: Map<String, Set<String>> = mapOf(
         "config_usuarios",
         "usuarios",
         "config_plan",
-        "plan"
+        "plan",
+        "config_tutoriales"
     )
+)
+
+/**
+ * Rutas hijas de configuración que se abren a pantalla completa sin menú lateral
+ * visible. La raíz `configuracion` / `config_farmacia` conserva el menú lateral
+ * normal y solo al entrar a configurar algo en particular se expande a pantalla completa.
+ */
+val RUTAS_CONFIGURACION_PANTALLA_COMPLETA: Set<String> = setOf(
+    "config_metodos_pago",
+    "config_pos",
+    "reglas_negocio",
+    "hardware",
+    "config_sucursales",
+    "sucursales",
+    "config_usuarios",
+    "usuarios",
+    "config_plan",
+    "plan",
+    "config_facturacion",
+    "facturacion_config",
+    "facturacion_emisor",
+    "config_tutoriales",
+    "config_fiado",
+    "config_puntos",
+    "cuentas_por_cobrar"
+)
+
+val RUTAS_PUNTO_VENTA_POS: Set<String> = setOf(
+    "ventas",
+    "ventas_nueva",
+    "pos"
 )
 
 /**
@@ -111,6 +142,20 @@ private val FAMILIAS_RUTAS: Map<String, Set<String>> = mapOf(
  */
 private fun nombreRuta(ruta: String?): String =
     ruta?.substringBefore('?')?.substringBefore('/')?.trim().orEmpty()
+
+/**
+ * Indica si la ruta actual pertenece a una vista de Configuración y por tanto
+ * debe presentarse a pantalla completa, sin barra lateral visible.
+ */
+fun esRutaConfiguracionPantallaCompleta(ruta: String?): Boolean =
+    nombreRuta(ruta) in RUTAS_CONFIGURACION_PANTALLA_COMPLETA
+
+/**
+ * Indica si la ruta actual corresponde al mostrador de Punto de Venta (POS),
+ * donde el botón principal "Cobrar" vive en la esquina inferior derecha.
+ */
+fun esRutaPuntoVentaPos(ruta: String?): Boolean =
+    nombreRuta(ruta) in RUTAS_PUNTO_VENTA_POS
 
 /**
  * Familia a la que pertenece una ruta.

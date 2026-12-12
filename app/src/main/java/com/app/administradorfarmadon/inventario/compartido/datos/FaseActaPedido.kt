@@ -45,9 +45,26 @@ internal object FaseActaPedido {
         val pedidoId = cmd.pedidoId.orEmpty()
         // Costo REAL de hoy por producto (lo facturado en esta recepción,
         // no el precio mutable de la línea): es lo que se congela.
+        // Si el proveedor trajo una presentación distinta, al pedido solo se le
+        // asigna el costo de las unidades equivalentes que cubren lo pedido;
+        // el resto vive en la factura y el stock, no en la línea del pedido.
         val costoRealHoyPorProducto = itemsConIngreso
             .groupBy { it.productoId.trim() }
-            .mapValues { (_, l) -> l.sumOf { it.costoTotalReal } }
+            .mapValues { (_, lineas) ->
+                lineas.sumOf { item ->
+                    if (item.presentacionCambiada) {
+                        val factorPedido = item.factorPedido.takeIf { it > 0.0 } ?: 1.0
+                        val unidadesBaseRecibidas =
+                            (item.cantidadComprada + item.bonificacionGratis) * item.factorContenido
+                        val unidadesBaseCubiertas = item.cantidadPedidoEquivalente * factorPedido
+                        if (unidadesBaseRecibidas > 0.0) {
+                            item.costoTotalReal * (unidadesBaseCubiertas / unidadesBaseRecibidas)
+                        } else 0.0
+                    } else {
+                        item.costoTotalReal
+                    }
+                }
+            }
         val updatedItemsList = pedido.itemsRaw.map { rawMap ->
             val prodId = (rawMap["productoId"] as? String ?: "").trim()
             // C5 (raíz): solo las unidades COMPRADAS cierran el saldo del pedido.
@@ -55,7 +72,13 @@ internal object FaseActaPedido {
             // surtida una línea que el proveedor aún no entregó pagada.
             val unidadesRecibidasHoy = itemsConIngreso
                 .filter { it.productoId.trim().equals(prodId, ignoreCase = true) }
-                .sumOf { it.cantidadComprada }
+                .sumOf { item ->
+                    if (item.presentacionCambiada) {
+                        item.cantidadPedidoEquivalente
+                    } else {
+                        item.cantidadComprada
+                    }
+                }
             val unidadesRegaladasHoy = itemsConIngreso
                 .filter { it.productoId.trim().equals(prodId, ignoreCase = true) }
                 .sumOf { it.bonificacionGratis }

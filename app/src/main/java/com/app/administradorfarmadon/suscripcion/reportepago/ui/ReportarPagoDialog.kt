@@ -1,8 +1,5 @@
 package com.app.administradorfarmadon.suscripcion.reportepago.ui
 
-import android.view.View
-import android.view.Window
-import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,8 +10,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imeNestedScroll
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
@@ -31,13 +26,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.datos.TecladoPrefs
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
 import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
@@ -100,14 +93,13 @@ fun ReportarPagoDialog(
         )
     ) {
         AplicarBloqueoTecladoVentana()
-        VentanaDialogoSinRedimensionTeclado()
 
+        ContenedorVentanaConTecladoViora {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.70f else 0.45f))
                 .windowInsetsPadding(WindowInsets.systemBars)
-                .imePadding()
                 .padding(20.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -117,16 +109,16 @@ fun ReportarPagoDialog(
                 border = BorderStroke(0.5.dp, FDColors.Border),
                 shadowElevation = 16.dp,
                 modifier = Modifier
-                    .widthIn(max = 680.dp)
+                    .widthIn(max = 720.dp)
                     .fillMaxWidth(0.94f)
-                    .heightIn(max = 660.dp)
+                    .heightIn(min = 240.dp, max = 700.dp)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         ReportarPagoCabecera(
                             uiState = uiState,
@@ -148,12 +140,9 @@ fun ReportarPagoDialog(
 
                         Column(
                             modifier = Modifier
-                                .weight(1f, fill = false)
+                                .weight(1f)
                                 .fillMaxWidth()
-                                .verticalScroll(scrollContenido)
-                                // Teclado y scroll coordinados en un solo gesto: sin esto, cada
-                                // letra peleaba con el re-medido del diálogo y se veía subir-bajar.
-                                .imeNestedScroll(),
+                                .verticalScroll(scrollContenido),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             if (uiState.mostrarExitoAprobacion) {
@@ -168,11 +157,12 @@ fun ReportarPagoDialog(
                                     onRecargarDatos = viewModel::recargarDatos,
                                     onLimpiarError = viewModel::onLimpiarError,
                                     onBancoSeleccionado = viewModel::onBancoSeleccionado,
-                                    onNumeroOperacionCambiado = viewModel::onNumeroOperacionCambiado,
-                                    onNotaAclaratoriaCambiada = viewModel::onNotaAclaratoriaCambiada
+                                    onNumeroOperacionCambiado = viewModel::onNumeroOperacionCambiado
                                 )
                             }
                         }
+
+                        LineaFina()
 
                         ReportarPagoAccionesInferior(
                             uiState = uiState,
@@ -187,44 +177,8 @@ fun ReportarPagoDialog(
                 }
             }
         }
-    }
-}
-
-/**
- * Ventana del diálogo sin redimensionado por teclado.
- *
- * El diálogo ya aparta el contenido del teclado a mano (insets). Si además la
- * ventana se achicara sola, habría dos conductores moviendo lo mismo y el
- * scroll saltaría al escribir. Con modo "no achicar", los insets mandan solos
- * y el teclado con el scroll se mueven coordinados. Con la preferencia de
- * pistola activa no se toca nada (ese modo manda). La ventana del diálogo se
- * destruye al cerrarse, así que no hay nada que restaurar.
- */
-@Composable
-private fun VentanaDialogoSinRedimensionTeclado() {
-    val bloquear by TecladoPrefs.bloquearTecladoFlow.collectAsState()
-    val view = LocalView.current
-    DisposableEffect(bloquear, view) {
-        if (!bloquear) {
-            view.ventanaDelDialogo()?.setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            )
         }
-        onDispose { }
     }
 }
 
-/**
- * Ventana del diálogo dueño de una vista, sin salirse a la principal.
- *
- * Sube por los padres hasta el proveedor del diálogo. Si no lo encuentra
- * devuelve null a propósito: jamás se toca la ventana de la app desde acá.
- *
- * @return Ventana del diálogo, o null si no se encontró.
- */
-private tailrec fun View.ventanaDelDialogo(): Window? {
-    if (this is DialogWindowProvider) return window
-    val padre = parent
-    if (padre is View) return padre.ventanaDelDialogo()
-    return null
-}
+

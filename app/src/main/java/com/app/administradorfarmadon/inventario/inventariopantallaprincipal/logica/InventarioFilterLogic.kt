@@ -79,7 +79,24 @@ object InventarioFilterLogic {
      */
     fun esStockBajo(p: PharmProduct): Boolean =
         (p.stockFisico > 0.001 || p.stock > 0) &&
-            (p.status == "Stock bajo" || (p.minStock > 0 && (p.stockFisico <= p.minStock || p.stock <= p.minStock)))
+            (p.status == "Stock bajo" ||
+                (p.minStock > 0 &&
+                    (p.stockFisico < p.minStock.toDouble() - 0.001 || p.stock < p.minStock)))
+
+    /**
+     * Dice si el stock está exactamente en el mínimo (punto de reposición).
+     *
+     * No es "bajo": hay que reponer, pero la existencia todavía cubre el
+     * umbral que la farmacia fijó. La pantalla no puede decir "por debajo".
+     *
+     * @param p Ficha a revisar.
+     * @return true si stock y mínimo coinciden.
+     */
+    fun esEnElMinimo(p: PharmProduct): Boolean {
+        if (p.minStock <= 0) return false
+        val stock = p.stockFisico.takeIf { it > 0.001 } ?: p.stock.toDouble()
+        return kotlin.math.abs(stock - p.minStock) <= 0.001
+    }
 
     /**
      * Dice si está agotado (el estado lo dice o el cálculo da cero).
@@ -89,6 +106,9 @@ object InventarioFilterLogic {
      */
     fun esAgotado(p: PharmProduct): Boolean =
         p.status == "Agotado" || (p.stockFisico <= 0.001 && p.stock <= 0)
+
+    /** Dice si el producto aún no tiene precio de venta configurado (> 0). */
+    fun esSinPrecio(p: PharmProduct): Boolean = p.salePrice <= 0.0
 
     /**
      * Dice si tiene algo en cuarentena.
@@ -145,13 +165,14 @@ object InventarioFilterLogic {
             (p.lotes.isNotEmpty() && (p.stockFisico > 0.001 || p.stock > 0))
 
     /**
-     * Dice si el producto está en o por debajo de su mínimo (con mínimo fijado).
+     * Dice si el producto está estrictamente por debajo de su mínimo.
      *
      * @param p Ficha a revisar.
-     * @return true si hay que reponerlo.
+     * @return true si la existencia no alcanza el mínimo fijado.
      */
     fun esStockBajoMinimo(p: PharmProduct): Boolean =
-        p.minStock > 0 && (p.stockFisico <= p.minStock || p.stock <= p.minStock)
+        p.minStock > 0 &&
+            (p.stockFisico < p.minStock.toDouble() - 0.001 || p.stock < p.minStock)
 
     /**
      * Dice si la DEMANDA real lo va a agotar antes de poder reponer.
@@ -185,7 +206,7 @@ object InventarioFilterLogic {
      * @return true si el producto pide reposición.
      */
     fun esPorReponer(p: PharmProduct): Boolean =
-        esStockBajo(p) || esAgotado(p) || esPorReponerPorDemanda(p)
+        esStockBajo(p) || esAgotado(p) || esEnElMinimo(p) || esPorReponerPorDemanda(p)
 
     fun applyFilters(
         productos: List<PharmProduct>,
@@ -342,6 +363,12 @@ object InventarioFilterLogic {
         if (filtros.stockBajoMinimo) {
             lista = lista.filter { esStockBajoMinimo(it) }
         }
+        if (filtros.soloSinPrecio) {
+            lista = lista.filter { esSinPrecio(it) }
+        }
+        if (filtros.soloAgotados) {
+            lista = lista.filter { esAgotado(it) }
+        }
         return lista
     }
 
@@ -385,7 +412,9 @@ object InventarioFilterLogic {
             (if (filtros.soloConLotes) 1 else 0) +
             (if (filtros.requiereReceta) 1 else 0) +
             (if (filtros.soloRefrigerados) 1 else 0) +
-            (if (filtros.stockBajoMinimo) 1 else 0)
+            (if (filtros.stockBajoMinimo) 1 else 0) +
+            (if (filtros.soloSinPrecio) 1 else 0) +
+            (if (filtros.soloAgotados) 1 else 0)
 
     /**
      * Dice si hay al menos un filtro aplicado (dueña única, R25).

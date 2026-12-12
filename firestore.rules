@@ -2,18 +2,138 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ═══ 0. CATÁLOGOS BRIXO (solo lectura farmacia autenticada) ═══
+    // Usuario interno del panel BRIXO. Solo ellos pueden observar/aprobar
+    // constancias y mover la vigencia; una farmacia nunca se aprueba sola.
+    // El claim `panel` lo asigna el alta administrativa de BRIXO. Se usa
+    // primero porque las consultas de lista no pueden depender de get/exists;
+    // la ficha sigue siendo el respaldo para lecturas de un solo documento.
+    function esPanelBrixo() {
+      return request.auth != null && (
+        request.auth.token.panel == true ||
+        (
+          exists(/databases/$(database)/documents/brixo/panel/usuarios_brixo/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/brixo/panel/usuarios_brixo/$(request.auth.uid)).data.activo != false &&
+          get(/databases/$(database)/documents/brixo/panel/usuarios_brixo/$(request.auth.uid)).data.eliminado != true
+        )
+      );
+    }
+
+    match /brixo/panel/usuarios_brixo/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || esPanelBrixo());
+      allow write: if esPanelBrixo();
+    }
+    match /brixo/panel/roles_sistema/{doc} {
+      allow read, write: if esPanelBrixo();
+    }
+    function esSupportSessionSoporteValida() {
+      let d = request.resource.data;
+      return d.agentId is string && d.agentId.size() > 0 && d.agentId.size() <= 128
+        && d.tenantId is string && d.tenantId.size() > 0 && d.tenantId.size() <= 128
+        && d.motivo is string && d.motivo.size() > 0 && d.motivo.size() <= 500
+        && d.startedAtMs is int && d.expiresAtMs is int && d.expiresAtMs >= d.startedAtMs
+        && (!("permisos" in d) || (d.permisos is list && d.permisos.size() <= 20));
+    }
+    // Sesiones auditadas de soporte abiertas por BrixoPanel al inspeccionar una farmacia.
+    match /brixo/panel/supportSessions/{doc} {
+      allow read: if esPanelBrixo();
+      allow create: if esPanelBrixo() && esSupportSessionSoporteValida();
+      allow update: if esPanelBrixo()
+        && esSupportSessionSoporteValida()
+        && (!("agentId" in resource.data) || request.resource.data.agentId == resource.data.agentId)
+        && (!("tenantId" in resource.data) || request.resource.data.tenantId == resource.data.tenantId)
+        && (!("creadoEl" in resource.data) || request.resource.data.creadoEl == resource.data.creadoEl);
+      allow delete: if false;
+    }
+
+    // Panel BRIXO: lectura operativa de todo el ecosistema para administrar
+    // clientes, contratos, cobros, soporte y métricas. Es SOLO lectura: cada
+    // escritura sigue gobernada por su regla específica (pagos, contrato,
+    // auditoría, candados). Una farmacia no hereda ninguno de estos permisos.
+    match /farmaciapp/{document=**} {
+      allow read: if esPanelBrixo();
+    }
+    match /compartido/{document=**} {
+      allow read: if esPanelBrixo();
+    }
+    match /brixo/{document=**} {
+      allow read: if esPanelBrixo();
+    }
+    match /orgs/{document=**} {
+      allow read: if esPanelBrixo();
+    }
+    // Consultas de grupo (collectionGroup) del panel: Firestore exige una
+    // regla con comodín en la ruta para autorizar este tipo de consulta.
+    match /{path=**}/suscripciones/{doc} {
+      allow read: if esPanelBrixo();
+    }
+    match /{path=**}/soporte_tickets/{doc} {
+      allow read: if esPanelBrixo();
+    }
+    match /{path=**}/accesos_brixo/{doc} {
+      allow read: if esPanelBrixo();
+    }
+
+    // ═══ 0. CATÁLOGOS BRIXO (lectura pública de la oferta / escritura solo BRIXO) ═══
+    // El catálogo de planes es la OFERTA COMERCIAL: el aspirante debe verla en el
+    // registro ANTES de tener sesión (paso 2 elige plan). No contiene datos de
+    // personas ni de farmacias. La escritura sigue exclusiva de BrixoPanel.
     match /compartido/ecosistema/planes/{doc} {
-      allow read: if request.auth != null;
-      allow write: if false;
+      allow read: if true;
+      allow write: if esPanelBrixo();
+    }
+    match /compartido/ecosistema/planes/{planId}/auditoria/{doc} {
+      allow read: if esPanelBrixo();
+      allow create: if esPanelBrixo();
+      allow update, delete: if false;
     }
     match /compartido/ecosistema/roles_farmacia/{doc} {
       allow read: if request.auth != null;
-      allow write: if false;
+      allow write: if esPanelBrixo();
     }
     match /compartido/ecosistema/herramientas_plan/{doc} {
       allow read: if request.auth != null;
-      allow write: if false;
+      allow write: if esPanelBrixo();
+    }
+    match /compartido/ecosistema/beneficios/{doc} {
+      allow read: if request.auth != null;
+      allow write: if esPanelBrixo();
+    }
+    match /compartido/ecosistema/beneficios_asignados/{doc} {
+      allow read: if request.auth != null;
+      allow write: if esPanelBrixo();
+    }
+    match /compartido/ecosistema/auditoria_beneficios/{doc} {
+      allow read: if esPanelBrixo();
+      allow create: if esPanelBrixo();
+      allow update, delete: if false;
+    }
+    match /compartido/ecosistema/auditoria_usuarios/{doc} {
+      allow read: if esPanelBrixo();
+      allow create: if esPanelBrixo();
+      allow update, delete: if false;
+    }
+    match /compartido/ecosistema/auditoria_roles/{doc} {
+      allow read: if esPanelBrixo();
+      allow create: if esPanelBrixo();
+      allow update, delete: if false;
+    }
+    match /compartido/ecosistema/auditoria_solicitudes/{doc} {
+      allow read: if esPanelBrixo();
+      allow create: if esPanelBrixo();
+      allow update, delete: if false;
+    }
+    match /compartido/ecosistema/paises/{doc} {
+      allow read: if request.auth != null;
+      allow write: if esPanelBrixo();
+    }
+    match /compartido/ecosistema/paises/{iso}/auditoria/{doc} {
+      allow read: if esPanelBrixo();
+      allow create: if esPanelBrixo();
+      allow update, delete: if false;
+    }
+    match /compartido/indices/{indice}/{doc} {
+      allow read: if request.auth != null;
+      allow write: if esPanelBrixo();
     }
     // Catálogos globales: vocabulario clínico compartido por todas las
     // farmacias. Cualquier sesión autenticada puede leer y crear un nombre
@@ -57,14 +177,27 @@ service cloud.firestore {
     // Nadie se aprueba su propio pago ni toca el de otra farmacia.
     match /compartido/ecosistema/solicitudes_pago/{doc} {
       allow read: if request.auth != null;
-      allow create: if request.auth != null
-        && request.resource.data.estado == "PENDIENTE"
-        && request.resource.data.clienteId is string
-        && request.resource.data.clienteId.size() > 0;
-      allow update: if request.auth != null
-        && request.resource.data.estado == "SUBSANADA"
-        && resource.data.estado in ["OBSERVADO", "OBSERVADA", "RECHAZADO", "RECHAZADA"]
-        && (!("clienteId" in resource.data) || request.resource.data.clienteId == resource.data.clienteId);
+      allow create: if (
+        request.auth != null
+          && request.resource.data.estado == "PENDIENTE"
+          && request.resource.data.clienteId is string
+          && request.resource.data.clienteId.size() > 0
+      ) || (
+        esPanelBrixo()
+          && request.resource.data.estado == "APROBADO"
+          && request.resource.data.clienteId is string
+          && request.resource.data.clienteId.size() > 0
+      );
+      allow update: if (
+        request.auth != null
+          && request.resource.data.estado == "SUBSANADA"
+          && resource.data.estado in ["OBSERVADO", "OBSERVADA", "RECHAZADO", "RECHAZADA"]
+          && (!("clienteId" in resource.data) || request.resource.data.clienteId == resource.data.clienteId)
+      ) || (
+        esPanelBrixo()
+          && request.resource.data.estado in ["OBSERVADO", "APROBADO"]
+          && (!("clienteId" in resource.data) || request.resource.data.clienteId == resource.data.clienteId)
+      );
       allow delete: if false;
     }
     match /compartido/ecosistema/reloj_sincronizacion/{docId} {
@@ -74,6 +207,15 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow create: if request.auth != null;
       allow update, delete: if false;
+    }
+    // Candados permanentes de cobranza: solo los crea el panel al validar.
+    match /compartido/ecosistema/vouchers_validados/{doc} {
+      allow read, create: if esPanelBrixo();
+      allow update, delete: if false;
+    }
+    // Marcas de vigilancia de vencimientos: viven bajo el dominio BRIXO.
+    match /brixo/vigilancia/alertas/{doc} {
+      allow read, write: if esPanelBrixo();
     }
 
     // ═══ 1. REGISTRO / LOGIN (flujo pre-cuenta: crear solicitud sin login) ═══
@@ -113,14 +255,20 @@ service cloud.firestore {
     match /farmaciapp/app/usuarios_farmacia/{userId} {
       allow get: if request.auth != null && (
         request.auth.uid == userId ||
+        // Una ficha que aún no existe se puede leer como null: la creación de
+        // un colaborador necesita comprobar que el uid nuevo está libre.
+        !exists(/databases/$(database)/documents/farmaciapp/app/usuarios_farmacia/$(userId)) ||
         (fichaGlobalExiste(request.auth.uid) && fichaGlobal(request.auth.uid).clienteId == resource.data.clienteId)
       );
       allow list: if request.auth != null;
       allow create: if request.auth != null;
       // clienteId inmutable: nadie muda una cuenta a otra farmacia por escritura
-      // directa (las fichas viejas sin campo siguen administrables).
+      // directa. La primera vinculación ("" → clienteId) solo la hace el panel
+      // al aprobar el alta; una ficha vieja sin campo sigue administrable.
       allow update: if request.auth != null && (
-        !("clienteId" in resource.data) || request.resource.data.clienteId == resource.data.clienteId
+        !("clienteId" in resource.data) ||
+        request.resource.data.clienteId == resource.data.clienteId ||
+        (esPanelBrixo() && resource.data.clienteId == "")
       );
       allow delete: if false;
     }
@@ -154,12 +302,17 @@ service cloud.firestore {
     // el botón de enviar constancia queda deshabilitado y no se puede pagar.
     match /brixo/configuracion {
       allow read: if request.auth != null;
-      allow write: if false;
+      allow write: if esPanelBrixo();
     }
-    match /processed_requests/{requestId} {
+    // Auditoría de configuración de la empresa BRIXO: solo el panel la escribe.
+    match /brixo/configuracion/auditoria/{doc} {
+      allow read, write: if esPanelBrixo();
+    }
+    match /compartido/ecosistema/processed_requests/{requestId} {
       allow read: if request.auth != null;
       allow create: if request.auth != null;
-      allow update, delete: if false;
+      // Solo el panel puede renovar/limpiar locks vencidos; Farmadon no borra.
+      allow update, delete: if esPanelBrixo();
     }
 
     // ═══ 2. TENANT FARMADON — AISLAMIENTO POR FARMACIA + SEDE (R1) ═══
@@ -187,31 +340,61 @@ service cloud.firestore {
     match /farmaciapp/app/farmacias/{farmaciaId} {
       allow get: if request.auth != null;
       allow list: if false;
-      allow write: if tieneAccesoFarmacia(farmaciaId);
+      allow write: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
     }
     // Nivel farmacia compartido (aprobado por dueño): todas las sedes los ven.
+    // El alta de BrixoPanel crea/activa la ficha del dueño al aprobar.
     match /farmaciapp/app/farmacias/{farmaciaId}/usuarios/{uid} {
-      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+      allow read, write: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+    }
+    // Respaldo aislado de clave inicial para recuperación asistida por BrixoPanel.
+    // La farmacia solo puede crearlo al registrar un colaborador; nunca leerlo,
+    // modificarlo ni borrarlo. Solo BrixoPanel lo consulta y administra.
+    function esAccesoBrixoValido(farmaciaId, uid) {
+      let d = request.resource.data;
+      return d.keys().hasAll(["uid", "farmaciaId", "email", "claveAcceso"])
+        && d.keys().hasOnly([
+          "uid", "farmaciaId", "email", "nombre", "rolNombre",
+          "claveAcceso", "creadoPor", "creadoEl"
+        ])
+        && d.uid is string && d.uid == uid
+        && d.farmaciaId is string && d.farmaciaId == farmaciaId
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 200
+        && d.claveAcceso is string && d.claveAcceso.size() >= 6 && d.claveAcceso.size() <= 100
+        && (!("nombre" in d) || (d.nombre is string && d.nombre.size() <= 160))
+        && (!("rolNombre" in d) || (d.rolNombre is string && d.rolNombre.size() <= 80))
+        && (!("creadoPor" in d) || (d.creadoPor is string && d.creadoPor.size() <= 128))
+        && (!("creadoEl" in d) || d.creadoEl is timestamp);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/accesos_brixo/{uid} {
+      allow read: if esPanelBrixo();
+      allow create: if tieneAccesoFarmacia(farmaciaId)
+        && esAccesoBrixoValido(farmaciaId, uid);
+      allow update, delete: if esPanelBrixo();
     }
     // Contrato: la app solo lo lee (verificado: cero escrituras desde Farmadon).
     // Solo BrixoPanel lo escribe, por fuera de estas reglas (AdminSDK).
     // NO desplegar este cierre si el panel escribe con SDK de cliente.
     match /farmaciapp/app/farmacias/{farmaciaId}/suscripciones/{doc} {
-      allow read: if tieneAccesoFarmacia(farmaciaId);
-      allow write: if false;
+      allow read: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+      allow write: if esPanelBrixo();
     }
     // Historial del contrato: la farmacia solo suma sus hechos (REPORTADO al
     // reportar, SUBSANADA al corregir; el reintento reescribe el mismo hecho).
     // Los hechos de BRIXO no se tocan: solo se reescribe lo propio.
     match /farmaciapp/app/farmacias/{farmaciaId}/suscripciones/{subId}/auditoria/{doc} {
-      allow read: if tieneAccesoFarmacia(farmaciaId);
-      allow create: if tieneAccesoFarmacia(farmaciaId)
-        && request.resource.data.actor == "FARMACIA"
-        && request.resource.data.estado in ["REPORTADO", "SUBSANADA"];
-      allow update: if tieneAccesoFarmacia(farmaciaId)
-        && resource.data.actor == "FARMACIA"
-        && request.resource.data.actor == "FARMACIA"
-        && request.resource.data.estado in ["REPORTADO", "SUBSANADA"];
+      allow read: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+      allow create: if (
+        tieneAccesoFarmacia(farmaciaId)
+          && request.resource.data.actor == "FARMACIA"
+          && request.resource.data.estado in ["REPORTADO", "SUBSANADA"]
+      ) || esPanelBrixo();
+      allow update: if (
+        tieneAccesoFarmacia(farmaciaId)
+          && resource.data.actor == "FARMACIA"
+          && request.resource.data.actor == "FARMACIA"
+          && request.resource.data.estado in ["REPORTADO", "SUBSANADA"]
+      ) || esPanelBrixo();
       allow delete: if false;
     }
     match /farmaciapp/app/farmacias/{farmaciaId}/clientes/{doc} {
@@ -222,23 +405,265 @@ service cloud.firestore {
     match /farmaciapp/app/farmacias/{farmaciaId}/categorias/{doc} {
       allow read, write: if tieneAccesoFarmacia(farmaciaId);
     }
+    // Agenda global de proveedores (R25): UNA identidad por farmacia, visible
+    // en todas sus sedes. El saldo, las facturas y el historial siguen viviendo
+    // dentro de la ficha de cada sede, bajo la regla operativa de arriba.
+    match /farmaciapp/app/farmacias/{farmaciaId}/proveedores_maestros/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/proveedores_maestros_nombres/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/proveedores_maestros_ruc/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    // Catálogo maestro de productos (R25): identidad compartida por todas las
+    // sedes; stock, lotes, precio y proveedor siguen en la ficha de cada sede.
+    match /farmaciapp/app/farmacias/{farmaciaId}/productos_maestros/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/productos_maestros_codigos/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    match /farmaciapp/app/farmacias/{farmaciaId}/productos_maestros_identidad/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
+    // Retiro de lote compartido (R25): una sola verdad por producto + lote +
+    // vencimiento. La escribe la transacción de la app y la leen todas las sedes.
+    match /farmaciapp/app/farmacias/{farmaciaId}/retiros_lote/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
     match /farmaciapp/app/farmacias/{farmaciaId}/facturacion_documentos/{doc} {
       allow read, write: if tieneAccesoFarmacia(farmaciaId);
     }
     match /farmaciapp/app/farmacias/{farmaciaId}/facturacion_config/{doc} {
-      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+      allow read, write: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
     }
     match /farmaciapp/app/farmacias/{farmaciaId}/facturacion_config/emisor/historial/{doc} {
-      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+      allow read, create: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+      allow update, delete: if false;
     }
+    // Validadores del Centro de Soporte (Farmadon + BrixoPanel).
+    function esTicketSoporteValido(farmaciaId) {
+      let d = request.resource.data;
+      return (!("farmaciaId" in d) || d.farmaciaId == farmaciaId)
+        && (!("estado" in d) || (d.estado is string && d.estado.size() > 0 && d.estado.size() <= 40))
+        && (!("asunto" in d) || (d.asunto is string && d.asunto.size() <= 300))
+        && (!("descripcion" in d) || (d.descripcion is string && d.descripcion.size() <= 4000))
+        && (!("ultimoMensaje" in d) || (d.ultimoMensaje is string && d.ultimoMensaje.size() <= 500))
+        && (!("resumenCierre" in d) || (d.resumenCierre is string && d.resumenCierre.size() <= 1500))
+        && (!("responsableAgenteId" in d) || (d.responsableAgenteId is string && d.responsableAgenteId.size() <= 128))
+        && (!("responsableAgenteNombre" in d) || (d.responsableAgenteNombre is string && d.responsableAgenteNombre.size() <= 160))
+        && (!("assignmentState" in d) || (d.assignmentState is string && d.assignmentState.size() <= 40));
+    }
+    function esActualizacionTicketSoportePermitida() {
+      let d = request.resource.data;
+      return (!("farmaciaId" in resource.data) || d.farmaciaId == resource.data.farmaciaId)
+        && (!("creadoEl" in resource.data) || d.creadoEl == resource.data.creadoEl)
+        && (!("fechaMs" in resource.data) || d.fechaMs == resource.data.fechaMs)
+        && (!("id" in resource.data) || d.id == resource.data.id)
+        && (
+          esPanelBrixo() ||
+          !d.diff(resource.data).affectedKeys().hasAny([
+            "responsableAgenteId", "responsableAgenteNombre", "assignmentState",
+            "assignedAtMs", "cerradoMs", "cerradoPor", "resumenCierre",
+            "primeraRespuestaMs", "mensajesSinLeerBrixo",
+            "agenteEnLinea", "agenteUltimaActividadMs", "agenteEscribiendoMs"
+          ])
+        );
+    }
+    function esMensajeSoporteValido(ticketId) {
+      let d = request.resource.data;
+      return d.texto is string && d.texto.size() > 0 && d.texto.size() <= 4000
+        && d.emisor is string && d.emisor in ["FARMACIA", "BRIXO", "SISTEMA"]
+        && (esPanelBrixo() || d.emisor == "FARMACIA")
+        && (!("conversationId" in d) || d.conversationId == ticketId)
+        && (!("archivoUrl" in d) || (d.archivoUrl is string && d.archivoUrl.size() <= 350000))
+        && (!("archivoNombre" in d) || (d.archivoNombre is string && d.archivoNombre.size() <= 200))
+        && (!("archivoMime" in d) || (d.archivoMime is string && d.archivoMime.size() <= 100))
+        && (!("accionRuta" in d) || (esPanelBrixo() && d.accionRuta is string && d.accionRuta.size() <= 80))
+        && (!("accionEtiqueta" in d) || (esPanelBrixo() && d.accionEtiqueta is string && d.accionEtiqueta.size() <= 80));
+    }
+    function esActualizacionLecturaMensajeSoporteValida() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys().hasOnly(["leido", "estadoLectura"])
+        && (!("leido" in d) || d.leido is bool)
+        && (!("estadoLectura" in d) || (d.estadoLectura is string && d.estadoLectura.size() <= 40));
+    }
+    function esAuditoriaSoporteValida(farmaciaId, ticketId) {
+      let d = request.resource.data;
+      return (!("tenantId" in d) || d.tenantId == farmaciaId)
+        && (!("conversationId" in d) || d.conversationId == ticketId)
+        && d.action is string && d.action.size() > 0 && d.action.size() <= 80
+        && (!("reason" in d) || (d.reason is string && d.reason.size() <= 1500))
+        && (!("before" in d) || (d.before is string && d.before.size() <= 1000))
+        && (!("after" in d) || (d.after is string && d.after.size() <= 1000));
+    }
+    function esNotaSoporteValida(ticketId) {
+      let d = request.resource.data;
+      return d.texto is string && d.texto.size() > 0 && d.texto.size() <= 2000
+        && d.autorId is string && d.autorId.size() > 0 && d.autorId.size() <= 128
+        && (!("conversationId" in d) || d.conversationId == ticketId);
+    }
+
     match /farmaciapp/app/farmacias/{farmaciaId}/soporte_tickets/{doc} {
-      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+      allow read: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+      allow create: if (tieneAccesoFarmacia(farmaciaId) || esPanelBrixo())
+        && request.resource.data.keys().hasAll(["farmaciaId", "estado", "asunto"])
+        && request.resource.data.asunto is string && request.resource.data.asunto.size() > 0
+        && esTicketSoporteValido(farmaciaId);
+      allow update: if (tieneAccesoFarmacia(farmaciaId) || esPanelBrixo())
+        && esTicketSoporteValido(farmaciaId)
+        && esActualizacionTicketSoportePermitida();
+      allow delete: if false;
     }
     match /farmaciapp/app/farmacias/{farmaciaId}/soporte_tickets/{ticketId}/mensajes/{doc} {
-      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+      allow read: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+      allow create: if (tieneAccesoFarmacia(farmaciaId) || esPanelBrixo())
+        && esMensajeSoporteValido(ticketId);
+      allow update: if (tieneAccesoFarmacia(farmaciaId) || esPanelBrixo())
+        && esActualizacionLecturaMensajeSoporteValida();
+      allow delete: if false;
     }
     match /farmaciapp/app/farmacias/{farmaciaId}/soporte_tickets/{ticketId}/auditoria/{doc} {
-      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+      allow read: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+      allow create: if (tieneAccesoFarmacia(farmaciaId) || esPanelBrixo())
+        && esAuditoriaSoporteValida(farmaciaId, ticketId);
+      allow update, delete: if false;
+    }
+    // Notas internas del equipo BRIXO: nunca visibles ni editables para la farmacia.
+    match /farmaciapp/app/farmacias/{farmaciaId}/soporte_tickets/{ticketId}/notas/{doc} {
+      allow read: if esPanelBrixo();
+      allow create: if esPanelBrixo() && esNotaSoporteValida(ticketId);
+      allow update: if esPanelBrixo()
+        && esNotaSoporteValida(ticketId)
+        && (!("autorId" in resource.data) || request.resource.data.autorId == resource.data.autorId)
+        && (!("creadoEl" in resource.data) || request.resource.data.creadoEl == resource.data.creadoEl);
+      allow delete: if false;
+    }
+    // Buzón aislado de soporte pre-login para recuperación de acceso (`recuperacion_acceso`).
+    // Permite al trabajador sin sesión abrir y continuar un único hilo mediante un ticketId
+    // secreto >= 24 caracteres (sin permitir listar otros tickets ni alterar asignación/cierre).
+    function esTicketRecuperacionValido(ticketId) {
+      let d = request.resource.data;
+      return ticketId.size() >= 24 && ticketId.size() <= 128
+        && d.farmaciaId == "recuperacion_acceso"
+        && d.categoria == "RECUPERACION_ACCESO"
+        && d.usuarioEmail is string && d.usuarioEmail.size() >= 3 && d.usuarioEmail.size() <= 200
+        && d.asunto is string && d.asunto.size() > 0 && d.asunto.size() <= 300
+        && (!("usuarioNombre" in d) || (d.usuarioNombre is string && d.usuarioNombre.size() <= 160))
+        && (!("ultimoEmisor" in d) || d.ultimoEmisor == "FARMACIA")
+        && (!("actualizadoMs" in d) || d.actualizadoMs is int)
+        && (!("mensajesSinLeerBrixo" in d) || (d.mensajesSinLeerBrixo is int && d.mensajesSinLeerBrixo >= 0))
+        && esTicketSoporteValido("recuperacion_acceso");
+    }
+    function esCreacionTicketRecuperacionValida(ticketId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(["farmaciaId", "estado", "asunto", "categoria", "usuarioEmail"])
+        && d.keys().hasOnly([
+          "id", "numeroTicket", "asunto", "categoria", "prioridad", "descripcion",
+          "estado", "farmaciaId", "sucursalId", "sucursalNombre", "usuarioId",
+          "usuarioNombre", "usuarioEmail", "responsableAgenteId", "responsableAgenteNombre",
+          "assignmentState", "assignedAtMs", "primeraRespuestaMs", "clientConversationId",
+          "deviceInfo", "osVersion", "ultimoMensaje", "ultimoEmisor",
+          "mensajesSinLeerFarmacia", "mensajesSinLeerBrixo", "cerradoMs", "cerradoPor",
+          "resumenCierre", "fechaMs", "actualizadoMs", "creadoEl"
+        ])
+        && d.estado in ["ABIERTO", "OPEN"]
+        && (!("id" in d) || d.id == ticketId)
+        && (!("numeroTicket" in d) || (d.numeroTicket is string && d.numeroTicket.size() <= 40))
+        && (!("prioridad" in d) || (d.prioridad is string && d.prioridad.size() <= 40))
+        && (!("sucursalId" in d) || (d.sucursalId is string && d.sucursalId.size() <= 128))
+        && (!("sucursalNombre" in d) || (d.sucursalNombre is string && d.sucursalNombre.size() <= 160))
+        && (!("usuarioId" in d) || (d.usuarioId is string && d.usuarioId.size() <= 128))
+        && (!("responsableAgenteId" in d) || d.responsableAgenteId == "")
+        && (!("responsableAgenteNombre" in d) || d.responsableAgenteNombre == "")
+        && (!("assignmentState" in d) || d.assignmentState == "UNASSIGNED")
+        && (!("assignedAtMs" in d) || d.assignedAtMs == 0)
+        && (!("primeraRespuestaMs" in d) || d.primeraRespuestaMs == 0)
+        && (!("clientConversationId" in d) || d.clientConversationId == ticketId)
+        && (!("deviceInfo" in d) || (d.deviceInfo is string && d.deviceInfo.size() <= 160))
+        && (!("osVersion" in d) || (d.osVersion is string && d.osVersion.size() <= 80))
+        && (!("mensajesSinLeerFarmacia" in d) || d.mensajesSinLeerFarmacia == 0)
+        && (!("mensajesSinLeerBrixo" in d) || d.mensajesSinLeerBrixo in [0, 1])
+        && (!("cerradoMs" in d) || d.cerradoMs == 0)
+        && (!("cerradoPor" in d) || d.cerradoPor == "")
+        && (!("resumenCierre" in d) || d.resumenCierre == "")
+        && (!("fechaMs" in d) || d.fechaMs is int)
+        && (!("creadoEl" in d) || d.creadoEl is timestamp)
+        && esTicketRecuperacionValido(ticketId);
+    }
+    function esActualizacionTicketRecuperacionPermitida() {
+      let d = request.resource.data;
+      return (!("farmaciaId" in resource.data) || d.farmaciaId == resource.data.farmaciaId)
+        && (!("creadoEl" in resource.data) || d.creadoEl == resource.data.creadoEl)
+        && (!("fechaMs" in resource.data) || d.fechaMs == resource.data.fechaMs)
+        && (!("id" in resource.data) || d.id == resource.data.id)
+        && d.diff(resource.data).affectedKeys().hasOnly([
+          "ultimoMensaje", "ultimoEmisor", "usuarioEmail", "usuarioNombre",
+          "actualizadoMs", "estado", "mensajesSinLeerBrixo"
+        ])
+        && (d.estado == resource.data.estado || d.estado in ["ABIERTO", "OPEN"])
+        && (
+          !("mensajesSinLeerBrixo" in d.diff(resource.data).affectedKeys())
+          || (
+            d.mensajesSinLeerBrixo is int
+            && (
+              (!("mensajesSinLeerBrixo" in resource.data) && d.mensajesSinLeerBrixo == 1)
+              || (resource.data.mensajesSinLeerBrixo is int && d.mensajesSinLeerBrixo == resource.data.mensajesSinLeerBrixo + 1)
+            )
+          )
+        );
+    }
+    function esMensajeRecuperacionValido(ticketId) {
+      let d = request.resource.data;
+      return ticketId.size() >= 24 && ticketId.size() <= 128
+        && d.keys().hasAll(["texto", "emisor"])
+        && d.keys().hasOnly([
+          "id", "clientMessageId", "conversationId", "emisor", "autorNombre",
+          "usuarioEmail", "sucursalId", "sucursalNombre", "clienteId",
+          "texto", "tipo", "fechaMs", "secuenciaLocal", "leido",
+          "estadoLectura", "creadoEl"
+        ])
+        && d.texto is string && d.texto.size() > 0 && d.texto.size() <= 1500
+        && d.emisor == "FARMACIA"
+        && (!("conversationId" in d) || d.conversationId == ticketId)
+        && (!("clienteId" in d) || d.clienteId == "recuperacion_acceso")
+        && (!("autorNombre" in d) || (d.autorNombre is string && d.autorNombre.size() <= 160))
+        && (!("usuarioEmail" in d) || (d.usuarioEmail is string && d.usuarioEmail.size() <= 200))
+        && (!("tipo" in d) || d.tipo == "TEXT")
+        && (!("leido" in d) || d.leido == false)
+        && (!("estadoLectura" in d) || (d.estadoLectura is string && d.estadoLectura.size() <= 40))
+        && (!("id" in d) || (d.id is string && d.id.size() <= 128))
+        && (!("clientMessageId" in d) || (d.clientMessageId is string && d.clientMessageId.size() <= 128))
+        && (!("sucursalId" in d) || (d.sucursalId is string && d.sucursalId.size() <= 128))
+        && (!("sucursalNombre" in d) || (d.sucursalNombre is string && d.sucursalNombre.size() <= 160))
+        && (!("fechaMs" in d) || d.fechaMs is int)
+        && (!("secuenciaLocal" in d) || d.secuenciaLocal is int)
+        && (!("creadoEl" in d) || d.creadoEl is timestamp)
+        && existsAfter(/databases/$(database)/documents/farmaciapp/app/farmacias/recuperacion_acceso/soporte_tickets/$(ticketId))
+        && !(getAfter(/databases/$(database)/documents/farmaciapp/app/farmacias/recuperacion_acceso/soporte_tickets/$(ticketId)).data.estado in ["CERRADO", "CLOSED", "RESUELTO", "RESOLVED"]);
+    }
+    match /farmaciapp/app/farmacias/recuperacion_acceso/soporte_tickets/{ticketId} {
+      allow get: if esPanelBrixo() || (ticketId.size() >= 24 && ticketId.size() <= 128);
+      allow list: if esPanelBrixo();
+      allow create: if esPanelBrixo() || esCreacionTicketRecuperacionValida(ticketId);
+      allow update: if esPanelBrixo() || (
+        resource.data.farmaciaId == "recuperacion_acceso"
+        && !(resource.data.estado in ["CERRADO", "CLOSED", "RESUELTO", "RESOLVED"])
+        && esTicketRecuperacionValido(ticketId)
+        && esActualizacionTicketRecuperacionPermitida()
+      );
+      allow delete: if false;
+    }
+    match /farmaciapp/app/farmacias/recuperacion_acceso/soporte_tickets/{ticketId}/mensajes/{doc} {
+      allow read: if esPanelBrixo() || (ticketId.size() >= 24 && ticketId.size() <= 128);
+      allow create: if esPanelBrixo() || esMensajeRecuperacionValido(ticketId);
+      allow update: if esPanelBrixo() || (
+        ticketId.size() >= 24 && ticketId.size() <= 128
+        && esActualizacionLecturaMensajeSoporteValida()
+      );
+      allow delete: if false;
     }
     match /farmaciapp/app/farmacias/{farmaciaId}/auditoria/{doc} {
       allow read, write: if tieneAccesoFarmacia(farmaciaId);
@@ -246,19 +671,24 @@ service cloud.firestore {
     match /farmaciapp/app/farmacias/{farmaciaId}/notificaciones_leidas/{doc} {
       allow read, write: if tieneAccesoFarmacia(farmaciaId);
     }
+    // Traslados de inventario entre sucursales de la misma farmacia.
+    match /farmaciapp/app/farmacias/{farmaciaId}/traslados/{doc} {
+      allow read, write: if tieneAccesoFarmacia(farmaciaId);
+    }
     // Doc de sede: lectura para conocer el nombre propio; el operativo exige sede.
     match /farmaciapp/app/farmacias/{farmaciaId}/sucursales {
       allow list: if tieneAccesoFarmacia(farmaciaId);
     }
     match /farmaciapp/app/farmacias/{farmaciaId}/sucursales/{sucursalId} {
-      allow get: if tieneAccesoFarmacia(farmaciaId);
-      allow list: if tieneAccesoFarmacia(farmaciaId);
-      allow create, update, delete: if tieneAccesoFarmacia(farmaciaId);
+      allow get: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+      allow list: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
+      allow create, update, delete: if tieneAccesoFarmacia(farmaciaId) || esPanelBrixo();
     }
     // Operativo por sede (ventas, inventario, caja_*, movimientos, contadores,
-    // devoluciones, pedidos_compra, etc.): SOLO la sede permitida.
+    // devoluciones, pedidos_compra, etc.): SOLO la sede permitida o el alta
+    // administrativa del panel (crea la sede principal y su POS).
     match /farmaciapp/app/farmacias/{farmaciaId}/sucursales/{sucursalId}/{sub=**} {
-      allow read, write: if sedePermitida(farmaciaId, sucursalId);
+      allow read, write: if sedePermitida(farmaciaId, sucursalId) || esPanelBrixo();
     }
 
     // Defensa en profundidad: denegado por defecto.

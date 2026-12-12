@@ -54,7 +54,11 @@ class UsuarioEstadoHandler(
             val docGlobalRef = UsuariosPaths.usuariosGlobal(db).document(usuarioId)
 
             val snap = tx.get(docSubRef)
+            val snapGlobal = tx.get(docGlobalRef)
+            // El dueño es intocable aunque una de las dos fichas falte o esté
+            // vieja: se revisan tenant y global, no solo una.
             exigirNoEsDueno(snap)
+            exigirNoEsDueno(snapGlobal)
             exigirFichaActiva(snap.getBoolean("dadoDeBaja"))
             val nombre = snap.getString("nombre") ?: "Colaborador"
 
@@ -108,7 +112,11 @@ class UsuarioEstadoHandler(
             val docGlobalRef = UsuariosPaths.usuariosGlobal(db).document(usuarioId)
 
             val snap = tx.get(docSubRef)
+            val snapGlobal = tx.get(docGlobalRef)
+            // El dueño es intocable aunque una de las dos fichas falte o esté
+            // vieja: se revisan tenant y global, no solo una.
             exigirNoEsDueno(snap)
+            exigirNoEsDueno(snapGlobal)
 
             // Liberación de identificadores ANTES de escribir: DNI y teléfono
             // vuelven a estar disponibles. Firestore exige todas las lecturas

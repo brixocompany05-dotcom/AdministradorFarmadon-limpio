@@ -38,7 +38,7 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
  * número ni se dibuja una barra engañosa.
  *
  * @param planNombre Nombre del plan contratado.
- * @param sedesActivas Cuántas sedes están operando.
+ * @param sedesOcupadas Cuántas sedes existen y ocupan cupo (incluye mantenimiento).
  * @param maxSucursales Cupo máximo del plan.
  * @param porcentaje Fracción del cupo ocupada (0f..1f).
  * @param puedeCrearMas true si todavía hay lugar para otra sede.
@@ -49,11 +49,12 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 @Composable
 fun PlanCapacidadBanner(
     planNombre: String,
-    sedesActivas: Int,
+    sedesOcupadas: Int,
     maxSucursales: Int,
     porcentaje: Float,
     puedeCrearMas: Boolean,
     limiteNoConfigurado: Boolean = false,
+    planPermiteMultiSede: Boolean = true,
     modifier: Modifier = Modifier,
     s: MedidaAdaptativa = com.app.administradorfarmadon.disenotemaapp.ui.recordarMedidaAdaptativa()
 ) {
@@ -112,9 +113,19 @@ fun PlanCapacidadBanner(
                         color = EstiloApple.ambar,
                         maxLines = 1
                     )
+                } else if (!planPermiteMultiSede && maxSucursales <= 1 && sedesOcupadas <= 1) {
+                    Text(
+                        text = "1 sede incluida",
+                        style = EstiloApple.cuerpoPequeno.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = FDColors.TextSecondary,
+                        maxLines = 1
+                    )
                 } else {
                     Text(
-                        text = "$sedesActivas / $maxSucursales",
+                        text = "$sedesOcupadas / $maxSucursales",
                         style = EstiloApple.cuerpo.copy(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
@@ -125,7 +136,7 @@ fun PlanCapacidadBanner(
                 }
             }
 
-            if (!limiteNoConfigurado) {
+            if (!limiteNoConfigurado && (planPermiteMultiSede || maxSucursales > 1 || sedesOcupadas > 1)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

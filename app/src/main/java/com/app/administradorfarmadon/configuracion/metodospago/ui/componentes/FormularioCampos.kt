@@ -15,8 +15,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,14 +62,14 @@ fun FormularioCampos(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(EstiloApple.fondoPista, RoundedCornerShape(12.dp))
+            .background(EstiloApple.fondoPista, RoundedCornerShape(14.dp))
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = if (esEdicion) "Editar datos · ${tipo.nombre}" else "Datos de cobro · ${tipo.nombre}",
+            text = if (esEdicion) "Datos de cobro guardados" else "Configura los datos para cobrar",
             style = EstiloApple.cuerpo.copy(
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.SemiBold
             ),
             color = FDColors.TextPrimary
@@ -73,18 +77,23 @@ fun FormularioCampos(
 
         if (campos.isEmpty()) {
             Text(
-                text = "Este tipo de pago funciona por referencia y no requiere datos adicionales obligatorios.",
+                text = "No requiere datos adicionales.",
                 style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                 color = FDColors.TextSecondary
             )
         } else {
-            val columnas = if (campos.size == 1) listOf(campos) else campos.chunked(2)
-            columnas.forEach { fila ->
+            val focusRequesters = remember(tipo.id, campos.size) {
+                List(campos.size) { FocusRequester() }
+            }
+            val indices = campos.indices.toList().chunked(if (campos.size == 1) 1 else 2)
+            indices.forEach { filaIndices ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    fila.forEach { campo ->
+                    filaIndices.forEach { idx ->
+                        val campo = campos[idx]
+                        val tieneSiguiente = idx + 1 < campos.size
                         Box(modifier = Modifier.weight(1f)) {
                             CampoEtiquetaApple(
                                 valor = valores[campo.id] ?: "",
@@ -100,6 +109,12 @@ fun FormularioCampos(
                                 placeholder = campo.placeholder,
                                 teclado = if (campo.esNumerico) KeyboardType.Number else KeyboardType.Text,
                                 habilitado = !procesando,
+                                campoModifier = Modifier.focusRequester(focusRequesters[idx]),
+                                accionTeclado = if (tieneSiguiente) ImeAction.Next else ImeAction.Done,
+                                alSiguiente = if (tieneSiguiente) {
+                                    { focusRequesters[idx + 1].requestFocus() }
+                                } else null,
+                                mostrarLimpiar = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -109,7 +124,11 @@ fun FormularioCampos(
         }
 
         BotonPastilla(
-            texto = if (procesando) "Guardando..." else "Guardar configuración de pago",
+            texto = when {
+                procesando -> "Guardando…"
+                esEdicion -> "Guardar cambios"
+                else -> "Activar y guardar"
+            },
             onClick = onGuardar,
             icono = Icons.Default.Save,
             principal = true,

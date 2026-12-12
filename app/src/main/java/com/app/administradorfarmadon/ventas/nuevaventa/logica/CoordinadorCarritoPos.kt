@@ -5,6 +5,7 @@ import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.ResolvedProductPresentation
+import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
 import com.app.administradorfarmadon.ventas.nuevaventa.borrador.logica.GestorBorradorPos
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.DisponibilidadStockPos
 import com.app.administradorfarmadon.ventas.nuevaventa.carrito.logica.GestorAccionesCarritoPos
@@ -38,20 +39,21 @@ internal class CoordinadorCarritoPos(
     }
 
     private var jobLimpiarDeshacer: Job? = null
+    private var jobLimpiarDeshacerVaciar: Job? = null
 
     fun agregarAlCarrito(
         producto: MoldeProductos,
         presentacion: PresentacionProducto,
         cantidadInicial: Int = 1,
         origen: OrigenAlertaProducto = OrigenAlertaProducto.BUSCADOR
-    ) {
+    ): Boolean {
         if (leer().ventaEnDuda) {
             actualizar { it.copy(error = "Esta venta está en verificación. No se puede modificar el carrito hasta resolverla.") }
-            return
+            return false
         }
         leer().motivoBloqueoTurno("agregar productos al carrito")?.let { motivo ->
             actualizar { it.copy(error = motivo) }
-            return
+            return false
         }
         val res = ResolvedProductPresentation(
             presentacionId = presentacion.presentacionId,
@@ -59,7 +61,7 @@ internal class CoordinadorCarritoPos(
             cantidadUnidades = presentacion.cantidad.toInt(),
             precioVenta = presentacion.precioventa
         )
-        agregarItemResuelto(producto, res, cantidadInicial, origen)
+        return agregarItemResuelto(producto, res, cantidadInicial, origen)
     }
 
     fun agregarItemResuelto(
@@ -67,15 +69,15 @@ internal class CoordinadorCarritoPos(
         res: ResolvedProductPresentation,
         cantidadInicial: Int = 1,
         origen: OrigenAlertaProducto = OrigenAlertaProducto.BUSCADOR
-    ) {
-        if (leer().estaOcupado()) return
+    ): Boolean {
+        if (leer().estaOcupado()) return false
         if (leer().ventaEnDuda) {
             actualizar { it.copy(error = "Esta venta está en verificación. No se puede modificar el carrito hasta resolverla.") }
-            return
+            return false
         }
         leer().motivoBloqueoTurno("agregar productos al carrito")?.let { motivo ->
             actualizar { it.copy(error = motivo) }
-            return
+            return false
         }
 
         val (nuevoEstado, persistir) = GestorAccionesCarritoPos.agregarItemResuelto(
@@ -88,6 +90,36 @@ internal class CoordinadorCarritoPos(
             productosEnCarrito = frescura.mapaMoldes
         )
 
+        actualizar { nuevoEstado }
+        if (persistir) {
+            alPersistir()
+            frescura.sincronizar()
+        }
+        return persistir
+    }
+
+    fun reemplazarConEquivalente(
+        itemOriginal: ItemVenta,
+        productoEquivalente: MoldeProductos,
+        presentacionEquivalente: PresentacionProducto
+    ) {
+        if (leer().estaOcupado()) return
+        if (leer().ventaEnDuda) {
+            actualizar { it.copy(error = "Esta venta está en verificación. No se puede modificar el carrito hasta resolverla.") }
+            return
+        }
+        leer().motivoBloqueoTurno("modificar el carrito de venta")?.let { motivo ->
+            actualizar { it.copy(error = motivo) }
+            return
+        }
+
+        val (nuevoEstado, persistir) = GestorAccionesCarritoPos.reemplazarConEquivalente(
+            estado = leer(),
+            itemOriginal = itemOriginal,
+            productoEquivalente = productoEquivalente,
+            presentacionEquivalente = presentacionEquivalente,
+            productosEnCarrito = frescura.mapaMoldes
+        )
         actualizar { nuevoEstado }
         if (persistir) {
             alPersistir()
@@ -251,9 +283,70 @@ internal class CoordinadorCarritoPos(
         actualizar { it.copy(itemEliminadoParaDeshacer = null, tokenDeshacerItem = 0L) }
     }
 
+    /** Trae de vuelta la foto del carrito vaciado (R33). Solo si el carrito sigue vacío. */
+    fun deshacerVaciarCarrito() {
+        if (leer().ventaEnDuda) {
+            actualizar { it.copy(error = "Esta venta está en verificación. No se puede modificar el carrito hasta resolverla.") }
+            return
+        }
+        jobLimpiarDeshacerVaciar?.cancel()
+        val estado = leer()
+        val foto = estado.carritoVaciadoParaDeshacer ?: return
+        if (estado.carrito.isNotEmpty()) {
+            // Ya hay ítems nuevos: la foto deja de ser la verdad actual.
+            actualizar {
+                it.copy(
+                    carritoVaciadoParaDeshacer = null,
+                    descuentoVaciadoParaDeshacer = 0.0,
+                    clienteVaciadoParaDeshacer = null,
+                    lineasPagoVaciadoParaDeshacer = null,
+                    tokenDeshacerVaciar = 0L
+                )
+            }
+            return
+        }
+        val nuevoMapa = DisponibilidadStockPos.calcularMapaDisponibilidad(
+            carrito = foto,
+            mapaProductos = frescura.mapaMoldes,
+            productosBuscador = estado.resultadosBusqueda,
+        )
+        actualizar {
+            ValidadorCobroPos.autoAjustarLineasPago(
+                it.copy(
+                    carrito = foto,
+                    mapaDisponibilidad = nuevoMapa,
+                    descuento = estado.descuentoVaciadoParaDeshacer,
+                    cliente = estado.clienteVaciadoParaDeshacer ?: it.cliente,
+                    lineasPago = estado.lineasPagoVaciadoParaDeshacer ?: emptyList(),
+                    carritoVaciadoParaDeshacer = null,
+                    descuentoVaciadoParaDeshacer = 0.0,
+                    clienteVaciadoParaDeshacer = null,
+                    lineasPagoVaciadoParaDeshacer = null,
+                    tokenDeshacerVaciar = 0L
+                )
+            )
+        }
+        alPersistir()
+        frescura.sincronizar()
+    }
+
+    fun descartarDeshacerVaciar() {
+        jobLimpiarDeshacerVaciar?.cancel()
+        actualizar {
+            it.copy(
+                carritoVaciadoParaDeshacer = null,
+                descuentoVaciadoParaDeshacer = 0.0,
+                clienteVaciadoParaDeshacer = null,
+                lineasPagoVaciadoParaDeshacer = null,
+                tokenDeshacerVaciar = 0L
+            )
+        }
+    }
+
     /** Solo detiene el temporizador de deshacer, sin tocar el estado (al cobrar o pausar). */
     fun cancelarDeshacer() {
         jobLimpiarDeshacer?.cancel()
+        jobLimpiarDeshacerVaciar?.cancel()
     }
 
     fun cambiarPresentacionItem(
@@ -318,6 +411,60 @@ internal class CoordinadorCarritoPos(
         }
     }
 
+    fun cambiarLoteItem(
+        productoId: String,
+        presentacionIdActual: String,
+        loteNumero: String
+    ) {
+        if (leer().estaOcupado()) return
+        if (leer().ventaEnDuda) {
+            actualizar { it.copy(error = "Esta venta está en verificación. No se puede modificar el carrito hasta resolverla.") }
+            return
+        }
+        leer().motivoBloqueoTurno("modificar el carrito de venta")?.let { motivo ->
+            actualizar { it.copy(error = motivo) }
+            return
+        }
+        val producto = frescura.moldeDe(productoId)
+            ?: leer().resultadosBusqueda.firstOrNull { it.indice == productoId }
+        if (producto == null) {
+            actualizar { it.copy(error = "No se encontró la información del producto para cambiar el lote.") }
+            return
+        }
+
+        val res = GestorCarritoPos.cambiarLote(
+            carritoActual = leer().carrito,
+            producto = producto,
+            presentacionId = presentacionIdActual,
+            loteNumero = loteNumero
+        )
+
+        when (res) {
+            is ResultadoCarrito.Error -> {
+                alAlertarProducto(productoId, presentacionIdActual, res.mensaje, OrigenAlertaProducto.CARRITO)
+            }
+            is ResultadoCarrito.Exito -> {
+                val nuevoMapa = DisponibilidadStockPos.calcularMapaDisponibilidad(
+                    carrito = res.nuevoCarrito,
+                    mapaProductos = frescura.mapaMoldes,
+                    productosBuscador = leer().resultadosBusqueda,
+                )
+                actualizar { state ->
+                    ValidadorCobroPos.autoAjustarLineasPago(
+                        state.copy(
+                            carrito = res.nuevoCarrito,
+                            mapaDisponibilidad = nuevoMapa,
+                            error = null,
+                            mensajeExito = res.mensajeAlerta
+                        )
+                    )
+                }
+                alPersistir()
+                frescura.sincronizar()
+            }
+        }
+    }
+
     fun vaciarCarrito() {
         if (leer().estaOcupado()) return
         if (leer().ventaEnDuda) {
@@ -334,6 +481,13 @@ internal class CoordinadorCarritoPos(
             return
         }
 
+        // Foto pre-vaciado para deshacer con un toque (R33). Solo si había ítems.
+        val fotoCarrito = leer().carrito.toList()
+        val fotoDescuento = leer().descuento
+        val fotoCliente = leer().cliente
+        val fotoLineasPago = leer().lineasPago.toList()
+        val nuevoTokenVaciar = System.currentTimeMillis()
+
         actualizar { it.copy(vaciandoCarrito = true) }
         try {
             alCancelarBusqueda()
@@ -341,7 +495,30 @@ internal class CoordinadorCarritoPos(
             frescura.limpiarCache()
             frescura.cancelar()
 
-            actualizar { it.limpiarVentaActual() }
+            actualizar {
+                it.limpiarVentaActual().copy(
+                    carritoVaciadoParaDeshacer = if (fotoCarrito.isNotEmpty()) fotoCarrito else null,
+                    descuentoVaciadoParaDeshacer = fotoDescuento,
+                    clienteVaciadoParaDeshacer = fotoCliente,
+                    lineasPagoVaciadoParaDeshacer = fotoLineasPago,
+                    tokenDeshacerVaciar = nuevoTokenVaciar
+                )
+            }
+            jobLimpiarDeshacerVaciar?.cancel()
+            jobLimpiarDeshacerVaciar = scope.launch {
+                delay(5000)
+                val estado = leer()
+                if (estado.carritoVaciadoParaDeshacer != null && estado.tokenDeshacerVaciar == nuevoTokenVaciar) {
+                    actualizar {
+                        it.copy(
+                            carritoVaciadoParaDeshacer = null,
+                            descuentoVaciadoParaDeshacer = 0.0,
+                            clienteVaciadoParaDeshacer = null,
+                            lineasPagoVaciadoParaDeshacer = null
+                        )
+                    }
+                }
+            }
 
             GestorBorradorPos.limpiarBorrador(
                 farmaciaId = SessionManager.clienteIdGarantizado,
@@ -439,7 +616,12 @@ internal class CoordinadorCarritoPos(
         }
     }
 
-    fun setRecetaItemVerificada(productoId: String, presentacionId: String, verificada: Boolean) {
+    /**
+     * Verifica en bloque todas las recetas pendientes del carrito al confirmar el cobro (R25):
+     * con datos completos registra el asiento del Libro Oficial DIGEMID; con null registra
+     * verificación a la vista. Es la única puerta de verificación desde el flujo Cobrar.
+     */
+    fun verificarRecetaVenta(datosReceta: com.app.administradorfarmadon.ventas.compartido.modelo.DatosRecetaMedica?) {
         if (leer().estaOcupado()) return
         if (leer().ventaEnDuda) {
             actualizar { it.copy(error = "Esta venta está en verificación. No se puede modificar el carrito hasta resolverla.") }
@@ -450,8 +632,8 @@ internal class CoordinadorCarritoPos(
             return
         }
         val carritoActual = leer().carrito.map { item ->
-            if (item.productoId == productoId && item.presentacionId == presentacionId && item.requiereReceta) {
-                item.copy(recetaVerificada = verificada)
+            if (item.requiereReceta && !item.recetaVerificada) {
+                item.copy(recetaVerificada = true, datosReceta = datosReceta)
             } else item
         }
         actualizar { it.copy(carrito = carritoActual, error = null) }

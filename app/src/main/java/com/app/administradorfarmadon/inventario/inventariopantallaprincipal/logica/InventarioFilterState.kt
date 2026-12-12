@@ -10,7 +10,9 @@ data class InventarioFilterState(
     val soloConLotes: Boolean = false,
     val requiereReceta: Boolean = false,
     val soloRefrigerados: Boolean = false,
-    val stockBajoMinimo: Boolean = false
+    val stockBajoMinimo: Boolean = false,
+    val soloSinPrecio: Boolean = false,
+    val soloAgotados: Boolean = false
 )
 
 /** Opción real del filtro de proveedores, identificada por su nombre normalizado. */

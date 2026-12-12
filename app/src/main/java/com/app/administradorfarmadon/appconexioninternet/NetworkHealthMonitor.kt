@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
 import java.net.InetSocketAddress
@@ -103,16 +104,13 @@ data class EstadoConexionInternet(
             else -> "Sin conexión a internet"
         }
 
-    /** Mensaje canónico para la pantalla de espera de conexión al iniciar la aplicación. */
+    /** Mensaje canónico: una sola línea serena bajo el título (sin párrafos). */
     val mensajePantallaSinConexion: String
         get() = when (status) {
             NetworkStatus.SIN_SALIDA ->
-                "Tu tablet está conectada a una red, pero la red no tiene salida a internet. " +
-                    "Revisa los datos de tu plan o el router. Farmadon continuará automáticamente " +
-                    "cuando la conexión vuelva."
+                "Hay wifi, pero internet no responde."
             else ->
-                "Tu tablet no tiene conexión a internet en este momento. Farmadon continuará " +
-                    "automáticamente cuando la conexión vuelva."
+                "Revisa el wifi o los datos de la tablet."
         }
 }
 
@@ -196,7 +194,10 @@ object NetworkHealthMonitor {
     private val proEndpoints = listOf(
         InetSocketAddress("1.1.1.1", 443),
         InetSocketAddress("8.8.8.8", 443),
-        InetSocketAddress("208.67.222.222", 443)
+        InetSocketAddress("208.67.222.222", 443),
+        // El túnel que esta app realmente usa: si Firestore responde, hay salida
+        // útil aunque un sondeo genérico sea filtrado por el router/ISP.
+        InetSocketAddress("firestore.googleapis.com", 443)
     )
 
     /**
@@ -251,7 +252,9 @@ object NetworkHealthMonitor {
 
                         // Sondeo continuo únicamente mientras la pantalla esté activa en primer plano
                         while (isActive && hardwareConnected) {
-                            delay(10_000L)
+                            // Sin conexión el sondeo va más seguido: la franja
+                            // no debe quedarse mintiendo hasta 10s tras volver la red.
+                            delay(if (_status.value.sinConexionReal) 3_000L else 10_000L)
                             if (!enPrimerPlano) continue
                             val periodic = checkReachabilityFast()
                             updateGlobalStatus(periodic.reachable, periodic.latencyMs)
@@ -281,6 +284,9 @@ object NetworkHealthMonitor {
      * Evita que las restricciones de red en segundo plano o el ahorro de energía de Android
      * disparen un falso cartel de "Sin conexión" al volver a mirar la pantalla.
      */
+    val estaEnPrimerPlano: Boolean
+        get() = enPrimerPlano
+
     fun notificarPrimerPlano(activo: Boolean) {
         enPrimerPlano = activo
         if (!activo) {
@@ -373,26 +379,47 @@ object NetworkHealthMonitor {
      * Prueba los endpoints en paralelo. El primero que conecte retorna de inmediato.
      */
     private suspend fun checkReachabilityFast(): ReachabilityResult = withContext(Dispatchers.IO) {
+        val inicio = System.currentTimeMillis()
+        val canal = Channel<Long>(Channel.UNLIMITED)
+        // Los sockets corren en el scope supervisor del monitor (no como
+        // hijos de este withContext): así el sondeo puede retornar con el
+        // primer endpoint que responda sin esperar a los demás.
         val jobs = proEndpoints.map { endpoint ->
-            async {
-                val start = System.currentTimeMillis()
-                try {
+            monitorScope.async {
+                val ms = try {
                     Socket().use { socket ->
                         socket.connect(endpoint, 1500)
-                        val elapsed = System.currentTimeMillis() - start
-                        true to elapsed
+                        System.currentTimeMillis() - inicio
                     }
                 } catch (_: Exception) {
-                    false to -1L
+                    -1L
                 }
+                canal.trySend(ms)
+                ms
             }
         }
 
-        val results = jobs.awaitAll()
-        val ok = results.filter { it.first }
-        if (ok.isNotEmpty()) {
-            val minLatency = ok.minOf { it.second }
-            ReachabilityResult(reachable = true, latencyMs = minLatency)
+        var latenciaOk = -1L
+        try {
+            withTimeout(1_600L) {
+                var recibidos = 0
+                while (recibidos < jobs.size) {
+                    val ms = canal.receive()
+                    recibidos++
+                    if (ms >= 0L) {
+                        latenciaOk = ms
+                        break
+                    }
+                }
+            }
+        } catch (_: TimeoutCancellationException) {
+            // Sin respuesta a tiempo: se reporta inalcanzable abajo.
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+
+        if (latenciaOk >= 0L) {
+            ReachabilityResult(reachable = true, latencyMs = latenciaOk)
         } else {
             ReachabilityResult(reachable = false, latencyMs = -1L)
         }

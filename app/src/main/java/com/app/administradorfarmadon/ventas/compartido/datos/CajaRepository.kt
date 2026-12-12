@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.ventas.compartido.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
@@ -6,6 +7,7 @@ import com.app.administradorfarmadon.compartido.datos.FarmadonFirestore
 import com.app.administradorfarmadon.compartido.datos.FarmadonPaths
 import com.app.administradorfarmadon.compartido.logica.HoraServidor
 import com.app.administradorfarmadon.compartido.logica.ZonaComercial
+import com.app.administradorfarmadon.ventas.cierrecaja.logica.ReglaArqueoCierre
 import com.app.administradorfarmadon.ventas.compartido.logica.ReglaBloqueoTurnoCaja
 import com.app.administradorfarmadon.ventas.compartido.logica.estadoOperativoDe
 import com.app.administradorfarmadon.ventas.compartido.modelo.CajaSesion
@@ -57,9 +59,12 @@ class CajaRepository(
             e.message.orEmpty().contains("ya está cerrada")
 
         /** Lee el acumulado por método (una sola forma en caja y ventas). */
-        fun mapaVentasPorMetodo(data: Map<String, Any>?): MutableMap<String, Double> {
+        fun mapaVentasPorMetodo(
+            data: Map<String, Any>?,
+            campo: String = "ventasPorMetodo"
+        ): MutableMap<String, Double> {
             @Suppress("UNCHECKED_CAST")
-            return (data?.get("ventasPorMetodo") as? Map<String, Any>)
+            return (data?.get(campo) as? Map<String, Any>)
                 ?.mapValues { (_, v) -> (v as? Number)?.toDouble() ?: 0.0 }
                 ?.toMutableMap() ?: mutableMapOf()
         }
@@ -80,6 +85,10 @@ class CajaRepository(
                 cajeroId = cajeroId,
                 cajaId = cajaId,
                 ventasPorMetodo = ventasPorMetodo,
+                abonosPorMetodo = (@Suppress("UNCHECKED_CAST")
+                (data["abonosPorMetodo"] as? Map<String, Any>)
+                    ?.mapValues { (_, v) -> (v as? Number)?.toDouble() ?: 0.0 }
+                    ?: emptyMap()),
                 ingresos = (data["ingresos"] as? Number)?.toDouble() ?: 0.0,
                 retiros = (data["retiros"] as? Number)?.toDouble() ?: 0.0,
                 devolucionesEfectivo = (data["devolucionesEfectivo"] as? Number)?.toDouble() ?: 0.0,
@@ -109,7 +118,7 @@ class CajaRepository(
         val reg = ref.addSnapshotListener { snap, err ->
             if (err != null) {
                 Log.e(TAG, "Error escuchando estado de caja para '$idLimpio': ${err.message}", err)
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             val parsed = parseEstadoCaja(snap?.data).let {
@@ -138,7 +147,7 @@ class CajaRepository(
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     Log.e(TAG, "Error escuchando movimientos de caja: ${err.message}", err)
-                    close(err)
+                    cerrarPorErrorEscucha(err)
                     return@addSnapshotListener
                 }
                 val lista = snap?.documents?.mapNotNull { parseMovimiento(it.id, it.data) }
@@ -163,27 +172,6 @@ class CajaRepository(
         val (farmaciaId, sucursalId) = ids()
             ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
         if (fondoInicial < 0.0) return Result.failure(IllegalArgumentException("El fondo inicial no puede ser negativo."))
-        val fondoTope = try {
-            val cfg = posConfigRepo.obtener(sucursalId)
-            if (!cfg.estaVigente) {
-                return Result.failure(
-                    IllegalStateException("APERTURA PENDIENTE: La sede no tiene reglas de POS guardadas en Firestore. Debe configurarse y guardarse en Configuración > Ventas/POS antes de operar.")
-                )
-            }
-            cfg.caja.fondoMax
-        } catch (e: Exception) {
-            return Result.failure(
-                IllegalStateException("No se pudo leer la configuración de caja de la sede: ${e.message}", e)
-            )
-        }
-        if (fondoInicial > fondoTope) {
-            val sim = SessionManager.monedaSimbolo.ifBlank { "S/" }
-            return Result.failure(
-                IllegalArgumentException(
-                    "El fondo inicial ($sim ${String.format(Locale.US, "%.2f", fondoInicial)}) supera el máximo de la sede (máx $sim ${String.format(Locale.US, "%.2f", fondoTope)})."
-                )
-            )
-        }
 
         val cIdLimpio = cajeroId.trim()
         val cNomLimpio = cajeroNombre.trim().ifBlank { "Cajero" }
@@ -231,6 +219,7 @@ class CajaRepository(
                         "fondoInicial" to fondoInicial,
                         "aperturaMs" to ahoraMs,
                         "ventasPorMetodo" to emptyMap<String, Double>(),
+                        "abonosPorMetodo" to emptyMap<String, Double>(),
                         "ingresos" to 0.0,
                         "retiros" to 0.0,
                         "devolucionesEfectivo" to 0.0,
@@ -299,48 +288,28 @@ class CajaRepository(
 
         val esSalida = tipo == MovimientoCaja.TIPO_RETIRO ||
             (esAjuste && direccion == MovimientoCaja.AJUSTE_RESTA)
-        // R19/F6: si no se puede LEER la configuración de la sede (red/permiso), no se
-        // aplican topes ficticios ni se asume "sin topes": se informa la causa real y se
-        // detiene. Un movimiento de dinero exige conocer el tope vigente de la sede.
+        // La configuración solo aporta topes opcionales de retiro. Si no se puede
+        // leer (red/permiso), el movimiento no se bloquea: se registra con el
+        // motivo y queda en la auditoría para revisión del dueño.
         val posConfig = try {
             posConfigRepo.obtener(sucursalId)
-        } catch (e: Exception) {
-            return Result.failure(
-                IllegalStateException("No se pudo leer la configuración de la sede para validar el movimiento: ${e.message}", e)
+        } catch (_: Exception) {
+            com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig(
+                farmaciaId = farmaciaId,
+                sucursalId = sucursalId
             )
         }
 
-        // Topes configurables (botica simple: techos altos que no estorban).
         fun soles(x: Double) = String.format(Locale.US, "%.2f", x)
         val sim = SessionManager.monedaSimbolo.ifBlank { "S/" }
-        if (esAjuste) {
-            if (monto > posConfig.caja.ajusteMax) {
-                return Result.failure(
-                    IllegalArgumentException(
-                        "El ajuste ($sim ${soles(monto)}) supera el máximo de la sede (máx $sim ${soles(posConfig.caja.ajusteMax)}). Pide revisión."
-                    )
+        if (esSalida && posConfig.caja.retiroMax > 0.0 && monto > posConfig.caja.retiroMax) {
+            val montoStr = String.format(Locale.US, "%.2f", monto)
+            val maxStr = String.format(Locale.US, "%.2f", posConfig.caja.retiroMax)
+            return Result.failure(
+                IllegalArgumentException(
+                    "La salida ($sim $montoStr) supera el máximo permitido de la sede (máx $sim $maxStr)."
                 )
-            }
-        } else if (tipo == MovimientoCaja.TIPO_INGRESO) {
-            if (monto > posConfig.caja.ingresoMax) {
-                return Result.failure(
-                    IllegalArgumentException(
-                        "El ingreso ($sim ${soles(monto)}) supera el máximo de la sede (máx $sim ${soles(posConfig.caja.ingresoMax)})."
-                    )
-                )
-            }
-        }
-
-        if (esSalida) {
-            if (monto > posConfig.caja.retiroMax) {
-                val montoStr = String.format(Locale.US, "%.2f", monto)
-                val maxStr = String.format(Locale.US, "%.2f", posConfig.caja.retiroMax)
-                return Result.failure(
-                    IllegalArgumentException(
-                        "La salida ($sim $montoStr) supera el máximo permitido de la sede (máx $sim $maxStr)."
-                    )
-                )
-            }
+            )
         }
 
         val cIdLimpio = cajeroId.trim()
@@ -378,11 +347,13 @@ class CajaRepository(
                         throw validacion.exceptionOrNull() ?: IllegalStateException("Turno de caja no disponible para ajustes.")
                     }
                 } else {
+                    // Conciliación: vencido con sesión abierta declara movimientos.
                     val validacion = ReglaBloqueoTurnoCaja.validarOperacionMutante(
                         estadoCaja = estadoCajaObj,
                         accion = "registrar ingresos o retiros de caja",
                         cajeroIdEsperado = cIdLimpio,
-                        ahoraMs = ahoraMs
+                        ahoraMs = ahoraMs,
+                        permiteVencido = true
                     )
                     if (validacion.isFailure) {
                         throw validacion.exceptionOrNull() ?: IllegalStateException("Turno de caja vencido.")
@@ -395,6 +366,7 @@ class CajaRepository(
 
                 // Anti-fraccionamiento: 10 retiros de S/ 499 no burlan el tope.
                 if (!esAjuste && tipo == MovimientoCaja.TIPO_RETIRO &&
+                    posConfig.caja.retiroMaxDiario > 0.0 &&
                     actual + monto > posConfig.caja.retiroMaxDiario
                 ) {
                     val maxStr = String.format(Locale.US, "%.2f", posConfig.caja.retiroMaxDiario)
@@ -404,12 +376,10 @@ class CajaRepository(
                 }
 
                 if (esSalida) {
-                    // Lo esperado sale del modelo (misma foto del puntero): fondo +
-                    // efectivo + ingresos − retiros, menos esta salida.
                     val saldoFinalEfectivo = estadoCajaObj.efectivoEsperado - monto
-                    if (saldoFinalEfectivo < 0.0) {
+                    if (saldoFinalEfectivo < -0.009) {
                         throw IllegalStateException(
-                            "Esta salida dejaría la caja con saldo negativo en efectivo ($sim ${String.format(Locale.US, "%.2f", saldoFinalEfectivo)}). Operación denegada."
+                            "En gaveta solo hay $sim ${String.format(Locale.US, "%.2f", estadoCajaObj.efectivoEsperado.coerceAtLeast(0.0))} disponible. No puedes retirar más efectivo del que hay."
                         )
                     }
                 }
@@ -454,6 +424,174 @@ class CajaRepository(
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error registrando movimiento de caja: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Edita monto, motivo y observación de un Ingreso o Egreso manual del turno abierto actual,
+     * ajustando atómicamente el puntero de caja (`ingresos` o `retiros`).
+     */
+    suspend fun editarMovimientoManual(
+        movimientoId: String,
+        nuevoMonto: Double,
+        nuevoMotivo: String,
+        nuevaObservacion: String = "",
+        cajeroId: String = SessionManager.idCajera
+    ): Result<Unit> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (movimientoId.isBlank()) return Result.failure(IllegalArgumentException("Movimiento no válido."))
+        if (nuevoMonto <= 0.0) return Result.failure(IllegalArgumentException("El monto debe ser mayor a 0."))
+        if (nuevoMotivo.trim().length < 4) return Result.failure(IllegalArgumentException("Elige un motivo válido."))
+        if (nuevoMotivo.trim().startsWith("Otro", ignoreCase = true) && nuevaObservacion.trim().length < 4) {
+            return Result.failure(IllegalArgumentException("Explica brevemente el motivo (mínimo 4 caracteres)."))
+        }
+
+        val cIdLimpio = cajeroId.trim()
+        val sim = SessionManager.monedaSimbolo.ifBlank { "S/" }
+        return try {
+            val ahoraMs = HoraServidor.ahoraMs()
+            val pointerRef = FarmadonPaths.estadoCaja(db, farmaciaId, sucursalId, cIdLimpio)
+            val movRef = FarmadonPaths.cajaMovimientos(db, farmaciaId, sucursalId).document(movimientoId)
+            val posConfig = try {
+                posConfigRepo.obtener(sucursalId)
+            } catch (_: Exception) {
+                com.app.administradorfarmadon.configuracion.pos.modelo.PosConfig(
+                    farmaciaId = farmaciaId,
+                    sucursalId = sucursalId
+                )
+            }
+
+            db.runTransaction { tx ->
+                val movSnap = tx.get(movRef)
+                if (!movSnap.exists()) throw IllegalStateException("El movimiento ya no existe.")
+                val mov = parseMovimiento(movSnap.id, movSnap.data)
+                    ?: throw IllegalStateException("No se pudo leer el movimiento.")
+                if (mov.tipo != MovimientoCaja.TIPO_INGRESO && mov.tipo != MovimientoCaja.TIPO_RETIRO) {
+                    throw IllegalStateException("Solo se pueden editar ingresos o egresos manuales.")
+                }
+                if (mov.metodoNombre == com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato.NOMBRE_VISIBLE) {
+                    throw IllegalStateException("Un abono de fiado no se edita desde caja: corrígelo desde Cuentas por cobrar.")
+                }
+
+                val puntero = tx.get(pointerRef)
+                val estadoCajaObj = parseEstadoCaja(puntero.data)
+                val validacion = ReglaBloqueoTurnoCaja.validarOperacionMutante(
+                    estadoCaja = estadoCajaObj,
+                    accion = "editar movimientos del turno",
+                    cajeroIdEsperado = cIdLimpio,
+                    ahoraMs = ahoraMs,
+                    permiteVencido = true
+                )
+                if (validacion.isFailure) {
+                    throw validacion.exceptionOrNull() ?: IllegalStateException("Turno de caja no disponible.")
+                }
+                if (mov.cajaSesionId.isNotBlank() && mov.cajaSesionId != estadoCajaObj.sesionId) {
+                    throw IllegalStateException("Solo se pueden editar movimientos del turno actual.")
+                }
+
+                val esSalida = mov.tipo == MovimientoCaja.TIPO_RETIRO
+                val montoPrevioAbs = kotlin.math.abs(mov.monto)
+                val delta = kotlin.math.round((nuevoMonto - montoPrevioAbs) * 100.0) / 100.0
+                val campo = if (esSalida) "retiros" else "ingresos"
+                val actual = (puntero.get(campo) as? Number)?.toDouble() ?: 0.0
+                val nuevoAcumulado = (actual + delta).coerceAtLeast(0.0)
+
+                if (esSalida && posConfig.caja.retiroMax > 0.0 && nuevoMonto > posConfig.caja.retiroMax) {
+                    throw IllegalStateException("El egreso supera el máximo permitido (${String.format(Locale.US, "$sim %.2f", posConfig.caja.retiroMax)}).")
+                }
+                if (esSalida && posConfig.caja.retiroMaxDiario > 0.0 && nuevoAcumulado > posConfig.caja.retiroMaxDiario) {
+                    throw IllegalStateException("Con este cambio se supera el tope diario de egresos de la sede.")
+                }
+
+                val nuevoEsperado = if (esSalida) {
+                    estadoCajaObj.efectivoEsperado - delta
+                } else {
+                    estadoCajaObj.efectivoEsperado + delta
+                }
+                if (nuevoEsperado < -0.009) {
+                    throw IllegalStateException("Este cambio dejaría la caja por debajo de $sim 0.00.")
+                }
+
+                tx.update(pointerRef, campo, nuevoAcumulado)
+                tx.update(
+                    movRef,
+                    mapOf(
+                        "monto" to (if (esSalida) -nuevoMonto else nuevoMonto),
+                        "motivo" to nuevoMotivo.trim(),
+                        "observacion" to nuevaObservacion.trim(),
+                        "actualizadoEl" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error editando movimiento de caja: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Elimina un Ingreso o Egreso manual del turno abierto actual y revierte su efecto en caja.
+     */
+    suspend fun eliminarMovimientoManual(
+        movimientoId: String,
+        cajeroId: String = SessionManager.idCajera
+    ): Result<Unit> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (movimientoId.isBlank()) return Result.failure(IllegalArgumentException("Movimiento no válido."))
+
+        val cIdLimpio = cajeroId.trim()
+        val sim = SessionManager.monedaSimbolo.ifBlank { "S/" }
+        return try {
+            val ahoraMs = HoraServidor.ahoraMs()
+            val pointerRef = FarmadonPaths.estadoCaja(db, farmaciaId, sucursalId, cIdLimpio)
+            val movRef = FarmadonPaths.cajaMovimientos(db, farmaciaId, sucursalId).document(movimientoId)
+
+            db.runTransaction { tx ->
+                val movSnap = tx.get(movRef)
+                if (!movSnap.exists()) return@runTransaction
+                val mov = parseMovimiento(movSnap.id, movSnap.data)
+                    ?: throw IllegalStateException("No se pudo leer el movimiento.")
+                if (mov.tipo != MovimientoCaja.TIPO_INGRESO && mov.tipo != MovimientoCaja.TIPO_RETIRO) {
+                    throw IllegalStateException("Solo se pueden borrar ingresos o egresos manuales.")
+                }
+                if (mov.metodoNombre == com.app.administradorfarmadon.ventas.compartido.modelo.CuentaCorrienteContrato.NOMBRE_VISIBLE) {
+                    throw IllegalStateException("Un abono de fiado no se borra desde caja: corrígelo desde Cuentas por cobrar.")
+                }
+
+                val puntero = tx.get(pointerRef)
+                val estadoCajaObj = parseEstadoCaja(puntero.data)
+                val validacion = ReglaBloqueoTurnoCaja.validarOperacionMutante(
+                    estadoCaja = estadoCajaObj,
+                    accion = "eliminar movimientos del turno",
+                    cajeroIdEsperado = cIdLimpio,
+                    ahoraMs = ahoraMs,
+                    permiteVencido = true
+                )
+                if (validacion.isFailure) {
+                    throw validacion.exceptionOrNull() ?: IllegalStateException("Turno de caja no disponible.")
+                }
+                if (mov.cajaSesionId.isNotBlank() && mov.cajaSesionId != estadoCajaObj.sesionId) {
+                    throw IllegalStateException("Solo se pueden borrar movimientos del turno actual.")
+                }
+
+                val esSalida = mov.tipo == MovimientoCaja.TIPO_RETIRO
+                val montoAbs = kotlin.math.abs(mov.monto)
+                if (!esSalida && estadoCajaObj.efectivoEsperado - montoAbs < -0.009) {
+                    throw IllegalStateException("No se puede borrar este ingreso porque ya se usó ese efectivo en caja ($sim ${String.format(Locale.US, "%.2f", estadoCajaObj.efectivoEsperado - montoAbs)}).")
+                }
+
+                val campo = if (esSalida) "retiros" else "ingresos"
+                val actual = (puntero.get(campo) as? Number)?.toDouble() ?: 0.0
+                tx.update(pointerRef, campo, (actual - montoAbs).coerceAtLeast(0.0))
+                tx.delete(movRef)
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error eliminando movimiento de caja: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -506,23 +644,13 @@ class CajaRepository(
                 val sesionSnap = tx.get(sesionRef)
 
                 val ventasPorMetodo = mapaVentasPorMetodo(puntero.data)
+                val abonosPorMetodo = mapaVentasPorMetodo(puntero.data, "abonosPorMetodo")
                 val ingresos = (puntero.get("ingresos") as? Number)?.toDouble() ?: 0.0
                 val retiros = (puntero.get("retiros") as? Number)?.toDouble() ?: 0.0
                 val devolucionesEfectivo = (puntero.get("devolucionesEfectivo") as? Number)?.toDouble() ?: 0.0
                 val fondoInicial = (puntero.get("fondoInicial") as? Number)?.toDouble() ?: 0.0
                 val esperado = estadoCajaObj.efectivoEsperado
                 val diferencia = efectivoContado - esperado
-
-                // Gaveta declarada vacía con dinero esperado: o no se contó, o voló.
-                // Se bloquea con guía (registrar el faltante primero) en vez de
-                // firmar un arqueo imposible.
-                if (efectivoContado <= 0.0 && esperado > 0.009) {
-                    val simCierre = SessionManager.monedaSimbolo.ifBlank { "S/" }
-                    throw IllegalStateException(
-                        "El conteo está en $simCierre 0.00 pero se esperaban $simCierre ${String.format(Locale.US, "%.2f", esperado)}. " +
-                            "Cuenta la gaveta de nuevo; si está vacía de verdad, registra primero el faltante como ajuste."
-                    )
-                }
 
                 val aperturaMs = (sesionSnap.get("aperturaMs") as? Number)?.toLong()
                     ?: (puntero.get("aperturaMs") as? Number)?.toLong()
@@ -580,6 +708,7 @@ class CajaRepository(
                     "conteoDenominaciones" to conteoDenominaciones.filterValues { it > 0 },
                     // Foto final del turno completo (para reportes sin recalcular)
                     "ventasPorMetodo" to ventasPorMetodo,
+                    "abonosPorMetodo" to abonosPorMetodo,
                     "totalVentas" to ventasPorMetodo.values.sum(),
                     "totalVentasCierre" to ventasPorMetodo.values.sum(),
                     "efectivoEsperadoCierre" to esperado,
@@ -603,6 +732,7 @@ class CajaRepository(
                         "aperturaMs" to 0L,
                         "abiertoPorNombre" to "",
                         "ventasPorMetodo" to emptyMap<String, Double>(),
+                        "abonosPorMetodo" to emptyMap<String, Double>(),
                         "ingresos" to 0.0,
                         "retiros" to 0.0,
                         "devolucionesEfectivo" to 0.0,
@@ -632,6 +762,7 @@ class CajaRepository(
                     observaciones = observacionesFinales,
                     conteoDenominaciones = conteoDenominaciones.filterValues { it > 0 },
                     ventasPorMetodo = ventasPorMetodo,
+                    abonosPorMetodo = abonosPorMetodo,
                     totalVentas = ventasPorMetodo.values.sum(),
                     ingresos = ingresos,
                     retiros = retiros,
@@ -705,6 +836,7 @@ class CajaRepository(
                     if (k != null && cant > 0) k.toString() to cant else null
                 }?.toMap() ?: emptyMap(),
             ventasPorMetodo = ventasPorMetodo,
+            abonosPorMetodo = mapaVentasPorMetodo(data, "abonosPorMetodo"),
             totalVentas = (data["totalVentas"] as? Number)?.toDouble() ?: ventasPorMetodo.values.sum(),
             ingresos = (data["ingresos"] as? Number)?.toDouble() ?: 0.0,
             retiros = (data["retiros"] as? Number)?.toDouble() ?: 0.0,
@@ -733,7 +865,7 @@ class CajaRepository(
         val reg = ref.addSnapshotListener { snap, err ->
             if (err != null) {
                 Log.e(TAG, "Error escuchando historial de sesiones de caja: ${err.message}", err)
-                close(err)
+                cerrarPorErrorEscucha(err)
                 return@addSnapshotListener
             }
             val lista = snap?.documents?.mapNotNull { doc ->
@@ -745,6 +877,99 @@ class CajaRepository(
             trySend(lista)
         }
         awaitClose { reg.remove() }
+    }
+
+    /**
+     * Consulta de una sola lectura el detalle analítico de un turno cerrado:
+     * ventas por hora, movimientos manuales (ingresos/egresos) y devoluciones.
+     */
+    suspend fun obtenerDetalleTurnoCerrado(
+        sesionId: String
+    ): Result<com.app.administradorfarmadon.ventas.cierrecaja.logica.DetalleTurnoCerrado> {
+        val (farmaciaId, sucursalId) = ids()
+            ?: return Result.failure(IllegalStateException("No hay sesión de farmacia activa."))
+        if (sesionId.isBlank()) {
+            return Result.success(com.app.administradorfarmadon.ventas.cierrecaja.logica.DetalleTurnoCerrado())
+        }
+        return try {
+            val ventasSnap = FarmadonPaths.ventas(db, farmaciaId, sucursalId)
+                .whereEqualTo("cajaSesionId", sesionId)
+                .get()
+                .await()
+            val movsSnap = FarmadonPaths.cajaMovimientos(db, farmaciaId, sucursalId)
+                .whereEqualTo("cajaSesionId", sesionId)
+                .get()
+                .await()
+            val devsSnap = FarmadonPaths.devoluciones(db, farmaciaId, sucursalId)
+                .whereEqualTo("cajaSesionId", sesionId)
+                .get()
+                .await()
+
+            val ventas = ventasSnap.documents.mapNotNull { doc ->
+                val d = doc.data ?: return@mapNotNull null
+                val fechaRaw = d["fechaHoraMs"]
+                val fechaMs = when (fechaRaw) {
+                    is Number -> fechaRaw.toLong()
+                    is com.google.firebase.Timestamp -> fechaRaw.toDate().time
+                    else -> 0L
+                }
+                com.app.administradorfarmadon.ventas.cierrecaja.logica.ResumenVentaTurno(
+                    id = doc.id,
+                    numeroCompleto = (d["numeroCompleto"] as? String).orEmpty(),
+                    total = (d["total"] as? Number)?.toDouble() ?: 0.0,
+                    totalItems = (d["totalItems"] as? Number)?.toInt() ?: 0,
+                    fechaHoraMs = fechaMs,
+                    estado = (d["estado"] as? String).orEmpty().ifBlank { "COMPLETADA" }
+                )
+            }.sortedBy { it.fechaHoraMs }
+
+            val movimientosManuales = movsSnap.documents.mapNotNull { doc ->
+                parseMovimiento(doc.id, doc.data)
+            }.filter {
+                it.tipo == MovimientoCaja.TIPO_INGRESO ||
+                    it.tipo == MovimientoCaja.TIPO_RETIRO ||
+                    it.tipo == MovimientoCaja.AJUSTE_SUMA ||
+                    it.tipo == MovimientoCaja.AJUSTE_RESTA
+            }.sortedBy { it.fechaMs }
+
+            val devoluciones = devsSnap.documents.mapNotNull { doc ->
+                val d = doc.data ?: return@mapNotNull null
+                val fechaRaw = d["fechaMs"]
+                val fechaMs = when (fechaRaw) {
+                    is Number -> fechaRaw.toLong()
+                    is com.google.firebase.Timestamp -> fechaRaw.toDate().time
+                    else -> 0L
+                }
+                val ventaNuevaNum = (d["ventaNuevaNumero"] as? String).orEmpty()
+                val tipoDoc = when {
+                    ventaNuevaNum.isNotBlank() -> "CAMBIO_PRODUCTO"
+                    (d["tipoDocumento"] as? String).equals("ANULACION", ignoreCase = true) -> "ANULACION"
+                    else -> (d["tipoDocumento"] as? String).orEmpty().ifBlank { "DEVOLUCION" }
+                }
+                com.app.administradorfarmadon.ventas.cierrecaja.logica.ResumenDevolucionTurno(
+                    id = doc.id,
+                    numeroVenta = (d["numeroVenta"] as? String).orEmpty(),
+                    montoReembolso = (d["montoReembolso"] as? Number)?.toDouble() ?: 0.0,
+                    metodoReembolso = (d["metodoReembolso"] as? String).orEmpty().ifBlank { "EFECTIVO" },
+                    motivo = (d["motivo"] as? String).orEmpty(),
+                    tipoDevolucion = tipoDoc,
+                    fechaMs = fechaMs
+                )
+            }.sortedBy { it.fechaMs }
+
+            Result.success(
+                com.app.administradorfarmadon.ventas.cierrecaja.logica.DetalleTurnoCerrado(
+                    sesionId = sesionId,
+                    cargando = false,
+                    ventas = ventas,
+                    movimientosManuales = movimientosManuales,
+                    devoluciones = devoluciones
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Error leyendo detalle de turno $sesionId: ${e.message}", e)
+            Result.failure(e)
+        }
     }
 
     /**

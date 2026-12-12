@@ -6,6 +6,7 @@ import com.app.administradorfarmadon.compartido.ia.DeepSeekApi
 import com.app.administradorfarmadon.compartido.ia.DeepSeekChatRequest
 import com.app.administradorfarmadon.compartido.ia.DeepSeekMessage
 import com.app.administradorfarmadon.compartido.ia.DeepSeekResponseFormat
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.CatalogoCategoriasBase
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.FiltroSugerenciaPresentacion
 import com.app.administradorfarmadon.inventario.crearproductogeneral.logica.ReglaCategoriaIa

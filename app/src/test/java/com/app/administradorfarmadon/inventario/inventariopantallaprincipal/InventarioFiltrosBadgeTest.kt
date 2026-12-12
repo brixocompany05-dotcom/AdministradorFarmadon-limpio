@@ -26,9 +26,11 @@ class InventarioFiltrosBadgeTest {
             soloConLotes = true,
             requiereReceta = true,
             soloRefrigerados = true,
-            stockBajoMinimo = true
+            stockBajoMinimo = true,
+            soloSinPrecio = true,
+            soloAgotados = true
         )
-        assertEquals(2 + 1 + 1 + 1 + 1 + 4, InventarioFilterLogic.contarFiltrosActivos(filtros))
+        assertEquals(2 + 1 + 1 + 1 + 1 + 6, InventarioFilterLogic.contarFiltrosActivos(filtros))
     }
 
     @Test

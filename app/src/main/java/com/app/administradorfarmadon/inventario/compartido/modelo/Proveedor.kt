@@ -1,6 +1,8 @@
 package com.app.administradorfarmadon.inventario.compartido.modelo
 
 import com.app.administradorfarmadon.base_datos.MonedaHelper
+import com.app.administradorfarmadon.inventario.compartido.logica.ProveedorContrato
+import java.util.Locale
 
 /**
  * Movimiento del saldo a favor con un proveedor (dinero que el proveedor nos debe,
@@ -76,7 +78,29 @@ data class Proveedor(
     val desactivadoElMs: Long = 0L,
     val desactivadoPorEmail: String = "",
     // ── HISTORIAL DE ESTADOS (F4): cada baja y cada reactivación con su responsable. ──
-    val historialEstado: List<EntradaHistorialEstadoProveedor> = emptyList()
+    val historialEstado: List<EntradaHistorialEstadoProveedor> = emptyList(),
+    // ── AGENDA GLOBAL POR FARMACIA (R25) ──
+    /**
+     * Cuántas sedes de la farmacia tienen esta identidad activa.
+     *
+     * 1 = solo se conoce en esta sede. Mayor que 1 = la misma ficha madre se
+     * comparte en varias sedes, sin mezclar saldo, facturas ni historial.
+     */
+    val sedesCompartidas: Int = 1,
+    /**
+     * true cuando la identidad llega de la agenda global y esta sede todavía
+     * no tiene su ficha local. Se muestra para poder usarla aquí; al primer
+     * pedido nace su ficha local con saldo e historial propios.
+     */
+    val soloEnAgenda: Boolean = false,
+    /**
+     * true cuando la identidad fue archivada para toda la farmacia.
+     *
+     * La ficha local puede seguir activa por compatibilidad, pero la verdad
+     * global manda: un proveedor archivado globalmente no admite pedidos en
+     * ninguna sede.
+     */
+    val archivadoGlobal: Boolean = false
 ) {
     /**
      * Calcula el saldo disponible por cada nota de crédito individual (R1, R3, R14).
@@ -84,7 +108,15 @@ data class Proveedor(
      * Créditos históricos sin nota identificada se muestran como "Crédito anterior".
      */
     fun calcularCreditosDisponibles(): List<CreditoDisponibleNota> {
-        val notas = historialSaldoAFavor.filter { it.tipo == "SALDO_A_FAVOR_NOTA_CREDITO" }
+        val notas = historialSaldoAFavor.filter {
+            it.tipo == "SALDO_A_FAVOR_NOTA_CREDITO" && it.monto > 0.0
+        }
+        // Índice por factura para atribuir ajustes viejos que no traen creditoId.
+        val notasPorFactura = notas
+            .filter { it.facturaId.isNotBlank() }
+            .groupBy { it.facturaId.trim().lowercase() }
+        val idsNotas = notas.map { it.creditoId.ifBlank { it.id }.trim().lowercase() }.toSet()
+
         val consumosPorCredito = mutableMapOf<String, Double>()
         var consumosSinOrigen = 0.0
 
@@ -97,13 +129,30 @@ data class Proveedor(
                     mov.tipo == "SALDO_COBRADO_EFECTIVO" ||
                     mov.tipo == "COBRO_EFECTIVO" ||
                     mov.tipo == "SALDO_DECLARADO_PERDIDO" ||
-                    mov.tipo == "PERDIDA"
+                    mov.tipo == "PERDIDA" ||
+                    mov.tipo == "RECONCILIACION_SALDO_A_FAVOR" ||
+                    // Un movimiento negativo SIEMPRE reduce el crédito, sin
+                    // importar cómo se llame: ocultarlo inflaría el saldo.
+                    mov.monto < 0.0
             if (!esEgreso) continue
-            val cId = mov.creditoId.ifBlank { mov.notaCreditoId }.trim().lowercase()
+            // Los egresos restan aunque el registro venga con signo negativo
+            // (ajuste de reconciliación); nunca se suman.
+            val montoConsumo = kotlin.math.abs(mov.monto)
+            var cId = mov.creditoId.ifBlank { mov.notaCreditoId }.trim().lowercase()
+            if (cId.isBlank() || cId !in idsNotas) {
+                // Atribución segura: solo si esa factura tiene UNA sola nota.
+                val candidatos = notasPorFactura[mov.facturaId.trim().lowercase()].orEmpty()
+                if (candidatos.size == 1) {
+                    cId = candidatos.first().creditoId
+                        .ifBlank { candidatos.first().id }
+                        .trim()
+                        .lowercase()
+                }
+            }
             if (cId.isNotBlank()) {
-                consumosPorCredito[cId] = (consumosPorCredito[cId] ?: 0.0) + mov.monto
+                consumosPorCredito[cId] = (consumosPorCredito[cId] ?: 0.0) + montoConsumo
             } else {
-                consumosSinOrigen += mov.monto
+                consumosSinOrigen += montoConsumo
             }
         }
 
@@ -193,13 +242,30 @@ data class Proveedor(
 }
 
 /**
- * Valida de forma canónica si ya existe otro proveedor con el mismo nombre (case-insensitive).
+ * Devuelve de forma canónica el proveedor que ya posee esa razón social o nombre comercial.
  *
- * Es la ÚNICA pieza que responde "¿este nombre ya está ocupado?" en la aplicación:
- * la pantalla y quien prepara el guardado la usan tal cual, sin reimplementar la
- * comparación. La puerta canónica de escritura vuelve a comprobarlo dentro de la
- * transacción de Firebase, que es quien tiene la última palabra cuando dos
- * terminales guardan al mismo tiempo (R25, F1).
+ * Usa la misma [ProveedorContrato.llaveNombre] que el candado global de Firestore para
+ * detectar colisiones por mayúsculas, espacios repetidos o barras (`/`).
+ *
+ * @param nombre Nombre escrito por la persona, con o sin espacios.
+ * @param idActual Id del proveedor que se está editando, o null al crear uno nuevo.
+ * @param existentes Proveedores ya registrados.
+ * @return El proveedor existente dueño de ese nombre, o null si está disponible.
+ */
+fun proveedorConNombre(
+    nombre: String,
+    idActual: String?,
+    existentes: List<Proveedor>
+): Proveedor? {
+    val llave = ProveedorContrato.llaveNombre(nombre)
+    if (llave.isBlank()) return null
+    return existentes.firstOrNull {
+        it.id != idActual && ProveedorContrato.llaveNombre(it.nombre) == llave
+    }
+}
+
+/**
+ * Valida de forma canónica si ya existe otro proveedor con el mismo nombre (SSOT R25).
  *
  * @param nombre Nombre escrito por la persona, con o sin espacios.
  * @param idActual Id del proveedor que se está editando, o null al crear uno nuevo.
@@ -210,13 +276,7 @@ fun esNombreDuplicadoProveedor(
     nombre: String,
     idActual: String?,
     existentes: List<Proveedor>
-): Boolean {
-    val limpio = nombre.trim()
-    if (limpio.isBlank()) return false
-    return existentes.any {
-        it.id != idActual && it.nombre.trim().equals(limpio, ignoreCase = true)
-    }
-}
+): Boolean = proveedorConNombre(nombre, idActual, existentes) != null
 
 /**
  * Devuelve de forma canónica el proveedor que ya usa ese documento fiscal (RUC/DNI).
@@ -239,4 +299,70 @@ fun proveedorConDocumentoFiscal(
     val limpio = idFiscal.trim()
     if (limpio.isEmpty()) return null
     return existentes.firstOrNull { it.id != idActual && it.idFiscal.trim() == limpio }
+}
+
+/**
+ * Normaliza un número telefónico de proveedor conservando solo dígitos
+ * y retirando el prefijo `+51` cuando viene acompañado de los 9 dígitos locales.
+ *
+ * @param telefono Número ingresado por el usuario.
+ * @return Secuencia numérica normalizada para comparar unicidad.
+ */
+fun normalizarTelefonoProveedor(telefono: String): String {
+    val soloDigitos = telefono.filter { it.isDigit() }
+    return if (soloDigitos.length == 11 && soloDigitos.startsWith("51")) {
+        soloDigitos.drop(2)
+    } else {
+        soloDigitos
+    }
+}
+
+/**
+ * Devuelve el proveedor existente que ya tiene vinculado el mismo teléfono o WhatsApp.
+ * Solo evalúa cuando el teléfono normalizado tiene al menos 6 dígitos.
+ *
+ * @param telefono Teléfono ingresado por el usuario.
+ * @param idActual Id del proveedor que se está editando, o null al crear uno nuevo.
+ * @param existentes Proveedores ya registrados.
+ * @return El proveedor existente dueño de ese teléfono, o null si está libre.
+ */
+fun proveedorConTelefono(
+    telefono: String,
+    idActual: String?,
+    existentes: List<Proveedor>
+): Proveedor? {
+    val norm = normalizarTelefonoProveedor(telefono)
+    if (norm.length < 6) return null
+    return existentes.firstOrNull {
+        it.id != idActual && normalizarTelefonoProveedor(it.telefono) == norm
+    }
+}
+
+/**
+ * Normaliza un correo electrónico para comparación sin sensibilidad a mayúsculas ni espacios.
+ *
+ * @param email Correo ingresado por el usuario.
+ * @return Correo limpio en minúsculas.
+ */
+fun normalizarEmailProveedor(email: String): String =
+    email.trim().lowercase(Locale.ROOT)
+
+/**
+ * Devuelve el proveedor existente que ya tiene vinculado el mismo correo electrónico.
+ *
+ * @param email Correo electrónico ingresado por el usuario.
+ * @param idActual Id del proveedor que se está editando, o null al crear uno nuevo.
+ * @param existentes Proveedores ya registrados.
+ * @return El proveedor existente dueño de ese correo, o null si está libre.
+ */
+fun proveedorConEmail(
+    email: String,
+    idActual: String?,
+    existentes: List<Proveedor>
+): Proveedor? {
+    val norm = normalizarEmailProveedor(email)
+    if (norm.isEmpty()) return null
+    return existentes.firstOrNull {
+        it.id != idActual && normalizarEmailProveedor(it.email) == norm
+    }
 }

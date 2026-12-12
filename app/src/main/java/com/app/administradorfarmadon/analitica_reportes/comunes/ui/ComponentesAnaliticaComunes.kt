@@ -1,7 +1,9 @@
 package com.app.administradorfarmadon.analitica_reportes.comunes.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -74,18 +76,13 @@ fun MetricKpiSaaS(
 ) {
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border),
-        modifier = modifier.shadow(
-            elevation = 6.dp,
-            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-            ambientColor = EstiloApple.sombraSuave,
-            spotColor = EstiloApple.sombraSuave
-        )
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -95,12 +92,16 @@ fun MetricKpiSaaS(
                 Icon(
                     imageVector = icono,
                     contentDescription = null,
-                    tint = EstiloApple.grisIcono,
+                    tint = EstiloApple.textoMuted,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
                     text = titulo.uppercase(),
-                    style = EstiloApple.tituloGrupo.copy(fontSize = 11.sp),
+                    style = EstiloApple.tituloGrupo.copy(
+                        fontSize = 11.sp,
+                        letterSpacing = 0.4.sp
+                    ),
+                    color = EstiloApple.textoMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -109,10 +110,11 @@ fun MetricKpiSaaS(
             Text(
                 text = valor,
                 style = EstiloApple.cifra.copy(
-                    fontSize = 28.sp,
-                    letterSpacing = (-0.8).sp
+                    fontSize = 23.sp,
+                    letterSpacing = (-0.5).sp,
+                    fontFeatureSettings = "tnum"
                 ),
-                color = colorValor,
+                color = if (!esPositivo) EstiloApple.rojo else EstiloApple.textoTitulo,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -121,8 +123,8 @@ fun MetricKpiSaaS(
                 Text(
                     text = tag,
                     style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                    color = if (esPositivo) FDColors.TextSecondary else EstiloApple.rojo,
-                    maxLines = 2,
+                    color = if (esPositivo) EstiloApple.textoSecundario else EstiloApple.rojo,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -172,14 +174,9 @@ fun TarjetaPanelAnalytics(
 ) {
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = BorderStroke(0.5.dp, FDColors.Border),
-        modifier = modifier.shadow(
-            elevation = 6.dp,
-            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-            ambientColor = EstiloApple.sombraSuave,
-            spotColor = EstiloApple.sombraSuave
-        )
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, EstiloApple.bordeTarjeta),
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier
@@ -357,12 +354,37 @@ fun DesgloseLineaFinanciera(
  */
 @Composable
 fun BadgeEstadoVenta(estado: String) {
-    val (texto, color) = when (estado) {
+    val (texto, colorPunto) = when (estado) {
         Venta.ESTADO_COMPLETADA -> "Cobrada" to EstiloApple.verde
         Venta.ESTADO_DEVOLUCION_PARCIAL -> "Dev. parcial" to EstiloApple.ambar
         Venta.ESTADO_DEVOLUCION_TOTAL -> "Devuelta" to EstiloApple.rojo
-        Venta.ESTADO_ANULADA -> "Anulada" to FDColors.TextTertiary
-        else -> estado to FDColors.TextSecondary
+        Venta.ESTADO_ANULADA -> "Anulada" to EstiloApple.textoMuted
+        else -> estado to EstiloApple.textoMuted
     }
-    InsigniaCapsula(texto = texto, color = color)
+    Surface(
+        shape = RoundedCornerShape(99.dp),
+        color = EstiloApple.fondoPista,
+        border = BorderStroke(0.8.dp, EstiloApple.bordeTarjeta)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .background(colorPunto, androidx.compose.foundation.shape.CircleShape)
+            )
+            Text(
+                text = texto,
+                style = EstiloApple.cuerpoPequeno.copy(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = EstiloApple.textoSecundario
+                ),
+                maxLines = 1
+            )
+        }
+    }
 }

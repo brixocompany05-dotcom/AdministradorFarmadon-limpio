@@ -51,6 +51,17 @@ class EstadoFacturaVisualTest {
         assertEquals(EstadoFacturaVisual.ABONO_PARCIAL, clasificarEstadoVisualFactura(facAbonoParcial))
         assertEquals("Abono parcial", rotuloYColorEstadoFactura(facAbonoParcial).first)
 
+        // 7.1 AJUSTE PARCIAL: una nota de crédito no es un abono
+        val facAjusteParcial = FacturaCompra(
+            estadoPago = "ABONO PARCIAL",
+            condicionPago = "Crédito",
+            montoTotal = 10.0,
+            montoPagado = 0.0,
+            ajustesFactura = listOf(AjusteFactura(monto = 2.0))
+        )
+        assertEquals(EstadoFacturaVisual.AJUSTE_PARCIAL, clasificarEstadoVisualFactura(facAjusteParcial))
+        assertEquals("Ajuste parcial", rotuloYColorEstadoFactura(facAjusteParcial).first)
+
         // 8. PENDIENTE (Crédito sin abonos)
         val facPendiente = FacturaCompra(
             estadoPago = "PENDIENTE",
@@ -100,6 +111,7 @@ class EstadoFacturaVisualTest {
     fun `rotulos canonicos de EstadoFacturaVisual coinciden con el vocabulario unico`() {
         assertEquals("Pagada", EstadoFacturaVisual.PAGADA.rotulo)
         assertEquals("Abono parcial", EstadoFacturaVisual.ABONO_PARCIAL.rotulo)
+        assertEquals("Ajuste parcial", EstadoFacturaVisual.AJUSTE_PARCIAL.rotulo)
         assertEquals("Cubierta por NC", EstadoFacturaVisual.CUBIERTA_POR_NC.rotulo)
         assertEquals("Cubierta por crédito", EstadoFacturaVisual.CUBIERTA_POR_CREDITO.rotulo)
         assertEquals("Pendiente", EstadoFacturaVisual.PENDIENTE.rotulo)

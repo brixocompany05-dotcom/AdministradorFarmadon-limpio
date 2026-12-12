@@ -10,14 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
 import com.app.administradorfarmadon.configuracion.metodospago.logica.MetodosPagoUiState
 import com.app.administradorfarmadon.configuracion.metodospago.logica.MetodosPagoViewModel
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.TIPOS_PAGO_FIJOS
@@ -70,6 +71,7 @@ fun MetodosPagoScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val tecladoViora = LocalVioraKeyboardController.current
 
     // Al iniciar o cambiar de sucursal, se selecciona el primer tipo si no hay ninguno activo
     LaunchedEffect(state.sucursalConfiguradaId) {
@@ -92,7 +94,12 @@ fun MetodosPagoScreen(
     }
 
     BackHandler {
-        onBack()
+        if (tecladoViora?.visible == true) {
+            tecladoViora.cerrar()
+            focusManager.clearFocus(force = true)
+        } else {
+            onBack()
+        }
     }
 
     BoxWithConstraints(
@@ -100,15 +107,17 @@ fun MetodosPagoScreen(
             .fillMaxSize()
             .background(EstiloApple.fondoAgrupado)
             .windowInsetsPadding(WindowInsets.systemBars)
-            .imePadding()
+            .despejarTecladoViora(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        val isWide = maxWidth >= 880.dp
+        val isWide = maxWidth >= 820.dp
 
         Column(
             modifier = Modifier
+                .widthIn(max = 1040.dp)
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             HeaderMetodosPago(
                 sucursales = state.sucursalesVisibles,
@@ -131,15 +140,13 @@ fun MetodosPagoScreen(
                     focusManager = focusManager,
                     keyboard = keyboard,
                     viewModel = viewModel,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth()
                 )
             } else {
                 MetodosPagoContenidoCompacto(
                     state = state,
                     viewModel = viewModel,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
@@ -195,15 +202,18 @@ private fun MetodosPagoContenidoEscritorio(
     modifier: Modifier = Modifier
 ) {
     val tipoSeleccionado = state.tipoSeleccionado
+    val tecladoViora = LocalVioraKeyboardController.current
 
+    // Las hojas abrazan su contenido: sin fillMaxHeight quedaron vacíos
+    // pálidos de alto completo bajo fichas cortas (p. ej. Efectivo).
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(20.dp)
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.Top
     ) {
         Box(
             modifier = Modifier
-                .weight(0.34f)
-                .fillMaxHeight()
+                .weight(0.36f)
         ) {
             RielCanalesPagoVertical(
                 tipos = TIPOS_PAGO_FIJOS,
@@ -213,6 +223,7 @@ private fun MetodosPagoContenidoEscritorio(
                 onSeleccionarTipo = { tipoId ->
                     focusManager.clearFocus()
                     keyboard?.hide()
+                    tecladoViora?.cerrar()
                     viewModel.seleccionarTipo(tipoId)
                 }
             )
@@ -220,11 +231,10 @@ private fun MetodosPagoContenidoEscritorio(
 
         Surface(
             color = EstiloApple.fondoTarjeta,
-            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+            shape = RoundedCornerShape(18.dp),
             border = BorderStroke(0.5.dp, FDColors.Border),
             modifier = Modifier
-                .weight(0.66f)
-                .fillMaxHeight()
+                .weight(0.64f)
         ) {
             if (tipoSeleccionado == null) {
                 EmptyTipoPlaceholder()
@@ -257,6 +267,9 @@ private fun MetodosPagoContenidoCompacto(
     modifier: Modifier = Modifier
 ) {
     val tipoSeleccionado = state.tipoSeleccionado
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val tecladoViora = LocalVioraKeyboardController.current
 
     Column(
         modifier = modifier,
@@ -265,16 +278,19 @@ private fun MetodosPagoContenidoCompacto(
         SelectorCanalesPagoHorizontal(
             tipos = TIPOS_PAGO_FIJOS,
             tipoSeleccionadoId = tipoSeleccionado?.id,
-            onSeleccionarTipo = { viewModel.seleccionarTipo(it) }
+            onSeleccionarTipo = {
+                focusManager.clearFocus()
+                keyboard?.hide()
+                tecladoViora?.cerrar()
+                viewModel.seleccionarTipo(it)
+            }
         )
 
         Surface(
             color = EstiloApple.fondoTarjeta,
-            shape = RoundedCornerShape(EstiloApple.radioTarjeta),
+            shape = RoundedCornerShape(18.dp),
             border = BorderStroke(0.5.dp, FDColors.Border),
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+            modifier = Modifier.fillMaxWidth()
         ) {
             if (tipoSeleccionado != null) {
                 PanelDetalleTipo(

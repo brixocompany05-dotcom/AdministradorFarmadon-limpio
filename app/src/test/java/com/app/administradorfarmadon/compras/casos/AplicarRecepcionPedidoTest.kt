@@ -196,7 +196,7 @@ class AplicarRecepcionPedidoTest {
         vencimiento = "12/2028",
         cantidadComprada = cantComprada,
         bonificacionGratis = 0,
-        cantidadTotal = cantComprada,
+        cantidadTotal = cantComprada.toDouble(),
         costoUnitarioReal = costoUnitario,
         costoTotalReal = cantComprada * costoUnitario
     )

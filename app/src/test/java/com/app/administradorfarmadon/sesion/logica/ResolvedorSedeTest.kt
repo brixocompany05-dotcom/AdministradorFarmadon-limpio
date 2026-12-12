@@ -155,6 +155,7 @@ class ResolvedorSedeTest {
     @Test
     fun `el tope contratado decide el multisede, no el nombre del plan`() {
         assertTrue(PermisoSede.permiteMultiSede(mapOf("maxSucursalesAlContratar" to 3L)))
+        assertTrue(PermisoSede.permiteMultiSede(mapOf("maxSucursalesAlContratar" to "3")))
         assertTrue(PermisoSede.permiteMultiSede(mapOf("maxSucursales" to 2L)))
         assertFalse(PermisoSede.permiteMultiSede(mapOf("maxSucursalesAlContratar" to 1L)))
         assertFalse("Sin dato, fail-closed a una sede", PermisoSede.permiteMultiSede(emptyMap()))
@@ -170,10 +171,13 @@ class ResolvedorSedeTest {
     }
 
     @Test
-    fun `sede todas o vacia o dueno si es itinerante`() {
+    fun `solo todas o el dueno son itinerantes`() {
         assertTrue(ResolvedorSede.esItinerante("todas", esDueno = false))
-        assertTrue(ResolvedorSede.esItinerante("", esDueno = false))
         assertTrue(ResolvedorSede.esItinerante("norte", esDueno = true))
+        assertFalse(
+            "Una ficha sin sede asignada no puede abrir cualquier sede",
+            ResolvedorSede.esItinerante("", esDueno = false)
+        )
     }
 
     @Test

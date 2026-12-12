@@ -130,39 +130,34 @@ fun UbicacionPasoMapaUberStyle(
                 // 1. EL MAPA (AndroidView 100% fluido)
                 AndroidView(
                     factory = { ctx ->
-                        MapView(ctx).apply {
+                        MapViewSucursal(ctx).apply {
+                            interactivo = !esModoEdicionEstatico
                             setTileSource(TileSourceFactory.MAPNIK)
-                            setMultiTouchControls(true)
+                            setMultiTouchControls(!esModoEdicionEstatico)
                             setBuiltInZoomControls(false)
-                            isClickable = true
-                            isFocusable = true
+                            isClickable = !esModoEdicionEstatico
+                            isFocusable = !esModoEdicionEstatico
                             isVerticalMapRepetitionEnabled = false
                             isHorizontalMapRepetitionEnabled = false
                             controller.setZoom(17.2)
 
-                            // En modo edición estático, el mapa es 100% fijo e inamovible en la dirección de la sede
-                            if (esModoEdicionEstatico) {
-                                setOnTouchListener { view, _ ->
-                                    view.parent?.requestDisallowInterceptTouchEvent(false)
-                                    false
-                                }
-                            }
-
-                            // Soporte nativo para Zoom In / Zoom Out con la perilla/rueda del mouse (Scroll Wheel)
-                            setOnGenericMotionListener { _, event ->
-                                if (event.action == MotionEvent.ACTION_SCROLL) {
-                                    val vscroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                                    if (vscroll > 0f) {
-                                        controller.zoomIn()
-                                        true
-                                    } else if (vscroll < 0f) {
-                                        controller.zoomOut()
-                                        true
+                            // Rueda del mouse: solo cuando el mapa es interactivo.
+                            if (!esModoEdicionEstatico) {
+                                setOnGenericMotionListener { _, event ->
+                                    if (event.action == MotionEvent.ACTION_SCROLL) {
+                                        val vscroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                                        if (vscroll > 0f) {
+                                            controller.zoomIn()
+                                            true
+                                        } else if (vscroll < 0f) {
+                                            controller.zoomOut()
+                                            true
+                                        } else {
+                                            false
+                                        }
                                     } else {
                                         false
                                     }
-                                } else {
-                                    false
                                 }
                             }
 
@@ -209,8 +204,13 @@ fun UbicacionPasoMapaUberStyle(
                             mapViewRef = this
                         }
                     },
-                    update = { _ ->
-                        // Cero animateTo circular: El mapa responde 100% al gesto libre del usuario
+                    update = { view ->
+                        // El mismo mapa puede pasar de interactivo a estático sin
+                        // volver a crearse: se actualiza su contrato de gestos.
+                        view.interactivo = !esModoEdicionEstatico
+                        view.setMultiTouchControls(!esModoEdicionEstatico)
+                        view.isClickable = !esModoEdicionEstatico
+                        view.isFocusable = !esModoEdicionEstatico
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -281,6 +281,9 @@ fun UbicacionPasoMapaUberStyle(
                 }
 
                 // 3. CONTROLES DE NAVEGACIÓN MAPA (Zoom +/- y GPS)
+                // En la ficha estática no se muestran: el mapa es solo una
+                // vista previa y los gestos pertenecen al scroll del panel.
+                if (!esModoEdicionEstatico) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -352,6 +355,7 @@ fun UbicacionPasoMapaUberStyle(
                             Icon(Icons.Default.MyLocation, "Centrar en mi ubicación", tint = colores.botonPrimarioFondo, modifier = Modifier.size(20.dp))
                         }
                     }
+                }
                 }
 
                 // 4. TARJETA FLOTANTE INFERIOR CON DIRECCIÓN RESOLVIDA (Solo visible en modo selección/creación)
@@ -442,4 +446,23 @@ fun UbicacionPasoMapaUberStyle(
             }
         }
     }
+}
+
+/**
+ * MapView que deja de consumir gestos cuando la ficha solo muestra la
+ * ubicación de la sede.
+ *
+ * En la ficha de detalle el mapa es una vista previa: el dedo y la rueda del
+ * mouse deben desplazar el panel derecho, nunca mover el mapa. En el paso de
+ * creación el mapa sigue siendo interactivo porque el panel no scrollea.
+ */
+private class MapViewSucursal(context: Context) : MapView(context) {
+    /** true = el mapa atiende gestos; false = los deja pasar al panel. */
+    var interactivo: Boolean = true
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        if (interactivo) super.dispatchTouchEvent(event) else false
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        if (interactivo) super.dispatchGenericMotionEvent(event) else false
 }

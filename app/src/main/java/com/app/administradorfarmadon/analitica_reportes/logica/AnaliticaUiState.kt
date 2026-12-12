@@ -44,6 +44,7 @@ sealed interface AnaliticaUiState {
         val historialSesionesCaja: List<CajaSesion> = emptyList(),
         val estadoResultado: EstadoResultadoNegocio = EstadoResultadoNegocio(),
         val dineroYCaja: DineroYCajaAnalytics = DineroYCajaAnalytics(),
+        val fiado: FiadoAnalytics = FiadoAnalytics(),
         val alertasVerdad: List<AlertaVerdadNegocio> = emptyList(),
         val conciliacionFiscal: ConciliacionFiscal = ConciliacionFiscal(),
         val conciliacionCaja: ConciliacionCaja = ConciliacionCaja(),

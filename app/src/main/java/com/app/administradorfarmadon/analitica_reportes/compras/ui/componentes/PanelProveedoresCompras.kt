@@ -84,26 +84,30 @@ fun PanelProveedoresCompras(
                 modifier = Modifier.weight(1f),
                 texto = "Proveedores",
                 icono = Icons.Default.Storefront,
-                colorIcono = EstiloApple.acento
+                colorIcono = EstiloApple.textoSecundario
             )
-            Text(
-                text = "${compras.comprasPorProveedor.size}",
-                style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp),
-                color = FDColors.TextSecondary
-            )
+            if (proveedorSeleccionado != null) {
+                Surface(
+                    onClick = { onSeleccionarProveedor(null) },
+                    shape = RoundedCornerShape(99.dp),
+                    color = EstiloApple.fondoPista,
+                    border = BorderStroke(0.8.dp, EstiloApple.bordeTarjeta)
+                ) {
+                    Text(
+                        text = "Ver todos",
+                        style = EstiloApple.cuerpoPequeno.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                        color = EstiloApple.textoSecundario,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = "${compras.comprasPorProveedor.size}",
+                    style = EstiloApple.cuerpoPequeno.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                    color = EstiloApple.textoMuted
+                )
+            }
         }
-
-        LineaFina()
-
-        // Fila "todos": quita el filtro sin entrar a otra pantalla.
-        // No repite el total de compras (ya está en la cifra del encabezado).
-        FilaProveedor(
-            nombre = "Todos los proveedores",
-            detalle = "${compras.facturas.size} comprobantes del período",
-            monto = null,
-            seleccionado = proveedorSeleccionado == null,
-            onClick = { onSeleccionarProveedor(null) }
-        )
 
         LineaFina()
 

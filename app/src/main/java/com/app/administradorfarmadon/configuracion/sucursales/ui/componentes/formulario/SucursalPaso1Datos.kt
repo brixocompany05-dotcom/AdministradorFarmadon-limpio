@@ -11,10 +11,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.app.administradorfarmadon.autenticacion.login.ui.componentes.ExecutiveInput
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
 import com.app.administradorfarmadon.configuracion.sucursales.logica.SucursalesUiState
 import com.app.administradorfarmadon.disenotemaapp.ui.MedidaAdaptativa
 
@@ -27,11 +27,17 @@ fun SucursalPaso1Datos(
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val controllerViora = LocalVioraKeyboardController.current
 
     val focusNombre = remember { FocusRequester() }
     val focusResponsable = remember { FocusRequester() }
     val focusTelefono = remember { FocusRequester() }
+
+    val finalizarPaso = {
+        controllerViora?.cerrar()
+        focusManager.clearFocus(force = true)
+        onSiguientePaso()
+    }
 
     Column(
         modifier = modifier,
@@ -46,7 +52,10 @@ fun SucursalPaso1Datos(
             errorText = state.formErrores["nombre"],
             focusRequester = focusNombre,
             imeAction = ImeAction.Next,
+            tecladoVioraId = "sucursal_paso1_nombre",
+            alSiguienteTeclado = { focusResponsable.requestFocus() },
             onImeAction = { focusResponsable.requestFocus() },
+            onClear = { onFieldChanged("nombre", "") },
             onValueChange = { onFieldChanged("nombre", it) }
         )
 
@@ -59,7 +68,10 @@ fun SucursalPaso1Datos(
             errorText = state.formErrores["responsable"],
             focusRequester = focusResponsable,
             imeAction = ImeAction.Next,
+            tecladoVioraId = "sucursal_paso1_responsable",
+            alSiguienteTeclado = { focusTelefono.requestFocus() },
             onImeAction = { focusTelefono.requestFocus() },
+            onClear = { onFieldChanged("responsable", "") },
             onValueChange = { onFieldChanged("responsable", it) }
         )
 
@@ -73,14 +85,14 @@ fun SucursalPaso1Datos(
             errorText = state.formErrores["telefono"],
             focusRequester = focusTelefono,
             imeAction = ImeAction.Done,
-            onImeAction = {
-                keyboardController?.hide()
-                focusManager.clearFocus()
-                if (state.formNombre.isNotBlank() && state.formTelefono.isNotBlank() && state.formResponsable.isNotBlank()) {
-                    onSiguientePaso()
-                }
-            },
-            onValueChange = { onFieldChanged("telefono", it) }
+            tecladoVioraId = "sucursal_paso1_telefono",
+            cerrarTecladoAlListo = true,
+            alListoTeclado = finalizarPaso,
+            onImeAction = finalizarPaso,
+            onClear = { onFieldChanged("telefono", "") },
+            onValueChange = { nuevo ->
+                onFieldChanged("telefono", nuevo.filter { it.isDigit() || it == '+' || it == ' ' })
+            }
         )
     }
 }

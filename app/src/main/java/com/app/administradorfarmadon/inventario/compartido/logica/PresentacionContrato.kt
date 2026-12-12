@@ -3,7 +3,7 @@ package com.app.administradorfarmadon.inventario.compartido.logica
 /**
  * Padre único del mapa de presentación (R25).
  *
- * Toda presentación guardada en una ficha nace aquí, con las mismas 7 llaves:
+ * Toda presentación guardada en una ficha nace aquí, con las mismas 9 llaves:
  * crear, precios y edición hablan la misma forma. Si mañana cambia una llave,
  * cambia una sola vez y alcanza a todos los hijos.
  * Puro JVM, sin Android ni red: se prueba con tests unitarios.
@@ -18,7 +18,9 @@ object PresentacionContrato {
         "cantidad",
         "unidadMedida",
         "codigoBarras",
-        "precioventa"
+        "precioventa",
+        "presentacionPadreId",
+        "esSoloConteo"
     )
 
     /**
@@ -35,6 +37,8 @@ object PresentacionContrato {
      * @param unidadMedida Unidad del contenido.
      * @param codigoBarras Código único de la presentación.
      * @param precioventa Precio de venta.
+     * @param presentacionPadreId Envase que la contiene; vacío para la raíz.
+     * @param esSoloConteo Verdadero si solo sirve para contar el estante.
      * @return Mapa canónico listo para guardar.
      */
     @Suppress("LongParameterList")
@@ -45,7 +49,9 @@ object PresentacionContrato {
         cantidad: Double,
         unidadMedida: String,
         codigoBarras: String,
-        precioventa: Double
+        precioventa: Double,
+        presentacionPadreId: String = "",
+        esSoloConteo: Boolean = false
     ): Map<String, Any> = mapOf(
         "presentacionId" to presentacionId,
         "nombre" to nombre,
@@ -53,6 +59,8 @@ object PresentacionContrato {
         "cantidad" to cantidad,
         "unidadMedida" to unidadMedida,
         "codigoBarras" to codigoBarras,
-        "precioventa" to precioventa
+        "precioventa" to precioventa,
+        "presentacionPadreId" to presentacionPadreId,
+        "esSoloConteo" to esSoloConteo
     )
 }

@@ -46,25 +46,10 @@ data class EsperaParedAntiPrisa(
  */
 @Composable
 fun recordarParedAntiPrisa(estado: CrearProductoUiState): EsperaParedAntiPrisa {
-    val regla = ReglaParedAntiPrisa.evaluar(estado)
-
-    var segundosRestantes by remember(regla.activa) {
-        mutableIntStateOf(if (regla.activa) SEGUNDOS_REVISION else 0)
-    }
-    LaunchedEffect(regla.activa) {
-        if (!regla.activa) return@LaunchedEffect
-        segundosRestantes = SEGUNDOS_REVISION
-        while (segundosRestantes > 0) {
-            delay(1000)
-            segundosRestantes--
-        }
-    }
-
-    val activa = regla.activa && segundosRestantes > 0
     return EsperaParedAntiPrisa(
-        activa = activa,
-        segundosRestantes = segundosRestantes,
-        texto = if (activa) textoParedAntiPrisa(regla.campo, segundosRestantes) else ""
+        activa = false,
+        segundosRestantes = 0,
+        texto = ""
     )
 }
 

@@ -9,21 +9,27 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonAyudaTutorialPill
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.DialogoTutorialContextual
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
+import com.app.administradorfarmadon.ventas.compartido.modelo.ChecklistAperturaSede
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemChecklistApertura
 
 /**
- * Barra mínima del checklist: una sola línea sobria con lo que falta.
- * Seria y sin colores: un punto, un texto, un "Ver".
+ * Barra mínima del checklist: muestra de frente qué requisitos faltan para cobrar
+ * (sin números crípticos) y permite abrir la guía de configuración rápida.
  */
 @Composable
 fun ChecklistAperturaBarra(
@@ -51,13 +57,13 @@ fun ChecklistAperturaBarra(
                     .background(FDColors.TextSecondary)
             )
             Text(
-                text = if (pendientes.size == 1) "Te falta 1 para cobrar" else "Te faltan ${pendientes.size} para cobrar",
+                text = ChecklistAperturaSede.resumenPendientesBarra(pendientes),
                 style = FDType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
                 color = FDColors.TextPrimary,
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "Ver",
+                text = "Configurar",
                 style = FDType.Caption.copy(fontWeight = FontWeight.Bold, color = FDColors.Primary)
             )
         }
@@ -76,6 +82,7 @@ fun ChecklistAperturaOverlay(
     onNavigate: ((String) -> Unit)? = null
 ) {
     if (pendientes.isEmpty()) return
+    var mostrarGuiaPos by remember { mutableStateOf(false) }
     BackHandler(onBack = onRecoger)
     Box(
         modifier = Modifier
@@ -106,13 +113,18 @@ fun ChecklistAperturaOverlay(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Para cobrar te falta",
+                        text = "Antes de cobrar te falta configurar",
                         style = FDType.Heading3.copy(fontWeight = FontWeight.Black, fontSize = 16.sp),
-                        color = FDColors.TextPrimary
+                        color = FDColors.TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    BotonAyudaTutorialPill(
+                        texto = "Guía",
+                        onClick = { mostrarGuiaPos = true }
                     )
                     TextButton(onClick = onRecoger) {
                         Text("Recoger", style = FDType.Caption.copy(fontWeight = FontWeight.Bold, color = FDColors.Primary))
@@ -161,5 +173,11 @@ fun ChecklistAperturaOverlay(
                 }
             }
         }
+
+        DialogoTutorialContextual(
+            visible = mostrarGuiaPos,
+            tutorialId = "cobrar_venta",
+            onCerrar = { mostrarGuiaPos = false }
+        )
     }
 }

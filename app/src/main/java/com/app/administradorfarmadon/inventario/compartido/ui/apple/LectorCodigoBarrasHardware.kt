@@ -150,8 +150,9 @@ fun CapturaEscaneoHardware(
                 if (c.isLetterOrDigit() || c in "-_.*#/") {
                     val intervalo = ahora - ultimoTiempoCharMillis
 
-                    // Si pasó más tiempo del intervalo de ráfaga, reiniciar el buffer
-                    if (buffer.isNotEmpty() && intervalo > INTERVALO_RAFAGA_SCANNER_MS) {
+                    // Si pasó más tiempo del intervalo de ráfaga, no es una pistola (es tecleo humano)
+                    val esRafagaHardware = buffer.isNotEmpty() && intervalo <= INTERVALO_RAFAGA_SCANNER_MS
+                    if (intervalo > INTERVALO_RAFAGA_SCANNER_MS) {
                         buffer.clear()
                     }
 
@@ -160,21 +161,23 @@ fun CapturaEscaneoHardware(
 
                     // Programar un flush de seguridad por si no llega Enter (pistolas sin sufijo configurado)
                     flushJob?.cancel()
-                    flushJob = coroutineScope.launch {
-                        delay(220L)
-                        if (buffer.isNotEmpty() && (SystemClock.uptimeMillis() - ultimoTiempoCharMillis >= 200L)) {
-                            val codigoAcumulado = buffer.toString().trim()
-                            buffer.clear()
-                            if (codigoAcumulado.length >= LONGITUD_MINIMA_CODIGO) {
-                                ultimoEscaneoExitosoMillis = SystemClock.uptimeMillis()
-                                currentOnCodigoEscaneado(codigoAcumulado)
+                    if (esRafagaHardware) {
+                        flushJob = coroutineScope.launch {
+                            delay(220L)
+                            if (buffer.isNotEmpty() && (SystemClock.uptimeMillis() - ultimoTiempoCharMillis >= 200L)) {
+                                val codigoAcumulado = buffer.toString().trim()
+                                buffer.clear()
+                                if (codigoAcumulado.length >= LONGITUD_MINIMA_CODIGO) {
+                                    ultimoEscaneoExitosoMillis = SystemClock.uptimeMillis()
+                                    currentOnCodigoEscaneado(codigoAcumulado)
+                                }
                             }
                         }
-                    }
 
-                    // Consumimos el evento para que la ráfaga de la pistola no se escriba
-                    // carácter por carácter en cajas de texto activas ni genere retraso visual.
-                    return@OnKeyListener true
+                        // Consumimos el evento ÚNICAMENTE si es una ráfaga activa de pistola (< 65ms entre teclas)
+                        // para no atrapar ni bloquear el tecleo humano en teclado físico (R18, R22).
+                        return@OnKeyListener true
+                    }
                 }
             }
 

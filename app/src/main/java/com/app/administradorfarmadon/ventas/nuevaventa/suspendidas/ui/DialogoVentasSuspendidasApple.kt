@@ -1,5 +1,6 @@
 package com.app.administradorfarmadon.ventas.nuevaventa.suspendidas.ui
 
+import com.app.administradorfarmadon.compartido.ui.teclado.rememberTextoSincronizado
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -10,7 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import com.app.administradorfarmadon.compartido.ui.texto.BasicTextFieldAutoAjustable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lightbulb
@@ -33,7 +34,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.vioraKeyboard
 import com.app.administradorfarmadon.compartido.util.TiempoHumanoUtils
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.compartido.modelo.ClienteDeVenta
 import com.app.administradorfarmadon.ventas.compartido.modelo.ItemVenta
@@ -94,6 +99,7 @@ fun DialogoVentasSuspendidasApple(
         onDismissRequest = { if (!operacionEnCurso) onCerrar() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        ContenedorVentanaConTecladoViora {
         Surface(
             color = EstiloApple.fondoTarjeta,
             shape = RoundedCornerShape(26.dp),
@@ -286,16 +292,26 @@ fun DialogoVentasSuspendidasApple(
                                                 modifier = Modifier.size(17.dp)
                                             )
                                             Spacer(Modifier.width(8.dp))
-                                            BasicTextField(
-                                                value = queryBusqueda,
-                                                onValueChange = { queryBusqueda = it },
+                                            val estadoQuery = rememberTextoSincronizado(queryBusqueda) { queryBusqueda = it }
+                                            BasicTextFieldAutoAjustable(
+                                                value = estadoQuery.value,
+                                                onValueChange = { estadoQuery.onValueChange(it) },
                                                 singleLine = true,
                                                 textStyle = EstiloApple.cuerpo.copy(
                                                     fontSize = 13.sp,
                                                     color = EstiloApple.textoTitulo
                                                 ),
                                                 cursorBrush = SolidColor(EstiloApple.acento),
-                                                modifier = Modifier.weight(1f),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .vioraKeyboard(
+                                                        idCampo = "pos_suspendidas_buscar",
+                                                        etiqueta = "Buscar venta en pausa",
+                                                        valorActual = estadoQuery.value.text,
+                                                        modo = ModoTecladoViora.ALFANUMERICO,
+                                                        placeholder = "Buscar cliente, nota o producto...",
+                                                        alCambiarValor = { estadoQuery.onTextoDirecto(it) }
+                                                    ),
                                                 decorationBox = { innerTextField ->
                                                     if (queryBusqueda.isEmpty()) {
                                                         Text(
@@ -466,6 +482,7 @@ fun DialogoVentasSuspendidasApple(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -809,8 +826,8 @@ private fun PanelDetallePrevisualizacion(
                 modifier = Modifier.height(44.dp)
             ) {
                 if (estaBorrandoEste) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(15.dp),
+                    CargaApple(
+                        size = 15.dp,
                         strokeWidth = 2.dp,
                         color = EstiloApple.rojo
                     )
@@ -856,8 +873,8 @@ private fun PanelDetallePrevisualizacion(
                 modifier = Modifier.height(44.dp)
             ) {
                 if (estaReanudandoEste) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(15.dp),
+                    CargaApple(
+                        size = 15.dp,
                         strokeWidth = 2.dp,
                         color = Color.White
                     )
@@ -1090,8 +1107,8 @@ fun DialogoConfirmarEliminarSuspendidaApple(
                             .height(44.dp)
                     ) {
                         if (estaEliminando) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
+                            CargaApple(
+                                size = 16.dp,
                                 strokeWidth = 2.dp,
                                 color = Color.White
                             )

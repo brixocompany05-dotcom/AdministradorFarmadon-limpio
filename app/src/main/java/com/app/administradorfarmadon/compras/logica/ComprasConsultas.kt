@@ -3,7 +3,10 @@ package com.app.administradorfarmadon.compras.logica
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.compras.modelo.DetalleEnCaminoOrden
+import com.app.administradorfarmadon.compras.modelo.ErrorEnvioPedido
 import com.app.administradorfarmadon.compras.modelo.PedidoCompra
+import com.app.administradorfarmadon.compras.modelo.SeleccionPresentacionCarrito
+import com.app.administradorfarmadon.compras.recepcion.logica.RecepcionMercaderiaEstado
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
 
 /**
@@ -75,73 +78,32 @@ fun resolverProveedorUnico(
 
 /**
  * ¿El nombre del proveedor identifica una única ficha activa?
- * Solo entonces el borrador legado guardado por nombre pertenece sin duda a esa
- * ficha y puede absorberse/sumarse a su carrito por id. Con homónimos el legado
- * es inatribuible y no se toca (R1).
+ *
+ * Ya no se usa: los borradores y las compras se identifican por `proveedorId`.
+ * La identidad vive en la agenda global y el nombre es solo presentación.
  */
-fun nombreIdentificaUnicamenteA(
-    idFicha: String,
-    nombre: String,
-    proveedores: List<Proveedor>
-): Boolean {
-    if (idFicha.isBlank() || nombre.isBlank()) return false
-    return resolverProveedorUnico(id = null, ruc = null, nombre = nombre, proveedores = proveedores)?.id == idFicha
-}
 
 /**
  * PIEZA 1: Una sola verdad para la pertenencia y resolución de proveedores.
- * La llave que manda en la base de datos es proveedorId.
- * Fallback honesto: si el producto no tiene proveedorId registrado (producto legado),
- * se busca correspondencia por RUC o Nombre único, ignorando placeholders.
+ * La llave que manda en la base de datos es `proveedorId`.
+ *
+ * No hay búsqueda por nombre ni por RUC: un producto sin `proveedorId` es
+ * realmente "Sin proveedor". La identidad vive en la agenda global y el
+ * producto solo guarda el ID del proveedor.
  */
 fun proveedorDeProducto(p: PharmProduct, proveedores: List<Proveedor>): Proveedor? {
     val id = p.proveedorId.trim()
-    if (id.isNotBlank()) {
-        return proveedores.find { it.id == id }
-    }
-    val texto = p.proveedor.trim()
-    if (texto.isBlank() || esPlaceholderProveedor(texto)) return null
-
-    return resolverProveedorUnico(
-        id = null,
-        ruc = texto.takeIf { it.all { ch -> ch.isDigit() } },
-        nombre = texto,
-        proveedores = proveedores
-    )
+    if (id.isBlank()) return null
+    return proveedores.find { it.id.trim() == id }
 }
 
 fun perteneceAProveedor(
     p: PharmProduct,
-    proveedor: Proveedor,
-    todosLosProveedores: List<Proveedor> = emptyList()
+    proveedor: Proveedor
 ): Boolean {
     val id = p.proveedorId.trim()
-    if (id.isNotBlank()) {
-        return id == proveedor.id.trim()
-    }
-    // Fallback legado solo si no tiene ID asignado:
-    val texto = p.proveedor.trim()
-    if (texto.isBlank() || esPlaceholderProveedor(texto)) return false
-
-    // 2. Coincidencia por RUC
-    val rucProv = proveedor.idFiscal.trim()
-    if (rucProv.isNotBlank() && texto.equals(rucProv, ignoreCase = true)) return true
-
-    // 3. Coincidencia por nombre SOLO SI es único
-    val nombreProv = proveedor.nombre.trim()
-    if (nombreProv.isNotBlank() && texto.equals(nombreProv, ignoreCase = true)) {
-        if (todosLosProveedores.isNotEmpty()) {
-            val coincidencias = todosLosProveedores.count { it.nombre.trim().equals(nombreProv, ignoreCase = true) }
-            if (coincidencias > 1) return false
-        }
-        return true
-    }
-    return false
+    return id.isNotBlank() && id == proveedor.id.trim()
 }
-
-/** Alias para compatibilidad */
-fun productoPerteneceAProveedor(p: PharmProduct, prov: Proveedor): Boolean =
-    perteneceAProveedor(p, prov)
 
 fun estaSinProveedor(p: PharmProduct, proveedores: List<Proveedor>): Boolean =
     proveedorDeProducto(p, proveedores) == null
@@ -152,60 +114,35 @@ fun resolverProveedorProducto(p: PharmProduct, proveedores: List<Proveedor>): St
 // ── DEUDA CONTABLE VINCULADA POR PROVEEDOR (las anuladas deben 0 por construcción) ──
 fun facturaPerteneceAProveedor(
     factura: FacturaCompra,
-    proveedor: Proveedor,
-    todosLosProveedores: List<Proveedor> = emptyList()
+    proveedor: Proveedor
 ): Boolean {
-    // 1. Si la factura tiene proveedorId -> coincide SOLO si factura.proveedorId == prov.id
-    if (factura.proveedorId.isNotBlank()) {
-        return factura.proveedorId.trim() == proveedor.id.trim()
-    }
-    // 2. Si no tiene proveedorId pero tiene RUC -> coincide SOLO si factura.rucProveedor == prov.idFiscal
-    if (factura.rucProveedor.isNotBlank()) {
-        return proveedor.idFiscal.isNotBlank() && factura.rucProveedor.trim() == proveedor.idFiscal.trim()
-    }
-    // 3. Si no tiene ni proveedorId ni RUC -> coincide por nombre SOLO SI no hay 2 proveedores con ese nombre en la base
-    val factNom = factura.proveedorNombre.trim()
-    val provNom = proveedor.nombre.trim()
-    if (factNom.isNotBlank() && provNom.isNotBlank() && factNom.equals(provNom, ignoreCase = true)) {
-        if (todosLosProveedores.isNotEmpty()) {
-            val coincidencias = todosLosProveedores.count { it.nombre.trim().equals(factNom, ignoreCase = true) }
-            if (coincidencias > 1) {
-                // Hay ambigüedad (2 o más proveedores con el mismo nombre y la factura no tiene ID ni RUC):
-                // No atribuir la deuda a ninguno hasta que el usuario la vincule.
-                return false
-            }
-        }
-        return true
-    }
-    return false
+    val idFactura = factura.proveedorId.trim()
+    return idFactura.isNotBlank() && idFactura == proveedor.id.trim()
 }
 
 fun deudaPendienteProveedor(
     facturas: List<FacturaCompra>,
-    proveedor: Proveedor,
-    todosLosProveedores: List<Proveedor> = emptyList()
+    proveedor: Proveedor
 ): Double {
     return facturas
-        .filter { facturaPerteneceAProveedor(it, proveedor, todosLosProveedores) && !it.esAnulada && !it.esTotalmentePagada }
+        .filter { facturaPerteneceAProveedor(it, proveedor) && !it.esAnulada && !it.esTotalmentePagada }
         .sumOf { it.saldoPendienteReal }
 }
 
 fun facturasPendientesCountProveedor(
     facturas: List<FacturaCompra>,
-    proveedor: Proveedor,
-    todosLosProveedores: List<Proveedor> = emptyList()
+    proveedor: Proveedor
 ): Int {
     return facturas
-        .count { facturaPerteneceAProveedor(it, proveedor, todosLosProveedores) && !it.esAnulada && !it.esTotalmentePagada }
+        .count { facturaPerteneceAProveedor(it, proveedor) && !it.esAnulada && !it.esTotalmentePagada }
 }
 
 fun facturasPagadasCountProveedor(
     facturas: List<FacturaCompra>,
-    proveedor: Proveedor,
-    todosLosProveedores: List<Proveedor> = emptyList()
+    proveedor: Proveedor
 ): Int {
     return facturas
-        .count { facturaPerteneceAProveedor(it, proveedor, todosLosProveedores) && !it.esAnulada && it.esTotalmentePagada }
+        .count { facturaPerteneceAProveedor(it, proveedor) && !it.esAnulada && it.esTotalmentePagada }
 }
 
 // ── PRODUCTOS AGRUPADOS POR PROVEEDOR COMERCIAL ──
@@ -271,6 +208,94 @@ fun pedidosEnCaminoPorProducto(
 fun enCaminoDeProducto(enCaminoPorProducto: Map<String, ProductoEnCamino>, producto: PharmProduct): Int =
     enCaminoPorProducto[producto.id]?.unidades ?: 0
 
+/**
+ * ¿Una orden abierta ya tiene expediente?
+ *
+ * Sí cuando ya recibió mercadería (aunque sea sin comprobante formal) o cuando
+ * ya tiene un monto de factura fijado. Una orden ENVIADO recién emitida, sin
+ * recepción ni monto, todavía admite sumar productos; en cuanto nace su
+ * expediente queda cerrada a nuevos pedidos para no mezclar la factura.
+ *
+ * @param pedido Orden real leída del servidor.
+ * @return Verdadero si la orden abierta ya tiene expediente.
+ */
+fun tieneExpediente(pedido: PedidoCompra): Boolean {
+    if (!MaquinaEstadosPedido.perteneceAEnCamino(pedido.estado)) return false
+    return pedido.recepciones.isNotEmpty() ||
+        pedido.totalUnidadesRecibidas > 0 ||
+        pedido.montoFacturadoReal > 0.001
+}
+
+/**
+ * Busca la orden abierta del proveedor que ya tiene expediente y por tanto
+ * bloquea cualquier pedido nuevo: ni sumar productos ni crear otra orden.
+ *
+ * @param pedidosAbiertos Órdenes abiertas vigentes de la sucursal.
+ * @param proveedorId Identificador de la ficha del proveedor.
+ * @param proveedorNombre Nombre visible del proveedor.
+ * @return Orden que bloquea, o null si se puede pedir.
+ */
+fun pedidoQueBloqueaNuevoPedido(
+    pedidosAbiertos: List<PedidoCompra>,
+    proveedorId: String
+): PedidoCompra? = pedidosAbiertos.firstOrNull { pedido ->
+    tieneExpediente(pedido) && pedidoEsDelProveedor(pedido, proveedorId)
+}
+
+/**
+ * Quita las sugerencias de reposición de proveedores que ya tienen un expediente
+ * abierto. El sistema no propone pedirles hasta recibir el saldo o cerrar la orden.
+ *
+ * @param sugerencias Sugerencias calculadas por demanda y mínimo.
+ * @param pedidosAbiertos Órdenes abiertas vigentes de la sucursal.
+ * @param proveedores Fichas de proveedor para resolver cada producto.
+ * @return Solo las sugerencias de proveedores que sí admiten un pedido nuevo.
+ */
+fun filtrarSugerenciasBloqueadas(
+    sugerencias: List<SugerenciaReposicion>,
+    pedidosAbiertos: List<PedidoCompra>,
+    proveedores: List<Proveedor>
+): List<SugerenciaReposicion> = sugerencias.filter { sugerencia ->
+    val prov = resolverProveedorUnico(
+        id = sugerencia.producto.proveedorId,
+        ruc = sugerencia.producto.proveedor,
+        nombre = sugerencia.producto.proveedor,
+        proveedores = proveedores
+    )?.takeIf { it.activo }
+    pedidoQueBloqueaNuevoPedido(
+        pedidosAbiertos = pedidosAbiertos,
+        proveedorId = prov?.id.orEmpty()
+    ) == null
+}
+
+/**
+ * Construye el aviso honesto del bloqueo con el número de orden, la factura,
+ * el monto y las unidades pendientes, para que la persona sepa qué resolver.
+ *
+ * @param pedido Orden abierta que ya tiene expediente.
+ * @return Error tipado listo para mostrar.
+ */
+fun errorPedidoConExpediente(pedido: PedidoCompra): ErrorEnvioPedido.ProveedorConExpedientePendiente {
+    val factura = pedido.recepciones.asReversed().firstOrNull { recepcion ->
+        recepcion.esEntregaFisica &&
+            !recepcion.comprobanteAnulado &&
+            recepcion.numeroFactura.isNotBlank() &&
+            !RecepcionMercaderiaEstado.esSinComprobante(recepcion.numeroFactura)
+    }
+    return ErrorEnvioPedido.ProveedorConExpedientePendiente(
+        numeroOrden = pedido.numeroOrden.ifBlank { "S/N" },
+        comprobante = factura?.numeroFactura?.trim().orEmpty(),
+        montoFactura = factura?.montoFactura?.takeIf { it > 0.001 } ?: pedido.montoFacturadoReal,
+        unidadesPendientes = pedido.totalUnidadesPendientes
+    )
+}
+
+/** Mismo proveedor SOLO por ID. El nombre es presentación, no identidad. */
+private fun pedidoEsDelProveedor(
+    pedido: PedidoCompra,
+    proveedorId: String
+): Boolean = proveedorId.isNotBlank() && pedido.proveedorId.trim() == proveedorId.trim()
+
 // ── PEDIDOS ACTIVOS EN PREPARACIÓN (UN PEDIDO POR PROVEEDOR) ──
 /**
  * Un borrador por ficha, no por documento: las claves que resuelven a la misma
@@ -281,26 +306,32 @@ fun enCaminoDeProducto(enCaminoPorProducto: Map<String, ProductoEnCamino>, produ
 fun pedidosActivosPorProveedor(
     pedidosPorProveedor: Map<String, Map<String, Int>>,
     todosLosProductos: List<PharmProduct>,
-    proveedores: List<Proveedor>
+    proveedores: List<Proveedor>,
+    presentaciones: Map<String, Map<String, SeleccionPresentacionCarrito>> = emptyMap()
 ): List<PedidoProveedor> {
     data class GrupoActivo(
         val ficha: Proveedor?,
         val clavePropia: String,
-        val cantidades: MutableMap<String, Int> = mutableMapOf()
+        val cantidades: MutableMap<String, Int> = mutableMapOf(),
+        val selecciones: MutableMap<String, SeleccionPresentacionCarrito> = mutableMapOf()
     )
 
     val grupos = LinkedHashMap<String, GrupoActivo>()
     pedidosPorProveedor.forEach { (clave, carro) ->
-        val ficha = resolverProveedorUnico(id = clave, ruc = clave, nombre = clave, proveedores = proveedores)
-        val idGrupo = ficha?.id ?: clave
-        val grupo = grupos.getOrPut(idGrupo) { GrupoActivo(ficha, clave) }
+        // La clave es el proveedorId. Si no hay ficha, es el grupo especial
+        // "Sin Proveedor"; no se resuelve por nombre ni por RUC.
+        val ficha = proveedores.find { it.id.trim() == clave.trim() }
+        val grupo = grupos.getOrPut(clave) { GrupoActivo(ficha, clave) }
+        grupo.selecciones.putAll(presentaciones[clave].orEmpty())
         val prodsProv = todosLosProductos.filter { p ->
-            if (ficha != null) perteneceAProveedor(p, ficha, proveedores)
+            if (ficha != null) perteneceAProveedor(p, ficha)
             else resolverProveedorProducto(p, proveedores) == clave
         }
         prodsProv.forEach { p ->
             val cant = carro[p.id] ?: 0
-            if (cant > 0) grupo.cantidades[p.id] = (grupo.cantidades[p.id] ?: 0) + cant
+            if (cant > 0) {
+                grupo.cantidades[p.id] = cant
+            }
         }
     }
 
@@ -308,19 +339,15 @@ fun pedidosActivosPorProveedor(
     grupos.forEach { (_, grupo) ->
         val ficha = grupo.ficha
         val items = todosLosProductos.mapNotNull { p ->
-            val pertenece = if (ficha != null) perteneceAProveedor(p, ficha, proveedores)
+            val pertenece = if (ficha != null) perteneceAProveedor(p, ficha)
             else resolverProveedorProducto(p, proveedores) == grupo.clavePropia
             if (!pertenece) return@mapNotNull null
             val cant = grupo.cantidades[p.id] ?: 0
             if (cant > 0) {
-                ItemPedidoCompra(
-                    productoId = p.id,
-                    productoNombre = p.name,
-                    presentacion = p.empaque.ifBlank { "Und" },
-                    categoria = p.category,
-                    codigo = p.code,
-                    precioCompra = Math.round(p.purchasePrice * 100.0) / 100.0,
-                    cantidad = cant
+                PresentacionCompraHelper.construirItemPedido(
+                    producto = p,
+                    cantidad = cant,
+                    seleccion = grupo.selecciones[p.id]
                 )
             } else null
         }
@@ -498,16 +525,9 @@ fun formatearCantidadPedidosEnCamino(cant: Int): String = if (cant >= 51) "más 
 data class AntecedentesFicha(
     val saldo: Double = 0.0,
     val tieneFacturasPorId: Boolean = false,
-    val tieneFacturasPorNombre: Boolean = false,
     val tienePedidosPorId: Boolean = false,
-    val tienePedidosPorNombre: Boolean = false,
     val tieneReclamosPorId: Boolean = false,
-    val tieneReclamosPorNombre: Boolean = false,
-    val tieneProductosPorId: Boolean = false,
-    val tieneProductosLegadosPorNombre: Boolean = false,
-    val nombreLegado: String = "",
-    val tieneProductosLegadosPorRuc: Boolean = false,
-    val rucLegado: String = ""
+    val tieneProductosPorId: Boolean = false
 )
 
 /**
@@ -524,52 +544,22 @@ fun evaluarFichaBasura(a: AntecedentesFicha): String? {
         return "Cuenta con facturas registradas en el historial contable. " +
             "Debe darse de baja para conservar la historia de compras."
     }
-    if (a.tieneFacturasPorNombre) {
-        return "Cuenta con facturas registradas bajo su nombre. " +
-            "Debe darse de baja para conservar la historia de compras."
-    }
     if (a.tienePedidosPorId) {
         return "Tiene órdenes de compra asociadas. Debe darse de baja."
-    }
-    if (a.tienePedidosPorNombre) {
-        return "Tiene órdenes de compra registradas bajo su nombre. Debe darse de baja."
     }
     if (a.tieneReclamosPorId) {
         return "Tiene expedientes de reclamo asociados. Debe mantenerse archivado."
     }
-    if (a.tieneReclamosPorNombre) {
-        return "Tiene expedientes de reclamo registrados bajo su nombre. Debe mantenerse archivado."
-    }
     if (a.tieneProductosPorId) {
         return "Tiene productos asignados en inventario. Desvincula o transfiere los productos primero."
-    }
-    if (a.tieneProductosLegadosPorNombre) {
-        val n = a.nombreLegado.ifBlank { "registrado" }
-        return "Tiene productos legados en inventario asociados a '$n'. Desvincula o transfiérelos primero."
-    }
-    if (a.tieneProductosLegadosPorRuc) {
-        return "Tiene productos legados en inventario con su RUC '${a.rucLegado}'. " +
-            "Desvincula o transfiérelos primero."
     }
     return null
 }
 
 /**
- * Agrupación pura de legados por proveedor (verdad única).
- * Solo productos sin proveedorId cuyo texto coincide con un proveedor activo.
+ * Agrupación pura de productos por proveedor cuando todavía no tienen ID.
+ *
+ * Ya no existe: un producto sin `proveedorId` es realmente "Sin proveedor".
+ * La afiliación se hace por ID desde la ficha del proveedor.
  */
-fun agruparLegadosPorProveedor(
-    productos: List<PharmProduct>,
-    proveedoresActivos: List<Proveedor>
-): Map<Proveedor, List<String>> {
-    val mapa = mutableMapOf<Proveedor, MutableList<String>>()
-    for (p in productos) {
-        if (p.proveedorId.trim().isBlank()) {
-            val match = proveedorDeProducto(p, proveedoresActivos)
-            if (match != null) {
-                mapa.getOrPut(match) { mutableListOf() }.add(p.id)
-            }
-        }
-    }
-    return mapa
-}
+

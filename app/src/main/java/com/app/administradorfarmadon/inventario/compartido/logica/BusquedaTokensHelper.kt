@@ -10,9 +10,34 @@ import java.text.Normalizer
  */
 object BusquedaTokensHelper {
 
+    private val REGEX_DIACRITICOS = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val REGEX_SEPARADOR_TOKENS = Regex("[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ_-]+")
+
     fun quitarAcentos(texto: String): String {
         return Normalizer.normalize(texto, Normalizer.Form.NFD)
-            .replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
+            .replace(REGEX_DIACRITICOS, "")
+    }
+
+    /**
+     * Formas de una palabra escrita que deben consultarse para encontrar la
+     * ficha aunque su índice se haya generado con otra caja. El índice actual
+     * se escribe en minúsculas, pero las fichas antiguas pueden traer tokens
+     * capitalizados: sin estas variantes, escribir "amoxicilina" no encuentra
+     * una ficha indexada como "Amoxicilina" y escribir "Amoxicilina" sí.
+     *
+     * Es puro y determinista: no depende de Firebase ni de la sesión.
+     */
+    fun variantesDeConsulta(texto: String): List<String> {
+        val base = texto.trim().lowercase()
+        val sinAcento = quitarAcentos(base)
+        return listOf(
+            base,
+            sinAcento,
+            base.replaceFirstChar { it.uppercase() },
+            sinAcento.replaceFirstChar { it.uppercase() },
+            base.uppercase(),
+            sinAcento.uppercase()
+        ).filter { it.isNotBlank() }.distinct()
     }
 
     /**
@@ -23,7 +48,7 @@ object BusquedaTokensHelper {
     fun generarTokens(texto: String): List<String> {
         if (texto.isBlank()) return emptyList()
         val palabras = texto.lowercase().trim()
-            .split(Regex("[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ_-]+"))
+            .split(REGEX_SEPARADOR_TOKENS)
             .filter { it.isNotBlank() }
 
         val tokens = mutableSetOf<String>()

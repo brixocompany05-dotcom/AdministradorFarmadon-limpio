@@ -1,5 +1,10 @@
 package com.app.administradorfarmadon.configuracion.sucursales.ui.componentes
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
 import com.app.administradorfarmadon.configuracion.sucursales.logica.SucursalesUiState
 import com.app.administradorfarmadon.configuracion.sucursales.logica.TipoErrorGuardado
 import com.app.administradorfarmadon.configuracion.sucursales.ui.componentes.formulario.SucursalExpedienteDetalle
@@ -93,6 +98,7 @@ fun SucursalFormularioPanel(
     val scrollState = rememberScrollState()
     val context = LocalContext.current
     val esPrincipal = state.sucursalSeleccionada?.esPrincipal == true
+    val tecladoVioraVisible = LocalVioraKeyboardController.current?.visible == true
 
     LaunchedEffect(Unit) {
         Configuration.getInstance().userAgentValue = context.packageName
@@ -163,8 +169,15 @@ fun SucursalFormularioPanel(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .then(if (scrollableBody) Modifier.verticalScroll(scrollState) else Modifier)
-                    .imePadding(),
+                    .then(
+                        if (scrollableBody) {
+                            Modifier
+                                .verticalScroll(scrollState)
+                                .padding(bottom = 24.dp)
+                        } else {
+                            Modifier
+                        }
+                    ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // ── Aviso de error con su causa real (R28) ──
@@ -253,24 +266,34 @@ fun SucursalFormularioPanel(
                     SucursalExpedienteDetalle(
                         state = state,
                         esPrincipal = esPrincipal,
+                        onFieldChanged = onFieldChanged,
                         onActivaChanged = onActivaChanged,
                         onAddressSelected = onAddressSelected
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            // Ocultar acciones inferiores mientras Viora está abierto para no estrangular la zona de escritura (R32/Skill 23).
+            AnimatedVisibility(
+                visible = !tecladoVioraVisible,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column {
+                    Spacer(modifier = Modifier.height(16.dp))
 
-            // ── Acciones ──
-            SucursalPanelFooter(
-                state = state,
-                esPrincipal = esPrincipal,
-                onPasoAnterior = onPasoAnterior,
-                onSiguientePaso = onSiguientePaso,
-                onGuardar = onGuardar,
-                onSolicitarEliminar = onSolicitarEliminar,
-                s = s
-            )
+                    // ── Acciones ──
+                    SucursalPanelFooter(
+                        state = state,
+                        esPrincipal = esPrincipal,
+                        onPasoAnterior = onPasoAnterior,
+                        onSiguientePaso = onSiguientePaso,
+                        onGuardar = onGuardar,
+                        onSolicitarEliminar = onSolicitarEliminar,
+                        s = s
+                    )
+                }
+            }
         }
     }
 }

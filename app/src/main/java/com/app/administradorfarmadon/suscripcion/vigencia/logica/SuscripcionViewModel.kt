@@ -98,6 +98,39 @@ class SuscripcionViewModel @JvmOverloads constructor(
     @Volatile private var ultimaEtiquetaEstado: String = ""
 
     /**
+     * Desmontaje total al cerrar sesión: cancela la escucha del contrato y la
+     * alarma de vigencia, y devuelve cada estado a su valor inicial. El
+     * ViewModel vive a nivel de Activity: sin esto seguiría consumiendo
+     * lecturas fuera de sesión con datos de la cuenta que se fue.
+     */
+    fun alCerrarSesion() {
+        alarmaVigenciaJob?.cancel()
+        alarmaVigenciaJob = null
+        escuchaContratoJob?.cancel()
+        escuchaContratoJob = null
+        clienteIdActivo = ""
+        contratoActual = SuscripcionContrato()
+        estadoComercialActual = EstadoComercialFarmacia()
+        primerContratoCargado = false
+        ultimaFechaFinVigencia = null
+        ultimaEtiquetaEstado = ""
+        _vencida.value = false
+        _suspendida.value = false
+        _noVerificable.value = null
+        _estadoBloqueo.value = ValidadorEstadoBloqueo.ESTADO_ACTIVO
+        _puedeReportar.value = true
+        _motivoBloqueo.value = ""
+        _modalidadPausa.value = ""
+        _pausadoDesdeTexto.value = ""
+        _pausadoHastaTexto.value = ""
+        _diasRestantesPausa.value = 0L
+        _planPermiteMultiSede.value = false
+        _featuresPlan.value = emptySet()
+        _isLoading.value = true
+        _errorCarga.value = null
+    }
+
+    /**
      * Único disparador público de inicio. Idempotente y reactivo.
      */
     fun iniciar(clienteId: String) {

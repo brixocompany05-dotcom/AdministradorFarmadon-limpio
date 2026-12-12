@@ -146,7 +146,7 @@ class RegistroFarmaciaViewModelTest {
 
         val mockDocRef = mockk<DocumentReference>(relaxed = true)
         every { mockFirestore.collection("farmaciapp").document("app").collection("solicitudes").document(any()) } returns mockDocRef
-        every { mockDocRef.get() } returns Tasks.forResult(mockDoc)
+        every { mockDocRef.get(com.google.firebase.firestore.Source.SERVER) } returns Tasks.forResult(mockDoc)
 
         viewModel.precargarSolicitudCorreccion("test-uid")
         advanceUntilIdle()
@@ -154,6 +154,6 @@ class RegistroFarmaciaViewModelTest {
         viewModel.ejecutarAccionIncidente(RegistroIncidenteAccion.RecargarSolicitud, {}, {})
         advanceUntilIdle()
 
-        verify(atLeast = 1) { mockDocRef.get() }
+        verify(atLeast = 1) { mockDocRef.get(com.google.firebase.firestore.Source.SERVER) }
     }
 }

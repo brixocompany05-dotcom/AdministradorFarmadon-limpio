@@ -30,6 +30,7 @@ class AlertaSuscripcionViewModel @JvmOverloads constructor(
     val fallaVerificacion: StateFlow<String?> = repository.fallaVerificacion
 
     private var escuchaJob: Job? = null
+    private var reconexionJob: Job? = null
 
     // Error de conexión suprimido en memoria de sesión hasta que el sistema se recupere o cambie el error
     private var ultimoErrorSuprimido: String? = null
@@ -45,7 +46,7 @@ class AlertaSuscripcionViewModel @JvmOverloads constructor(
      * recuperación real y no depende de que otra acción dispare el reintento.
      */
     private fun reintentarAcusesAlReconectar() {
-        viewModelScope.launch {
+        reconexionJob = viewModelScope.launch {
             var estabaOperativo = false
             NetworkHealthMonitor.status.collect { status ->
                 val operativo = status.tieneSalidaInternet
@@ -59,6 +60,21 @@ class AlertaSuscripcionViewModel @JvmOverloads constructor(
                 estabaOperativo = operativo
             }
         }
+    }
+
+    /**
+     * Desmontaje total al cerrar sesión: cancela la escucha de alertas y el
+     * reintento de acuses al reconectar, retira el aviso visible y limpia la
+     * memoria de acuses de la cuenta que se fue.
+     */
+    fun alCerrarSesion() {
+        escuchaJob?.cancel()
+        escuchaJob = null
+        reconexionJob?.cancel()
+        reconexionJob = null
+        ultimoErrorSuprimido = null
+        _alertaVisible.value = null
+        repository.limpiarMemoriaSesion()
     }
 
     fun iniciarEscuchaAlertas() {

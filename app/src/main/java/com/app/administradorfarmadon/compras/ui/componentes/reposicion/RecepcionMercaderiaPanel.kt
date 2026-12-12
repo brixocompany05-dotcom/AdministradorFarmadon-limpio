@@ -1,9 +1,21 @@
 package com.app.administradorfarmadon.compras.ui.componentes.reposicion
 
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.teclado.ui.AplicarBloqueoTecladoVentana
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,15 +35,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.CircularProgressIndicator
+import compose.icons.FeatherIcons
+import compose.icons.feathericons.AlertTriangle
+import compose.icons.feathericons.Check
+import compose.icons.feathericons.ChevronLeft
+import compose.icons.feathericons.Plus
+import compose.icons.feathericons.RotateCcw
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -43,10 +58,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,24 +71,39 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ContenedorVentanaConTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.ModoTecladoViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.SesionViora
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.VioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
+import com.app.administradorfarmadon.configuracion.preferencias_sistema.ux.datos.UxPrefs
+import androidx.compose.runtime.collectAsState
 import com.app.administradorfarmadon.compras.modelo.CausaDiferenciaPapel
 import com.app.administradorfarmadon.compras.modelo.ItemRecepcionEntrega
 import com.app.administradorfarmadon.compras.modelo.LoteExistenteVista
 import com.app.administradorfarmadon.compras.modelo.PedidoCompra
 import com.app.administradorfarmadon.compras.pagos.datos.PagoDetalle
 import com.app.administradorfarmadon.compras.recepcion.logica.RecepcionMercaderiaEstado
+import com.app.administradorfarmadon.compras.recepcion.logica.RecepcionMercaderiaEstado.ResultadoEscaneoRecepcion
+import com.app.administradorfarmadon.compartido.escaneo.ObservadorEscanerHid
+import com.app.administradorfarmadon.compartido.escaneo.ReglasEscanerHid
 import com.app.administradorfarmadon.configuracion.metodospago.modelo.InstanciaPago
+import com.app.administradorfarmadon.configuracion.tutoriales.ui.componentes.BotonGuiaDirecta
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
 import com.app.administradorfarmadon.inventario.compartido.modelo.CategoriaProducto
+import com.app.administradorfarmadon.inventario.compartido.modelo.CreditoDisponibleNota
 import com.app.administradorfarmadon.inventario.compartido.modelo.FacturaCompra
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.AlertaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.CampoEtiquetaApple
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.CargaApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.InsigniaCapsula
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.SeparadorFino
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
+import kotlinx.coroutines.delay
 
 /**
  * Pantalla completa de Recepción Física de Mercadería de Compras.
@@ -92,6 +124,8 @@ fun RecepcionMercaderiaPanel(
     procesando: Boolean = false,
     indiceLotes: Map<String, List<LoteExistenteVista>> = emptyMap(),
     saldoAFavorDisponible: Double = 0.0,
+    /** Notas y devoluciones que formaron el saldo a favor, para mostrarlo sin secretos. */
+    creditosSaldoAFavor: List<CreditoDisponibleNota> = emptyList(),
     metodosPago: List<InstanciaPago> = emptyList(),
     facturasExistentes: List<FacturaCompra> = emptyList(),
     catalogoProductos: List<PharmProduct> = emptyList(),
@@ -169,19 +203,123 @@ fun RecepcionMercaderiaPanel(
         }
     }
 
+    // ── Escaneo con pistola (dispositivo HID) ──
+    // La pantalla intercepta el teclado ANTES que cualquier campo, botón o
+    // BackHandler. Por eso el ENTER de la pistola nunca cierra la recepción ni
+    // activa el botón de volver (la causa del cierre inesperado).
+    val observadorEscaner = remember { ObservadorEscanerHid() }
+    var resultadoEscaneo by remember { mutableStateOf<ResultadoEscaneoRecepcion?>(null) }
+    var codigoSinCoincidencia by remember { mutableStateOf<String?>(null) }
+
+    val capturaEscaneoHabilitada = !mostrarPanelAgregarAdicional &&
+        !mostrarConfirmacionDescuadre &&
+        !mostrarAvisoDescartar
+
+    // Los avisos informativos se retiran solos: no piden un clic de "Cerrar".
+    LaunchedEffect(resultadoEscaneo) {
+        val actual = resultadoEscaneo
+        val seCierraSolo = actual is ResultadoEscaneoRecepcion.Exito ||
+            actual is ResultadoEscaneoRecepcion.CodigoAsignado ||
+            actual is ResultadoEscaneoRecepcion.SinProductosPendientes
+        if (seCierraSolo) {
+            delay(4000L)
+            if (resultadoEscaneo === actual) {
+                resultadoEscaneo = null
+            }
+        }
+    }
+
+    val entregarCodigoEscaneado: (String) -> Unit = entrega@{ codigo ->
+        if (!capturaEscaneoHabilitada || procesando) return@entrega
+        if (estado.edicionBloqueada(procesando, presenciaAjena)) return@entrega
+        when (val resultado = estado.procesarCodigoEscaneado(codigo)) {
+            is ResultadoEscaneoRecepcion.RequiereElegirProductoParaCodigo -> {
+                resultadoEscaneo = null
+                codigoSinCoincidencia = resultado.codigo
+            }
+            null -> Unit
+            else -> resultadoEscaneo = resultado
+        }
+    }
+
+    val manejarTeclaEscaner: (KeyEvent) -> Boolean = teclado@{ evento ->
+        if (evento.type != KeyEventType.KeyDown) return@teclado false
+        val ahora = SystemClock.uptimeMillis()
+        when (evento.key) {
+            Key.Enter, Key.NumPadEnter -> {
+                // "Caliente" = el Enter llegó pegado al código: es de la pistola.
+                val caliente = observadorEscaner.entradaCaliente(ahora)
+                val codigo = observadorEscaner.terminador(ahora)
+                when {
+                    codigo != null -> {
+                        entregarCodigoEscaneado(codigo)
+                        true
+                    }
+                    caliente || observadorEscaner.esSufijoResidual(ahora) -> true
+                    else -> false
+                }
+            }
+            Key.Tab -> {
+                val caliente = observadorEscaner.entradaCaliente(ahora)
+                val codigo = observadorEscaner.terminadorTab(ahora)
+                when {
+                    codigo != null -> {
+                        entregarCodigoEscaneado(codigo)
+                        true
+                    }
+                    caliente -> true
+                    else -> false
+                }
+            }
+            Key.Escape -> {
+                observadorEscaner.reiniciar()
+                codigoSinCoincidencia = null
+                true
+            }
+            else -> {
+                // Los caracteres se OBSERVAN (no se consumen): el campo enfocado
+                // decide si los deja pasar. Así la escritura manual sigue igual.
+                val unicode = evento.nativeKeyEvent.unicodeChar
+                if (unicode != 0) {
+                    val caracter = unicode.toChar()
+                    if (ReglasEscanerHid.esCaracterDeCodigo(caracter)) {
+                        observadorEscaner.caracter(caracter, ahora)
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    // El teclado abierto se detecta aquí (Viora en pantalla o IME del sistema) para despejar
+    // botones inferiores y que todo campo quede siempre legible arriba del teclado (R18).
+    val densidadTeclado = LocalDensity.current
+    val tecladoPadre = LocalVioraKeyboardController.current
+    val tecladoRecepcion = LocalVioraKeyboardController.current
+    val tecladoVioraHabilitado by UxPrefs.tecladoVioraEnPantallaFlow.collectAsState()
+    val tecladoVioraVisible = tecladoRecepcion?.visible == true && tecladoVioraHabilitado
+    val tecladoAbierto = WindowInsets.ime.getBottom(densidadTeclado) > 0 || tecladoVioraVisible
+    val focusManagerRecepcion = LocalFocusManager.current
+
     BackHandler(enabled = !procesando) {
-        if (mostrarPanelAgregarAdicional) {
+        if (tecladoVioraVisible) {
+            tecladoRecepcion?.cerrar()
+            focusManagerRecepcion.clearFocus(force = true)
+        } else if (mostrarPanelAgregarAdicional) {
             mostrarPanelAgregarAdicional = false
+        } else if (codigoSinCoincidencia != null) {
+            codigoSinCoincidencia = null
         } else {
             intentarCerrar()
         }
     }
 
-    // El teclado abierto se detecta aquí para que ambos paneles oculten sus botones
-    // mientras la persona escribe (R18: el campo siempre debe poder leerse).
-    val densidadTeclado = LocalDensity.current
-    val tecladoAbierto = WindowInsets.ime.getBottom(densidadTeclado) > 0
+    DisposableEffect(Unit) {
+        tecladoPadre?.cerrar()
+        onDispose { tecladoRecepcion?.cerrar() }
+    }
 
+    CompositionLocalProvider(LocalVioraKeyboardController provides tecladoRecepcion) {
     Surface(
         // Escudo de toque: la pantalla completa tapa la app de fondo y no deja
         // que un toque en una zona vacía active pestañas o botones de atrás.
@@ -194,12 +332,39 @@ fun RecepcionMercaderiaPanel(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars)
-                .imePadding()
+                .despejarTecladoViora()
                 .onGloballyPositioned { rootY = it.positionInRoot().y }
+                .onPreviewKeyEvent { evento -> manejarTeclaEscaner(evento) }
         ) {
+            val tienePendientesSinLlenar = estado.items.any { it.cantidadPendiente > 0 && it.cantidadRecibir.isBlank() }
+            val edicionBloqueada = estado.edicionBloqueada(procesando, presenciaAjena)
+
+            val tutorialRecepcionId = when {
+                estado.usarSaldoAFavor || estado.saldoAFavorDisponible > 0.01 -> "compras_aplicar_saldo_recepcion"
+                pedido.recepciones.isNotEmpty() || facturaExistente != null -> "compras_recibir_pendiente"
+                estado.numeroFactura.isBlank() || RecepcionMercaderiaEstado.esSinComprobante(estado.numeroFactura) -> "compras_recibir_sin_factura"
+                else -> "compras_recibir_con_factura"
+            }
+
             CabeceraRecepcionMercaderia(
                 pedido = pedido,
                 procesando = procesando,
+                edicionBloqueada = edicionBloqueada,
+                puedeDeshacerLlenado = estado.puedeDeshacerLlenado,
+                tienePendientesSinLlenar = tienePendientesSinLlenar,
+                compacta = tecladoAbierto,
+                tutorialId = tutorialRecepcionId,
+                // La cabecera solo anuncia el estado; el saldo a favor se explica
+                // y se aplica en su banner del panel de liquidación (R15).
+                onAgregarProductoAdicional = {
+                    if (!edicionBloqueada) {
+                        tecladoRecepcion?.cerrar()
+                        focusManagerRecepcion.clearFocus(force = true)
+                        mostrarPanelAgregarAdicional = true
+                    }
+                },
+                onRecibirTodo = { estado.completarCantidadesPendientes() },
+                onDeshacerCantidades = { estado.deshacerLlenado() },
                 onCerrar = intentarCerrar
             )
             AvisoFlotanteOrdenActualizada(
@@ -212,43 +377,26 @@ fun RecepcionMercaderiaPanel(
                 onEntendido = { if (!procesando) onDismiss() }
             )
             AvisoFlotantePresenciaAjena(nombre = presenciaAjena)
-            AvisoFlotanteConflictoLote(
-                conflicto = estado.primerConflictoLote,
-                onCorregir = {
-                    val conflicto = estado.primerConflictoLote
-                    if (conflicto != null) {
-                        val idx = estado.items.indexOfFirst { it.productoNombre == conflicto.productoActualNombre }
-                        if (idx >= 0) {
-                            indexFilaEnFoco = idx
-                        }
-                    }
-                }
-            )
 
 
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 20.dp, vertical = if (tecladoAbierto) 8.dp else 14.dp)
             ) {
                 val anchoDisponible = maxWidth
-                // Cuando el sidebar se expande o contrae, el ancho cambia dinámicamente.
-                // El panel de liquidación se mantiene en un ancho óptimo (entre 320dp y 350dp),
-                // para que NUNCA se aplaste y la matriz de productos tenga todo el ancho libre.
-                val anchoLiquidacion = when {
-                    anchoDisponible >= 960.dp -> 350.dp
-                    anchoDisponible >= 800.dp -> 330.dp
-                    else -> (anchoDisponible * 0.40f).coerceIn(290.dp, 320.dp)
-                }
+                // Proporción equilibrada 64% Productos / 36% Liquidación en tablet horizontal.
+                val anchoLiquidacion = (anchoDisponible * 0.36f).coerceIn(340.dp, 440.dp)
 
                 Row(
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    // Panel Izquierdo: Matriz de Cotejo Apple
+                    // Panel Izquierdo: Matriz de Cotejo Apple con toda la altura disponible
                     RecepcionMatrizProductos(
                         estado = estado,
+                        simboloMoneda = simboloMoneda,
                         indiceLotes = indiceLotes,
                         procesando = procesando,
                         presenciaAjena = presenciaAjena,
@@ -258,8 +406,9 @@ fun RecepcionMercaderiaPanel(
                         onFilaEnFoco = { idx, _ ->
                             indexFilaEnFoco = idx
                         },
-                        onAgregarProductoAdicional = { if (!procesando) mostrarPanelAgregarAdicional = true },
                         onDescartarFaltante = { productoId -> estado.descartarFaltante(productoId) },
+                        resultadoEscaneo = resultadoEscaneo,
+                        onCerrarResultadoEscaneo = { resultadoEscaneo = null },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -290,6 +439,7 @@ fun RecepcionMercaderiaPanel(
                         RecepcionPanelLiquidacion(
                             estado = estado,
                             simboloMoneda = simboloMoneda,
+                            creditosSaldoAFavor = creditosSaldoAFavor,
                             procesando = procesando,
                             errorServidor = errorServidor,
                             errorIndiceLotes = errorIndiceLotes,
@@ -299,6 +449,8 @@ fun RecepcionMercaderiaPanel(
                             tecladoAbierto = tecladoAbierto,
                             onConfirmarDescuadreYAsentar = {
                                 if (procesando) return@RecepcionPanelLiquidacion
+                                tecladoRecepcion?.cerrar()
+                                focusManagerRecepcion.clearFocus(force = true)
                                 val items = estado.construirItemsAAsentar()
                                 if (items != null) {
                                     if (estado.hayDescuadrePapel) {
@@ -331,6 +483,60 @@ fun RecepcionMercaderiaPanel(
                         )
                     }
                 }
+            }
+
+            // Píldoras rápidas de salto entre campos sobre el dock Viora
+            AnimatedVisibility(
+                visible = tecladoVioraVisible
+            ) {
+                tecladoRecepcion?.sesionActiva?.let { sesionActual ->
+                    PanelTecladoRecepcionAcoplado(
+                        controller = tecladoRecepcion,
+                        sesionActual = sesionActual,
+                        estado = estado,
+                        indiceLotes = indiceLotes,
+                        indexFilaEnFoco = indexFilaEnFoco,
+                        simboloMoneda = simboloMoneda,
+                        edicionBloqueada = edicionBloqueada,
+                        onOcultar = {
+                            tecladoRecepcion?.cerrar()
+                            focusManagerRecepcion.clearFocus(force = true)
+                        }
+                    )
+                }
+            }
+        }
+
+        // ── CASO B: selector del código sin coincidencia ──
+        // Panel superpuesto en la MISMA ventana (nunca un diálogo): la recepción
+        // no se cierra por accidente y la pistola sigue capturada por la pantalla.
+        AnimatedVisibility(
+            visible = codigoSinCoincidencia != null,
+            enter = fadeIn(animationSpec = tween(140)) + slideInVertically(animationSpec = tween(140)) { it / 8 },
+            exit = fadeOut(animationSpec = tween(120)) + slideOutVertically(animationSpec = tween(120)) { it / 8 },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            codigoSinCoincidencia?.let { codigo ->
+                SelectorCodigoBarrasRecepcion(
+                    codigo = codigo,
+                    estado = estado,
+                    indiceLotes = indiceLotes,
+                    productoSugeridoId = estado.items.getOrNull(indexFilaEnFoco)?.productoId,
+                    onConfirmar = { productoId, loteNumero ->
+                        estado.asignarCodigoBarrasConLote(productoId, loteNumero, codigo)
+                        codigoSinCoincidencia = null
+                        val fila = estado.items.firstOrNull { it.productoId == productoId }
+                        val resumen = "Código " + codigo + " · " + (fila?.productoNombre ?: "") +
+                            if (loteNumero.isNotBlank()) " · Lote " + loteNumero else ""
+                        resultadoEscaneo = ResultadoEscaneoRecepcion.CodigoAsignado(
+                            indexFila = estado.items.indexOfFirst { it.productoId == productoId },
+                            codigo = codigo,
+                            productoNombre = fila?.productoNombre.orEmpty(),
+                            resumenAccion = resumen
+                        )
+                    },
+                    onCancelar = { codigoSinCoincidencia = null }
+                )
             }
         }
 
@@ -380,7 +586,7 @@ fun RecepcionMercaderiaPanel(
                     mostrarAvisoDescartar = false
                     onDismiss()
                 },
-                icono = Icons.Default.Warning,
+                icono = FeatherIcons.AlertTriangle,
                 colorIcono = EstiloApple.rojo,
                 textoSecundario = "Seguir editando",
                 onSecundario = { mostrarAvisoDescartar = false },
@@ -388,71 +594,386 @@ fun RecepcionMercaderiaPanel(
             )
         }
     }
+    }
 }
 
 /**
- * Cabecera fija de la pantalla de recepción: salida segura, proveedor y orden.
+ * Panel del teclado Apple acoplado al pie de la columna izquierda durante la recepción,
+ * manteniendo visible y operable en todo momento el panel de liquidación y el botón
+ * «Asentar recepción» (R31 / R32).
+ */
+@Composable
+private fun PanelTecladoRecepcionAcoplado(
+    controller: VioraKeyboardController?,
+    sesionActual: SesionViora,
+    estado: RecepcionMercaderiaEstado,
+    indiceLotes: Map<String, List<LoteExistenteVista>>,
+    indexFilaEnFoco: Int,
+    simboloMoneda: String,
+    edicionBloqueada: Boolean,
+    onOcultar: () -> Unit
+) {
+    val filaActiva = estado.items.getOrNull(indexFilaEnFoco.coerceAtLeast(0))
+        ?: estado.items.firstOrNull { !it.esCompleta }
+        ?: estado.items.firstOrNull()
+
+    data class CampoAccesoRecepcion(
+        val id: String,
+        val etiquetaPill: String,
+        val etiquetaTeclado: String,
+        val valorActual: String,
+        val modo: ModoTecladoViora,
+        val placeholder: String,
+        val maxLen: Int,
+        val habilitar: Boolean,
+        val onChange: (String) -> Unit
+    )
+
+    val camposRapidos = buildList {
+        if (filaActiva != null && !filaActiva.esCompleta) {
+            add(
+                CampoAccesoRecepcion(
+                    id = "rec_cant_${filaActiva.productoId}",
+                    etiquetaPill = "Cantidad",
+                    etiquetaTeclado = "Cantidad · ${filaActiva.productoNombre}",
+                    valorActual = filaActiva.cantidadRecibir,
+                    modo = ModoTecladoViora.NUMERICO_ENTERO,
+                    placeholder = "0",
+                    maxLen = 6,
+                    habilitar = !edicionBloqueada,
+                    onChange = { str ->
+                        filaActiva.cantidadRecibir = str.filter { it.isDigit() }
+                        estado.invalidarDeshacerLlenado()
+                    }
+                )
+            )
+            add(
+                CampoAccesoRecepcion(
+                    id = "rec_lote_${filaActiva.productoId}",
+                    etiquetaPill = "Lote",
+                    etiquetaTeclado = "Lote",
+                    valorActual = filaActiva.loteNumero,
+                    modo = ModoTecladoViora.CODIGO_DOCUMENTO,
+                    placeholder = "LOT-01",
+                    maxLen = 60,
+                    habilitar = !edicionBloqueada,
+                    onChange = { entrada ->
+                        val nuevoLote = entrada.uppercase()
+                            .replace("\n", "")
+                            .replace("\r", "")
+                            .replace("\t", "")
+                        filaActiva.loteNumero = nuevoLote
+                        val loteExistente = filaActiva.loteExistenteMismoProducto(indiceLotes)
+                        if (loteExistente != null &&
+                            loteExistente.vencimiento.isNotBlank() &&
+                            filaActiva.vencimiento.isBlank()
+                        ) {
+                            filaActiva.vencimiento = loteExistente.vencimiento
+                        }
+                    }
+                )
+            )
+            add(
+                CampoAccesoRecepcion(
+                    id = "rec_costo_${filaActiva.productoId}",
+                    etiquetaPill = "Costo",
+                    etiquetaTeclado = "Costo ($simboloMoneda)",
+                    valorActual = filaActiva.costoUnitario,
+                    modo = ModoTecladoViora.NUMERICO_DECIMAL,
+                    placeholder = filaActiva.costoReferenciaPlaceholder,
+                    maxLen = 14,
+                    habilitar = !edicionBloqueada,
+                    onChange = { entrada ->
+                        filaActiva.costoUnitario = entrada.filter { c ->
+                            c.isDigit() || c == '.' || c == ','
+                        }
+                        filaActiva.costoModificado = true
+                    }
+                )
+            )
+            add(
+                CampoAccesoRecepcion(
+                    id = "rec_bonif_${filaActiva.productoId}",
+                    etiquetaPill = "Bonif.",
+                    etiquetaTeclado = "Bonif.",
+                    valorActual = filaActiva.bonificacionGratis,
+                    modo = ModoTecladoViora.NUMERICO_ENTERO,
+                    placeholder = "0",
+                    maxLen = 6,
+                    habilitar = !edicionBloqueada,
+                    onChange = { entrada ->
+                        filaActiva.bonificacionGratis = entrada.filter { it.isDigit() }
+                    }
+                )
+            )
+        }
+        if (!estado.facturaContinua) {
+            add(
+                CampoAccesoRecepcion(
+                    id = "rec_num_factura",
+                    etiquetaPill = "Comprobante",
+                    etiquetaTeclado = "N° de comprobante",
+                    valorActual = estado.numeroFactura,
+                    modo = ModoTecladoViora.CODIGO_DOCUMENTO,
+                    placeholder = "F001-0000",
+                    maxLen = 40,
+                    habilitar = !edicionBloqueada,
+                    onChange = { estado.onFacturaChanged(it) }
+                )
+            )
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = EstiloApple.fondoTarjeta,
+        shape = RoundedCornerShape(EstiloApple.radioPanel),
+        border = BorderStroke(0.5.dp, FDColors.Border)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 4.dp)
+        ) {
+            if (camposRapidos.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    camposRapidos.forEach { campo ->
+                        val activo = sesionActual.idCampo == campo.id
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = if (activo) EstiloApple.acento else EstiloApple.fondoPista,
+                            border = BorderStroke(
+                                0.5.dp,
+                                if (activo) EstiloApple.acento else EstiloApple.bordeSubbloque
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable(enabled = campo.habilitar) {
+                                    controller?.abrirCampo(
+                                        idCampo = campo.id,
+                                        etiqueta = campo.etiquetaTeclado,
+                                        valorActual = campo.valorActual,
+                                        modo = campo.modo,
+                                        placeholder = campo.placeholder,
+                                        longitudMaxima = campo.maxLen,
+                                        alCambiarValor = campo.onChange
+                                    )
+                                }
+                        ) {
+                            Text(
+                                text = campo.etiquetaPill,
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = if (activo) Color.White else FDColors.TextSecondary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+        }
+    }
+}
+
+/**
+ * Cabecera fija de la pantalla de recepción: salida segura, proveedor, orden y acciones rápidas.
  *
  * La salida se bloquea mientras la recepción se está asentando para que nadie
  * cierre la pantalla a mitad de una escritura.
  *
  * @param pedido Orden de compra que se está recibiendo.
  * @param procesando Indica si la recepción se está guardando en Firebase.
+ * @param edicionBloqueada Indica si otra persona tiene tomada la orden o se está guardando.
+ * @param puedeDeshacerLlenado Indica si existe un llenado rápido previo que puede revertirse.
+ * @param tienePendientesSinLlenar Indica si quedan filas pendientes sin cantidad capturada.
+ * @param onAgregarProductoAdicional Abre el selector para agregar un producto adicional.
+ * @param onRecibirTodo Completa en un toque las cantidades pendientes de la orden.
+ * @param onDeshacerCantidades Restaura las cantidades previas al llenado rápido.
  * @param onCerrar Acción de volver a compras (pide confirmación si hay datos escritos).
  */
 @Composable
 private fun CabeceraRecepcionMercaderia(
     pedido: PedidoCompra,
     procesando: Boolean,
+    edicionBloqueada: Boolean = false,
+    puedeDeshacerLlenado: Boolean = false,
+    tienePendientesSinLlenar: Boolean = false,
+    compacta: Boolean = false,
+    tutorialId: String = "compras_recibir_con_factura",
+    onAgregarProductoAdicional: () -> Unit = {},
+    onRecibirTodo: () -> Unit = {},
+    onDeshacerCantidades: () -> Unit = {},
     onCerrar: () -> Unit
 ) {
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = if (compacta) 6.dp else 10.dp, bottom = if (compacta) 6.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
+            Surface(
+                shape = CircleShape,
+                color = EstiloApple.fondoTarjeta,
+                border = BorderStroke(0.5.dp, FDColors.Border),
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(EstiloApple.fondoPista)
-                    .toqueApple(enabled = !procesando, onClick = onCerrar),
-                contentAlignment = Alignment.Center
+                    .size(38.dp)
+                    .toqueApple(enabled = !procesando, onClick = onCerrar)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Volver a compras",
-                    tint = FDColors.TextPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = FeatherIcons.ChevronLeft,
+                        contentDescription = "Volver a compras",
+                        tint = FDColors.TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = pedido.proveedorNombre,
-                    style = EstiloApple.cuerpo.copy(
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.4).sp
-                    ),
-                    color = FDColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Recepción física · ${pedido.numeroOrden.ifBlank { "orden sin número" }}",
-                    style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                    color = FDColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = pedido.proveedorNombre,
+                        style = EstiloApple.cuerpo.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp
+                        ),
+                        color = FDColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = EstiloApple.fondoPista
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (procesando) EstiloApple.ambar else EstiloApple.acento)
+                            )
+                            Text(
+                                text = if (procesando) "Asentando…" else "En recepción",
+                                style = EstiloApple.auxiliar.copy(
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = FDColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Recepción física de orden ·",
+                        style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                        color = FDColors.TextSecondary,
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(EstiloApple.fondoPista)
+                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = pedido.numeroOrden.ifBlank { "SIN-ORDEN" },
+                            style = EstiloApple.auxiliar.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = FDColors.TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
-            InsigniaCapsula(
-                texto = if (procesando) "Asentando…" else "Recibiendo",
-                color = if (procesando) EstiloApple.ambar else EstiloApple.acento
-            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = EstiloApple.fondoTarjeta,
+                    border = BorderStroke(0.5.dp, FDColors.Border),
+                    modifier = Modifier
+                        .toqueApple(
+                            enabled = !edicionBloqueada,
+                            onClick = onAgregarProductoAdicional
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = FeatherIcons.Plus,
+                            contentDescription = null,
+                            tint = if (!edicionBloqueada) FDColors.TextPrimary else FDColors.TextTertiary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Agregar producto",
+                            style = EstiloApple.cuerpo.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = if (!edicionBloqueada) FDColors.TextPrimary else FDColors.TextTertiary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (puedeDeshacerLlenado) {
+                    BotonPastilla(
+                        texto = "Deshacer todo",
+                        onClick = onDeshacerCantidades,
+                        icono = FeatherIcons.RotateCcw,
+                        destacado = true,
+                        habilitado = !edicionBloqueada
+                    )
+                } else if (tienePendientesSinLlenar) {
+                    BotonPastilla(
+                        texto = "Recibir todo",
+                        onClick = onRecibirTodo,
+                        icono = FeatherIcons.Check,
+                        principal = true,
+                        habilitado = !edicionBloqueada
+                    )
+                }
+
+                BotonGuiaDirecta(tutorialId = tutorialId)
+            }
         }
         SeparadorFino()
     }
@@ -482,10 +1003,10 @@ fun RecepcionMercaderiaCargando() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(28.dp),
-                    color = EstiloApple.acento,
-                    strokeWidth = 2.5.dp
+                CargaApple(
+                    size = 28.dp,
+                    strokeWidth = 2.5.dp,
+                    color = EstiloApple.acento
                 )
                 Text(
                     text = "Preparando la recepción",
@@ -536,25 +1057,29 @@ private fun DialogoDescuadreApple(
         onDismissRequest = onVolver,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.70f else 0.45f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
+        AplicarBloqueoTecladoVentana()
+        ContenedorVentanaConTecladoViora {
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 470.dp)
-                    .padding(24.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = EstiloApple.fondoTarjeta,
-                border = BorderStroke(0.5.dp, FDColors.Border),
-                shadowElevation = 16.dp
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (FDColors.isDark) 0.70f else 0.45f)),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Surface(
+                    modifier = Modifier
+                        .widthIn(max = 470.dp)
+                        .padding(24.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = EstiloApple.fondoTarjeta,
+                    border = BorderStroke(0.5.dp, FDColors.Border),
+                    shadowElevation = 16.dp
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -567,7 +1092,7 @@ private fun DialogoDescuadreApple(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Warning,
+                                imageVector = FeatherIcons.AlertTriangle,
                                 contentDescription = null,
                                 tint = EstiloApple.ambar,
                                 modifier = Modifier.size(20.dp)
@@ -636,7 +1161,7 @@ private fun DialogoDescuadreApple(
                             ) {
                                 if (sel) {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        imageVector = FeatherIcons.Check,
                                         contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(13.dp)
@@ -685,6 +1210,7 @@ private fun DialogoDescuadreApple(
                             cargando = procesando,
                             modifier = Modifier.weight(1f)
                         )
+                    }
                     }
                 }
             }

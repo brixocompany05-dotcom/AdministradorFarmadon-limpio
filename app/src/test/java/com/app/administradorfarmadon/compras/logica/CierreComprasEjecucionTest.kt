@@ -231,6 +231,50 @@ class CierreComprasEjecucionTest {
         assertEquals(50.0, disponibles[0].montoDisponible, 0.0001)
     }
 
+    @Test
+    fun `reconciliacion negativa se atribuye a la unica nota de su factura`() {
+        // Caso real: una nota quedó registrada por S/ 20.00 y un ajuste
+        // posterior de −S/ 19.90 corrigió el excedente. El detalle debe
+        // mostrar la nota con S/ 0.10 disponible, no S/ 20.00.
+        val historial = listOf(
+            MovimientoSaldoProveedor(
+                id = "RECLAMO-1",
+                tipo = "SALDO_A_FAVOR_NOTA_CREDITO",
+                monto = 20.0,
+                creditoId = "RECLAMO-1",
+                facturaId = "fact-1",
+                facturaNumero = "F001-0001",
+                numeroDocumento = "NC-TEST-008",
+                fechaLegible = "07/11/2026",
+                usuarioNombre = "Ana"
+            ),
+            MovimientoSaldoProveedor(
+                id = "RECLAMO-1-reconciliacion",
+                tipo = "RECONCILIACION_SALDO_A_FAVOR",
+                monto = -19.90,
+                // El ajuste viejo no trae el creditoId de la nota.
+                creditoId = "RECLAMO-1-reconciliacion",
+                facturaId = "fact-1",
+                facturaNumero = "F001-0001",
+                numeroDocumento = "NC-TEST-008"
+            )
+        )
+
+        val proveedor = Proveedor(
+            id = "prov-1",
+            nombre = "Droguería Test",
+            saldoAFavor = 0.10,
+            historialSaldoAFavor = historial
+        )
+
+        val disponibles = proveedor.calcularCreditosDisponibles()
+
+        assertEquals(1, disponibles.size)
+        assertEquals("NC-TEST-008", disponibles[0].numeroDocumento)
+        assertEquals(20.0, disponibles[0].montoOriginal, 0.0001)
+        assertEquals(0.10, disponibles[0].montoDisponible, 0.0001)
+    }
+
     // ── BLOQUE 2: MENSAJE HONESTO DE FACTURA ANEXADA ──
 
     @Test

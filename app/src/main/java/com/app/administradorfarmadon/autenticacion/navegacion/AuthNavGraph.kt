@@ -1,14 +1,20 @@
 package com.app.administradorfarmadon.autenticacion.navegacion
 
 import android.net.Uri
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.app.administradorfarmadon.autenticacion.compartido.ui.AnimacionesM3E
 import com.app.administradorfarmadon.autenticacion.expediente.logica.ConsultarExpedienteViewModel
 import com.app.administradorfarmadon.autenticacion.expediente.ui.ConsultarExpedienteScreen
 import com.app.administradorfarmadon.autenticacion.login.logica.LoginViewModel
@@ -32,7 +38,22 @@ fun AuthNavGraph(
 
     NavHost(
         navController = navController,
-        startDestination = "login"
+        startDestination = "login",
+        enterTransition = {
+            slideInHorizontally(AnimacionesM3E.defaultSpatial<IntOffset>()) { it / 6 } +
+                fadeIn(AnimacionesM3E.fastEffects())
+        },
+        exitTransition = {
+            fadeOut(AnimacionesM3E.fastEffects())
+        },
+        popEnterTransition = {
+            slideInHorizontally(AnimacionesM3E.defaultSpatial<IntOffset>()) { -it / 6 } +
+                fadeIn(AnimacionesM3E.fastEffects())
+        },
+        popExitTransition = {
+            slideOutHorizontally(AnimacionesM3E.fastSpatial<IntOffset>()) { it / 4 } +
+                fadeOut(AnimacionesM3E.fastEffects())
+        }
     ) {
         composable(
             route = "login?email={email}",

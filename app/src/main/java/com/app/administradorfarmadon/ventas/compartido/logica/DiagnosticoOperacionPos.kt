@@ -159,6 +159,16 @@ object DiagnosticoOperacionPos {
         )
     }
 
+    /**
+     * R28: solo dos causas admiten un reintento consciente con la misma
+     * identidad (la huella idempotente hace que reintentar nunca duplique).
+     * Sesión/permiso se resuelven re-ingresando; un conflicto o un error de
+     * negocio se resuelven revisando datos, no re-presionando el botón.
+     */
+    fun esReintentable(tipo: TipoFallaOperacionPos): Boolean =
+        tipo == TipoFallaOperacionPos.SIN_CONEXION_RED ||
+            tipo == TipoFallaOperacionPos.LIMITE_SERVIDOR_SATURADO
+
     private fun esFallaDeConexion(t: Throwable): Boolean {
         if (t is UnknownHostException || t is SocketTimeoutException || t is TimeoutException || t is FirebaseNetworkException) return true
         if (t is FirebaseFirestoreException) {

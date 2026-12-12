@@ -42,16 +42,6 @@ class LecturaAcotadaInventarioTest {
     )
 
     @Test
-    fun `el tope de la escucha vieja nunca baja de uno ni pasa de doscientos`() {
-        assertEquals(200, InventarioFirestoreRepository.LIMITE_ESCUCHA_LEGACY)
-        assertEquals(1, InventarioFirestoreRepository.normalizarLimiteEscucha(0))
-        assertEquals(1, InventarioFirestoreRepository.normalizarLimiteEscucha(-50))
-        assertEquals(50, InventarioFirestoreRepository.normalizarLimiteEscucha(50))
-        assertEquals(200, InventarioFirestoreRepository.normalizarLimiteEscucha(200))
-        assertEquals(200, InventarioFirestoreRepository.normalizarLimiteEscucha(9999))
-    }
-
-    @Test
     fun `el estado manda en stock bajo aunque haya existencia`() {
         assertTrue(InventarioFirestoreRepository.esStockBajo(ficha(estado = "Stock bajo")))
         assertTrue(InventarioFirestoreRepository.esStockBajo(ficha(estado = "Agotado")))
@@ -60,7 +50,21 @@ class LecturaAcotadaInventarioTest {
     @Test
     fun `la existencia bajo el minimo marca stock bajo`() {
         assertTrue(InventarioFirestoreRepository.esStockBajo(ficha(existenciaFisica = 4.0, minimo = 5)))
-        assertTrue(InventarioFirestoreRepository.esStockBajo(ficha(existencia = 5, existenciaFisica = 99.0, minimo = 5)))
+    }
+
+    @Test
+    fun `estar justo en el minimo no marca stock bajo`() {
+        // 1 caja con mínimo 1 no está por debajo: está en el punto de reposición.
+        assertFalse(
+            InventarioFirestoreRepository.esStockBajo(
+                ficha(existencia = 5, existenciaFisica = 5.0, minimo = 5)
+            )
+        )
+        assertFalse(
+            InventarioFirestoreRepository.esStockBajo(
+                ficha(existencia = 5, existenciaFisica = 99.0, minimo = 5)
+            )
+        )
     }
 
     @Test

@@ -8,8 +8,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,15 +18,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +52,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.LocalVioraKeyboardController
+import com.app.administradorfarmadon.compartido.ui.teclado.viora.despejarTecladoViora
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.app.administradorfarmadon.autenticacion.registro.paso1_datos.ui.AddressPickerDialog
@@ -116,12 +117,25 @@ fun SucursalesScreen(
 
     val focusManagerSuc = LocalFocusManager.current
     val keyboardControllerSuc = LocalSoftwareKeyboardController.current
+    val controllerVioraSuc = LocalVioraKeyboardController.current
     val densitySuc = LocalDensity.current
-    val isKeyboardVisibleSuc = WindowInsets.ime.getBottom(densitySuc) > 0
+    val isKeyboardVisibleSuc = (controllerVioraSuc?.visible == true) || WindowInsets.ime.getBottom(densitySuc) > 0
+    val abrirSelectorMapa = {
+        controllerVioraSuc?.cerrar()
+        focusManagerSuc.clearFocus(force = true)
+        mostrarSelectorMapa = true
+    }
+
+    // Al cambiar de sede o avanzar de paso, cerrar Viora para no heredar foco del expediente anterior.
+    LaunchedEffect(state.sucursalSeleccionada?.id, state.esModoCreacion, state.pasoActual) {
+        controllerVioraSuc?.cerrar()
+        focusManagerSuc.clearFocus(force = true)
+    }
 
     BackHandler(enabled = true) {
         when {
             isKeyboardVisibleSuc -> {
+                controllerVioraSuc?.cerrar()
                 keyboardControllerSuc?.hide()
                 focusManagerSuc.clearFocus(force = true)
             }
@@ -196,22 +210,27 @@ fun SucursalesScreen(
         modifier = modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars)
-            .imePadding()
-            .background(EstiloApple.fondoAgrupado)
+            .despejarTecladoViora()
+            .background(EstiloApple.fondoAgrupado),
+        contentAlignment = Alignment.TopCenter
     ) {
-        val isWide = maxWidth >= 880.dp
+        val isWide = maxWidth >= 820.dp
+        val factorDirectorio = 0.36f
+        val factorExpediente = 0.64f
 
         Column(
             modifier = Modifier
+                .widthIn(max = 1080.dp)
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // ── 1. CABECERA ──
             BarraSuperiorSucursales(
-                sedesActivas = state.sedesActivas,
+                sedesOcupadas = state.sedesOcupadas,
                 maxSucursales = state.maxSucursales,
                 limiteNoConfigurado = state.limiteNoConfigurado,
+                planPermiteMultiSede = state.planPermiteMultiSede,
                 onVolver = {
                     if (panelAbierto) viewModel.solicitarCerrarPanel() else viewModel.solicitarVolver(onVolver)
                 }
@@ -233,29 +252,33 @@ fun SucursalesScreen(
                 )
             }
 
-            // ── 3. FILTRO POR ESTADO ──
-            SegmentoAppleControl(
-                segmentos = listOf(
-                    SegmentoApple(
-                        clave = "TODAS",
+            // ── 3. FILTRO POR ESTADO como texto (solo útil cuando el plan permite varias sedes o existen varias) ──
+            if (state.planPermiteMultiSede || state.sucursales.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ElementoFiltroSucursales(
                         etiqueta = "Todas",
-                        conteo = state.sucursales.size
-                    ),
-                    SegmentoApple(
-                        clave = "OPERANDO",
-                        etiqueta = "Operando",
-                        conteo = state.sucursales.count { it.activa }
-                    ),
-                    SegmentoApple(
-                        clave = "MANTENIMIENTO",
-                        etiqueta = "Mantenimiento",
-                        conteo = state.sucursales.count { !it.activa }
+                        conteo = state.sucursales.size,
+                        activo = state.filtroEstado == "TODAS",
+                        onClick = { viewModel.setFiltroEstado("TODAS") }
                     )
-                ),
-                seleccionado = state.filtroEstado,
-                onSeleccion = { viewModel.setFiltroEstado(it) },
-                modifier = Modifier.fillMaxWidth()
-            )
+                    ElementoFiltroSucursales(
+                        etiqueta = "Operando",
+                        conteo = state.sucursales.count { it.activa },
+                        activo = state.filtroEstado == "OPERANDO",
+                        onClick = { viewModel.setFiltroEstado("OPERANDO") }
+                    )
+                    ElementoFiltroSucursales(
+                        etiqueta = "Mantenimiento",
+                        conteo = state.sucursales.count { !it.activa },
+                        activo = state.filtroEstado == "MANTENIMIENTO",
+                        onClick = { viewModel.setFiltroEstado("MANTENIMIENTO") }
+                    )
+                }
+            }
 
             // ── 4. PANELES DE TRABAJO ──
             if (isWide) {
@@ -263,9 +286,10 @@ fun SucursalesScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    // Directorio de Sedes (35% del ancho)
+                    // Directorio de Sedes (36% del ancho, abraza la lista sin vacío inferior)
                     SucursalesDirectorioPanel(
                         state = state,
                         onSeleccionarSucursal = viewModel::solicitarSeleccionarSucursal,
@@ -273,22 +297,18 @@ fun SucursalesScreen(
                         listState = listState,
                         isWide = true,
                         s = s,
-                        modifier = Modifier
-                            .weight(0.35f)
-                            .fillMaxHeight()
+                        modifier = Modifier.weight(factorDirectorio)
                     )
 
-                    // Expediente de la Sede (65% del ancho)
-                    Box(modifier = Modifier
-                        .weight(0.65f)
-                        .fillMaxHeight()) {
+                    // Expediente de la Sede (64% del ancho)
+                    Box(modifier = Modifier.weight(factorExpediente)) {
                         if (panelAbierto) {
                             SucursalFormularioPanel(
                                 state = state,
                                 onFieldChanged = viewModel::onFieldChanged,
                                 onActivaChanged = viewModel::onActivaChanged,
                                 onPagoSeleccionadoChanged = viewModel::onPagoSeleccionadoChanged,
-                                onOpenMapPicker = { mostrarSelectorMapa = true },
+                                onOpenMapPicker = abrirSelectorMapa,
                                 onSiguientePaso = viewModel::avanzarPasoCreacion,
                                 onPasoAnterior = viewModel::retrocederPasoCreacion,
                                 onGuardar = viewModel::guardarSucursal,
@@ -313,7 +333,7 @@ fun SucursalesScreen(
                             onFieldChanged = viewModel::onFieldChanged,
                             onActivaChanged = viewModel::onActivaChanged,
                             onPagoSeleccionadoChanged = viewModel::onPagoSeleccionadoChanged,
-                            onOpenMapPicker = { mostrarSelectorMapa = true },
+                            onOpenMapPicker = abrirSelectorMapa,
                             onSiguientePaso = viewModel::avanzarPasoCreacion,
                             onPasoAnterior = viewModel::retrocederPasoCreacion,
                             onGuardar = viewModel::guardarSucursal,
@@ -349,16 +369,17 @@ fun SucursalesScreen(
  * Barra superior de iOS: botón de volver circular, título grande con su línea
  * de apoyo y, a la derecha, la cuenta real de sedes del plan.
  *
- * @param sedesActivas Cuántas sedes están operando.
+ * @param sedesOcupadas Cuántas sedes existen y ocupan cupo (incluye mantenimiento).
  * @param maxSucursales Cupo máximo del plan.
  * @param limiteNoConfigurado true si BRIXO no configuró el tope.
  * @param onVolver Aviso al volver.
  */
 @Composable
 private fun BarraSuperiorSucursales(
-    sedesActivas: Int,
+    sedesOcupadas: Int,
     maxSucursales: Int,
     limiteNoConfigurado: Boolean,
+    planPermiteMultiSede: Boolean,
     onVolver: () -> Unit
 ) {
     Row(
@@ -369,7 +390,7 @@ private fun BarraSuperiorSucursales(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
-                .background(EstiloApple.fondoPista)
+                .background(EstiloApple.fondoTarjeta)
                 .clickable { onVolver() },
             contentAlignment = Alignment.Center
         ) {
@@ -385,9 +406,9 @@ private fun BarraSuperiorSucursales(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Sedes y Sucursales",
+                text = if (planPermiteMultiSede) "Sedes y Sucursales" else "Mi sede",
                 style = EstiloApple.cuerpo.copy(
-                    fontSize = 24.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.4).sp
                 ),
@@ -396,7 +417,11 @@ private fun BarraSuperiorSucursales(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Administración de locales, direcciones físicas y series de facturación",
+                text = if (planPermiteMultiSede) {
+                    "Administración de locales, direcciones físicas y series de facturación"
+                } else {
+                    "Dirección física y series de facturación de tu local"
+                },
                 style = EstiloApple.cuerpoPequeno.copy(fontSize = 13.sp),
                 color = FDColors.TextSecondary,
                 maxLines = 2,
@@ -421,13 +446,63 @@ private fun BarraSuperiorSucursales(
                 modifier = Modifier.size(14.dp)
             )
             Text(
-                text = "$sedesActivas de ${if (limiteNoConfigurado) "∞" else maxSucursales} sedes",
+                text = if (!planPermiteMultiSede && !limiteNoConfigurado && maxSucursales <= 1) {
+                    if (sedesOcupadas == 1) "1 sede activa" else "$sedesOcupadas sede"
+                } else {
+                    "$sedesOcupadas de ${if (limiteNoConfigurado) "∞" else maxSucursales} sedes"
+                },
                 style = EstiloApple.cuerpoPequeno.copy(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 ),
                 color = FDColors.TextPrimary,
                 maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Filtro de sedes como texto tranquilo (R31): el activo va en tinta de
+ * título con conteo en acento, el resto en gris; sin riel gris pesado.
+ *
+ * @param etiqueta Nombre corto del filtro.
+ * @param conteo Cuántas sedes lo cumplen.
+ * @param activo true si filtra ahora.
+ * @param onClick Aviso al tocar.
+ */
+@Composable
+private fun ElementoFiltroSucursales(
+    etiqueta: String,
+    conteo: Int,
+    activo: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = etiqueta,
+            style = EstiloApple.auxiliar.copy(
+                fontSize = 13.sp,
+                fontWeight = if (activo) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (activo) EstiloApple.textoTitulo else EstiloApple.textoSecundario
+            ),
+            maxLines = 1
+        )
+        if (conteo > 0) {
+            Text(
+                text = conteo.toString(),
+                style = EstiloApple.auxiliar.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (activo) EstiloApple.acento else EstiloApple.textoSecundario.copy(alpha = 0.75f)
+                )
             )
         }
     }
@@ -441,15 +516,9 @@ private fun BarraSuperiorSucursales(
 private fun TarjetaApple(contenido: @Composable () -> Unit) {
     Surface(
         color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(EstiloApple.radioTarjeta),
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, FDColors.Border),
-        modifier = Modifier
-            .fillMaxSize()
-            .border(
-                width = 0.5.dp,
-                color = FDColors.Border,
-                shape = RoundedCornerShape(EstiloApple.radioTarjeta)
-            )
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(0.5.dp, FDColors.Border),
+        modifier = Modifier.fillMaxWidth()
     ) {
         contenido()
     }

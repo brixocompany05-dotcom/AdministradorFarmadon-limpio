@@ -1,4 +1,4 @@
-﻿package com.app.administradorfarmadon.autenticacion.expediente.logica
+package com.app.administradorfarmadon.autenticacion.expediente.logica
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 
 data class ConsultarExpedienteUiState(
     val ruc: String = "",
+    val email: String = "",
     val cargando: Boolean = false,
     val resultado: ResultadoExpediente? = null,
     val errorValidacion: String? = null
@@ -34,16 +35,27 @@ class ConsultarExpedienteViewModel @JvmOverloads constructor(
         _state.update { it.copy(ruc = ruc.normalizarDocumento(), resultado = null, errorValidacion = null) }
     }
 
+    fun onEmailChanged(email: String) {
+        escuchaJob?.cancel()
+        escuchaJob = null
+        _state.update { it.copy(email = email.trim(), resultado = null, errorValidacion = null) }
+    }
+
     fun consultar() {
         val ruc = _state.value.ruc.normalizarDocumento()
+        val email = _state.value.email.trim()
         if (ruc.length < 8) {
             _state.update { it.copy(errorValidacion = "Ingresa tu RUC o DNI válido") }
+            return
+        }
+        if (email.isBlank() || !email.contains("@")) {
+            _state.update { it.copy(errorValidacion = "Ingresa el correo con el que registraste la farmacia") }
             return
         }
         _state.update { it.copy(cargando = true, resultado = null, errorValidacion = null) }
         escuchaJob?.cancel()
         escuchaJob = viewModelScope.launch {
-            useCase.observar(ruc).collect { res ->
+            useCase.observar(ruc, email).collect { res ->
                 _state.update { it.copy(cargando = false, resultado = res) }
             }
         }

@@ -1,4 +1,5 @@
 package com.app.administradorfarmadon.inventario.compartido.datos
+import com.app.administradorfarmadon.compartido.datos.cerrarPorErrorEscucha
 
 import android.util.Log
 import com.app.administradorfarmadon.autenticacion.login.datos.SessionManager
@@ -107,6 +108,19 @@ class FacturaCompraRepository(
                         val finalCostoUnit = if (cUnit > 0) cUnit else if (cantComp > 0 && cTot > 0) cTot / cantComp else 0.0
                         val finalCostoTot = if (cTot > 0) cTot else if (cUnit > 0 && cantComp > 0) cUnit * cantComp else 0.0
 
+                        // El contenido de las presentaciones se congela al recibir la
+                        // factura: una nota posterior no depende de cómo esté hoy el
+                        // producto ni de que alguien haya editado sus presentaciones.
+                        val presentacionesRaw = itemMap["contenidoPresentaciones"] as? Map<*, *>
+                        val contenidoPresentaciones = presentacionesRaw
+                            ?.mapNotNull { (clave, valor) ->
+                                val nombre = (clave as? String)?.trim().orEmpty()
+                                val contenido = (valor as? Number)?.toDouble() ?: 0.0
+                                if (nombre.isNotBlank() && contenido > 0.0) nombre to contenido else null
+                            }
+                            ?.toMap()
+                            ?: emptyMap()
+
                         ItemFacturaCompra(
                             productoId = itemMap["productoId"] as? String ?: (itemMap["id"] as? String ?: ""),
                             productoNombre = pNombre,
@@ -117,7 +131,10 @@ class FacturaCompraRepository(
                             cantidadComprada = cantComp,
                             bonificacionGratis = (itemMap["bonificacionGratis"] as? Number)?.toDouble() ?: 0.0,
                             costoTotal = finalCostoTot,
-                            costoUnitario = finalCostoUnit
+                            costoUnitario = finalCostoUnit,
+                            factorContenido = (itemMap["factorContenido"] as? Number)?.toDouble() ?: 0.0,
+                            unidadContenido = itemMap["unidadContenido"] as? String ?: "",
+                            contenidoPresentaciones = contenidoPresentaciones
                         )
                     } else null
                 } ?: emptyList()
@@ -185,16 +202,29 @@ class FacturaCompraRepository(
                             productoNombre = aMap["productoNombre"] as? String ?: "",
                             loteNumero = aMap["loteNumero"] as? String ?: "",
                             cantidad = (aMap["cantidad"] as? Number)?.toDouble() ?: 0.0,
+                            cantidadTexto = aMap["cantidadTexto"] as? String ?: "",
+                            lineas = (aMap["lineas"] as? List<*>)?.mapNotNull { lMap ->
+                                if (lMap is Map<*, *>) {
+                                    com.app.administradorfarmadon.inventario.compartido.modelo.LineaAjusteFactura(
+                                        productoId = lMap["productoId"] as? String ?: "",
+                                        productoNombre = lMap["productoNombre"] as? String ?: "",
+                                        empaque = lMap["empaque"] as? String ?: "",
+                                        loteNumero = lMap["loteNumero"] as? String ?: "",
+                                        cantidad = (lMap["cantidad"] as? Number)?.toDouble() ?: 0.0,
+                                        costoUnitario = (lMap["costoUnitario"] as? Number)?.toDouble() ?: 0.0,
+                                        monto = (lMap["monto"] as? Number)?.toDouble() ?: 0.0,
+                                        cantidadTexto = lMap["cantidadTexto"] as? String ?: "",
+                                        presentacion = lMap["presentacion"] as? String ?: "",
+                                        cantidadEnEmpaque = (lMap["cantidadEnEmpaque"] as? Number)?.toDouble() ?: 0.0,
+                                        contenidoPresentacion = (lMap["contenidoPresentacion"] as? Number)?.toDouble() ?: 0.0,
+                                        unidadContenido = lMap["unidadContenido"] as? String ?: ""
+                                    )
+                                } else null
+                            } ?: emptyList(),
                             huella = aMap["huella"] as? String ?: ""
                         )
                     } else null
                 } ?: emptyList()
-
-                val totalFinal = when {
-                    totalDoc > 0.0 -> totalDoc
-                    montoAcumulado > 0.0 -> montoAcumulado
-                    else -> itemsList.sumOf { it.costoTotal }
-                }
 
                 val motivoAnulacion = doc.getString("motivoAnulacion") ?: ""
                 val anuladoPorEmail = doc.getString("anuladoPorEmail") ?: ""
@@ -244,7 +274,7 @@ class FacturaCompraRepository(
                     condicionPago = condicion,
                     fechaVencimientoPago = vencPago,
                     estadoPago = estado,
-                    montoTotal = totalFinal,
+                    montoTotal = totalDoc,
                     montoAcumulado = montoAcumulado,
                     montoPagado = montoPagado,
                     abonos = abonosList,
@@ -345,7 +375,7 @@ class FacturaCompraRepository(
             if (error != null) {
                 Log.e(TAG, "Error escuchando facturas: ${error.message}", error)
                 onErrorEscucha?.invoke(error.message ?: error.toString())
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
 
@@ -440,7 +470,7 @@ class FacturaCompraRepository(
         val listener = docRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.e(TAG, "Error escuchando factura viva ($facturaId): ${error.message}", error)
-                close(error)
+                cerrarPorErrorEscucha(error)
                 return@addSnapshotListener
             }
             if (snapshot != null && snapshot.exists()) {

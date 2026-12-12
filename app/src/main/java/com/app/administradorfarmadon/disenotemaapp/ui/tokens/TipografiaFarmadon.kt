@@ -1,25 +1,53 @@
 package com.app.administradorfarmadon.disenotemaapp.ui.tokens
 
+import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.R
 
 /**
  * Familia premium de Farmadon (Inter variable).
- * Prosa: la tipografía Compose usaba Roboto por defecto; con esto
- * el login/Farmadon habla el lenguaje visual del SaaS 2027.
+ * En API 26+ aplica ejes `wght` reales (400/500/600/700) sobre `inter_variable.ttf`
+ * para que SemiBold y Bold se dibujen con su grosor real en toda la app.
  */
-val InterPremium: FontFamily = FontFamily(
-    Font(R.font.inter_regular, FontWeight.Normal),
-    Font(R.font.inter_medium, FontWeight.Medium),
-    Font(R.font.inter_semibold, FontWeight.SemiBold),
-    Font(R.font.inter_bold, FontWeight.Bold)
-)
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+val InterPremium: FontFamily = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    FontFamily(
+        Font(
+            resId = R.font.inter_variable,
+            weight = FontWeight.Normal,
+            variationSettings = FontVariation.Settings(FontVariation.weight(400))
+        ),
+        Font(
+            resId = R.font.inter_variable,
+            weight = FontWeight.Medium,
+            variationSettings = FontVariation.Settings(FontVariation.weight(500))
+        ),
+        Font(
+            resId = R.font.inter_variable,
+            weight = FontWeight.SemiBold,
+            variationSettings = FontVariation.Settings(FontVariation.weight(600))
+        ),
+        Font(
+            resId = R.font.inter_variable,
+            weight = FontWeight.Bold,
+            variationSettings = FontVariation.Settings(FontVariation.weight(700))
+        )
+    )
+} else {
+    FontFamily(
+        Font(R.font.inter_regular, FontWeight.Normal),
+        Font(R.font.inter_medium, FontWeight.Medium),
+        Font(R.font.inter_semibold, FontWeight.SemiBold),
+        Font(R.font.inter_bold, FontWeight.Bold)
+    )
+}
 
 /**
  * Escala Tipográfica Técnica de Farmadon.

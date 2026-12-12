@@ -9,6 +9,7 @@ import com.app.administradorfarmadon.compras.datos.handlers.ClasificadorErrorFir
 import com.app.administradorfarmadon.compras.logica.*
 import com.app.administradorfarmadon.inventario.compartido.modelo.Proveedor
 import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PharmProduct
+import com.app.administradorfarmadon.inventario.inventariopantallaprincipal.logica.PresentacionResumen
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -87,6 +88,7 @@ class ReposicionCarritoGestor(
                                 baseAntesEnVuelo = baseAntesEnVueloPorProveedor
                             ),
                             contribuidoresCarrito = mapa.contribuidores,
+                            presentacionesCarrito = mapa.presentaciones,
                             proveedoresConTrabajoPendiente = proveedoresConTrabajoPendiente()
                         )
                     }
@@ -206,9 +208,8 @@ class ReposicionCarritoGestor(
      *
      * @param producto Producto a reponer ([PharmProduct]).
      * @param delta Variación de cantidad (positivo para sumar, negativo para restar).
-     * @param ignorarAviso Si es true, omite la validación preventiva de productos en camino.
      */
-    fun modificarCantidadProducto(producto: PharmProduct, delta: Int, ignorarAviso: Boolean = false) {
+    fun modificarCantidadProducto(producto: PharmProduct, delta: Int) {
         val estado = uiState.value
         val provEntidad = resolverProveedorUnico(
             id = producto.proveedorId,
@@ -222,40 +223,127 @@ class ReposicionCarritoGestor(
         val provActivo = provEntidad?.takeIf { it.activo }
         val provNombre = provActivo?.nombre ?: "Sin Proveedor"
 
-        // Escudo anti doble pedido: si ya viene en una orden ENVIADO/PARCIAL, orientar antes de sumar
-        val enCamino = pedidosEnCaminoPorProducto(estado.pedidosAbiertos)
-        val yaEnCamino = enCaminoDeProducto(enCamino, producto)
-        val llaves = clavesCarritoGrupo(provNombre, provActivo)
-        val yaEnCarrito = llaves.firstNotNullOfOrNull { uiState.value.pedidosPorProveedor[it]?.get(producto.id) } ?: 0
-        if (!ignorarAviso && delta > 0 && yaEnCamino > 0 && yaEnCarrito == 0) {
-            uiState.update {
-                it.copy(productoPendienteConfirmar = producto, cantidadExtraPropuesta = delta)
-            }
-            return
+        // Una orden abierta con expediente (recepción o factura con monto) no
+        // admite ningún producto nuevo: ni otros productos ni el mismo. La
+        // pantalla muestra ese expediente y no ofrece el catálogo.
+        if (delta > 0) {
+            val bloqueo = pedidoQueBloqueaNuevoPedido(
+                pedidosAbiertos = estado.pedidosAbiertos,
+                proveedorId = provActivo?.id.orEmpty()
+            )
+            if (bloqueo != null) return
         }
 
-        // Clave única (sin id) para el grupo sin proveedor: el carrito lo muestra
-        // y luego puede pasarse completo a un proveedor real en una transacción.
+        // La fila ya muestra cuántas unidades están por recibir. Sumar al
+        // borrador es una acción reversible: no se interrumpe con un diálogo.
         val provId = provActivo?.id.orEmpty()
         modificarCantidadPedirProveedor(provId, provNombre, producto.id, delta)
     }
 
     /**
-     * Confirma la adición de unidades sugeridas tras la advertencia del escudo anti doble pedido,
-     * procediendo a registrar la mutación en el borrador correspondiente.
+     * Elige el empaque de una línea del carrito sin cambiar la verdad del stock.
+     *
+     * Si la línea ya tenía unidades, se reinicia a 0: pasar de 10 cajas a 10
+     * blísters sin que la persona lo note sería un error de dinero. La persona
+     * vuelve a sumar sobre el empaque elegido.
+     *
+     * @param proveedorClave Clave del grupo en el carrito (id o nombre).
+     * @param proveedorId Id real del proveedor (vacío si es "Sin Proveedor").
+     * @param proveedorNombre Nombre visible del proveedor.
+     * @param producto Producto de la línea.
+     * @param presentacion Presentación viva elegida del catálogo.
      */
-    fun confirmarAdicionExtra() {
-        val producto = uiState.value.productoPendienteConfirmar ?: return
-        val delta = uiState.value.cantidadExtraPropuesta
-        uiState.update { it.copy(productoPendienteConfirmar = null, cantidadExtraPropuesta = 0) }
-        modificarCantidadProducto(producto, delta, ignorarAviso = true)
+    fun seleccionarPresentacionCarrito(
+        proveedorClave: String,
+        proveedorId: String,
+        proveedorNombre: String,
+        producto: PharmProduct,
+        presentacion: PresentacionResumen
+    ) {
+        val seleccion = PresentacionCompraHelper.seleccionDesdePresentacion(producto, presentacion)
+        val cantidadActual = uiState.value.pedidosPorProveedor[proveedorClave]?.get(producto.id) ?: 0
+        if (cantidadActual > 0) {
+            modificarCantidadPedirProveedor(proveedorId, proveedorNombre, producto.id, -cantidadActual)
+        }
+        uiState.update { st ->
+            val actual = st.presentacionesCarrito[proveedorClave].orEmpty().toMutableMap()
+            actual[producto.id] = seleccion
+            st.copy(presentacionesCarrito = st.presentacionesCarrito + (proveedorClave to actual))
+        }
+        scope.launch {
+            pedidoCompraRepository.guardarSeleccionPresentacion(
+                proveedorNombre = proveedorNombre,
+                productoId = producto.id,
+                seleccion = seleccion,
+                farmaciaIdParam = SessionManager.clienteIdGarantizado,
+                sucursalIdParam = SessionManager.sucursalIdEfectiva,
+                proveedorId = proveedorId.takeIf { it.isNotBlank() }
+            )
+        }
     }
 
     /**
-     * Descarta la adición de unidades propuesta, cerrando el diálogo de alerta anti doble pedido.
+     * Prepara el borrador con todos los faltantes reales del catálogo.
+     *
+     * No envía nada: agrega al carrito de cada proveedor la cantidad que falta
+     * para volver al mínimo, descontando lo que ya viene en camino y sin tocar
+     * los productos que la persona ya había agregado. El borrador queda listo
+     * para revisar y enviar.
      */
-    fun descartarAdicionExtra() {
-        uiState.update { it.copy(productoPendienteConfirmar = null, cantidadExtraPropuesta = 0) }
+    fun prepararPedidoSugerido() {
+        val estado = uiState.value
+        val sugerencias = filtrarSugerenciasBloqueadas(
+            sugerencias = calcularSugerenciasReposicion(
+                productos = estado.todosLosProductos,
+                enCamino = pedidosEnCaminoPorProducto(estado.pedidosAbiertos),
+                carrito = carritoPlano(estado.pedidosPorProveedor)
+            ),
+            pedidosAbiertos = estado.pedidosAbiertos,
+            proveedores = estado.proveedores
+        )
+        if (sugerencias.isEmpty()) {
+            uiState.update {
+                it.copy(
+                    mensajeInfo = "No hay faltantes por preparar: el borrador ya cubre el mínimo de tus productos."
+                )
+            }
+            return
+        }
+
+        val cambiosPorGrupo = linkedMapOf<Pair<String, String>, MutableMap<String, Int>>()
+        sugerencias.forEach { sugerencia ->
+            val proveedor = resolverProveedorUnico(
+                id = sugerencia.producto.proveedorId,
+                ruc = sugerencia.producto.proveedor,
+                nombre = sugerencia.producto.proveedor,
+                proveedores = estado.proveedores
+            )
+            val proveedorActivo = proveedor?.takeIf { it.activo }
+            val proveedorNombre = proveedorActivo?.nombre ?: "Sin Proveedor"
+            val proveedorId = proveedorActivo?.id.orEmpty()
+            cambiosPorGrupo.getOrPut(proveedorId to proveedorNombre) { mutableMapOf() }
+                .merge(sugerencia.producto.id, sugerencia.cantidad) { actual, nueva -> actual + nueva }
+        }
+
+        cambiosPorGrupo.forEach { (proveedor, cambios) ->
+            aplicarCambiosCarrito(proveedor.first, proveedor.second, cambios)
+        }
+
+        val productosTexto = if (sugerencias.size == 1) "1 producto" else "${sugerencias.size} productos"
+        val unidades = sugerencias.sumOf { it.cantidad }
+        val unidadesTexto = if (unidades == 1) "1 unidad" else "$unidades unidades"
+        val pisos = sugerencias.count { it.pisoDeSeguridad }
+        val avisoPiso = if (pisos > 0) {
+            val pisosTexto = if (pisos == 1) "1 unidad de piso de seguridad" else "$pisos unidades de piso de seguridad"
+            " Incluye $pisosTexto en productos sin demanda medida: revísala antes de enviar."
+        } else {
+            ""
+        }
+        uiState.update {
+            it.copy(
+                mensajeExito = "Borrador preparado: $productosTexto y $unidadesTexto.$avisoPiso"
+            )
+        }
     }
 
     private fun modificarCantidadPedirProveedor(proveedorId: String, proveedorNombre: String, productoId: String, delta: Int) {
@@ -270,8 +358,7 @@ class ReposicionCarritoGestor(
      * de ese proveedor (por ejemplo, un pedido pasado desde "Sin Proveedor").
      * Suma o resta sobre el carrito del proveedor visible, nunca sobre la ficha
      * del producto, para que la línea se pueda corregir antes de enviar.
-     */
-    fun modificarCantidadEnCarritoProveedor(
+     */    fun modificarCantidadEnCarritoProveedor(
         claveProveedor: String,
         productoId: String,
         delta: Int
@@ -295,6 +382,16 @@ class ReposicionCarritoGestor(
     fun aplicarCambiosCarrito(proveedorId: String, proveedorNombre: String, cambios: Map<String, Int>) {
         val efectivos = cambios.filterValues { it != 0 }
         if (efectivos.isEmpty()) return
+        // Defensa central: cualquier camino que intente SUMAR a un proveedor con
+        // expediente abierto se detiene aquí en silencio; los descuentos sí se
+        // permiten para que la persona pueda limpiar su borrador.
+        if (efectivos.values.any { it > 0 }) {
+            val bloqueo = pedidoQueBloqueaNuevoPedido(
+                pedidosAbiertos = uiState.value.pedidosAbiertos,
+                proveedorId = proveedorId
+            )
+            if (bloqueo != null) return
+        }
         val claveProv = claveLocalProveedor(proveedorId, proveedorNombre)
         val cola = colasCarrito.getOrPut(claveProv) { mutableListOf() }
         efectivos.forEach { (productoId, delta) ->
@@ -337,13 +434,6 @@ class ReposicionCarritoGestor(
                         nombre = proveedorNombre,
                         proveedores = uiState.value.proveedores
                     )?.id ?: claveProv.takeIf { it != proveedorNombre }
-                    // R1: el borrador legado por nombre pertenece a esta ficha solo
-                    // cuando el nombre la identifica de forma única (homónimos: no).
-                    val absorberLegado = provId != null && nombreIdentificaUnicamenteA(
-                        idFicha = provId,
-                        nombre = proveedorNombre,
-                        proveedores = uiState.value.proveedores
-                    )
                     var loteSumar: Map<String, Int> = emptyMap()
                     when (primero) {
                         is OpCarrito.Vaciar -> {
@@ -382,15 +472,13 @@ class ReposicionCarritoGestor(
                             pedidoCompraRepository.eliminarCarritoProveedor(
                                 proveedorNombre, farmaciaId, sucursalId,
                                 proveedorId = provId,
-                                absorberBorradorLegado = absorberLegado,
                                 snapshotEsperado = vaciadoEsperado[claveProv]
                             )
                         }
                         is OpCarrito.Quitar -> {
                             pedidoCompraRepository.quitarProductoDeCarrito(
                                 proveedorNombre, primero.productoId, farmaciaId, sucursalId,
-                                proveedorId = provId,
-                                absorberBorradorLegado = absorberLegado
+                                proveedorId = provId
                             )
                         }
                         is OpCarrito.Sumar -> {
@@ -413,8 +501,7 @@ class ReposicionCarritoGestor(
                                             usuarioId = SessionManager.idCajera.ifBlank { "Sistema" },
                                             usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Sistema" },
                                             intentId = id,
-                                            proveedorId = provId,
-                                            absorberBorradorLegado = absorberLegado
+                                            proveedorId = provId
                                         )
                                     }
                                     previo.huella == huellaActual -> {
@@ -426,8 +513,7 @@ class ReposicionCarritoGestor(
                                             usuarioId = SessionManager.idCajera.ifBlank { "Sistema" },
                                             usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Sistema" },
                                             intentId = previo.intentId,
-                                            proveedorId = provId,
-                                            absorberBorradorLegado = absorberLegado
+                                            proveedorId = provId
                                         )
                                     }
                                     else -> {
@@ -440,8 +526,7 @@ class ReposicionCarritoGestor(
                                                 usuarioId = SessionManager.idCajera.ifBlank { "Sistema" },
                                                 usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Sistema" },
                                                 intentId = previo.intentId,
-                                                proveedorId = provId,
-                                                absorberBorradorLegado = absorberLegado
+                                                proveedorId = provId
                                             )
                                             if (res.isSuccess) intentoCarritoPorProveedor.remove(claveProv)
                                         } else {
@@ -463,8 +548,7 @@ class ReposicionCarritoGestor(
                                                     usuarioId = SessionManager.idCajera.ifBlank { "Sistema" },
                                                     usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Sistema" },
                                                     intentId = id2,
-                                                    proveedorId = provId,
-                                                    absorberBorradorLegado = absorberLegado
+                                                    proveedorId = provId
                                                 )
                                             }
                                         }
@@ -624,7 +708,7 @@ class ReposicionCarritoGestor(
         }
         intentarPurgarHuerfanos(forzar = true)
         // Foto exacta que la persona vio al confirmar el vaciado. Se calcula con
-        // la misma regla que pinta el carrito (id + legado por nombre cuando el
+        // la misma regla que pinta el carrito (solo por ID de proveedor).
         // nombre es único). El servidor la compara antes de borrar: si otra
         // tablet agregó algo, aborta sin pisar el trabajo ajeno.
         if (esProveedorPlaceholder(proveedorNombre)) {
@@ -634,9 +718,7 @@ class ReposicionCarritoGestor(
         } else {
             vaciadoEsperado[claveProv] = carritoMostradoDeFicha(
                 claves = clavesCarritoGrupo(claveProv, provEntidad),
-                pedidosPorProveedor = uiState.value.pedidosPorProveedor,
-                ficha = provEntidad,
-                proveedores = uiState.value.proveedores
+                pedidosPorProveedor = uiState.value.pedidosPorProveedor
             ).filterValues { it > 0 }
         }
         colasCarrito.getOrPut(claveProv) { mutableListOf() }.add(OpCarrito.Vaciar)
@@ -684,12 +766,9 @@ class ReposicionCarritoGestor(
      * coordinador de proveedores se encarga después de afiliar cada producto.
      *
      * @param proveedor Proveedor real elegido para este pedido.
-     * @param absorberDestinoLegado Si el nombre del proveedor identifica una
-     *   única ficha y se puede absorber su borrador legado por nombre.
      */
     suspend fun moverPedidoSinProveedorAProveedor(
-        proveedor: Proveedor,
-        absorberDestinoLegado: Boolean = false
+        proveedor: Proveedor
     ): Result<Unit> {
         if (proveedor.nombre.isBlank()) {
             return Result.failure(IllegalArgumentException("El proveedor elegido no tiene nombre."))
@@ -700,7 +779,7 @@ class ReposicionCarritoGestor(
             return Result.failure(IllegalStateException("No hay una sucursal activa para mover el pedido."))
         }
 
-        // La foto visible puede incluir variantes legadas del grupo sin proveedor;
+        // La foto visible puede incluir el grupo especial "Sin Proveedor";
         // el documento principal manda para el movimiento y la comparación.
         val principal = uiState.value.pedidosPorProveedor["Sin Proveedor"]
             ?.filterValues { it > 0 }
@@ -719,7 +798,6 @@ class ReposicionCarritoGestor(
             destinoNombre = proveedor.nombre,
             farmaciaIdParam = farmaciaId,
             sucursalIdParam = sucursalId,
-            absorberDestinoLegado = absorberDestinoLegado,
             usuarioId = SessionManager.idCajera,
             usuarioNombre = SessionManager.nombreUsuario,
             esperado = esperado

@@ -75,6 +75,20 @@ class InventarioReglasUnificadasTest {
     }
 
     @Test
+    fun enElMinimo_noEsBajoPeroPideReponer() {
+        val justo = ficha(
+            status = "Disponible",
+            minStock = 1,
+            stock = 1,
+            stockFisico = 1.0
+        )
+        assertFalse(InventarioFilterLogic.esStockBajo(justo))
+        assertFalse(InventarioFilterLogic.esStockBajoMinimo(justo))
+        assertTrue(InventarioFilterLogic.esEnElMinimo(justo))
+        assertTrue(InventarioFilterLogic.esPorReponer(justo))
+    }
+
+    @Test
     fun agotado_sumaEstadoOCero() {
         assertTrue(InventarioFilterLogic.esAgotado(ficha(status = "Agotado")))
         assertTrue(InventarioFilterLogic.esAgotado(ficha(stock = 0, stockFisico = 0.0)))

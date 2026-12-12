@@ -9,6 +9,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Fecha ilegible: un dato que falta, NO una mercadería caducada.
@@ -55,6 +58,10 @@ class AlertaFechaIlegibleTest {
             "La fecha ilegible no es un vencimiento: no debe anunciarse como VENCIDO",
             alertas.any { it.tipo == TipoAlerta.VENCIDO }
         )
+        assertTrue(
+            "El mensaje debe mostrar la fecha tal como está escrita, para poder corregirla",
+            alertas.first { it.tipo == TipoAlerta.VENCIMIENTO_ILEGIBLE }.mensaje.contains("«no se lee»")
+        )
     }
 
     @Test
@@ -75,5 +82,23 @@ class AlertaFechaIlegibleTest {
 
         assertTrue(alertas.any { it.tipo == TipoAlerta.VENCIDO })
         assertTrue(InventarioFilterLogic.esVencido(producto))
+    }
+
+    @Test
+    fun `un dia se escribe en singular al vencer manana y al vencer ayer`() {
+        val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+        val hoyMs = System.currentTimeMillis()
+        val manana = sdf.format(Date(hoyMs + 86_400_000L))
+        val ayer = sdf.format(Date(hoyMs - 86_400_000L))
+
+        val venceManana = DetectorVencimiento.detectar(productoConLote(manana), hoyMs)
+            .first { it.tipo == TipoAlerta.VENCIMIENTO_CRITICO }
+        assertTrue(venceManana.mensaje.contains("Vence en 1 día ("))
+        assertFalse(venceManana.mensaje.contains("1 días"))
+
+        val vencioAyer = DetectorVencimiento.detectar(productoConLote(ayer), hoyMs)
+            .first { it.tipo == TipoAlerta.VENCIDO }
+        assertTrue(vencioAyer.mensaje.contains("hace 1 día ("))
+        assertFalse(vencioAyer.mensaje.contains("1 días"))
     }
 }

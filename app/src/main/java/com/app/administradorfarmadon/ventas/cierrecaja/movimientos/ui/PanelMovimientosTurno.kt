@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.*
@@ -12,16 +13,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.administradorfarmadon.disenotemaapp.ui.FDColors
-import com.app.administradorfarmadon.disenotemaapp.ui.FDShapes
 import com.app.administradorfarmadon.disenotemaapp.ui.FDType
 import com.app.administradorfarmadon.disenotemaapp.ui.componentes.TipoEstadoFarmadon
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.BotonPastilla
+import com.app.administradorfarmadon.inventario.compartido.ui.apple.EstiloApple
 import com.app.administradorfarmadon.ventas.cierrecaja.logica.CierreCajaUiState
 import com.app.administradorfarmadon.ventas.compartido.logica.esAjusteCierre
 import com.app.administradorfarmadon.ventas.compartido.logica.esTurnoVencido
@@ -68,76 +69,36 @@ fun PanelMovimientosTurno(
 
             if (!esTurnoVencido) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
+                    BotonPastilla(
+                        texto = "Registrar Ingreso",
+                        icono = Icons.Default.AddCircle,
                         onClick = onAbrirIngreso,
-                        enabled = !uiState.procesandoAccion,
-                        shape = FDShapes.Small,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FDColors.Success,
-                            contentColor = FDColors.PearlWhite
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.AddCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = FDColors.PearlWhite
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "+ Registrar Ingreso",
-                            style = FDType.Label.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FDColors.PearlWhite
-                            )
-                        )
-                    }
+                        colorFondo = EstiloApple.verde,
+                        habilitado = !uiState.procesandoAccion
+                    )
 
-                    Button(
+                    BotonPastilla(
+                        texto = "Registrar Retiro",
+                        icono = Icons.Default.RemoveCircle,
                         onClick = onAbrirRetiro,
-                        enabled = !uiState.procesandoAccion,
-                        shape = FDShapes.Small,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FDColors.Error,
-                            contentColor = FDColors.PearlWhite
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.RemoveCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = FDColors.PearlWhite
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "- Registrar Retiro",
-                            style = FDType.Label.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FDColors.PearlWhite
-                            )
-                        )
-                    }
+                        colorFondo = EstiloApple.rojo,
+                        habilitado = !uiState.procesandoAccion
+                    )
                 }
             }
         }
 
         if (esTurnoVencido) {
             Surface(
-                color = FDColors.WarningSubtle,
-                shape = FDShapes.Small,
-                border = BorderStroke(1.dp, FDColors.Warning.copy(alpha = 0.4f)),
+                color = EstiloApple.ambar.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(0.5.dp, EstiloApple.ambar.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -145,44 +106,24 @@ fun PanelMovimientosTurno(
                         Icons.Default.LockClock,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
-                        tint = FDColors.Warning
+                        tint = EstiloApple.ambar
                     )
                     Text(
                         "Turno vencido: no se permiten ingresos ni retiros. Solo puedes declarar un ajuste de cierre marcado y cerrar.",
                         style = FDType.Caption.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
-                            color = FDColors.Warning
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = FDColors.TextPrimary
                         ),
                         modifier = Modifier.weight(1f)
                     )
-                    Button(
+                    BotonPastilla(
+                        texto = "Registrar ajuste",
+                        icono = Icons.Filled.Rule,
                         onClick = onAbrirAjuste,
-                        enabled = !uiState.procesandoAccion,
-                        shape = FDShapes.Small,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FDColors.Warning,
-                            contentColor = FDColors.PearlWhite
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.height(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Rule,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = FDColors.PearlWhite
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "Registrar ajuste de cierre",
-                            style = FDType.Label.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FDColors.PearlWhite
-                            )
-                        )
-                    }
+                        colorFondo = EstiloApple.ambar,
+                        habilitado = !uiState.procesandoAccion
+                    )
                 }
             }
         }
@@ -202,7 +143,8 @@ fun PanelMovimientosTurno(
             }
         } else {
             Surface(
-                color = FDColors.InputBackground.copy(alpha = 0.4f),
+                color = EstiloApple.fondoPista,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -262,9 +204,9 @@ fun PanelMovimientosTurno(
                     val horaTexto = if (mov.fechaMs > 0L) fmtHora.format(Date(mov.fechaMs)) else "--:--"
 
                     Surface(
-                        color = FDColors.Surface,
-                        shape = FDShapes.Small,
-                        border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.4f)),
+                        color = EstiloApple.fondoTarjeta,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.5.dp, FDColors.Border.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(

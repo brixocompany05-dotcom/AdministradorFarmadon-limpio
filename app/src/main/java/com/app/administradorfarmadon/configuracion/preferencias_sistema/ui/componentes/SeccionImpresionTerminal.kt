@@ -31,7 +31,7 @@ fun SeccionImpresionTerminal(modifier: Modifier = Modifier) {
                 titulo = "Impresión automática de ticket",
                 descripcion = "Imprime el comprobante directamente al finalizar el cobro",
                 icono = Icons.Default.Receipt,
-                colorIcono = EstiloApple.acento,
+                colorIcono = EstiloApple.textoSecundario,
                 checked = estadoImpresora.impresionAutomatica,
                 onCheckedChange = { ImpresionPrefs.impresionAutomatica = it }
             )

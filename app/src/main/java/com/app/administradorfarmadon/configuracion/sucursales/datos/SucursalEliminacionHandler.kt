@@ -1,6 +1,7 @@
 package com.app.administradorfarmadon.configuracion.sucursales.datos
 
 import com.app.administradorfarmadon.compartido.datos.EcosistemaPaths
+import com.app.administradorfarmadon.compartido.logica.PuertaDueno
 import com.app.administradorfarmadon.configuracion.sucursales.logica.SucursalValidador
 import com.app.administradorfarmadon.configuracion.usuarios.datos.ContratosUsuarioPadre
 import com.google.firebase.auth.FirebaseAuth
@@ -26,6 +27,16 @@ class SucursalEliminacionHandler(
          */
         private fun fichaSigueActiva(ficha: DocumentSnapshot): Boolean =
             ficha.getBoolean("dadoDeBaja") != true
+
+        /**
+         * El dueño no es "personal de sede": su ficha es itinerante y no puede
+         * sellarse ni reubicarse al eliminar una sede (R1/R25).
+         */
+        private fun esFichaDueno(ficha: DocumentSnapshot): Boolean {
+            if (ficha.getBoolean("esDueno") == true) return true
+            val rol = ficha.getString("rolNombre") ?: ficha.getString("rol") ?: ""
+            return PuertaDueno.esDueno(rolNombre = rol)
+        }
     }
 
     suspend fun ejecutarEliminacion(
@@ -42,7 +53,7 @@ class SucursalEliminacionHandler(
         // reubican ni se cuentan: ya no tienen acceso y no vuelven).
         val usuariosSubRef = SucursalesPaths.usuarios(db, clienteId)
         val usuariosAfectados = usuariosSubRef.whereEqualTo("sucursalId", sucursalId).get().await()
-            .documents.filter { fichaSigueActiva(it) }
+            .documents.filter { fichaSigueActiva(it) && !esFichaDueno(it) }
 
         // Sedes reales para reconstruir el espejo dentro de la tx con verdad
         // fresca del servidor (misma reconstrucción canónica que al guardar).
@@ -79,6 +90,7 @@ class SucursalEliminacionHandler(
                     if (!freshSnap.exists()) return@mapNotNull null
                     if (freshSnap.getString("sucursalId") != sucursalId) return@mapNotNull null
                     if (!fichaSigueActiva(freshSnap)) return@mapNotNull null
+                    if (esFichaDueno(freshSnap)) return@mapNotNull null
                     freshSnap
                 } catch (_: Exception) { null }
             }
@@ -95,6 +107,7 @@ class SucursalEliminacionHandler(
             // pantalla quedó vieja (otra terminal la apagó o borró), se
             // rechaza todo aquí antes de mover a nadie.
             val idsDestino = SucursalValidador.idsSedeDestino(manejoPersonal, usuariosAfectados.map { it.id })
+            val nombresDestino = mutableMapOf<String, String>()
             idsDestino.forEach { destinoId ->
                 if (destinoId == sucursalId) {
                     throw IllegalStateException("El personal no puede quedarse en la sede que se elimina. Elige otra sede destino.")
@@ -107,6 +120,8 @@ class SucursalEliminacionHandler(
                     val nombreDestino = destinoSnap.getString("nombre")?.ifBlank { null } ?: "elegida"
                     throw IllegalStateException("La sede destino $nombreDestino ya no está operativa. No se movió a nadie: elimina de nuevo y elige otra sede.")
                 }
+                nombresDestino[destinoId] = destinoSnap.getString("nombre")?.trim()
+                    ?.takeIf { it.isNotBlank() } ?: ""
             }
 
             // FASE ESCRITURAS: aplicar la decisión del dueño a cada ficha fresca.
@@ -121,36 +136,40 @@ class SucursalEliminacionHandler(
                         tx.set(globalRef, ContratosUsuarioPadre.mapaSelloBajaGlobal(), SetOptions.merge())
                     }
                     is ManejoPersonalEliminacion.ReubicarTodos -> {
+                        val nombreDestino = nombresDestino[manejoPersonal.nuevaSucursalId]
+                            ?.takeIf { it.isNotBlank() } ?: manejoPersonal.nuevaSucursalNombre
                         tx.update(
                             uRef,
                             ContratosUsuarioPadre.mapaReubicacionSedeTenant(
                                 manejoPersonal.nuevaSucursalId,
-                                manejoPersonal.nuevaSucursalNombre
+                                nombreDestino
                             )
                         )
                         tx.set(
                             globalRef,
                             ContratosUsuarioPadre.mapaReubicacionSedeGlobal(
                                 manejoPersonal.nuevaSucursalId,
-                                manejoPersonal.nuevaSucursalNombre
+                                nombreDestino
                             ),
                             SetOptions.merge()
                         )
                     }
                     is ManejoPersonalEliminacion.ReubicarIndividual -> {
                         val destino = manejoPersonal.destinos[freshSnap.id] ?: Pair("principal", "Sede Principal")
+                        val nombreDestino = nombresDestino[destino.first]
+                            ?.takeIf { it.isNotBlank() } ?: destino.second
                         tx.update(
                             uRef,
                             ContratosUsuarioPadre.mapaReubicacionSedeTenant(
                                 destino.first,
-                                destino.second
+                                nombreDestino
                             )
                         )
                         tx.set(
                             globalRef,
                             ContratosUsuarioPadre.mapaReubicacionSedeGlobal(
                                 destino.first,
-                                destino.second
+                                nombreDestino
                             ),
                             SetOptions.merge()
                         )
