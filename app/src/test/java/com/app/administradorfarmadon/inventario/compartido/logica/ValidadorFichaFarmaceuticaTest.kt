@@ -99,6 +99,22 @@ class ValidadorFichaFarmaceuticaTest {
     }
 
     @Test
+    fun `dosis con la unidad ya escrita en el valor pasa`() {
+        // Fichas legadas y copias entre sedes: la concentración llega como
+        // «500 mg» en un solo campo y la unidad vacía. Se separa la pareja
+        // y se valida eso, sin rechazar una dosis legible y real.
+        val errores = ValidadorFichaFarmaceutica.validar(
+            esMedicamento = true,
+            principioActivo = "Vitamina C",
+            concentracion = "500 mg",
+            concentracionUnidad = "",
+            condicionComercial = "",
+            registroSanitario = ""
+        )
+        assertTrue(errores.isEmpty())
+    }
+
+    @Test
     fun `condicion comercial escrita y desconocida retorna error`() {
         val errores = ValidadorFichaFarmaceutica.validar(
             esMedicamento = true,

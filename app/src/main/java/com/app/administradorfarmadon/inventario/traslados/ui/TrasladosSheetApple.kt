@@ -97,6 +97,13 @@ fun TrasladosSheetApple(
             it.estado == EstadoTraslado.EN_TRANSITO && it.sucursalDestinoId == sucursalActualId
         }
     }
+    // Sin pendientes no hay nada que recibir: la pestaña Recibir ni aparece
+    // y, si se estaba mirando, la vista vuelve sola a Trasladar.
+    LaunchedEffect(porRecibir.size, uiState.tab) {
+        if (uiState.tab == TabTraslados.POR_RECIBIR && porRecibir.isEmpty()) {
+            onSeleccionarTab(TabTraslados.ENVIAR)
+        }
+    }
     val procesando = uiState.enviando || uiState.recibiendoId != null || uiState.anulandoId != null
     val controllerViora = LocalVioraKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -252,16 +259,22 @@ private fun CabeceraTrasladosModerna(
 
         Spacer(modifier = Modifier.width(16.dp))
 
-        SelectorSegmentadoApple(
-            opciones = listOf(
-                TabTraslados.ENVIAR to "Trasladar",
-                TabTraslados.POR_RECIBIR to if (porRecibirCount > 0) "Recibir ($porRecibirCount)" else "Recibir",
-                TabTraslados.HISTORIAL to "Historial"
-            ),
-            seleccionado = tabActual,
-            onSeleccionar = onSeleccionarTab,
-            modifier = Modifier.widthIn(min = 320.dp, max = 420.dp)
-        )
+        // Solo Trasladar por defecto: Recibir aparece únicamente como
+        // pendiente real (con su conteo) y el historial no estorba aquí.
+        val opciones = buildList {
+            add(TabTraslados.ENVIAR to "Trasladar")
+            if (porRecibirCount > 0) {
+                add(TabTraslados.POR_RECIBIR to "Recibir ($porRecibirCount)")
+            }
+        }
+        if (opciones.size > 1) {
+            SelectorSegmentadoApple(
+                opciones = opciones,
+                seleccionado = tabActual,
+                onSeleccionar = onSeleccionarTab,
+                modifier = Modifier.widthIn(min = 320.dp, max = 420.dp)
+            )
+        }
     }
 }
 

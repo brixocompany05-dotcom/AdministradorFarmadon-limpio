@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -321,7 +322,7 @@ internal fun PanelResolverRetencion(
                     TarjetaAccionLoteApple(modifier = modCol) {
                         AnimatedContent(
                             targetState = pasoActual,
-                            modifier = Modifier.weight(1f, fill = true),
+                            modifier = Modifier.fillMaxWidth(),
                             transitionSpec = {
                                 val haciaAdelante = targetState >= initialState
                                 (fadeIn(tween(200)) + slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) {
@@ -335,7 +336,7 @@ internal fun PanelResolverRetencion(
                             when (paso) {
                                 1 -> {
                                     Column(
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text(
@@ -360,7 +361,7 @@ internal fun PanelResolverRetencion(
                                             color = EstiloApple.textoSecundario
                                         )
 
-                                        GridOpcionesConBloqueo(
+                                        OpcionesVerticalesConBloqueo(
                                             items = cardsOpciones,
                                             seleccionadoId = opcion?.name.orEmpty(),
                                             colorAcento = colorAcento,
@@ -373,7 +374,7 @@ internal fun PanelResolverRetencion(
                                                 val elegida = opciones.firstOrNull { it.name == card.id }
                                                 if (elegida == OpcionResolucionRetencion.DEVOLVER_PROVEEDOR && !puedeDevolverEfectivo) {
                                                     mensajeBloqueoFlotante = "No disponible: este lote ingresó sin proveedor (${lote.nroFactura.ifBlank { "ingreso manual" }}). Solo puedes volverlo a la venta o darlo de baja."
-                                                    return@GridOpcionesConBloqueo
+                                                    return@OpcionesVerticalesConBloqueo
                                                 }
                                                 mensajeBloqueoFlotante = null
                                                 if (elegida != null) {
@@ -391,7 +392,7 @@ internal fun PanelResolverRetencion(
 
                                 2 -> {
                                     Column(
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Row(
@@ -502,7 +503,7 @@ internal fun PanelResolverRetencion(
                                         )
                                     }
                                     Column(
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Row(
@@ -558,7 +559,7 @@ internal fun PanelResolverRetencion(
 
                                 4 -> {
                                     Column(
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Row(
@@ -597,7 +598,7 @@ internal fun PanelResolverRetencion(
                                             color = EstiloApple.textoSecundario
                                         )
 
-                                        GridOpcionesConBloqueo(
+                                        OpcionesVerticalesConBloqueo(
                                             items = cardsCompensacion,
                                             seleccionadoId = compensacion?.name.orEmpty(),
                                             colorAcento = colorAcento,
@@ -616,21 +617,21 @@ internal fun PanelResolverRetencion(
                                                     CompensacionProveedor.NOTA_CREDITO.name -> {
                                                         if (!tieneProveedorReal) {
                                                             mensajeBloqueoFlotante = "No disponible: este lote no tiene un proveedor registrado."
-                                                            return@GridOpcionesConBloqueo
+                                                            return@OpcionesVerticalesConBloqueo
                                                         }
                                                         if (!tieneFacturaFormal) {
                                                             mensajeBloqueoFlotante = "Nota de crédito deshabilitada: este lote ingresó sin factura de compra (${lote.nroFactura.ifBlank { "sin factura" }}). Elige Reposición o Reembolso."
-                                                            return@GridOpcionesConBloqueo
+                                                            return@OpcionesVerticalesConBloqueo
                                                         }
                                                         if (!tieneCostoValido) {
                                                             mensajeBloqueoFlotante = "Nota de crédito deshabilitada: el lote no tiene costo de compra registrado para descontar."
-                                                            return@GridOpcionesConBloqueo
+                                                            return@OpcionesVerticalesConBloqueo
                                                         }
                                                     }
                                                     CompensacionProveedor.REEMBOLSO.name -> {
                                                         if (!tieneCostoValido) {
                                                             mensajeBloqueoFlotante = "Reembolso deshabilitado: el lote no tiene costo unitario registrado."
-                                                            return@GridOpcionesConBloqueo
+                                                            return@OpcionesVerticalesConBloqueo
                                                         }
                                                     }
                                                 }
@@ -888,11 +889,13 @@ internal fun PanelResolverRetencion(
 }
 
 /**
- * Grilla simétrica de tarjetas de decisión que permite mostrar opciones deshabilitadas
- * con explicación flotante al tocarlas (sin romper la lógica de factura/proveedor).
+ * Decisiones en filas completas de ancho total: en el panel angosto una
+ * grilla de 3 columnas cortaba los títulos («Volver a l…»). Cada opción es
+ * una fila legible con su check al elegirla; las deshabilitadas se muestran
+ * atenuadas con explicación flotante al tocarlas.
  */
 @Composable
-private fun GridOpcionesConBloqueo(
+private fun OpcionesVerticalesConBloqueo(
     items: List<MotivoAccionCardItem>,
     seleccionadoId: String,
     colorAcento: Color,
@@ -900,9 +903,9 @@ private fun GridOpcionesConBloqueo(
     habilitadoGeneral: Boolean,
     onSeleccionar: (MotivoAccionCardItem) -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         items.forEach { item ->
             val seleccionado = item.id == seleccionadoId
@@ -919,22 +922,21 @@ private fun GridOpcionesConBloqueo(
                     color = if (seleccionado && opcionHabilitada) colorAcento else EstiloApple.bordeTarjeta
                 ),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .alpha(if (opcionHabilitada) 1f else 0.52f)
                     .clip(RoundedCornerShape(16.dp))
                     .clickable(enabled = habilitadoGeneral) { onSeleccionar(item) }
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(
                                 if (seleccionado && opcionHabilitada) colorAcento.copy(alpha = 0.14f)
                                 else EstiloApple.fondoTarjeta
@@ -945,26 +947,38 @@ private fun GridOpcionesConBloqueo(
                             imageVector = item.icono,
                             contentDescription = null,
                             tint = if (seleccionado && opcionHabilitada) colorAcento else EstiloApple.textoSecundario,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                    Text(
-                        text = item.titulo,
-                        style = EstiloApple.cuerpoPequeno.copy(
-                            fontSize = 13.sp,
-                            fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = FDColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    item.subtitulo?.let { sub ->
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = sub,
-                            style = EstiloApple.auxiliar.copy(fontSize = 11.sp),
-                            color = EstiloApple.textoSecundario,
-                            maxLines = 1,
+                            text = item.titulo,
+                            style = EstiloApple.cuerpoPequeno.copy(
+                                fontSize = 14.5.sp,
+                                fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = FDColors.TextPrimary,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
+                        )
+                        item.subtitulo?.let { sub ->
+                            Text(
+                                text = sub,
+                                style = EstiloApple.auxiliar.copy(fontSize = 12.sp),
+                                color = EstiloApple.textoSecundario,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (seleccionado && opcionHabilitada) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Icon(
+                            imageVector = FeatherIcons.Check,
+                            contentDescription = null,
+                            tint = colorAcento,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

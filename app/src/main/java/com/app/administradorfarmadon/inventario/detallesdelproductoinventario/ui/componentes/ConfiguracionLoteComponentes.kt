@@ -708,12 +708,89 @@ internal fun PanelAccionesLote(
             (lote.retiroLoteActivo && unidadesRetiro > 0.001)
         )
 
-    Surface(
-        color = EstiloApple.fondoTarjeta,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // La cuarentena va en su propia tarjeta, separada de los botones de
+        // accion: es un pendiente que decidir, no una accion mas de la lista.
+        if (mostrarResolucion) {
+            val cantTexto = FormatoCantidadInventario.formatear(
+                if (lote.retiroLoteActivo) unidadesRetiro else lote.cantidadBloqueada,
+                producto
+            )
+            Surface(
+                color = EstiloApple.ambar.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, EstiloApple.ambar.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bounceClick()
+                        .clickable { onResolverRetencion() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(EstiloApple.ambar.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = FeatherIcons.Lock,
+                            contentDescription = null,
+                            tint = EstiloApple.ambar,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (lote.retiroLoteActivo) {
+                                "Devolver o dar de baja · $cantTexto bloqueadas"
+                            } else {
+                                "Resolver retención · $cantTexto en cuarentena"
+                            },
+                            style = EstiloApple.cuerpoPequeno.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = FDColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (lote.retiroLoteActivo) {
+                                "Registra devolución al proveedor o baja sin reactivar en caja"
+                            } else {
+                                "Decide si vuelven a venta, van al proveedor o se dan de baja"
+                            },
+                            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
+                            color = FDColors.TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Icon(
+                        imageVector = FeatherIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = EstiloApple.ambar,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+        Surface(
+            color = EstiloApple.fondoTarjeta,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(0.5.dp, EstiloApple.bordeTarjeta),
+            modifier = Modifier.fillMaxWidth()
+        ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             FilaAccionPrincipalLote(
                 icono = FeatherIcons.Sliders,
@@ -772,59 +849,7 @@ internal fun PanelAccionesLote(
                     onClick = onRetirarOReactivar
                 )
             }
-            if (mostrarResolucion) {
-                val cantTexto = FormatoCantidadInventario.formatear(
-                    if (lote.retiroLoteActivo) unidadesRetiro else lote.cantidadBloqueada,
-                    producto
-                )
-                SeparadorFinoInset()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bounceClick()
-                        .clickable { onResolverRetencion() }
-                        .padding(horizontal = 14.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (lote.retiroLoteActivo) EstiloApple.rojo else EstiloApple.ambar)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (lote.retiroLoteActivo) {
-                                "Devolver o dar de baja · $cantTexto bloqueadas"
-                            } else {
-                                "Resolver retención · $cantTexto en cuarentena"
-                            },
-                            style = EstiloApple.cuerpoPequeno.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
-                            color = FDColors.TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (lote.retiroLoteActivo) {
-                                "Registra devolución al proveedor o baja sin reactivar en caja"
-                            } else {
-                                "Decide si vuelven a venta, van al proveedor o se dan de baja"
-                            },
-                            style = EstiloApple.auxiliar.copy(fontSize = 12.5.sp),
-                            color = FDColors.TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = FeatherIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = FDColors.TextTertiary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+        }
         }
     }
 }
@@ -887,8 +912,8 @@ private fun FilaAccionPrincipalLote(
         Icon(
             imageVector = FeatherIcons.ChevronRight,
             contentDescription = null,
-            tint = FDColors.TextTertiary.copy(alpha = if (habilitado) 1f else 0.4f),
-            modifier = Modifier.size(18.dp)
+            tint = FDColors.TextSecondary.copy(alpha = if (habilitado) 1f else 0.4f),
+            modifier = Modifier.size(20.dp)
         )
     }
 }

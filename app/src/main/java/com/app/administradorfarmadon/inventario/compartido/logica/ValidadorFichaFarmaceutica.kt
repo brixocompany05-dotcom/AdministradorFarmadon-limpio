@@ -69,16 +69,29 @@ object ValidadorFichaFarmaceutica {
         }
 
         // Opcional pero honesto: si la persona escribió una dosis, tiene que
-        // ser una dosis real del catálogo, con su valor y su unidad.
-        if (esMedicamento && concentracion.isNotBlank() &&
-            (concentracionUnidad.isBlank() || !CatalogoFarmaceutico.esDosisValida(concentracion, concentracionUnidad))
-        ) {
-            errores.add(
-                ErrorFichaFarmaceutica(
-                    CampoFichaFarmaceutica.CONCENTRACION,
-                    "La dosis escrita no es válida (ej. 500 mg)."
+        // ser una dosis real del catálogo, con su valor y su unidad. El valor
+        // puede traer la unidad ya escrita («500 mg» en un solo campo, típico
+        // de fichas legadas y de lo que se copia entre sedes): se separa
+        // primero y se valida la pareja real, sin rechazar lo legible.
+        if (esMedicamento && concentracion.isNotBlank()) {
+            val (valorEfectivo, unidadEfectiva) = if (
+                concentracionUnidad.isNotBlank() &&
+                CatalogoFarmaceutico.esDosisValida(concentracion, concentracionUnidad)
+            ) {
+                concentracion to concentracionUnidad
+            } else {
+                val (valorSeparado, unidadSeparada) =
+                    CatalogoFarmaceutico.separarDosis(concentracion)
+                valorSeparado to concentracionUnidad.ifBlank { unidadSeparada }
+            }
+            if (!CatalogoFarmaceutico.esDosisValida(valorEfectivo, unidadEfectiva)) {
+                errores.add(
+                    ErrorFichaFarmaceutica(
+                        CampoFichaFarmaceutica.CONCENTRACION,
+                        "La dosis escrita no es válida (ej. 500 mg)."
+                    )
                 )
-            )
+            }
         }
 
         if (esMedicamento && principiosAdicionales.isNotEmpty()) {

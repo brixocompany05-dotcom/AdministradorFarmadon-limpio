@@ -65,6 +65,7 @@ import com.app.administradorfarmadon.inventario.compartido.ui.apple.MenuOpciones
 import com.app.administradorfarmadon.inventario.compartido.ui.apple.toqueApple
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.ChevronDown
+import compose.icons.feathericons.Copy
 import java.util.Locale
 
 /**
@@ -205,7 +206,7 @@ fun InventarioHeaderToolbar(
                 }
             )
 
-            val hayOperaciones = mostrarConteo || mostrarBarrido || mostrarTraslados || mostrarKardex || mostrarEtiquetas || mostrarReposicion
+            val hayOperaciones = mostrarConteo || mostrarBarrido || mostrarTraslados || puedeImportarCatalogo || mostrarKardex || mostrarEtiquetas || mostrarReposicion
             if (hayOperaciones) {
                 CapsulaOperacionesApple(
                     mostrarConteo = mostrarConteo,
@@ -216,6 +217,8 @@ fun InventarioHeaderToolbar(
                     mostrarTraslados = mostrarTraslados,
                     trasladosPorRecibirCount = trasladosPorRecibirCount,
                     onOpenTraslados = onOpenTraslados,
+                    puedeImportarCatalogo = puedeImportarCatalogo,
+                    onOpenImportarCatalogo = onOpenImportarCatalogo,
                     mostrarKardex = mostrarKardex,
                     onOpenKardex = onOpenKardex,
                     mostrarEtiquetas = mostrarEtiquetas,
@@ -408,6 +411,8 @@ private fun CapsulaOperacionesApple(
     mostrarTraslados: Boolean,
     trasladosPorRecibirCount: Int,
     onOpenTraslados: () -> Unit,
+    puedeImportarCatalogo: Boolean = false,
+    onOpenImportarCatalogo: () -> Unit = {},
     mostrarKardex: Boolean,
     onOpenKardex: () -> Unit,
     mostrarEtiquetas: Boolean,
@@ -461,6 +466,16 @@ private fun CapsulaOperacionesApple(
                     subtitulo = "Enviar o recibir mercadería",
                     badgeCount = trasladosPorRecibirCount.takeIf { it > 0 },
                     onClick = onOpenTraslados
+                )
+            )
+        }
+        if (puedeImportarCatalogo) {
+            add(
+                AccionMenuOperacionApple(
+                    icono = FeatherIcons.Copy,
+                    titulo = "Traer catálogo de otra sede",
+                    subtitulo = "Copiar los productos que falten aquí",
+                    onClick = onOpenImportarCatalogo
                 )
             )
         }

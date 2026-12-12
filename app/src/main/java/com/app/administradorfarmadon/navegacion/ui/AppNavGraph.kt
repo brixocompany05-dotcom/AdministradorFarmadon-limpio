@@ -578,9 +578,12 @@ fun AppNavGraph(
         }
         composable("config_sucursales") {
             // Guardián de ruta: dueño + Sede Principal (regla única PermisoSucursales).
+            // Reactivo al cambio de sede: leer la preferencia una sola vez al
+            // componer dejaba la puerta con la sede anterior tras volver.
+            val sucursalActualId by SessionManager.sucursalFlow.collectAsStateWithLifecycle()
             val motivoBloqueo = PermisoSucursales.mensajeBloqueo(
                 esDueno = PermisosSesion.gestionarSedes,
-                esSedePrincipal = SessionManager.sucursalIdEfectiva.equals("principal", true)
+                esSedePrincipal = sucursalActualId.equals("principal", true)
             )
             if (motivoBloqueo == null) {
                 pantallaSucursales()
@@ -595,9 +598,12 @@ fun AppNavGraph(
         }
         composable("sucursales") {
             // Guardián de ruta: dueño + Sede Principal (regla única PermisoSucursales).
+            // Reactivo al cambio de sede: leer la preferencia una sola vez al
+            // componer dejaba la puerta con la sede anterior tras volver.
+            val sucursalActualId by SessionManager.sucursalFlow.collectAsStateWithLifecycle()
             val motivoBloqueo = PermisoSucursales.mensajeBloqueo(
                 esDueno = PermisosSesion.gestionarSedes,
-                esSedePrincipal = SessionManager.sucursalIdEfectiva.equals("principal", true)
+                esSedePrincipal = sucursalActualId.equals("principal", true)
             )
             if (motivoBloqueo == null) {
                 pantallaSucursales()
