@@ -2,6 +2,7 @@ package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.l
 
 import com.app.administradorfarmadon.inventario.compartido.logica.StockLotesContrato
 import com.google.firebase.firestore.FieldValue
+import java.util.Locale
 
 /**
  * Padre de los asientos de bloqueo y corrección de lote (R25).
@@ -69,8 +70,6 @@ object BloqueoContrato {
         loteNumero: String,
         cantOperar: Double,
         motivo: String,
-        restoDisp: Double,
-        restoBloq: Double,
         usuarioEmail: String,
         usuarioNombre: String,
         ahoraMs: Long
@@ -88,7 +87,10 @@ object BloqueoContrato {
             "cantidadTotal" to signo,
             "cantidadComercial" to signo,
             "referenciaNumero" to "Lote $loteNumero",
-            "motivo" to "$motivo (Saldo: $restoDisp disp / $restoBloq bloq)",
+            // El motivo va limpio: el saldo real ya lo escribe el Kardex en su
+            // propia línea, en presentaciones. Un decimal crudo como
+            // "4.34000000000000003 disp" no informa, confunde.
+            "motivo" to motivo,
             "notas" to if (ponerEnCuarentena) "Cuarentena: $motivo" else "Liberado: $motivo",
             "usuarioEmail" to usuarioEmail,
             "usuarioNombre" to usuarioNombre,
@@ -164,6 +166,113 @@ object BloqueoContrato {
         "referenciaNumero" to "Lote $loteNumero",
         "motivo" to "Vencimiento corregido: ${vencActual.ifBlank { "sin fecha" }} → $vtoNorm. ${motivo.trim()}$avisoVendible",
         "notas" to "Corrección de vencimiento de lote $loteNumero: $vtoNorm$avisoVendible",
+        "usuarioEmail" to usuarioEmail,
+        "usuarioNombre" to usuarioNombre,
+        "fecha" to FieldValue.serverTimestamp(),
+        "fechaMs" to ahoraMs
+    )
+
+    /**
+     * Valida un costo unitario nuevo para corregir un lote. Puro JVM.
+     *
+     * @return Mensaje listo para mostrar, o null si el costo es corregible.
+     */
+    fun validarCostoCorreccion(nuevoCosto: Double, costoActual: Double): String? = when {
+        nuevoCosto.isNaN() || nuevoCosto.isInfinite() -> "Escribe un costo válido."
+        nuevoCosto < 0.0 -> "El costo no puede ser negativo."
+        kotlin.math.abs(nuevoCosto - costoActual) < 0.005 -> "Ese ya es el costo registrado de este lote."
+        else -> null
+    }
+
+    /**
+     * Valida el proveedor elegido para un lote. Puro JVM.
+     *
+     * @return Mensaje listo para mostrar, o null si el proveedor es asignable.
+     */
+    fun validarProveedorLote(proveedorNombre: String): String? =
+        if (proveedorNombre.trim().isBlank()) "Elige un proveedor de la lista." else null
+
+    /**
+     * Normaliza la nota libre de un lote: sin espacios extremos y con techo
+     * de 500 caracteres para que el campo no crezca sin control. Puro JVM.
+     */
+    fun normalizarObservacionesLote(texto: String): String = texto.trim().take(500)
+
+    private fun montoTexto(valor: Double): String =
+        "S/ " + String.format(Locale.US, "%.2f", valor)
+
+    /**
+     * Asiento kardex de la corrección del costo unitario de un lote.
+     *
+     * @param costoActual Costo registrado antes (0 = sin costo).
+     * @param costoNuevo Costo corregido.
+     */
+    @Suppress("LongParameterList")
+    fun kardexCorreccionCosto(
+        movimientoId: String,
+        productId: String,
+        productoNombre: String,
+        empaque: String,
+        loteNumero: String,
+        costoActual: Double,
+        costoNuevo: Double,
+        motivo: String,
+        usuarioEmail: String,
+        usuarioNombre: String,
+        ahoraMs: Long
+    ): Map<String, Any> = mapOf(
+        "id" to movimientoId,
+        "tipo" to "CORRECCION_COSTO",
+        "productoId" to productId,
+        "productoNombre" to productoNombre,
+        "empaque" to empaque,
+        "empaqueComercial" to empaque,
+        "loteNumero" to loteNumero,
+        "cantidad" to 0.0,
+        "cantidadTotal" to 0.0,
+        "cantidadComercial" to 0.0,
+        "referenciaNumero" to "Lote $loteNumero",
+        "motivo" to "Costo unitario corregido: ${montoTexto(costoActual)} → ${montoTexto(costoNuevo)}. ${motivo.trim()}",
+        "notas" to "Corrección de costo de lote $loteNumero: ${montoTexto(costoNuevo)}",
+        "usuarioEmail" to usuarioEmail,
+        "usuarioNombre" to usuarioNombre,
+        "fecha" to FieldValue.serverTimestamp(),
+        "fechaMs" to ahoraMs
+    )
+
+    /**
+     * Asiento kardex de la corrección del proveedor de un lote.
+     *
+     * @param proveedorAnterior Nombre anterior (o vacío si no tenía).
+     * @param proveedorNuevo Nombre asignado.
+     */
+    @Suppress("LongParameterList")
+    fun kardexCorreccionProveedor(
+        movimientoId: String,
+        productId: String,
+        productoNombre: String,
+        empaque: String,
+        loteNumero: String,
+        proveedorAnterior: String,
+        proveedorNuevo: String,
+        motivo: String,
+        usuarioEmail: String,
+        usuarioNombre: String,
+        ahoraMs: Long
+    ): Map<String, Any> = mapOf(
+        "id" to movimientoId,
+        "tipo" to "CORRECCION_PROVEEDOR",
+        "productoId" to productId,
+        "productoNombre" to productoNombre,
+        "empaque" to empaque,
+        "empaqueComercial" to empaque,
+        "loteNumero" to loteNumero,
+        "cantidad" to 0.0,
+        "cantidadTotal" to 0.0,
+        "cantidadComercial" to 0.0,
+        "referenciaNumero" to "Lote $loteNumero",
+        "motivo" to "Proveedor del lote corregido: ${proveedorAnterior.ifBlank { "Sin proveedor" }} → ${proveedorNuevo.trim()}. ${motivo.trim()}",
+        "notas" to "Corrección de proveedor de lote $loteNumero: ${proveedorNuevo.trim()}",
         "usuarioEmail" to usuarioEmail,
         "usuarioNombre" to usuarioNombre,
         "fecha" to FieldValue.serverTimestamp(),

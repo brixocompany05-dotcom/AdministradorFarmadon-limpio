@@ -25,6 +25,20 @@ class LotesOperacionesRepository(
      * @param operacionId Ticket único del intento; lo genera la pantalla con su clave.
      */
     suspend fun corregirVencimientoLote(clienteId: String, productId: String, lote: com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto, nuevoVencimiento: String, motivo: String, usuarioEmail: String, operacionId: String = "") = bloqueo.corregirVencimientoLote(clienteId, productId, lote, nuevoVencimiento, motivo, usuarioEmail, operacionId)
+    /**
+     * Corrige el costo unitario pasando el ticket único al dueño (R9).
+     *
+     * @param operacionId Ticket único del intento; lo genera la pantalla con su clave.
+     */
+    suspend fun corregirCostoUnitarioLote(clienteId: String, productId: String, lote: com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto, nuevoCosto: Double, motivo: String, usuarioEmail: String, operacionId: String = "") = bloqueo.corregirCostoUnitarioLote(clienteId, productId, lote, nuevoCosto, motivo, usuarioEmail, operacionId)
+    /**
+     * Corrige el proveedor pasando el ticket único al dueño (R9).
+     *
+     * @param operacionId Ticket único del intento; lo genera la pantalla con su clave.
+     */
+    suspend fun corregirProveedorLote(clienteId: String, productId: String, lote: com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto, proveedorId: String, proveedorNombre: String, motivo: String, usuarioEmail: String, operacionId: String = "") = bloqueo.corregirProveedorLote(clienteId, productId, lote, proveedorId, proveedorNombre, motivo, usuarioEmail, operacionId)
+    /** Guarda la nota libre del lote (set idempotente, sin ticket). */
+    suspend fun guardarObservacionesLote(clienteId: String, productId: String, lote: com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto, observaciones: String) = bloqueo.guardarObservacionesLote(clienteId, productId, lote, observaciones)
     @Deprecated("Usar AplicarDevolucionProveedor como única puerta canónica (R5.1).", level = DeprecationLevel.ERROR)
     internal suspend fun registrarDevolucionProveedor(clienteId: String, productId: String, lote: com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto, cantidadDevuelta: Double, guiaRetiro: String, notaCredito: String, motivo: String, modalidadCompensacion: String, usuarioEmail: String, idempotenciaId: String = ""): Result<Unit> =
         throw UnsupportedOperationException("Usar AplicarDevolucionProveedor como única puerta canónica (R5.1).")
@@ -51,17 +65,34 @@ class LotesOperacionesRepository(
                 val esFefoRestaurado = loteFinal.isBlank()
                 if (loteFinal.isNotBlank()) {
                     val lotes = snap.get("lotes") as? Map<*, *> ?: emptyMap<Any?, Any?>()
-                    val existe = lotes.values.mapNotNull { it as? Map<*, *> }.any {
-                        val cDisp = (it["cantidad"] as? Number)?.toDouble() ?: 0.0
-                        val venc = (it["vencimiento"] as? String).orEmpty()
-                        val noVencido = com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper.clasificarLote(venc) !=
-                            com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote.VENCIDO
-                        (cDisp > 0.001 && noVencido) && (
-                            (it["loteId"] as? String)?.equals(loteFinal, ignoreCase = true) == true ||
+                    val loteElegido = lotes.values.mapNotNull { it as? Map<*, *> }.firstOrNull {
+                        (it["loteId"] as? String)?.equals(loteFinal, ignoreCase = true) == true ||
                             (it["numero"] as? String)?.equals(loteFinal, ignoreCase = true) == true
+                    }
+                    if (loteElegido == null) {
+                        throw IllegalStateException("El lote indicado no existe en este producto.")
+                    }
+                    val cDisp = (loteElegido["cantidad"] as? Number)?.toDouble() ?: 0.0
+                    val venc = (loteElegido["vencimiento"] as? String).orEmpty()
+                    val noVencido = com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper.clasificarLote(venc) !=
+                        com.app.administradorfarmadon.inventario.compartido.logica.EstadoVencimientoLote.VENCIDO
+                    val esMuestra = loteElegido["noValorizado"] == true
+                    val precioCompraProducto = (snap.get("precioCompra") as? Number)?.toDouble()
+                        ?: (snap.get("costoCompra") as? Number)?.toDouble()
+                        ?: 0.0
+                    val tieneCosto = com.app.administradorfarmadon.inventario.compartido.logica.CostoRealLote
+                        .costoUnitario(loteElegido) > 0.0 || precioCompraProducto > 0.0
+                    if (cDisp <= 0.001 || !noVencido) {
+                        throw IllegalStateException("El lote indicado no cuenta con stock disponible vendible para ser prioritario en caja.")
+                    }
+                    // Un lote muestra o sin costo no lo entrega la caja: fijarlo
+                    // como "primero" sería una promesa que el POS no cumple.
+                    if (esMuestra || !tieneCosto) {
+                        throw IllegalStateException(
+                            "El lote '${(loteElegido["numero"] as? String).orEmpty()}' es una muestra o no tiene costo registrado: " +
+                                "la caja no puede venderlo, así que no puede ser prioritario."
                         )
                     }
-                    if (!existe) throw IllegalStateException("El lote indicado no cuenta con stock disponible vendible para ser prioritario en caja.")
                 }
                 val loteAnterior = snap.getString("lotePrioritarioId") ?: ""
                 val fefoAnterior = snap.getBoolean("fefoAutomatico") ?: (loteAnterior.isBlank())

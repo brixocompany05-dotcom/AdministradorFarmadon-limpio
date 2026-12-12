@@ -460,6 +460,15 @@ fun ProductDetailScreen(
                         onCorregirVencimiento = { lote, nuevoVenc, motivo, onComplete ->
                             viewModel.corregirVencimientoLote(uiState.product.indice, lote, nuevoVenc, motivo, onComplete)
                         },
+                        onCorregirCosto = { lote, nuevoCosto, motivo, onComplete ->
+                            viewModel.corregirCostoUnitarioLote(uiState.product.indice, lote, nuevoCosto, motivo, onComplete)
+                        },
+                        onCorregirProveedor = { lote, proveedorId, proveedorNombre, motivo, onComplete ->
+                            viewModel.corregirProveedorLote(uiState.product.indice, lote, proveedorId, proveedorNombre, motivo, onComplete)
+                        },
+                        onGuardarObservaciones = { lote, texto, onComplete ->
+                            viewModel.guardarObservacionesLote(uiState.product.indice, lote, texto, onComplete)
+                        },
                         onEntregarMuestra = { lote, cantidad, destino, destinatario, onComplete ->
                             viewModel.entregarMuestra(uiState.product.indice, lote, cantidad, destino, destinatario, onComplete)
                         },

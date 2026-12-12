@@ -1,7 +1,9 @@
 package com.app.administradorfarmadon.inventario.detallesdelproductoinventario.logica
 
+import com.app.administradorfarmadon.inventario.compartido.logica.FormatoCantidadInventario
 import com.app.administradorfarmadon.inventario.compartido.logica.TraductorErroresHumanos
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
+import com.app.administradorfarmadon.inventario.compartido.modelo.PrecioCompartido
 
 /**
  * Estado inmutable de la ficha de detalle de producto en inventario.
@@ -12,7 +14,11 @@ sealed class ProductDetailState {
     data class Success(
         val product: MoldeProductos,
         val isPrivileged: Boolean = true,
-        val isDeleted: Boolean = false
+        val isDeleted: Boolean = false,
+        val precioCompartido: PrecioCompartido = PrecioCompartido(),
+        val precioCompartidoError: String? = null,
+        val mostrarAlcanceMultisede: Boolean = false,
+        val lotesCargando: Boolean = false
     ) : ProductDetailState()
     data class Error(val message: String) : ProductDetailState()
 }
@@ -42,6 +48,9 @@ data class AvisoOperacion(
  * @param devolucion Devolución a proveedor en curso.
  * @param canje Canje de producto en curso.
  * @param correccionVencimiento Corrección de vencimiento en curso.
+ * @param correccionCosto Corrección de costo unitario en curso.
+ * @param correccionProveedor Corrección de proveedor del lote en curso.
+ * @param guardandoObservaciones Guardado de la nota del lote en curso.
  * @param anular Anulación de ingreso en curso.
  * @param guardandoPrecios Guardado de precios en curso.
  * @param guardandoConfig Guardado de configuración en curso.
@@ -54,7 +63,12 @@ data class OperacionesEnCurso(
     val devolucion: Boolean = false,
     val canje: Boolean = false,
     val correccionVencimiento: Boolean = false,
+    val correccionCosto: Boolean = false,
+    val correccionProveedor: Boolean = false,
+    val guardandoObservaciones: Boolean = false,
     val anular: Boolean = false,
+    val entregaMuestra: Boolean = false,
+    val bajaRetenido: Boolean = false,
     val guardandoPrecios: Boolean = false,
     val guardandoConfig: Boolean = false,
     val eliminando: Boolean = false,
@@ -67,8 +81,9 @@ data class OperacionesEnCurso(
      */
     fun hayAlgunaEnCurso(): Boolean =
         bloqueoLote || definirPrioritario || devolucion || canje ||
-            correccionVencimiento || anular || guardandoPrecios ||
-            guardandoConfig || eliminando || cargandoMasKardex
+            correccionVencimiento || correccionCosto || correccionProveedor ||
+            guardandoObservaciones || anular || entregaMuestra || bajaRetenido ||
+            guardandoPrecios || guardandoConfig || eliminando || cargandoMasKardex
 }
 
 /**
@@ -244,17 +259,31 @@ object AyudasDetalleProducto {
     /**
      * Arma el aviso de cuarentena con la cantidad honesta (alta de detalle).
      *
-     * Dueña única del texto que ven la ficha y el workspace de lotes: 2.5
-     * se anuncia como "2.5 unidades", jamás recortado a "2 unidades".
+     * Dueña única del texto que ven la ficha y el workspace de lotes. Cuando
+     * existe la ficha del producto habla en presentaciones reales ("1 tableta
+     * en cuarentena", "1 blíster liberado"), nunca en cajas decimales. Sin
+     * producto se conserva la cifra exacta para no inventar una presentación.
      *
      * @param cantidadAfectada Unidades congeladas o liberadas (puede traer decimales).
+     * @param producto Ficha del producto, si está disponible.
      * @param ponerEnCuarentena Verdadero para congelar, falso para liberar.
      * @return Aviso completo en lenguaje de persona.
      */
-    fun mensajeCuarentena(cantidadAfectada: Double, ponerEnCuarentena: Boolean): String {
-        val cantidadTexto = formatearCantidadExacta(cantidadAfectada)
-        return if (ponerEnCuarentena) "$cantidadTexto unidades en cuarentena"
-        else "$cantidadTexto unidades liberadas"
+    fun mensajeCuarentena(
+        cantidadAfectada: Double,
+        producto: MoldeProductos? = null,
+        ponerEnCuarentena: Boolean
+    ): String {
+        val cantidadTexto = producto?.let {
+            FormatoCantidadInventario.formatear(cantidadAfectada, it)
+        } ?: "${formatearCantidadExacta(cantidadAfectada)} unidades"
+        val singular = producto != null &&
+            FormatoCantidadInventario.esUnaUnidad(cantidadAfectada, producto)
+        return if (ponerEnCuarentena) {
+            "$cantidadTexto en cuarentena"
+        } else {
+            if (singular) "$cantidadTexto liberada" else "$cantidadTexto liberadas"
+        }
     }
 
     /**

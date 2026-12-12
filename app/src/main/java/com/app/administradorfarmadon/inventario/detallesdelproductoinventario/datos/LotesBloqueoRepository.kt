@@ -13,7 +13,7 @@ import com.app.administradorfarmadon.inventario.compartido.logica.ProductoParser
 import com.app.administradorfarmadon.inventario.compartido.logica.FechaVencimientoHelper
 import com.app.administradorfarmadon.inventario.compartido.modelo.LoteProducto
 import com.app.administradorfarmadon.inventario.compartido.modelo.MoldeProductos
-import com.app.administradorfarmadon.inventario.crearproductogeneral.datos.CatalogoEmpaques
+import com.app.administradorfarmadon.inventario.compartido.datos.CatalogoEmpaques
 import com.app.administradorfarmadon.inventario.compartido.modelo.PresentacionProducto
 import com.app.administradorfarmadon.inventario.detallesdelproductoinventario.modelo.MovimientoInventario
 import com.app.administradorfarmadon.compras.logica.EstadoPedidoCompra
@@ -174,6 +174,12 @@ class LotesBloqueoRepository(
                     loteData["cantidadBloqueada"] = nuevaBloq
                     loteData["estadoSanitario"] =
                         if (nuevaDisp == 0.0) "CUARENTENA_TOTAL" else "CUARENTENA_PARCIAL"
+                    // El motivo es la memoria de la retención: sin él la app no
+                    // puede recomendar el camino correcto ni dejar rastro.
+                    val motivoLimpio = motivo.trim()
+                    if (motivoLimpio.isNotBlank()) {
+                        loteData["motivoBloqueo"] = motivoLimpio
+                    }
                 } else {
                     if (cantOperar > cantBloqueada) {
                         throw Exception("Este lote se acaba de actualizar. Intentaste liberar $cantOperar pero ahora solo hay $cantBloqueada en cuarentena. Actualicé el saldo — intenta con $cantBloqueada o menos.")
@@ -184,6 +190,8 @@ class LotesBloqueoRepository(
                     loteData["cantidadBloqueada"] = nuevaBloq
                     loteData["estadoSanitario"] =
                         if (nuevaBloq == 0.0) "ACTIVO_DISPONIBLE" else "CUARENTENA_PARCIAL"
+                    // Si ya no queda nada retenido, el motivo deja de aplicar.
+                    if (nuevaBloq == 0.0) loteData.remove("motivoBloqueo")
                 }
                 loteData["ultimaModificacionEstado"] = Timestamp(Date(HoraServidor.ahoraMs()))
                 // Regla lote agotado: solo se borra si NO tiene nada disponible NI en cuarentena.
@@ -208,8 +216,6 @@ class LotesBloqueoRepository(
                     loteNumero = lote.numero,
                     cantOperar = cantOperar,
                     motivo = motivo,
-                    restoDisp = restoDispBloq,
-                    restoBloq = restoBloqBloq,
                     usuarioEmail = usuarioEmail,
                     usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Administrador" },
                     ahoraMs = ahoraMs
@@ -396,6 +402,315 @@ class LotesBloqueoRepository(
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Error corrigiendo vencimiento del lote ${lote.numero}: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Corrección del costo unitario de un lote mal cargado al recibir.
+     *
+     * Transacción atómica que NO toca cantidades: solo corrige el costo del
+     * lote, reescribe el paquete de stock del Padre y deja asiento en kardex
+     * con el antes → después, quién y por qué. Con ticket único (R9): el
+     * reintento con el mismo [operacionId] responde éxito sin duplicar el
+     * kardex, antes de chocar con el "ya tiene ese costo".
+     *
+     * @param operacionId Ticket único del intento; vacío = sin protección (legado).
+     */
+    suspend fun corregirCostoUnitarioLote(
+        clienteId: String,
+        productId: String,
+        lote: LoteProducto,
+        nuevoCosto: Double,
+        motivo: String,
+        usuarioEmail: String,
+        operacionId: String = ""
+    ): Result<Unit> {
+        // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), no el uid de auth.
+        if (clienteId != SessionManager.clienteIdGarantizado) return Result.failure(
+            SecurityException("Aislamiento entre farmacias: el registro no pertenece a tu farmacia.")
+        )
+        if (clienteId.isBlank() || productId.isBlank() || lote.numero.isBlank()) {
+            return Result.failure(Exception("Datos insuficientes para corregir el costo."))
+        }
+        BloqueoContrato.validarCostoCorreccion(nuevoCosto, lote.costoCompraUnitario)?.let { mensaje ->
+            return Result.failure(IllegalArgumentException(mensaje))
+        }
+        if (motivo.trim().length < 5) {
+            return Result.failure(IllegalArgumentException("Escribe el motivo real de la corrección (mínimo 5 letras)."))
+        }
+
+        return try {
+            val sucursalId = SessionManager.sucursalIdEfectiva
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
+            val productRef = tiendaRef.collection("inventario").document(productId)
+            val movimientoRef = tiendaRef.collection("movimientos").document(UUID.randomUUID().toString())
+            // R9: ticket único con huella del contenido, mismo patrón del vencimiento.
+            val huella = HuellaOperacionCompras.calcular(
+                "COSTO|$productId|${lote.numero.trim().uppercase()}|$nuevoCosto|${motivo.trim()}"
+            )
+            val opRef = if (operacionId.isNotBlank()) {
+                FarmadonPaths.operacionesCompras(db, clienteId, sucursalId).document(operacionId.trim())
+            } else null
+            val journalData = if (opRef != null) {
+                OperacionComprasContrato.asientoJournal(
+                    tipoOperacion = "CORRECCION_COSTO_LOTE",
+                    operacionId = operacionId.trim(),
+                    farmaciaId = clienteId,
+                    sucursalId = sucursalId,
+                    usuarioEmail = usuarioEmail,
+                    usuarioNombre = SessionManager.nombreUsuario,
+                    huella = huella,
+                    fechaMs = HoraServidor.ahoraMs(),
+                    datosAdicionales = mapOf(
+                        "productoId" to productId,
+                        "loteNumero" to lote.numero.trim().uppercase(),
+                        "costoNuevo" to nuevoCosto.toString()
+                    )
+                )
+            } else null
+
+            db.runTransaction { tx ->
+                if (opRef != null) {
+                    val opSnap = tx.get(opRef)
+                    if (opSnap.exists()) {
+                        val huellaOp = opSnap.getString("huella").orEmpty()
+                        if (huellaOp == huella) {
+                            return@runTransaction true
+                        } else {
+                            throw IllegalStateException("Existe una operación con el mismo ID '$operacionId' pero distinto contenido.")
+                        }
+                    }
+                }
+                val snap = tx.get(productRef)
+                if (!snap.exists()) throw Exception("El producto no existe.")
+
+                val lotesMap = (snap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
+                val res = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
+                    ?: throw IllegalStateException("El lote '${lote.numero}' ya no existe en inventario o fue retirado en otra terminal.")
+                val (cleanKeyReal, loteData) = res
+                val costoActual = (loteData["costoCompraUnitario"] as? Number)?.toDouble() ?: 0.0
+                BloqueoContrato.validarCostoCorreccion(nuevoCosto, costoActual)?.let { mensaje ->
+                    throw IllegalArgumentException(mensaje)
+                }
+
+                loteData["costoCompraUnitario"] = nuevoCosto
+                lotesMap[cleanKeyReal] = loteData
+
+                // R25: el paquete de stock sale del Padre único (las cantidades no
+                // cambian, así que reescribe los mismos totales; nada se toca).
+                val updatesProducto = StockLotesContrato.paqueteStock(lotesMap)
+                tx.update(productRef, updatesProducto)
+
+                // Asiento de kardex: qué cambió (antes → después), quién y por qué.
+                val empCorr = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
+                tx.set(
+                    movimientoRef,
+                    BloqueoContrato.kardexCorreccionCosto(
+                        movimientoId = movimientoRef.id,
+                        productId = productId,
+                        productoNombre = (snap.getString("nombre") ?: ""),
+                        empaque = empCorr,
+                        loteNumero = lote.numero,
+                        costoActual = costoActual,
+                        costoNuevo = nuevoCosto,
+                        motivo = motivo,
+                        usuarioEmail = usuarioEmail,
+                        usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Administrador" },
+                        ahoraMs = HoraServidor.ahoraMs()
+                    )
+                )
+                if (opRef != null && journalData != null) {
+                    tx.set(opRef, journalData)
+                }
+                false
+            }.await()
+            // Aplicada o ya aplicada: el reintento también es éxito, sin repetir nada.
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error corrigiendo costo del lote ${lote.numero}: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Corrección del proveedor de un lote que entró sin proveedor o con el
+     * equivocado. Sin proveedor esas unidades no se pueden devolver ni
+     * reclamar: corregir el dato las vuelve gestionables.
+     *
+     * Transacción atómica que NO toca cantidades: solo corrige proveedorId y
+     * proveedorNombre del lote, reescribe el paquete de stock del Padre y
+     * deja asiento en kardex con el antes → después, quién y por qué. Con
+     * ticket único (R9), mismo patrón que el vencimiento.
+     *
+     * @param operacionId Ticket único del intento; vacío = sin protección (legado).
+     */
+    suspend fun corregirProveedorLote(
+        clienteId: String,
+        productId: String,
+        lote: LoteProducto,
+        proveedorId: String,
+        proveedorNombre: String,
+        motivo: String,
+        usuarioEmail: String,
+        operacionId: String = ""
+    ): Result<Unit> {
+        // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), no el uid de auth.
+        if (clienteId != SessionManager.clienteIdGarantizado) return Result.failure(
+            SecurityException("Aislamiento entre farmacias: el registro no pertenece a tu farmacia.")
+        )
+        if (clienteId.isBlank() || productId.isBlank() || lote.numero.isBlank()) {
+            return Result.failure(Exception("Datos insuficientes para corregir el proveedor."))
+        }
+        val nombreLimpio = proveedorNombre.trim()
+        BloqueoContrato.validarProveedorLote(nombreLimpio)?.let { mensaje ->
+            return Result.failure(IllegalArgumentException(mensaje))
+        }
+        if (motivo.trim().length < 5) {
+            return Result.failure(IllegalArgumentException("Escribe el motivo real de la corrección (mínimo 5 letras)."))
+        }
+
+        return try {
+            val sucursalId = SessionManager.sucursalIdEfectiva
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
+            val productRef = tiendaRef.collection("inventario").document(productId)
+            val movimientoRef = tiendaRef.collection("movimientos").document(UUID.randomUUID().toString())
+            // R9: ticket único con huella del contenido, mismo patrón del vencimiento.
+            val huella = HuellaOperacionCompras.calcular(
+                "PROVEEDOR|$productId|${lote.numero.trim().uppercase()}|${proveedorId.trim()}|$nombreLimpio|${motivo.trim()}"
+            )
+            val opRef = if (operacionId.isNotBlank()) {
+                FarmadonPaths.operacionesCompras(db, clienteId, sucursalId).document(operacionId.trim())
+            } else null
+            val journalData = if (opRef != null) {
+                OperacionComprasContrato.asientoJournal(
+                    tipoOperacion = "CORRECCION_PROVEEDOR_LOTE",
+                    operacionId = operacionId.trim(),
+                    farmaciaId = clienteId,
+                    sucursalId = sucursalId,
+                    usuarioEmail = usuarioEmail,
+                    usuarioNombre = SessionManager.nombreUsuario,
+                    huella = huella,
+                    fechaMs = HoraServidor.ahoraMs(),
+                    datosAdicionales = mapOf(
+                        "productoId" to productId,
+                        "loteNumero" to lote.numero.trim().uppercase(),
+                        "proveedorId" to proveedorId.trim(),
+                        "proveedorNombre" to nombreLimpio
+                    )
+                )
+            } else null
+
+            db.runTransaction { tx ->
+                if (opRef != null) {
+                    val opSnap = tx.get(opRef)
+                    if (opSnap.exists()) {
+                        val huellaOp = opSnap.getString("huella").orEmpty()
+                        if (huellaOp == huella) {
+                            return@runTransaction true
+                        } else {
+                            throw IllegalStateException("Existe una operación con el mismo ID '$operacionId' pero distinto contenido.")
+                        }
+                    }
+                }
+                val snap = tx.get(productRef)
+                if (!snap.exists()) throw Exception("El producto no existe.")
+
+                val lotesMap = (snap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
+                val res = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
+                    ?: throw IllegalStateException("El lote '${lote.numero}' ya no existe en inventario o fue retirado en otra terminal.")
+                val (cleanKeyReal, loteData) = res
+                val proveedorActual = (loteData["proveedorNombre"] as? String)?.trim().orEmpty()
+
+                loteData["proveedorId"] = proveedorId.trim()
+                loteData["proveedorNombre"] = nombreLimpio
+                lotesMap[cleanKeyReal] = loteData
+
+                // R25: el paquete de stock sale del Padre único (las cantidades no
+                // cambian, así que reescribe los mismos totales; nada se toca).
+                val updatesProducto = StockLotesContrato.paqueteStock(lotesMap)
+                tx.update(productRef, updatesProducto)
+
+                // Asiento de kardex: qué cambió (antes → después), quién y por qué.
+                val empCorr = (snap.getString("empaque") ?: snap.getString("unidadVisualInventario") ?: "").trim()
+                tx.set(
+                    movimientoRef,
+                    BloqueoContrato.kardexCorreccionProveedor(
+                        movimientoId = movimientoRef.id,
+                        productId = productId,
+                        productoNombre = (snap.getString("nombre") ?: ""),
+                        empaque = empCorr,
+                        loteNumero = lote.numero,
+                        proveedorAnterior = proveedorActual,
+                        proveedorNuevo = nombreLimpio,
+                        motivo = motivo,
+                        usuarioEmail = usuarioEmail,
+                        usuarioNombre = SessionManager.nombreUsuario.ifBlank { "Administrador" },
+                        ahoraMs = HoraServidor.ahoraMs()
+                    )
+                )
+                if (opRef != null && journalData != null) {
+                    tx.set(opRef, journalData)
+                }
+                false
+            }.await()
+            // Aplicada o ya aplicada: el reintento también es éxito, sin repetir nada.
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error corrigiendo proveedor del lote ${lote.numero}: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Guarda la nota libre (observaciones) de un lote.
+     *
+     * Es una nota: no mueve stock, Kardex ni dinero. La operación es un set
+     * idempotente (guardar el mismo texto dos veces no duplica nada), por eso
+     * no lleva ticket ni asiento: una sola transacción que reescribe el lote
+     * dentro del paquete de stock del Padre.
+     */
+    suspend fun guardarObservacionesLote(
+        clienteId: String,
+        productId: String,
+        lote: LoteProducto,
+        observaciones: String
+    ): Result<Unit> {
+        // R1: el tenant de la sesión es el clienteId de la farmacia (RUC), no el uid de auth.
+        if (clienteId != SessionManager.clienteIdGarantizado) return Result.failure(
+            SecurityException("Aislamiento entre farmacias: el registro no pertenece a tu farmacia.")
+        )
+        if (clienteId.isBlank() || productId.isBlank() || lote.numero.isBlank()) {
+            return Result.failure(Exception("Datos insuficientes para guardar la nota."))
+        }
+        val textoLimpio = BloqueoContrato.normalizarObservacionesLote(observaciones)
+
+        return try {
+            val sucursalId = SessionManager.sucursalIdEfectiva
+            val tiendaRef = FarmadonPaths.sucursal(db, clienteId, sucursalId)
+            val productRef = tiendaRef.collection("inventario").document(productId)
+
+            db.runTransaction { tx ->
+                val snap = tx.get(productRef)
+                if (!snap.exists()) throw Exception("El producto no existe.")
+
+                val lotesMap = (snap.get("lotes") as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
+                val res = FechaVencimientoHelper.resolverLote(lotesMap, lote.numero)
+                    ?: throw IllegalStateException("El lote '${lote.numero}' ya no existe en inventario o fue retirado en otra terminal.")
+                val (cleanKeyReal, loteData) = res
+
+                loteData["observaciones"] = textoLimpio
+                lotesMap[cleanKeyReal] = loteData
+
+                // R25: el paquete de stock sale del Padre único (las cantidades no
+                // cambian, así que reescribe los mismos totales; nada se toca).
+                val updatesProducto = StockLotesContrato.paqueteStock(lotesMap)
+                tx.update(productRef, updatesProducto)
+                false
+            }.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error guardando observaciones del lote ${lote.numero}: ${e.message}", e)
             Result.failure(e)
         }
     }

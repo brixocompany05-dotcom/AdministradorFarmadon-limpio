@@ -174,6 +174,8 @@ class ProductDetailViewModel(
     private var anularPendiente: OperacionPendiente? = null
     private var bloqueoPendiente: OperacionPendiente? = null
     private var correccionPendiente: OperacionPendiente? = null
+    private var costoPendiente: OperacionPendiente? = null
+    private var proveedorLotePendiente: OperacionPendiente? = null
     private var prioridadPendiente: OperacionPendiente? = null
     private var muestraPendiente: OperacionPendiente? = null
     private var bajaRetenidoPendiente: OperacionPendiente? = null
@@ -1748,6 +1750,132 @@ class ProductDetailViewModel(
                 onComplete(result)
             } finally {
                 operacionesEnCurso = operacionesEnCurso.copy(correccionVencimiento = false)
+            }
+        }
+    }
+
+    /**
+     * Corrige el costo unitario del lote con aviso al estado.
+     *
+     * @param productId Producto del lote.
+     * @param lote Lote corregido.
+     * @param nuevoCosto Costo unitario nuevo ya validado por la pantalla.
+     * @param motivo Motivo en palabras de persona.
+     * @param onComplete Aviso directo al que llamó (compatibilidad).
+     */
+    fun corregirCostoUnitarioLote(productId: String, lote: LoteProducto, nuevoCosto: Double, motivo: String, onComplete: (Result<Unit>) -> Unit) {
+        if (operacionesEnCurso.correccionCosto) return
+        operacionesEnCurso = operacionesEnCurso.copy(correccionCosto = true)
+        // R9: misma intención = mismo ticket; el reintento no repite el asiento.
+        val op = idemPara(
+            "C|$productId|${lote.numero}|$nuevoCosto|$motivo",
+            costoPendiente
+        )
+        costoPendiente = op
+        val clienteId = SessionManager.clienteIdGarantizado
+        if (clienteId.isBlank()) {
+            operacionesEnCurso = operacionesEnCurso.copy(correccionCosto = false)
+            val sinSede = IllegalStateException("No hay una farmacia activa. Vuelve a iniciar sesión.")
+            publicarError(sinSede, "corregir el costo")
+            onComplete(Result.failure(sinSede))
+            return
+        }
+        val userEmail = FirebaseAuth.getInstance().currentUser?.email.orEmpty()
+        viewModelScope.launch {
+            try {
+                val result = lotesRepo.corregirCostoUnitarioLote(clienteId, productId, lote, nuevoCosto, motivo, userEmail, operacionId = op.idem)
+                if (result.isSuccess) {
+                    costoPendiente = null
+                    publicarAviso("Costo corregido a S/ " + String.format(java.util.Locale.US, "%.2f", nuevoCosto))
+                } else {
+                    publicarError(result.exceptionOrNull(), "corregir el costo")
+                }
+                onComplete(result)
+            } finally {
+                operacionesEnCurso = operacionesEnCurso.copy(correccionCosto = false)
+            }
+        }
+    }
+
+    /**
+     * Corrige el proveedor del lote con aviso al estado.
+     *
+     * @param productId Producto del lote.
+     * @param lote Lote corregido.
+     * @param proveedorId Id del proveedor elegido (puede ir vacío si solo se conoce el nombre).
+     * @param proveedorNombre Nombre del proveedor elegido.
+     * @param motivo Motivo en palabras de persona.
+     * @param onComplete Aviso directo al que llamó (compatibilidad).
+     */
+    fun corregirProveedorLote(productId: String, lote: LoteProducto, proveedorId: String, proveedorNombre: String, motivo: String, onComplete: (Result<Unit>) -> Unit) {
+        if (operacionesEnCurso.correccionProveedor) return
+        operacionesEnCurso = operacionesEnCurso.copy(correccionProveedor = true)
+        // R9: misma intención = mismo ticket; el reintento no repite el asiento.
+        val op = idemPara(
+            "P|$productId|${lote.numero}|$proveedorId|$proveedorNombre|$motivo",
+            proveedorLotePendiente
+        )
+        proveedorLotePendiente = op
+        val clienteId = SessionManager.clienteIdGarantizado
+        if (clienteId.isBlank()) {
+            operacionesEnCurso = operacionesEnCurso.copy(correccionProveedor = false)
+            val sinSede = IllegalStateException("No hay una farmacia activa. Vuelve a iniciar sesión.")
+            publicarError(sinSede, "corregir el proveedor")
+            onComplete(Result.failure(sinSede))
+            return
+        }
+        val userEmail = FirebaseAuth.getInstance().currentUser?.email.orEmpty()
+        viewModelScope.launch {
+            try {
+                val result = lotesRepo.corregirProveedorLote(clienteId, productId, lote, proveedorId, proveedorNombre, motivo, userEmail, operacionId = op.idem)
+                if (result.isSuccess) {
+                    proveedorLotePendiente = null
+                    publicarAviso("Proveedor del lote actualizado")
+                } else {
+                    publicarError(result.exceptionOrNull(), "corregir el proveedor")
+                }
+                onComplete(result)
+            } finally {
+                operacionesEnCurso = operacionesEnCurso.copy(correccionProveedor = false)
+            }
+        }
+    }
+
+    /**
+     * Guarda la nota libre (observaciones) del lote con aviso al estado.
+     *
+     * Es un set idempotente: no lleva ticket porque guardar el mismo texto
+     * dos veces no duplica nada.
+     *
+     * @param productId Producto del lote.
+     * @param lote Lote anotado.
+     * @param observaciones Texto de la nota (vacío = borrar la nota).
+     * @param onComplete Aviso directo al que llamó (compatibilidad).
+     */
+    fun guardarObservacionesLote(productId: String, lote: LoteProducto, observaciones: String, onComplete: (Result<Unit>) -> Unit) {
+        if (operacionesEnCurso.guardandoObservaciones) return
+        operacionesEnCurso = operacionesEnCurso.copy(guardandoObservaciones = true)
+        val clienteId = SessionManager.clienteIdGarantizado
+        if (clienteId.isBlank()) {
+            operacionesEnCurso = operacionesEnCurso.copy(guardandoObservaciones = false)
+            val sinSede = IllegalStateException("No hay una farmacia activa. Vuelve a iniciar sesión.")
+            publicarError(sinSede, "guardar la nota")
+            onComplete(Result.failure(sinSede))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val result = lotesRepo.guardarObservacionesLote(clienteId, productId, lote, observaciones)
+                if (result.isSuccess) {
+                    publicarAviso(
+                        if (observaciones.trim().isBlank()) "Nota del lote borrada" else "Nota del lote guardada"
+                    )
+                } else {
+                    publicarError(result.exceptionOrNull(), "guardar la nota")
+                }
+                onComplete(result)
+            } finally {
+                operacionesEnCurso = operacionesEnCurso.copy(guardandoObservaciones = false)
             }
         }
     }
